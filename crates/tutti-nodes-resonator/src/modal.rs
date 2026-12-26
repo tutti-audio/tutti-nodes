@@ -18,65 +18,82 @@ const LOWEST: Hz = Hz::new(1.0);
 /// The shortest decay the decay cell reads as.
 const SHORTEST: Seconds = Seconds::new(0.001);
 
-/// The cells an app writes to move a [`ModalResonator`]; clones share the cells.
+/// The knobs of a [`ModalResonator`].
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct ModalResonatorControls {
-    /// The first mode's frequency, clamped to 1 Hz up to 0.499 of the sample rate; the other modes
-    /// keep their ratios to it. A control input adds octaves to it.
+    /// The frequency of the first mode, from 1 Hz to 0.499 of the sample rate.
+    ///
+    /// The other modes keep their ratios to it, so this tunes the whole object. A control input
+    /// moves it in octaves.
     pub frequency: Param<Hz>,
-    /// The first mode's decay time (to -60 dB), clamped to 1 ms up to
-    /// [`MAX_DECAY`]; the others keep their ratios to it. A control input adds
-    /// seconds to it, and a sum of 0 or less plays the decay the modes were built with.
+    /// How long the first mode rings: the time to fade by 60 dB, from 1 ms to [`MAX_DECAY`].
+    ///
+    /// The other modes keep their ratios to it. A control input adds seconds; if the sum is 0 or
+    /// less, the decay the modes were made with is played.
     pub decay: Param<Seconds>,
 }
 
-/// A bank of damped modes that the input strikes, over tutti-dsp-synthesis' `ModalBank`: bars,
-/// plates and drums.
+/// A struck object, such as a bar, a plate or a drum head.
 ///
-/// # Ports
+/// The input strikes it: a click or a short burst of noise works well. Each *mode* is one tone the
+/// object rings at, with its frequency, how long it takes to fade and how loud it is. The node adds
+/// the modes. Each channel strikes its own copy.
 ///
-/// 1. audio input 0: the excitation, of the [`ChannelMap`] given to [`new`](Self::new), each
-///    channel through its own bank;
-/// 2. audio input 1: the control input of the frequency, mono, in octaves;
-/// 3. audio input 2: the control input of the decay, mono, in seconds;
-/// 4. audio output 0: the sum of the modes, of the excitation's map.
+/// # Examples
 ///
-/// A mode of frequency `f`, decay `T` and gain `g` answers an impulse with `g·rⁿ·sin(ωn)`,
-/// `ω = 2πf/fs` and `r = 10^(-3/(T·fs))`.
-///
-/// The cells are read on the [`GRID`](crate::GRID) and the bank ramps to them over 5 ms; the
-/// control inputs are read every 8 frames and added to the ramp.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none. The node reports idle once its inputs are silent and either the modes are
-/// exactly at rest or the bank's ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has
-/// passed, which it clears the state after. A NaN or an infinity in the input is passed on and the
-/// state is reset after it.
-///
-/// # Example
+/// One mode at 12 kHz, four samples a cycle, struck with a single click:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_resonator::{Mode, ModalResonator, Modes};
+/// use tutti_nodes_resonator::{ModalResonator, Mode, Modes};
 /// use tutti_units::{Gain, Hz, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let modes = Modes::try_from(
-///     [
-///         Mode::new(Hz::new(440.0), Seconds::new(1.5), Gain::UNITY),
-///         Mode::new(Hz::new(1216.0), Seconds::new(0.6), Gain::new(0.4)),
-///     ]
-///     .as_slice(),
-/// )
-/// .expect("two modes");
-/// let (mut bar, controls) = ModalResonator::<f32>::new(ChannelMap::MONO, modes);
-/// controls.frequency.store(Hz::new(220.0));
-/// let (declaration, _processor) = prepare_alone(&mut bar, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // 12 kHz, fading by 60 dB in one second, at full height.
+/// let mode = Mode::new(Hz::new(12_000.0), Seconds::new(1.0), Gain::UNITY);
+/// let (mut bar, _knobs) =
+///     ModalResonator::<f32>::new(ChannelMap::MONO, Modes::try_from([mode].as_slice())?);
+///
+/// let mut rig = NodeRig::prepare(&mut bar, RenderConfig::default())?;
+/// let [strike, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(strike).plane_mut(0)[0] = 1.0; // the click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(8), start)?;
+///
+/// // Each sample the ring shrinks by the factor 10^(-3 / 48000).
+/// let fade = 10f32.powf(-3.0 / 48_000.0);
+/// let ring = rig.audio_output(out).plane(0);
+/// assert!((ring[1] - fade).abs() < 1e-5); // the first peak
+/// assert!((ring[5] - fade.powi(5)).abs() < 1e-5); // the next one
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the strike (excitation), with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the frequency control input, mono: octaves |
+/// | audio input 2 | the decay control input, mono: seconds |
+/// | audio output 0 | the sum of the modes, with the input's channels |
+///
+/// The knobs are read every [`GRID`](crate::GRID) samples and glided to over 5 ms. The control
+/// inputs are read every 8 samples.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node rests once its inputs are silent and the modes have rung down to
+/// silence.
+///
+/// # What a mode computes
+///
+/// For a single click of height 1, a mode of frequency `f`, decay `T` and gain `g` gives
+/// `g r^n sin(w n)` at sample `n`, with `w = 2 pi f / fs` and `r = 10^(-3 / (T fs))`, where `fs` is
+/// the sample rate.
 #[derive(Debug)]
 pub struct ModalResonator<F> {
     map: ChannelMap,
@@ -86,7 +103,10 @@ pub struct ModalResonator<F> {
 }
 
 impl<F: Float> ModalResonator<F> {
-    /// A resonator of `modes` over `map`, and the cells that move it, set to the first mode.
+    /// Creates a resonator with the tones of `modes`, and the knobs that tune it.
+    ///
+    /// The knobs start at the frequency and decay of the first mode. See [`ModalResonator`] for an
+    /// example.
     #[must_use]
     pub fn new(map: ChannelMap, modes: Modes) -> (Self, ModalResonatorControls) {
         let first = ModalControls::from_first_mode(&modes);

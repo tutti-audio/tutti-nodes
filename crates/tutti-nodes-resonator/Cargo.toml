@@ -3,7 +3,7 @@ name = "tutti-nodes-resonator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Resonator nodes for the tutti graph: a modal bank and a formant filter"
+description = "Resonator nodes for an audio graph: struck objects and sung vowels"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -51,6 +51,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples filter a tone in a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "resonator"

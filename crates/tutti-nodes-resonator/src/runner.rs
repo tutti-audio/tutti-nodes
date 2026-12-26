@@ -8,10 +8,13 @@ use tutti_nodes_control::{Grid, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Seconds, Tail};
 
-/// The frames between two reads of the cells: the step of the control grid.
+/// The number of samples between two readings of the knobs.
+///
+/// The nodes read them at every sample that is a multiple of this, counted from the first sample
+/// the graph plays.
 pub const GRID: usize = 16;
 
-/// The longest decay time a decay cell reads as, 60 s.
+/// The longest decay time the decay knob is read as: 60 s.
 pub const MAX_DECAY: Seconds = Seconds::new(60.0);
 
 /// A dsp resonator with its controls.

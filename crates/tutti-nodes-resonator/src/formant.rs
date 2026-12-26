@@ -13,7 +13,7 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Mix, Samples, Tail};
 
-/// The kind of voice whose vowel table a [`FormantFilter`] plays.
+/// The kind of singer whose vowels a [`FormantFilter`] plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -30,7 +30,7 @@ pub enum Voice {
     Soprano,
 }
 
-/// A vowel of the table.
+/// A sung vowel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -67,57 +67,81 @@ const fn dsp_vowel(vowel: Vowel) -> dsp::Vowel {
     }
 }
 
-/// The cells an app writes to move a [`FormantFilter`]; clones share the cells.
+/// The knobs of a [`FormantFilter`].
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct FormantFilterControls {
-    /// Whose vowel table.
+    /// Whose vowels are used.
     pub voice: Param<Voice>,
-    /// The vowel at a mix of 0.
+    /// The vowel heard at a mix of 0.
     pub vowel: Param<Vowel>,
-    /// The vowel at a mix of 1.
+    /// The vowel heard at a mix of 1.
     pub toward: Param<Vowel>,
-    /// How far from `vowel` to `toward`: every formant moves along a straight line. A control input
-    /// adds to it.
+    /// How far to go from `vowel` to `toward`, from 0 to 1. A control input adds to it.
+    ///
+    /// Each formant moves in a straight line, so you can glide between vowels.
     pub mix: Param<Mix>,
 }
 
-/// Five parallel band-passes at a voice's vowel formants, over tutti-dsp-synthesis'
-/// `FormantFilter` and the Csound manual's table.
+/// A filter that gives a sound the colour of a sung vowel.
 ///
-/// # Ports
+/// A mouth and throat boost certain bands of frequencies, called *formants*, and where they lie is
+/// what tells "ah" from "ee". This node boosts five of them, for a [`Voice`] and a [`Vowel`], with
+/// values from the table in the Csound manual. The five filtered copies are added together. Each
+/// channel is filtered on its own.
 ///
-/// 1. audio input 0: the source, of the [`ChannelMap`] given to [`new`](Self::new), each channel
-///    through its own filter;
-/// 2. audio input 1: the control input of the mix, mono;
-/// 3. audio output 0: the sum of the formants, of the source's map.
+/// It works best on a source rich in harmonics, such as a saw wave or noise.
 ///
-/// The cells are read on the [`GRID`](crate::GRID) and the filter ramps to them over 5 ms; the
-/// control input is read every 8 frames.
+/// # Examples
 ///
-/// # Latency, tail and idle
-///
-/// The latency is none. The node reports idle once its inputs are silent and either the filter is
-/// exactly at rest or its ring-out to [`Idle::FLOOR`](tutti_nodes_idle::Idle::FLOOR) has passed,
-/// which it clears the state after. A NaN or an infinity in the input is passed on and the state is
-/// reset after it.
-///
-/// # Example
+/// A 600 Hz tone is near the first formant of a bass "ah" and far from those of "ee":
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_resonator::{FormantFilter, Voice, Vowel};
-/// use tutti_units::Mix;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut choir, controls) =
-///     FormantFilter::<f32>::new(ChannelMap::STEREO, Voice::Alto, Vowel::A);
-/// controls.toward.store(Vowel::O);
-/// controls.mix.store(Mix::clamped(0.5));
-/// let (declaration, _processor) = prepare_alone(&mut choir, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // The loudest sample of the tone after the filter.
+/// let through = |vowel: Vowel| -> Result<f32, Box<dyn std::error::Error>> {
+///     let (mut mouth, _knobs) = FormantFilter::<f32>::new(ChannelMap::MONO, Voice::Bass, vowel);
+///     let mut rig = NodeRig::prepare(&mut mouth, RenderConfig::default())?;
+///     let [source, _mix] = rig.declaration().audio_inputs().indices()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     let mut peak = 0.0f32;
+///     for block in 0..10 {
+///         // 80 samples a cycle is 600 Hz at 48 kHz.
+///         for (i, x) in rig.audio_input_mut(source).plane_mut(0).iter_mut().enumerate() {
+///             *x = (std::f32::consts::TAU * ((block * 512 + i) % 80) as f32 / 80.0).sin();
+///         }
+/// #         let start =
+/// #             OutputFrame::new(Frame::new((block * 512) as u64), Alignment::ZERO, Arrival::ZERO);
+///         rig.run(Samples::new(512), start)?;
+///         peak = rig.audio_output(out).plane(0).iter().fold(0.0, |p, x| p.max(x.abs()));
+///     }
+///     Ok(peak)
+/// };
+///
+/// assert!(through(Vowel::A)? > 0.8);
+/// assert!(through(Vowel::I)? < 0.3);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the source, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the mix control input, mono: added to the mix |
+/// | audio output 0 | the result, with the source's channels |
+///
+/// The knobs are read every [`GRID`](crate::GRID) samples and glided to over 5 ms. The control
+/// input is read every 8 samples.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node rests once its inputs are silent and it has rung down to silence.
 #[derive(Debug)]
 pub struct FormantFilter<F> {
     map: ChannelMap,
@@ -126,8 +150,10 @@ pub struct FormantFilter<F> {
 }
 
 impl<F: Float> FormantFilter<F> {
-    /// A filter at `voice`'s `vowel` over `map`, and the cells that move it: `toward` is the same
-    /// vowel and the mix 0.
+    /// Creates a filter at `vowel` of `voice`, and the knobs that move it.
+    ///
+    /// The vowel to move toward starts as the same one, and the mix at 0. See [`FormantFilter`] for
+    /// an example.
     #[must_use]
     pub fn new(map: ChannelMap, voice: Voice, vowel: Vowel) -> (Self, FormantFilterControls) {
         let controls = FormantFilterControls {
