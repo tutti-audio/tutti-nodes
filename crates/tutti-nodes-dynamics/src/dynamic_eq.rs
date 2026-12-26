@@ -18,107 +18,113 @@ use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Q, Samples, Seconds, Tail};
 
 /// The frames between two reads of the cells and the ratio's control input, and between two designs
-/// of the bell: they are aimed at every frame that is a multiple of it, and the dsp equalizer designs
-/// the bell at the same interval.
+/// of the bell: they are aimed at every frame that is a multiple of it, and the dsp equalizer
+/// designs the bell at the same interval.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`DynamicEq`]; clones share the cells.
+/// The knobs of a [`DynamicEq`].
 ///
-/// Each cell is kept inside its range: the centre in the dsp design's `Svf::cutoff_range` at the sample rate, the quality from its
-/// `Svf::MIN_Q` up to `Svf::MAX_Q`, the threshold from the level of silence (`Db::FLOOR`, -144 dB)
-/// up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up and the range from 0
-/// to the dsp's `DynamicEqControls::MAX_RANGE` (100 dB). The ratio is kept there with its control
-/// input; what the other control inputs add is kept by the dsp runner in its own domain.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct DynamicEqControls {
-    /// The centre of the band. A control input moves it in octaves.
+    /// The middle frequency of the band. A control input moves it in octaves.
+    ///
+    /// It is kept in the range the filter allows at the graph's sample rate (`Svf::cutoff_range`).
     pub centre: Param<Hz>,
-    /// The quality of the bell and of the band-pass the detector measures the key through. A
-    /// control input adds to it.
+    /// How narrow the band is: a larger quality (Q) is narrower. A control input adds to it.
+    ///
+    /// It is kept from `Svf::MIN_Q` to `Svf::MAX_Q`.
     pub quality: Param<Q>,
-    /// The band's level over (downward) or under (upward) which it moves, in dB. A control input
-    /// adds dB.
+    /// The level of the band where it starts to act, in dB. A control input adds dB.
+    ///
+    /// It is kept from -144 dB (silence) to 400 dB.
     pub threshold: Param<Db>,
-    /// The ratio of the curve, 1 (none) and up. A control input moves it in octaves.
-    pub ratio: Param<CompressionRatio>,
-    /// The time constant of the band moving toward more movement. A control input moves it in
+    /// How strongly it acts. 1 does nothing, and it is never lower. A control input moves it in
     /// octaves.
+    pub ratio: Param<CompressionRatio>,
+    /// How fast the band moves further, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the band moving toward less. A control input moves it in octaves.
+    /// How fast the band moves back, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
-    /// The most the band moves, in dB. A control input adds dB.
+    /// The most the band is cut or lifted, from 0 to 100 dB. A control input adds dB.
     pub range: Param<Db>,
 }
 
-/// One band of dynamic equalization over tutti-dsp-dynamics, of a width, a key and a direction
-/// chosen when it is built: a peaking filter (a bell) at a centre whose gain moves with the level of
-/// the key in the band.
+/// An equalizer band that acts only when its frequencies get loud, or quiet.
 ///
-/// The detector reads the key through a band-pass at the bell's centre and quality and finds its
-/// level in dB. The curve of a compressor with a hard knee turns the level into a movement, by
-/// `1 - 1/ratio` dB for each dB over the threshold ([`DynamicMode::Downward`]) or under it
-/// ([`DynamicMode::Upward`]), and by no more than the range; the band's gain is minus the movement
-/// (downward) or plus it (upward) at the centre.
+/// An *equalizer* cuts or boosts one band of frequencies. This one moves the cut with the level of
+/// that band, to tame a harsh "s" or a note that rings out, and leaves the sound alone otherwise.
 ///
-/// # Ports
+/// [`DynamicMode`] picks the direction. *Downward* cuts the band while it is over the threshold.
+/// *Upward* lifts it while it is under.
 ///
-/// The declaration is, in this order:
+/// It starts at 1 kHz, a quality of [`Q::BUTTERWORTH`], -20 dB, 2:1, an attack of 10 ms, a release
+/// of 100 ms and a range of 12 dB.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
-/// 3. a control input each, mono, for the centre, the quality, the threshold, the ratio, the attack,
-///    the release and the range, in that order, each an offset in the unit [`DynamicEqControls`]
-///    names;
-/// 4. audio output 0: the equalized signal, of the signal's map.
+/// # Examples
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The cells, and the ratio's control input, are read at every frame that is a multiple of 16
-/// counted from frame 0 of the graph's outputs, and on the first frame of a node added past frame
-/// 0; a value that moved aims the equalizer, whose bell ramps to the new design. The other control
-/// inputs go to the dsp runner frame by frame (`DynamicEqSignals`) and are never ramped: the centre
-/// and the quality are read at every 8th frame counted from the frame the node was built at (frame
-/// 0 of the graph's outputs, for a node that was skipped or added late), so an input acts from the
-/// next of those, and the threshold, the attack, the release and the range are read at every frame.
-/// The bell is still designed every 16 frames. A frame that is not finite moves nothing, and the
-/// output does not depend on where the blocks were cut. The knee is hard.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. A band that rests at 0 dB on silence reports idle once the signal, the key
-/// and every control input have been silent for the dsp equalizer's tail to 120 dB down
-/// (`DynamicEq::tail`: the bell's ring-out and the band's movement coming to rest), and clears the
-/// equalizer's state in that call, which puts the bell at 0 dB. The dsp equalizer states no tail
-/// while the bell can still move on silence (while the detector and the movement fall, and while
-/// the coefficients ramp), and the silence is counted from the end of the first call after a sound,
-/// or after a stretch with no figure, that states one. An upward band whose curve lifts silence (a
-/// threshold over -144 dB, a ratio over 1 and a range over 0 dB) rests away from 0 dB, and reports
-/// idle once the dsp equalizer says it is at rest (`DynamicEq::is_at_rest`), keeping its state. A
-/// control input that moves a control leaves the dsp equalizer with no tail until a call whose
-/// inputs are all silent. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
-/// the equalizer's design interval on by the frames skipped before it reads the cell, so from that
-/// call on it plays as a node called all along does. The first call of all moves the interval on by
-/// the frames of the graph's outputs before it, so the designs fall on the same frames wherever the
-/// node was added.
-///
-/// # Example
+/// A 1 kHz tone at -10 dB is in the band and over the threshold. With a range of 3 dB, that is how
+/// much it is cut:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{DynamicEq, DynamicMode, Key};
-/// use tutti_units::Hz;
+/// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut eq, controls) =
-///     DynamicEq::<f32>::new(ChannelMap::MONO, Key::SideChain, DynamicMode::Downward);
-/// controls.centre.store(Hz::new(6_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut eq, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 9);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut eq, knobs) = DynamicEq::<f32>::new(ChannelMap::MONO, Key::Own, DynamicMode::Downward);
+/// knobs.range.store(Db::new(3.0));
+///
+/// let mut rig = NodeRig::prepare(&mut eq, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<8>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut peak = 0.0f32;
+/// for block in 0..40 {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///         *x = 0.316 * (std::f32::consts::TAU * ((block * 512 + i) % 48) as f32 / 48.0).sin();
+///     }
+/// #     let start = OutputFrame::new(Frame::new((block * 512) as u64), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     peak = rig.audio_output(out).plane(0).iter().fold(0.0, |p, x| p.max(x.abs()));
+/// }
+///
+/// // 3 dB under 0.316 is about 0.224.
+/// assert!((peak - 0.224).abs() < 0.005);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | only with [`Key::SideChain`]: the key, with the signal's channels |
+/// | then | a mono control input each: centre, quality, threshold, ratio, attack, release, range |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// # Changing settings while it plays
+///
+/// The ratio's control input is read every 16 samples, and those of the centre and quality every 8.
+/// The others act at every sample. The filter is redesigned every 16 samples and glides to each new
+/// design.
+///
+/// The 8-sample points are counted from when the node was built, or from the graph's first sample
+/// for a node that rested or was added while playing.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. A band that silence leaves at 0 dB rests once it has died away. An upward
+/// band that lifts silence (a threshold over -144 dB, a ratio over 1 and a range over 0) rests once
+/// it has stopped moving, and keeps its lift. A node with a signal on a control input does not
+/// rest.
+///
+/// # How the level is found
+///
+/// The key is measured through a band-pass at the band's centre and quality. For each dB over (or
+/// under) the threshold the band moves by `1 - 1/ratio` dB, up to the range. The knee is hard.
 #[derive(Debug)]
 pub struct DynamicEq<F> {
     map: ChannelMap,
@@ -129,8 +135,10 @@ pub struct DynamicEq<F> {
 }
 
 impl<F: Float> DynamicEq<F> {
-    /// A band over `map` keyed by `key` that moves `mode`, at 1 kHz, a Butterworth quality, -20 dB,
-    /// 2:1, 10 ms, 100 ms and a range of 12 dB, and the cells that move them.
+    /// Creates a band for a signal with the channels of `map`, and the knobs that move it.
+    ///
+    /// `key` says what it listens to and `mode` which way it moves. See [`DynamicEq`] for an
+    /// example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key, mode: DynamicMode) -> (Self, DynamicEqControls) {
         let controls = DynamicEqControls {

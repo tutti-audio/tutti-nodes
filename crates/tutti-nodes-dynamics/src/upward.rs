@@ -22,28 +22,29 @@ use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 /// every frame that is a multiple of it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move an [`UpwardCompressor`] or an [`UpwardExpander`]; clones share
-/// the cells.
+/// The knobs of an [`UpwardCompressor`] or an [`UpwardExpander`].
 ///
-/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
-/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up, the times from zero up, the makeup
-/// within the dsp's `MAX_MAKEUP` either way and the range from 0 up to the dsp's `MAX_RANGE`, these
-/// last two with their control inputs where they are read on the grid (the ratio and the range). What
-/// the other control inputs add is bounded by the dsp's domain and not by these ranges.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct UpwardControls {
-    /// The level the curve acts from, in dB: an upward compressor lifts the levels under it, an
-    /// upward expander the levels over it. A control input adds dB.
+    /// The level the node acts from, in dB. A control input adds dB.
+    ///
+    /// An upward compressor lifts what is under it, an upward expander what is over it. It is kept
+    /// from -144 dB (silence) to 400 dB.
     pub threshold: Param<Db>,
-    /// The ratio, 1 (none) and up. A control input moves it in octaves: +1 doubles it.
+    /// How strongly it acts. 1 does nothing, and it is never lower. A control input moves it in
+    /// octaves, never below 1.
     pub ratio: Param<CompressionRatio>,
-    /// The time constant of the gain moving away from 0 dB. A control input moves it in octaves.
+    /// How fast the lift comes on, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the gain moving back to 0 dB. A control input moves it in octaves.
+    /// How fast the lift goes away, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
-    /// The gain added after the curve's, in dB. A control input adds dB.
+    /// A gain in dB added afterwards, within 400 dB either way. A control input adds dB.
     pub makeup: Param<Db>,
-    /// The most the curve lifts a level, in dB, 0 or more. A control input adds dB.
+    /// The most the node lifts, in dB: from 0 to 400. A control input adds dB, and the sum stays in
+    /// that range.
     pub range: Param<Db>,
 }
 
@@ -203,68 +204,67 @@ fn aim<C: Lift>(values: [f64; 8], filter: Option<&KeyFilterPorts>) -> DynamicsCo
     controls
 }
 
-/// A feed-forward upward compressor over tutti-dsp-dynamics, of a width and a key chosen when it
-/// is built, with a hard knee: the levels under the threshold are lifted toward it, by
-/// `(1 - 1/ratio)` dB for each dB they are under, and by no more than the range.
+/// Turns quiet parts up, and leaves loud ones alone.
 ///
-/// # Ports
+/// For each dB the sound is under the *threshold*, it gains `1 - 1/ratio` dB, but never more than
+/// the *range*. Use it to bring up detail without touching the peaks. To turn loud parts down
+/// instead, use [`Compressor`](crate::Compressor).
 ///
-/// The declaration is, in this order:
+/// It starts at -40 dB, 2:1, an attack of 10 ms, a release of 100 ms, no makeup and a range of 12
+/// dB.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
-/// 3. a control input each, mono, for the threshold, the ratio, the attack, the release, the makeup
-///    and the range, in that order, each an offset in the unit [`UpwardControls`] names, and after
-///    them, only with [`with_key_filter`](Self::with_key_filter), one for the key filter's cutoff
-///    and one for its quality ([`KeyFilterControls`]);
-/// 4. audio output 0: the lifted signal, of the signal's map.
+/// # Examples
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The threshold, the makeup and the times take their control inputs at every frame
-/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the control inputs
-/// of the ratio and the range, are read at every frame that is a multiple of 16 counted from frame
-/// 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the output
-/// does not depend on where the blocks were cut; the makeup cell ramps to a new value over 5 ms.
-/// The design is made again only when a value it is made from moved. The key is filtered only
-/// with [`with_key_filter`](Self::with_key_filter), whose ring the dsp figures for a key within full
-/// scale. A
-/// control input is never ramped: it is added to the control at every frame by the dsp runner,
-/// which keeps the sum in its own domain, not in the range of the cell. A frame that is not finite
-/// moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. A key with nothing on it is at the level of silence, which the curve lifts
-/// when its threshold is over -144 dB, its ratio over 1 and its range over 0 dB: the gain then
-/// rests away from 0 dB, and the node reports idle once the signal, the key and every control input
-/// are silent and the dsp processor says it is at rest (`Dynamics::is_at_rest`), keeping its state,
-/// which is where the silence leaves it. For a curve that leaves silence alone the gain rests at 0
-/// dB and the node reports idle once the signal, the key and every control input have been silent
-/// for the dsp processor's tail to 120 dB down (`Dynamics::tail`: the slower of the attack and the
-/// release), and clears the processor's state in that call. While the makeup is still ramping the
-/// node does not report. A write to a cell wakes a skipped node (`Processor::wakes`), which moves
-/// on by the frames skipped (`Dynamics::advance`) before it reads the cell, so from that call on it
-/// plays as a node called all along does. It then asks again whether it is at rest, if a value it
-/// applied moved.
-///
-/// # Example
+/// A sound at -40 dB is 20 dB under a threshold of -20 dB. At 2:1 it is lifted by 10 dB:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Key, UpwardCompressor};
-/// use tutti_units::Db;
+/// use tutti_units::{Db, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut upward, controls) = UpwardCompressor::<f32>::new(ChannelMap::MONO, Key::Own);
-/// controls.range.store(Db::new(18.0));
-/// let (declaration, _processor) = prepare_alone(&mut upward, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 7);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut lift, knobs) = UpwardCompressor::<f32>::new(ChannelMap::MONO, Key::Own);
+/// knobs.threshold.store(Db::new(-20.0));
+/// knobs.attack.store(Seconds::ZERO);
+///
+/// let mut rig = NodeRig::prepare(&mut lift, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<7>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.01); // -40 dB
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// // -30 dB is about 0.0316.
+/// assert!((rig.audio_output(out).plane(0)[511] - 0.0316).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | only with [`Key::SideChain`]: the key, with the signal's channels |
+/// | then | a mono control input each: threshold, ratio, attack, release, makeup, range |
+/// | then | only with a key filter: cutoff and quality |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// # Changing settings while it plays
+///
+/// The threshold, makeup and time inputs act at every sample; the others every 16. The makeup knob
+/// glides over 5 ms.
+/// The key filter's knobs take effect at once.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. Silence is under the threshold, so an upward compressor lifts it: after
+/// silence the gain sits at the lift. The node rests once its gain has stopped moving, and keeps
+/// it.
+/// It does not rest while the makeup is still gliding.
+///
+/// With a threshold of -144 dB, a ratio of 1 or a range of 0, nothing is lifted, and the node rests
+/// once its release is over. A key filter's rest time assumes a key within full scale.
 #[derive(Debug)]
 pub struct UpwardCompressor<F> {
     cells: Cells,
@@ -272,8 +272,9 @@ pub struct UpwardCompressor<F> {
 }
 
 impl<F: Float> UpwardCompressor<F> {
-    /// An upward compressor over `map` keyed by `key`, at -40 dB, 2:1, 10 ms, 100 ms, no makeup and
-    /// a range of 12 dB, and the cells that move them.
+    /// Creates an upward compressor for a signal with the channels of `map`, and its knobs.
+    ///
+    /// See [`UpwardCompressor`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key) -> (Self, UpwardControls) {
         let (cells, controls) = Cells::new(map, key, Db::new(-40.0));
@@ -286,9 +287,9 @@ impl<F: Float> UpwardCompressor<F> {
         )
     }
 
-    /// This upward compressor with its detector reading the key through a filter of `kind`, and the cells
-    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
-    /// quality's, are added after the range's.
+    /// Makes the node listen through a filter, and returns the filter's knobs.
+    ///
+    /// See [`Compressor::with_key_filter`](crate::Compressor::with_key_filter) for an example.
     #[must_use]
     pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
         let (filter, controls) = KeyFilterCells::new(kind);
@@ -306,30 +307,43 @@ impl<F: Float> Node<F> for UpwardCompressor<F> {
     }
 }
 
-/// A feed-forward upward expander over tutti-dsp-dynamics, of a width and a key chosen when it is
-/// built, with a hard knee: the levels over the threshold are lifted away from it, by `ratio - 1`
-/// dB for each dB they are over, and by no more than the range.
+/// Turns loud parts up, to restore punch.
 ///
-/// The ports, the controls, the latency, the tail and the idle rule are those of the
-/// [`UpwardCompressor`], with the cells of [`UpwardControls`] and the curve of the upward expander.
-/// The levels under the threshold pass unchanged, a key with nothing on it among them, so the curve
-/// always leaves silence alone and the node reports idle once its tail has run out.
+/// For each dB the sound is over the *threshold*, it gains a further `ratio - 1` dB, but never more
+/// than the *range*. It undoes some of what a compressor did.
 ///
-/// # Example
+/// It starts at -20 dB, 2:1, an attack of 10 ms, a release of 100 ms, no makeup and a range of 12
+/// dB.
+///
+/// # Examples
+///
+/// A sound at -10 dB is 10 dB over the threshold. At 2:1 it is lifted by 10 dB, to full scale:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Key, UpwardExpander};
-/// use tutti_units::Db;
+/// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut upward, controls) = UpwardExpander::<f32>::new(ChannelMap::STEREO, Key::SideChain);
-/// controls.threshold.store(Db::new(-30.0));
-/// let (declaration, _processor) = prepare_alone(&mut upward, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 8);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut punch, knobs) = UpwardExpander::<f32>::new(ChannelMap::MONO, Key::Own);
+/// knobs.attack.store(Seconds::ZERO);
+///
+/// let mut rig = NodeRig::prepare(&mut punch, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<7>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.316_2); // -10 dB
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// assert!((rig.audio_output(out).plane(0)[511] - 1.0).abs() < 0.01);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports, latency and idle
+///
+/// The ports, the knobs and the settings are those of [`UpwardCompressor`]. There is no latency,
+/// and the node rests once its release is over, unless the threshold lets it lift silence.
 #[derive(Debug)]
 pub struct UpwardExpander<F> {
     cells: Cells,
@@ -337,8 +351,9 @@ pub struct UpwardExpander<F> {
 }
 
 impl<F: Float> UpwardExpander<F> {
-    /// An upward expander over `map` keyed by `key`, at -20 dB, 2:1, 10 ms, 100 ms, no makeup and a
-    /// range of 12 dB, and the cells that move them.
+    /// Creates an upward expander for a signal with the channels of `map`, and its knobs.
+    ///
+    /// See [`UpwardExpander`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key) -> (Self, UpwardControls) {
         let (cells, controls) = Cells::new(map, key, Db::new(-20.0));
@@ -351,9 +366,9 @@ impl<F: Float> UpwardExpander<F> {
         )
     }
 
-    /// This upward expander with its detector reading the key through a filter of `kind`, and the cells
-    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
-    /// quality's, are added after the range's.
+    /// Makes the node listen through a filter, and returns the filter's knobs.
+    ///
+    /// See [`Compressor::with_key_filter`](crate::Compressor::with_key_filter) for an example.
     #[must_use]
     pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
         let (filter, controls) = KeyFilterCells::new(kind);

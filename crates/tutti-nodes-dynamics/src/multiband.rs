@@ -31,111 +31,127 @@ const BAND: usize = 7;
 /// `BAND` for each of at most `MAX_SPLITS + 1` bands.
 const VALUES: usize = MAX_SPLITS + BAND * (MAX_SPLITS + 1);
 
-/// The controls of one band of a [`Multiband`], the cells an app writes; clones share the cells.
+/// The knobs of one band of a [`Multiband`].
 ///
-/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
-/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up (with its control input), the times
-/// from zero up and the makeup within the dsp's `MAX_MAKEUP` either way. What the other control
-/// inputs add is bounded by the dsp's domain and not by these ranges. The bypass and the solo are
-/// settings, read on the grid and with no control input.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct BandControls {
-    /// The level above which the band is compressed, in dB. A control input adds dB.
+    /// The level above which the band is turned down, in dB. A control input adds dB.
+    ///
+    /// It is kept from -144 dB (silence) to 400 dB.
     pub threshold: Param<Db>,
-    /// The ratio, 1 (none) and up. A control input moves it in octaves: +1 doubles it.
+    /// How hard the band is turned down. 1 does nothing, and it is never lower. A control input
+    /// moves it in octaves.
     pub ratio: Param<CompressionRatio>,
-    /// The time constant of the gain falling. A control input moves it in octaves.
+    /// How fast the band's volume comes down, as a time constant. A control input moves it in
+    /// octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the gain recovering. A control input moves it in octaves.
+    /// How fast it comes back, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
-    /// The gain added after the compression, in dB. A control input adds dB.
+    /// A gain in dB added to the band afterwards, within 400 dB either way. A control input adds
+    /// dB.
     pub makeup: Param<Db>,
-    /// Whether the band passes as it is, with no compression and no makeup. The change ramps.
+    /// Passes the band as it is, with no compression and no makeup. The change glides.
+    ///
+    /// It has no control input, as adding to a switch means nothing.
     pub bypass: Param<bool>,
-    /// Whether the band is soloed: while any band is, only the soloed bands are in the output.
-    /// The change ramps.
+    /// Plays only the soloed bands, while any band is soloed. The change glides.
+    ///
+    /// It has no control input.
     pub solo: Param<bool>,
 }
 
-/// The cells an app writes to move a [`Multiband`]; clones share the cells.
+/// The knobs of a [`Multiband`].
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct MultibandControls {
-    /// The frequency of each split, lowest first: one fewer than there are bands. A control input
-    /// moves it in octaves. A split is read from 1 Hz up to 0.499 of the sample rate and, where it
-    /// is not above the one before it, just above that one (`CrossoverDesign::clamped`).
+    /// The frequencies where one band ends and the next begins, lowest first.
+    ///
+    /// There is one fewer than there are bands. A control input moves a split in octaves. A split
+    /// is read from 1 Hz to 0.499 of the sample rate, and one that is not above the split before it
+    /// is read as just above it.
     pub splits: Vec<Param<Hz>>,
-    /// The controls of each band, lowest first.
+    /// The knobs of each band, lowest first.
     pub bands: Vec<BandControls>,
 }
 
-/// A multiband compressor over tutti-dsp-dynamics, of a width and a number of bands chosen when it
-/// is built: the signal is split into two to six bands by a Linkwitz-Riley crossover of order 4,
-/// each band goes through a hard-knee compressor of its own, measuring its own band, and the bands
-/// are summed.
+/// A compressor for each of several frequency ranges.
 ///
-/// With every band at no reduction and no makeup the bands sum to an all-pass of the input: the same
-/// magnitude at every frequency with the crossover's phase.
+/// A plain compressor turns everything down when a kick drum is loud. This one splits the sound
+/// into two to six bands at frequencies you choose, so only the loud band is turned down, and adds
+/// the bands back together.
 ///
-/// # Ports
+/// Each band starts at -18 dB, 4:1, an attack of 10 ms, a release of 100 ms and no makeup.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. a control input each, mono, for the splits, lowest first, each an offset in octaves;
-/// 3. a control input each, mono, for the threshold, the ratio, the attack, the release and the
-///    makeup of band 0, then of band 1, and so on, in that order, each an offset in the unit
-///    [`BandControls`] names;
-/// 4. audio output 0: the compressed signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing. There is no side chain: each
-/// band measures itself. The bypass and the solo of a band have no control input, since an offset
-/// to a switch means nothing.
-///
-/// # Controls
-///
-/// The splits and the threshold, makeup and times of a band take their control inputs through the dsp
-/// runner (`MultibandSignals`): the threshold, the makeup and the times at every frame, so an input
-/// at audio rate acts per frame, and the splits at every 8th frame counted from the frame the node was
-/// built at (frame 0 of the graph's outputs, for a node that was skipped or added late), so a split's
-/// input acts from the next of those. The cells, bypasses and solos, and the control inputs of the
-/// ratios, are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, so the output does not depend on where the blocks were cut. With every control input silent
-/// they are read once a block, at its first such frame, so a write made while a block renders is
-/// heard from the next one on. A moved split cell ramps its
-/// coefficients over 16 frames, a makeup cell over 5 ms, and a bypass or a solo over the dsp's gain
-/// ramp. The design is made again only when a value moved.
-/// A control input is never ramped: it is added to the control by the dsp runner, which keeps the sum
-/// in its own domain, not in the range of the cell. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. With the signal and every control input silent for the dsp's
-/// `Multiband::tail` to 120 dB down (the crossover's ring-out, read from the poles of its sections
-/// and followed far enough that the sum of the bands with their makeup is under that floor, then
-/// the bands' gains coming to rest; no figure while a split moves) the node reports idle and clears
-/// the crossover and the compressors in that call; while a makeup, a bypass or a solo ramps
-/// (`Multiband::is_ramping`) it neither clears nor reports, since the clear would end the ramp. One
-/// that is at rest before then (`Multiband::is_at_rest`), as one that has heard nothing is, reports
-/// at once. A write to a cell wakes a skipped node (`Processor::wakes`), which moves the splits and
-/// the bands' ramps on by the frames skipped (`Multiband::advance`) before it reads the cell, so
-/// from that call on it plays as a node called all along does.
-///
-/// # Example
+/// A constant signal is all in the lowest band. Its compressor alone turns it down, here by 15 dB:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::Multiband;
-/// use tutti_units::Hz;
+/// use tutti_units::{Db, Hz, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut multiband, controls) =
-///     Multiband::<f32>::new(ChannelMap::STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]);
-/// assert_eq!(controls.bands.len(), 3);
-/// let (declaration, _processor) = prepare_alone(&mut multiband, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1 + 2 + 3 * 5);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // Split at 200 Hz and 2 kHz: low, middle and high.
+/// let splits = [Hz::new(200.0), Hz::new(2_000.0)];
+/// let (mut multiband, knobs) = Multiband::<f32>::new(ChannelMap::MONO, &splits);
+/// assert_eq!(knobs.bands.len(), 3);
+/// let low = &knobs.bands[0];
+/// low.threshold.store(Db::new(-20.0));
+/// low.release.store(Seconds::new(0.01));
+///
+/// let mut rig = NodeRig::prepare(&mut multiband, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<18>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// for block in 0..40 {
+/// #     let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+/// }
+///
+/// assert!((rig.audio_output(out).plane(0)[511] - 0.178).abs() < 0.002);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// For bands numbered from 0:
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | then | a mono control input for each split, lowest first |
+/// | then | for each band in turn: threshold, ratio, attack, release, makeup |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There is no side-chain: each band listens to itself.
+///
+/// # The bands added together
+///
+/// With no band turned down and no makeup, every frequency comes out at its own level. The timing
+/// between frequencies (the phase) is changed by the split filters, a fourth-order Linkwitz-Riley
+/// crossover. Such a filter is called an *all-pass*.
+///
+/// # Changing settings while it plays
+///
+/// The threshold, makeup and time inputs act at every sample, the ratio inputs every 16, and the
+/// split inputs every 8. With nothing on any control input, the knobs are read once a block. A new
+/// split glides over 16 samples, makeup over 5 ms, and bypass and solo over 5 ms.
+/// So, with no control input in use, a value stored while a block is computed is heard from the
+/// next block.
+///
+/// The 8-sample points are counted from when the node was built, or from the graph's first sample
+/// for a node that rested or was added while playing.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node rests after silence, once the filters and every band's gain have
+/// died away and any glide is over.
 #[derive(Debug)]
 pub struct Multiband<F> {
     map: ChannelMap,
@@ -145,12 +161,22 @@ pub struct Multiband<F> {
 }
 
 impl<F: Float> Multiband<F> {
-    /// A multiband compressor over `map` with a split at each of `splits` (a band more than there are
-    /// splits), every band at -18 dB, 4:1, 10 ms, 100 ms and no makeup, and the cells that move
-    /// them.
+    /// Creates a multiband compressor with a split at each of `splits`, and the knobs that move it.
     ///
-    /// [`prepare`](Node::prepare) refuses no splits and more than five; a split anywhere else is
-    /// moved into the crossover's range where it is read.
+    /// There is one band more than there are splits. Give one to five splits, lowest first: the
+    /// graph refuses any other number when the node is added. A split out of range is moved into
+    /// it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_dynamics::Multiband;
+    /// # use tutti_graph_node::{RenderConfig, testing::prepare_alone};
+    ///
+    /// let (mut none, _knobs) = Multiband::<f32>::new(ChannelMap::MONO, &[]);
+    /// assert!(prepare_alone(&mut none, &RenderConfig::default()).is_err());
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, splits: &[Hz]) -> (Self, MultibandControls) {
         let band = || BandControls {

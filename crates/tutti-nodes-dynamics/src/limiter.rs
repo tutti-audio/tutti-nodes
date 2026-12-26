@@ -20,98 +20,110 @@ const GRID: usize = 16;
 /// The widest level, in dB either way, the dsp limiter takes a driven threshold or ceiling to.
 const LEVEL: Db = Db::new(300.0);
 
-/// What a [`Limiter`] measures to find the peak it limits.
+/// How a [`Limiter`] finds the peaks of a signal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Detection {
-    /// The largest sample of any channel at each frame: no output sample is over the ceiling.
+    /// The largest sample of any channel. No output sample is over the ceiling.
     #[default]
     SamplePeak,
-    /// The largest point of the signal reconstructed between the samples, found on a copy of the
-    /// signal oversampled four times: no point between two output samples is over the ceiling by
-    /// more than the dsp's `Limiter::TRUE_PEAK_MARGIN` (2 dB), a figure measured on noise, tones
-    /// and spikes that the constant's docs qualify. The latency is the lookahead and the
-    /// oversampler's delay.
+    /// The peaks of the smooth wave between the samples, which a sound card can play.
+    ///
+    /// They are found on a copy of the signal at four times the sample rate. No point between two
+    /// output samples is over the ceiling by more than `Limiter::TRUE_PEAK_MARGIN` (2 dB). That
+    /// figure was measured on noise, tones and spikes; see the constant in `tutti-dsp-dynamics` for
+    /// its limits.
+    ///
+    /// It adds some latency to the lookahead.
     TruePeak,
 }
 
-/// The cells an app writes to move a [`Limiter`]; clones share the cells.
+/// The knobs of a [`Limiter`].
 ///
-/// Each cell is kept inside its range: the threshold and the ceiling within 300 dB either way, the
-/// release from the dsp limiter's `MIN_RELEASE` (1 ms) up.
-/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct LimiterControls {
-    /// The level above which the gain falls, in dB; a signal under it is moved by the drive,
-    /// `ceiling - threshold`. A control input adds dB.
+    /// The level above which the volume is turned down, in dB. A control input adds dB.
+    ///
+    /// A quieter signal is moved by `ceiling - threshold` dB, so make the two equal to leave it
+    /// alone. It is kept within 300 dB either way.
     pub threshold: Param<Db>,
-    /// The level a peak is limited to, in dB: the output never exceeds it. A control input adds
-    /// dB.
+    /// The loudest level that comes out, in dB. A control input adds dB.
+    ///
+    /// It is kept within 300 dB either way.
     pub ceiling: Param<Db>,
-    /// The time constant of the gain recovering after a peak. A control input moves it in octaves.
+    /// How fast the volume comes back after a peak, as a time constant.
+    ///
+    /// At least 1 ms. A control input moves it in octaves.
     pub release: Param<Seconds>,
 }
 
-/// A lookahead limiter over tutti-dsp-dynamics, of a width, a lookahead and a detection chosen when
-/// it is built: one gain from the loudest channel, applied to every channel after the signal has
-/// been delayed by the lookahead.
+/// A limiter: keeps a signal under a ceiling by turning it down in time.
 ///
-/// The gain starts to fall the lookahead before a peak plays, by the same step each frame, so it is
-/// down to the gain that takes the peak to the ceiling when the peak plays and never clicks on the
-/// way, and it recovers with the release, smoothed over the same frames. A signal under the threshold is moved by the drive,
-/// `ceiling - threshold`: a boost where the ceiling is over the threshold.
+/// It delays the signal a little, the *lookahead*, so it can start to turn down before a peak
+/// plays. The gain falls in even steps and is down when the peak arrives, so there is no click. One
+/// gain, from the loudest channel, applies to every channel.
+/// The volume comes back with the release, smoothed over the lookahead.
 ///
-/// With [`Detection::TruePeak`] a sample louder than `2^100` (600 dB over full scale) is read as
-/// `2^100`, on the audio path as in the detector, so the ceiling keeps at any input.
+/// It starts at a threshold of -6 dB, a ceiling of -0.3 dB and a release of 100 ms. A signal under
+/// the threshold is therefore made 5.7 dB louder.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. a control input each, mono, for the threshold, the ceiling and the release, in that order,
-///    each an offset in the unit [`LimiterControls`] names;
-/// 3. audio output 0: the limited signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing. There is no side chain: the
-/// limiter measures its own signal.
-///
-/// # Controls
-///
-/// The three controls take their control inputs at every frame (`LimiterSignals`), so an input at
-/// audio rate acts per frame, on the frame that enters the detector, the latency before it plays.
-/// The cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, and on the first frame of a node added past frame 0, so the output does not depend on
-/// where the blocks were cut. A control input is never ramped: it is added to the control at every
-/// frame by the dsp runner, which keeps the sum in its own domain, not in the range of the cell. A
-/// frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// The latency is the dsp limiter's, `Limiter::latency`: the lookahead in whole frames for a sample
-/// peak, and for a true peak the lookahead and the oversampler's delay. The node declares it. With
-/// the signal and every control input silent for the dsp limiter's tail to 120 dB down
-/// (`Limiter::tail`: the latency and one frame, then the release) the node reports idle and clears
-/// the limiter's state in that call, which leaves the gain at the drive, where the silence takes it.
-/// A write to a cell wakes a skipped node (`Processor::wakes`) and, in silence, starts the count
-/// again, since the gain may now rest elsewhere and takes the release to reach it.
-///
-/// # Example
+/// A constant signal at full scale comes out at the ceiling, after the lookahead of 5 ms (240
+/// samples at 48 kHz):
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Detection, Limiter, Lookahead};
 /// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut limiter, cells) =
-///     Limiter::<f32>::new(ChannelMap::STEREO, Lookahead::DEFAULT, Detection::SamplePeak);
-/// cells.ceiling.store(Db::new(-1.0));
-/// let (declaration, _processor) = prepare_alone(&mut limiter, &RenderConfig::default())?;
-/// assert_eq!(declaration.latency().get().get(), 240); // 5 ms at 48 kHz
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut limiter, knobs) =
+///     Limiter::<f32>::new(ChannelMap::MONO, Lookahead::DEFAULT, Detection::SamplePeak);
+/// knobs.threshold.store(Db::new(-6.0));
+/// knobs.ceiling.store(Db::new(-6.0));
+///
+/// let mut rig = NodeRig::prepare(&mut limiter, RenderConfig::default())?;
+/// assert_eq!(rig.declaration().latency().get(), Samples::new(240));
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let played = rig.audio_output(out).plane(0);
+/// assert!(played.iter().all(|&x| x <= 0.502)); // -6 dB, never passed
+/// assert!((played[511] - 0.501).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | then | a mono control input each: threshold, ceiling, release |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There is no side-chain: a limiter listens to its own signal.
+///
+/// # Changing settings while it plays
+///
+/// A control input acts at every sample, on the sample that is coming in, which plays one latency
+/// later. So a falling ceiling is reached by the time its sample plays. The knobs do not glide.
+///
+/// # Latency, tail and idle
+///
+/// The latency is the lookahead in whole samples; [`Detection::TruePeak`] adds the delay of its
+/// measurement. The node reports it to the graph. It rests after silence, once the delayed signal
+/// has played out and the release is over.
+///
+/// # Extreme input
+///
+/// With [`Detection::TruePeak`], a sample louder than `2^100` (600 dB over full scale) is read as
+/// `2^100`, so the ceiling is kept at any input.
 #[derive(Debug)]
 pub struct Limiter<F> {
     map: ChannelMap,
@@ -124,9 +136,9 @@ pub struct Limiter<F> {
 }
 
 impl<F: Float> Limiter<F> {
-    /// A limiter over `map` that looks `lookahead` ahead (rounded up to whole frames) and measures
-    /// `detection`, at a threshold of -6 dB, a ceiling of -0.3 dB and a release of 100 ms, and the
-    /// cells that move them.
+    /// Creates a limiter for a signal with the channels of `map`, and the knobs that move it.
+    ///
+    /// `lookahead` is rounded up to whole samples. See [`Limiter`] for an example.
     #[must_use]
     pub fn new(
         map: ChannelMap,

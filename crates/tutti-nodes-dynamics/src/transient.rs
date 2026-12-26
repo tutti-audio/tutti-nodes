@@ -18,77 +18,82 @@ use tutti_units::{Db, Tail};
 /// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`TransientShaper`]; clones share the cells.
+/// The knobs of a [`TransientShaper`].
 ///
-/// Each cell is kept within the dsp's `TransientControls::MAX_AMOUNT`, 24 dB, either way.
-/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
+/// Clones are the same knobs, so any thread can have them. Each is kept within 24 dB either way.
 #[derive(Clone, Debug, Controls)]
 pub struct TransientControls {
-    /// The most the gain adds while the fast envelope is above the slow one, the onset of a note,
-    /// in dB. A control input adds dB.
+    /// How much louder or softer the start of each note is made, in dB. A control input adds dB.
     pub attack: Param<Db>,
-    /// The most the gain adds while the fast envelope is below the slow one, the decay of a note
-    /// and the room sound, in dB. A control input adds dB.
+    /// How much louder or softer the fading part of each note is made, in dB.
+    ///
+    /// Turning it down removes some room sound. A control input adds dB.
     pub sustain: Param<Db>,
 }
 
-/// A transient shaper over tutti-dsp-dynamics, of a width and a pair of envelope times chosen when
-/// it is built: one gain from the loudest channel's fast and slow envelopes, applied to every
-/// channel.
+/// Makes the hit at the start of each note stronger or weaker.
 ///
-/// With `f` the fast envelope and `s` the slow one, the gain in dB is `attack * (1 - s / f)` while
-/// `f > s`, the onset of a note, `sustain * (1 - f / s)` while `s > f`, its decay, and 0 while they
-/// are equal, so a steady level changes nothing and an amount of 0 dB leaves its half of the note
-/// alone. Each envelope is a one-pole follower of the level with the time constant of
-/// [`TransientTimes`], the fast one short and the slow one long.
+/// Turn the *attack* up to make drums punchier, or down to soften them. It reacts to whether the
+/// sound is rising or falling, not to how loud it is, so it works the same on quiet and loud takes.
 ///
-/// # Ports
+/// It starts with both amounts at 0 dB, which changes nothing.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. a control input each, mono, for the attack and the sustain, in that order, each an offset in
-///    dB added to the amount;
-/// 3. audio output 0: the shaped signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing. There is no side chain: the
-/// shaper measures its own signal.
-///
-/// # Controls
-///
-/// The two amounts take their control inputs at every frame (`TransientSignals`), so an input at
-/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted
-/// from frame 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the
-/// output does not depend on where the blocks were cut; each cell ramps to a new value over 5 ms.
-/// The design is made again only when a value moved. A control input is never ramped: it is added
-/// to the control at every frame by the dsp runner, which keeps the sum in its own domain, not in
-/// the range of the cell. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. With the signal and both control inputs silent for the dsp shaper's tail to
-/// 120 dB down (`TransientShaper::tail`: the slower envelope) the node reports idle and clears the
-/// shaper's state in that call. While an amount is still ramping the node waits for the ramp, which
-/// the clear would cut short. A write to a cell wakes a skipped node (`Processor::wakes`), which
-/// moves the amounts on by the frames skipped (`TransientShaper::advance`) before it reads the
-/// cell, so from that call on it plays as a node called all along does.
-///
-/// # Example
+/// A sound that starts from silence is a hit. With more attack it starts louder, and once it holds
+/// steady it is back to its own level:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{TransientShaper, TransientTimes};
 /// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut shaper, controls) =
-///     TransientShaper::<f32>::new(ChannelMap::STEREO, TransientTimes::default());
-/// controls.attack.store(Db::new(6.0));
-/// let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut shaper, knobs) =
+///     TransientShaper::<f32>::new(ChannelMap::MONO, TransientTimes::default());
+/// knobs.attack.store(Db::new(6.0));
+///
+/// let mut rig = NodeRig::prepare(&mut shaper, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.25);
+///
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+/// assert!(rig.audio_output(out).plane(0)[100] > 0.3); // the hit is louder
+///
+/// for block in 1..40 {
+/// #     let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+/// }
+/// assert!((rig.audio_output(out).plane(0)[511] - 0.25).abs() < 0.001); // steady again
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | then | a mono control input each: attack, sustain |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There is no side-chain. The control inputs act at every sample, and the knobs glide over 5 ms.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node rests after silence, once its slower level measure has died away
+/// and any glide is over.
+///
+/// # How the gain is found
+///
+/// The node follows the level twice, quickly (`f`) and slowly (`s`), with the two
+/// [`TransientTimes`]. One gain, from the loudest channel, applies to all channels. In dB it is:
+///
+/// - `attack * (1 - s / f)` while `f > s`, the start of a note,
+/// - `sustain * (1 - f / s)` while `s > f`, its fade,
+/// - 0 while they are equal.
 #[derive(Debug)]
 pub struct TransientShaper<F> {
     map: ChannelMap,
@@ -99,8 +104,11 @@ pub struct TransientShaper<F> {
 }
 
 impl<F: Float> TransientShaper<F> {
-    /// A shaper over `map` whose fast and slow envelopes have the time constants of `times`
-    /// ([`TransientTimes::default`] is 1 ms and 30 ms), at no change, and the cells that move it.
+    /// Creates a transient shaper for a signal with the channels of `map`, and the knobs that move
+    /// it.
+    ///
+    /// `times` says how quickly and how slowly the level is followed; [`TransientTimes::default`]
+    /// is 1 ms and 30 ms. See [`TransientShaper`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, times: TransientTimes) -> (Self, TransientControls) {
         let controls = TransientControls {

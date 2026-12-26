@@ -9,43 +9,72 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, SampleRate};
 
-/// Which signal a node measures to decide how much gain to apply.
+/// Which signal a node measures to decide how much to change the volume.
+///
+/// The choice is made when the node is built. See the [crate page](crate#examples) for a side-chain
+/// wired in a graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Key {
     /// The signal itself.
     Own,
-    /// A side-chain: a second audio input of the signal's map, which the node declares. The gain
-    /// it asks for is applied to the signal; a key with nothing on it reads as silence, which a
-    /// compressor leaves alone and a gate closes on.
+    /// A *side-chain*: a second signal, on its own input of the node, with the signal's channels.
+    ///
+    /// The change of volume it asks for is made to the signal. With nothing wired to it the key is
+    /// silence: a compressor then leaves the signal alone and a gate closes.
     SideChain,
 }
 
-/// The filter a detector reads its key through, chosen when a node is built (`with_key_filter`): a
-/// node built without it reads the key as it is.
+/// A filter on what a node listens to, so that only some frequencies drive it.
 ///
-/// The filter is on the detector's side alone, so the signal is not filtered.
+/// Only the measurement is filtered: the sound you hear is not. Ask for one with `with_key_filter`
+/// on the node.
+///
+/// # Examples
+///
+/// A *de-esser* turns a voice down only on its harsh "s" sounds. It is a compressor that listens to
+/// the band around 6.5 kHz:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_dynamics::{Compressor, Key, KeyFilterKind};
+/// use tutti_units::{Db, Hz, Q};
+///
+/// let (de_esser, knobs) = Compressor::<f32>::new(ChannelMap::MONO, Key::Own);
+/// let (de_esser, band) = de_esser.with_key_filter(KeyFilterKind::BandPass);
+/// knobs.threshold.store(Db::new(-30.0));
+/// band.cutoff.store(Hz::new(6_500.0));
+/// band.quality.store(Q::clamped(2.0));
+/// # let _ = de_esser;
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum KeyFilterKind {
-    /// A second-order high-pass: the key without its low frequencies, so that a bass note does not
-    /// drive the gain.
+    /// Removes the low frequencies, so that a bass note does not drive the node.
+    ///
+    /// It is a second-order high-pass. Its cutoff starts at 100 Hz.
     HighPass,
-    /// A second-order band-pass of unity gain at its centre: only the band around the cutoff. A
-    /// compressor with it on its own signal is a de-esser.
+    /// Keeps only the frequencies around the cutoff.
+    ///
+    /// It is a second-order band-pass of unity gain at its centre. Its cutoff starts at 6 kHz.
     BandPass,
 }
 
-/// The cells an app writes to move the key filter of a node; clones share the cells.
+/// The knobs of a node's key filter.
 ///
-/// The cutoff is kept inside the dsp's `Svf::cutoff_range` at the sample rate the node is prepared
-/// for, and the quality from `Svf::MIN_Q` up to `Svf::MAX_Q`.
+/// Clones are the same knobs, so any thread can have them. Both start with a quality of
+/// [`Q::BUTTERWORTH`], and each has a control input after the node's other ones.
 #[derive(Clone, Debug, Controls)]
 pub struct KeyFilterControls {
-    /// The corner of a high-pass, the centre of a band-pass. A control input moves it in octaves.
+    /// The corner of a high-pass, or the centre of a band-pass. A control input moves it in
+    /// octaves.
+    ///
+    /// It is kept in the range the filter allows at the graph's sample rate (`Svf::cutoff_range`).
     pub cutoff: Param<Hz>,
-    /// The quality at the cutoff; [`Q::BUTTERWORTH`] is the flattest high-pass. A control input
-    /// adds to it.
+    /// How sharp the filter is, called its *quality* or Q. A control input adds to it.
+    ///
+    /// It is kept from `Svf::MIN_Q` to `Svf::MAX_Q`. [`Q::BUTTERWORTH`] gives the flattest
+    /// high-pass.
     pub quality: Param<Q>,
 }
 

@@ -19,28 +19,34 @@ use tutti_units::{Ballistics, Db, Seconds, Tail};
 /// The frames between two reads of the cells, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`Leveller`]; clones share the cells.
+/// The knobs of a [`Leveller`].
 ///
-/// Each cell is kept inside its range: the target and the gate from `-MAX_THRESHOLD` to
-/// `MAX_THRESHOLD` of the dsp (400 dB), the boost and the cut from 0 to the dsp's
-/// `LevellerControls::MAX_RANGE` (60 dB) and the times from zero up.
-/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
+/// Loudness is in LKFS (also written LUFS), a unit of loudness broadcasters use. Clones are the
+/// same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct LevellerControls {
-    /// The short-term loudness, in LKFS, the output is moved to. A control input adds dB.
+    /// The loudness to bring the sound to, in LKFS. A control input adds dB.
+    ///
+    /// It is kept within 400 either way.
     pub target: Param<Db>,
-    /// The most the gain adds, in dB. A control input adds dB.
+    /// The most the volume is turned up, from 0 to 60 dB. A control input adds dB.
     pub max_boost: Param<Db>,
-    /// The most the gain removes, in dB. A control input adds dB.
+    /// The most the volume is turned down, from 0 to 60 dB. A control input adds dB.
     pub max_cut: Param<Db>,
-    /// The short-term loudness, in LKFS, under which the gain does not rise: a silence between
-    /// programmes is not lifted. A control input adds dB.
+    /// The loudness under which the volume is not turned up, in LKFS.
+    ///
+    /// It keeps a pause from being made loud. It is kept within 400 either way. A control input
+    /// adds dB.
     pub gate: Param<Db>,
-    /// The time constant of the gain turning down when the programme gets louder. A control input
-    /// moves it in octaves.
+    /// How fast the volume turns down when the programme gets louder, as a time constant.
+    ///
+    /// A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the gain turning up when the programme gets quieter. A control input
-    /// moves it in octaves.
+    /// How fast the volume turns up when the programme gets quieter, as a time constant.
+    ///
+    /// A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
 }
 
@@ -63,68 +69,77 @@ impl fmt::Display for WeightCount {
 
 impl core::error::Error for WeightCount {}
 
-/// An automatic gain control over tutti-dsp-dynamics that moves a programme to a target loudness,
-/// of a width chosen when it is built: one gain from the short-term loudness of the K-weighted,
-/// channel-weighted sum of the input, applied to every channel.
+/// An automatic volume control: brings a sound to a target loudness.
 ///
-/// At each hop of 100 ms the leveller reads the loudness of the last 3 s of its input as
-/// ITU-R BS.1770 does and aims the gain at `target - loudness` within the boost and the cut; the
-/// gain moves toward its aim in dB with the attack while it falls and the release while it rises, and
-/// does not rise while the loudness is under the gate or before the first reading. The gain lags
-/// the programme, as the loudness it measures is of the signal being shaped.
+/// Use it to make quiet and loud speakers sound alike. It works slowly, like a hand on a fader,
+/// where a compressor follows each syllable.
 ///
-/// # Ports
+/// Every 100 ms it measures the loudness of the last 3 s of its input, as the broadcast standard
+/// ITU-R BS.1770 does. Then it moves one gain toward the target, within the largest boost and cut.
+/// The 100 ms steps are counted from the first sample the graph plays. Before the first measurement
+/// the volume is not turned up.
 ///
-/// The declaration is, in this order:
+/// It starts at a target of -23 LKFS, up to 12 dB of boost and of cut, a gate at -50 LKFS, an
+/// attack of 0.5 s and a release of 2 s.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. a control input each, mono, for the target, the boost, the cut, the gate, the attack and the
-///    release, in that order, each an offset in the unit [`LevellerControls`] names;
-/// 3. audio output 0: the levelled signal, of the signal's map.
+/// # Examples
 ///
-/// A control input left unwired reads silence, which moves nothing. There is no side chain: the
-/// leveller measures its own signal.
-///
-/// # Controls
-///
-/// The six controls take their control inputs at every frame (`LevellerSignals`), so an input at
-/// audio rate acts per frame. The cells are read at every frame that is a multiple of 16 counted
-/// from frame 0 of the graph's outputs, and on the first frame of a node added past frame 0, so the
-/// output does not depend on where the blocks were cut. The design is made again only when a value
-/// moved. A control input is never ramped: it is added to the control at every frame by the dsp
-/// runner, which keeps the sum in its own domain, not in the range of the cell. A frame that is not
-/// finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. A gain that a programme cut stays where it is while the input is silent,
-/// because silence is under every gate. A leveller whose gain is at 0 dB reports idle once the
-/// signal and every control input have been silent for the dsp leveller's tail to 120 dB down
-/// (`Leveller::tail`: the 3 s window emptying, or the release of a gain over its aim), and clears
-/// the leveller in that call. One whose gain is elsewhere keeps it, and reports idle once the dsp
-/// leveller says it is at rest (`Leveller::is_at_rest`: its window of 3 s holds only silence, the
-/// weighting has rung out and the gain has come to its aim); a write to a cell wakes it
-/// (`Processor::wakes`), and it moves its hop on by the frames skipped (`Leveller::advance`) before
-/// it reads the cell, so from that call on it plays as a node called all along does. In `f32` the
-/// weighting's ring is not counted out for minutes, so a cut leveller in `f32` does not report in
-/// practice. The first call of all moves the hop on by the frames of the graph's outputs before it,
-/// so the hops fall on the same frames wherever the node was added.
-///
-/// # Example
+/// A quiet tone, around -43 LKFS, is 20 dB under the target. It is turned up by the most allowed,
+/// 12 dB:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::Leveller;
-/// use tutti_units::Db;
+/// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut leveller, controls) = Leveller::<f32>::new(ChannelMap::STEREO);
-/// controls.target.store(Db::new(-16.0));
-/// let (declaration, _processor) = prepare_alone(&mut leveller, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 7);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut leveller, knobs) = Leveller::<f32>::new(ChannelMap::MONO);
+/// knobs.release.store(Seconds::new(0.1)); // turn up quickly, for a short example
+///
+/// let mut rig = NodeRig::prepare(&mut leveller, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<7>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut peak = 0.0f32;
+/// for block in 0..400 {
+///     // A 1 kHz tone at -40 dB: 48 samples a cycle.
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///         *x = 0.01 * (std::f32::consts::TAU * ((block * 512 + i) % 48) as f32 / 48.0).sin();
+///     }
+/// #     let start = OutputFrame::new(Frame::new((block * 512) as u64), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     peak = rig.audio_output(out).plane(0).iter().fold(0.0, |p, x| p.max(x.abs()));
+/// }
+///
+/// // +12 dB is a factor of about 3.98.
+/// assert!((peak - 0.0398).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | then | a mono control input each: target, boost, cut, gate, attack, release |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There is no side-chain. The control inputs act at every sample. The volume always moves at the
+/// attack and release times, so a new knob value does not click.
+///
+/// # Channels
+///
+/// The standard counts some speakers more than others, so the node needs a weight per channel. It
+/// takes them from the speakers named by the [`ChannelMap`]. For other layouts use
+/// [`with_weights`](Self::with_weights).
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The gain lags the sound, since it is measured from what has played.
+///
+/// In a pause the gain stays where it is. A leveller at 0 dB rests once its 3 s window has emptied.
+/// One at another gain rests once it has stopped moving, and keeps the gain. In an `f32` graph its
+/// filter takes minutes to die away, so such a node does not rest in practice.
 #[derive(Debug)]
 pub struct Leveller<F> {
     map: ChannelMap,
@@ -134,22 +149,39 @@ pub struct Leveller<F> {
 }
 
 impl<F: Float> Leveller<F> {
-    /// A leveller over `map` whose channels weigh by the speakers of its sound system (ITU-R
-    /// BS.1770-5, Annex 3: the low-frequency channel counts for nothing and a side speaker 1.41),
-    /// at -23 LKFS, up to 12 dB of boost and 12 dB of cut, a gate at -50 LKFS, an attack of 0.5 s
-    /// and a release of 2 s, and the cells that move them.
+    /// Creates a leveller for a signal with the channels of `map`, and the knobs that move it.
     ///
-    /// A map that is not a sound system's speakers (a discrete or an ambisonic map) has no weights;
-    /// [`prepare`](Node::prepare) refuses it, and [`with_weights`](Self::with_weights) takes the weights
-    /// of such a map.
+    /// The channel weights follow the speakers of `map`, as ITU-R BS.1770-5 Annex 3 says: the
+    /// low-frequency channel counts for nothing and a side speaker 1.41.
+    ///
+    /// A map that names no speakers (a discrete or ambisonic one) has no weights. The graph then
+    /// refuses the node when it is added; use [`with_weights`](Self::with_weights) for it.
+    ///
+    /// See [`Leveller`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, LevellerControls) {
         Self::with_optional_weights(map, None)
     }
 
-    /// A leveller over `map` whose channels weigh as `weights` say, in channel order, with the
-    /// controls of [`new`](Self::new). [`prepare`](Node::prepare) refuses weights of another count
-    /// than the map's channels.
+    /// Creates a leveller with your own weight for each channel, in channel order.
+    ///
+    /// The graph refuses the node when it is added if the number of weights is not the number of
+    /// channels.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_dynamics::Leveller;
+    /// use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
+    /// # use tutti_graph_node::{RenderConfig, testing::prepare_alone};
+    ///
+    /// let one = ChannelWeights::new([ChannelWeight::Unity]).unwrap();
+    /// let (mut node, _knobs) = Leveller::<f32>::with_weights(ChannelMap::STEREO, one);
+    /// // One weight for two channels is refused.
+    /// assert!(prepare_alone(&mut node, &RenderConfig::default()).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_weights(map: ChannelMap, weights: ChannelWeights) -> (Self, LevellerControls) {
         Self::with_optional_weights(map, Some(weights))

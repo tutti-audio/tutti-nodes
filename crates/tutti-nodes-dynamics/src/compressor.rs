@@ -17,108 +17,99 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
-/// The frames between two reads of the cells and the ratio's control input, at every frame that is a
-/// multiple of it.
+/// The frames between two reads of the cells and the ratio's control input, at every frame that is
+/// a multiple of it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`Compressor`]; clones share the cells.
+/// The knobs of a [`Compressor`].
 ///
-/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
-/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the ratio from 1 up (with its control input), the times
-/// from zero up, the makeup within the dsp's `MAX_MAKEUP` either way. What the other control inputs
-/// add is bounded by the dsp's domain and not by these ranges.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct CompressorControls {
-    /// The level above which the signal is compressed, in dB. A control input adds dB.
+    /// The level above which the signal is turned down, in dB. A control input adds dB.
+    ///
+    /// It is kept from -144 dB (silence) to 400 dB.
     pub threshold: Param<Db>,
-    /// The ratio, 1 (none) and up. A control input moves it in octaves: +1 doubles it.
+    /// How hard it holds back: at 4, every 4 dB over the threshold comes out as 1 dB.
+    ///
+    /// 1 does nothing, and it is never lower. A control input moves it in octaves: +1 doubles it.
     pub ratio: Param<CompressionRatio>,
-    /// The time constant of the gain falling. A control input moves it in octaves.
+    /// How fast the volume comes down when the sound gets loud, as a time constant.
+    ///
+    /// Zero or more. A control input moves it in octaves.
     pub attack: Param<Seconds>,
-    /// The time constant of the gain recovering. A control input moves it in octaves.
+    /// How fast the volume comes back, as a time constant.
+    ///
+    /// Zero or more. A control input moves it in octaves.
     pub release: Param<Seconds>,
-    /// The gain added after the compression, in dB. A control input adds dB.
+    /// A gain in dB added afterwards, to make up for what was turned down.
+    ///
+    /// It is kept within 400 dB either way. A control input adds dB.
     pub makeup: Param<Db>,
 }
 
-/// A feed-forward compressor over tutti-dsp-dynamics, of a width and a key chosen when it is
-/// built, with a hard knee.
+/// A compressor: turns loud parts down, to even out a voice or an instrument.
+///
+/// The level where it starts is the *threshold*, and how hard it holds back is the *ratio*. The
+/// corner between them is sharp (a *hard knee*). One gain is applied to every channel, so a stereo
+/// image does not move.
+///
+/// It starts at -18 dB, 4:1, an attack of 10 ms, a release of 100 ms and no makeup.
+///
+/// # Examples
+///
+/// A constant signal at full scale (0 dB) is 20 dB over a threshold of -20 dB. At 4:1 it comes out
+/// 5 dB over, so it drops by 15 dB:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_dynamics::{Compressor, Key};
+/// use tutti_units::{Db, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (mut compressor, knobs) = Compressor::<f32>::new(ChannelMap::MONO, Key::Own);
+/// knobs.threshold.store(Db::new(-20.0));
+/// knobs.attack.store(Seconds::ZERO); // react at once
+///
+/// let mut rig = NodeRig::prepare(&mut compressor, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<6>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(256), start)?;
+///
+/// // -15 dB is a factor of about 0.178.
+/// assert!((rig.audio_output(out).plane(0)[255] - 0.178).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// The [crate page](crate#examples) has one that ducks music under a voice, through a side-chain.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | only with [`Key::SideChain`]: the key, with the signal's channels |
+/// | then | a mono control input each: threshold, ratio, attack, release, makeup |
+/// | then | only with a key filter: cutoff and quality |
+/// | audio output 0 | the result, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
-/// 3. a control input each, mono, for the threshold, the ratio, the attack, the release and the
-///    makeup, in that order, each an offset in the unit [`CompressorControls`] names, and after
-///    them, only with [`with_key_filter`](Self::with_key_filter), one for the key filter's cutoff
-///    and one for its quality ([`KeyFilterControls`]);
-/// 4. audio output 0: the compressed signal, of the signal's map.
+/// # Changing settings while it plays
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The threshold, the makeup and the times take their control inputs at every frame
-/// (`DynamicsSignals`), so an input at audio rate acts per frame. The cells, and the ratio's
-/// control input, are read at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, and on the first frame of a node added past frame 0, so the output does not
-/// depend on where the blocks were cut; the makeup cell ramps to a new value as the dsp processor
-/// does. The design is made again only when a value it is made from moved. A control input is never
-/// ramped: it is added to the control at every frame by the dsp runner, which keeps the sum in its
-/// own domain, not in the range of the cell. A frame that is not finite moves nothing.
-///
-/// # Key filter
-///
-/// With [`with_key_filter`](Self::with_key_filter) the detector reads the key (the signal itself
-/// with [`Key::Own`]) through a high-pass or a band-pass of the dsp's (`KeyFilter`). The cutoff and
-/// the quality are aimed with the other cells and take effect at once, since the filter only feeds
-/// the detector. The dsp's figure for the filter's ring, which the tail counts, assumes a key within
-/// full scale (a peak of 1): a louder key can ring longer than it says, and then the node reports
-/// idle while the filter still holds a little over the floor, which the clear drops.
-///
-/// A compressor with a band-pass on its own signal is a de-esser:
-///
-/// ```
-/// use tutti_buffers::ChannelMap;
-/// use tutti_nodes_dynamics::{Compressor, Key, KeyFilterKind};
-/// use tutti_units::{Db, Hz, Q};
-///
-/// let (de_esser, controls) = Compressor::<f32>::new(ChannelMap::MONO, Key::Own);
-/// let (de_esser, band) = de_esser.with_key_filter(KeyFilterKind::BandPass);
-/// controls.threshold.store(Db::new(-30.0));
-/// band.cutoff.store(Hz::new(6_500.0));
-/// band.quality.store(Q::clamped(2.0));
-/// # let _ = de_esser;
-/// ```
+/// The threshold, makeup and time inputs act at every sample; the ratio's and the key filter's
+/// every 16 samples. The makeup knob glides over 5 ms. The key filter's knobs take effect at once,
+/// as the filter is not heard.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp processor's (none). With the signal, the key and every control input
-/// silent for the dsp processor's tail to 120 dB down (`Dynamics::tail`) the node reports idle and
-/// clears the processor's state in that call, so that the calls the renderer then skips and calls
-/// that would have compressed silence give the same bits. It reports too once the processor is at
-/// rest (`Dynamics::is_at_rest`), as one that has heard only silence is. While the makeup is still ramping the
-/// node waits for the ramp, which the clear would cut short. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), which moves the makeup on by the frames skipped (`Dynamics::advance`)
-/// before it reads the cell, so from that call on it plays as a node called all along does.
+/// There is no latency. The node rests after silence, once its release has faded to 120 dB down and
+/// any glide of the makeup is over.
+/// A compressor that has only heard silence rests at once.
 ///
-/// # Example
-///
-/// ```
-/// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_dynamics::{Compressor, Key};
-/// use tutti_units::Db;
-///
-/// let (mut compressor, controls) = Compressor::<f32>::new(ChannelMap::STEREO, Key::SideChain);
-/// controls.threshold.store(Db::new(-24.0));
-/// let (declaration, _processor) = prepare_alone(&mut compressor, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 7);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// With a key filter, the rest time assumes a key within full scale. A louder key can still be
+/// ringing when the node rests, and that ring is dropped.
 #[derive(Debug)]
 pub struct Compressor<F> {
     map: ChannelMap,
@@ -133,8 +124,9 @@ pub struct Compressor<F> {
 }
 
 impl<F: Float> Compressor<F> {
-    /// A compressor over `map` keyed by `key`, at -18 dB, 4:1, 10 ms, 100 ms and no makeup, and the
-    /// cells that move them.
+    /// Creates a compressor for a signal with the channels of `map`, and the knobs that move it.
+    ///
+    /// `key` says what it listens to. See [`Compressor`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key) -> (Self, CompressorControls) {
         let controls = CompressorControls {
@@ -158,9 +150,39 @@ impl<F: Float> Compressor<F> {
         (node, controls)
     }
 
-    /// This compressor with its detector reading the key through a filter of `kind`, and the cells
-    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
-    /// quality's, are added after the makeup's.
+    /// Makes the compressor listen through a filter, and returns the filter's knobs.
+    ///
+    /// The sound you hear is not filtered.
+    ///
+    /// # Examples
+    ///
+    /// A high-pass keeps very low sound from driving the compressor. A constant signal, the lowest
+    /// of all, then passes untouched:
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_dynamics::{Compressor, Key, KeyFilterKind};
+    /// use tutti_units::{Db, Seconds};
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
+    ///
+    /// let (compressor, knobs) = Compressor::<f32>::new(ChannelMap::MONO, Key::Own);
+    /// let (mut compressor, _filter) = compressor.with_key_filter(KeyFilterKind::HighPass);
+    /// knobs.threshold.store(Db::new(-20.0));
+    /// knobs.release.store(Seconds::new(0.001));
+    ///
+    /// let mut rig = NodeRig::prepare(&mut compressor, RenderConfig::default())?;
+    /// let [signal, ..] = rig.declaration().audio_inputs().indices::<8>()?;
+    /// let [out] = rig.declaration().audio_outputs().indices()?;
+    /// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+    /// for block in 0..20 {
+    /// #     let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+    ///     rig.run(Samples::new(512), start)?;
+    /// }
+    ///
+    /// assert!((rig.audio_output(out).plane(0)[511] - 1.0).abs() < 0.001);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
         let (filter, controls) = KeyFilterCells::new(kind);

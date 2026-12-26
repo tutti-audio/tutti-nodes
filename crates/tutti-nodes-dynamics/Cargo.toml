@@ -3,7 +3,7 @@ name = "tutti-nodes-dynamics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Dynamics nodes for the tutti graph over tutti-dsp-dynamics: a compressor, a gate, an expander, a limiter, a brickwall, a transient shaper, a leveller, a dynamic EQ, a multiband compressor and an envelope filter, each control a cell and a control input, and an optional side-chain key"
+description = "Compressor, gate, limiter and other volume-shaping nodes for an audio graph"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -53,6 +53,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples duck one tone under another in a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "compressor"

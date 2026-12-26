@@ -21,90 +21,110 @@ use tutti_units::{Ballistics, Hz, Q, Samples, Seconds, Semitones, Tail};
 /// interval.
 const GRID: usize = 16;
 
-/// The cells an app writes to move an [`EnvelopeFilter`]; clones share the cells.
+/// The knobs of an [`EnvelopeFilter`].
 ///
-/// Each cell is kept inside its range: the base in the dsp design's `Svf::cutoff_range` at the sample
-/// rate, the depth within the dsp's `EnvelopeFilterControls::MAX_DEPTH` (120 semitones) either way,
-/// the quality from its `Svf::MIN_Q` up to `Svf::MAX_Q` and the times from zero up. What a control
-/// input adds is kept by the dsp runner in the same ranges (the times at zero or more).
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct EnvelopeFilterControls {
-    /// The cutoff for a silent input. A control input moves it in octaves.
+    /// The cutoff (where the filter starts to cut) for a silent input. A control input moves it in
+    /// octaves.
+    ///
+    /// It is kept in the range the filter allows at the graph's sample rate (`Svf::cutoff_range`).
     pub base: Param<Hz>,
-    /// How far the cutoff rises for an input at full scale, in semitones; negative sweeps down. A
-    /// control input adds semitones.
+    /// How far the cutoff rises for a full-scale input, in semitones. A negative depth sweeps down.
+    ///
+    /// It is kept within 120 semitones either way. A control input adds semitones.
     pub depth: Param<Semitones>,
-    /// The quality of the filter. A control input adds to it.
+    /// How sharp the filter's peak is, its Q. A control input adds to it.
+    ///
+    /// It is kept from `Svf::MIN_Q` to `Svf::MAX_Q`.
     pub quality: Param<Q>,
-    /// The time constant of the level rising. A control input moves it in octaves.
+    /// How fast the measured level rises, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the level falling. A control input moves it in octaves.
+    /// How fast the measured level falls, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
 }
 
-/// A filter whose cutoff follows the level of its input over tutti-dsp-dynamics, of a width and a
-/// response chosen when it is built, as an auto-wah does.
+/// A filter that opens as the sound gets louder, the "auto-wah" of guitar pedals.
 ///
-/// The level is the envelope of the loudest channel, limited to 1 (full scale); the cutoff is
-/// `base * 2^(depth * level / 12)` for the depth in semitones, and the filter is a second-order
-/// state-variable section ([`FilterResponse`]) whose cutoff is designed at every 16 frames and
-/// ramped between the designs.
+/// A louder note pushes the *cutoff*, the frequency where the filter starts to cut, higher. The
+/// level comes from the loudest channel, and a level over full scale counts as full scale.
 ///
-/// # Ports
+/// It starts at a base of 1 kHz, a depth of an octave (12 semitones), a quality of
+/// [`Q::BUTTERWORTH`], an attack of 10 ms and a release of 100 ms.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. a control input each, mono, for the base, the depth, the quality, the attack and the release,
-///    in that order, each an offset in the unit [`EnvelopeFilterControls`] names;
-/// 3. audio output 0: the filtered signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing. There is no side chain: the
-/// level is the filter's own input.
-///
-/// # Controls
-///
-/// The cells are read at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, and on the first frame of a node added past frame 0; a cell that moved aims the filter
-/// through the dsp's `retarget_clamped`, and the cutoff ramps to it. The control inputs go to the
-/// dsp runner frame by frame (`EnvelopeFilterSignals`) and are never ramped: the base, the depth
-/// and the quality are read at every 8th frame counted from the frame the node was built at (frame
-/// 0 of the graph's outputs, for a node that was skipped or added late), so an input acts from the
-/// next of those, and the attack and release are read at every frame. A frame that is not finite
-/// moves nothing, and the output does not depend on where the blocks were cut.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. With the signal and every control input silent for the dsp filter's tail to
-/// 120 dB down (`EnvelopeFilter::tail`: the longest ring-out of the filter over the cutoffs the
-/// controls reach, or the level falling to rest) the node reports idle and clears the filter's
-/// state in that call, which puts the cutoff at the base. The silent calls after it report again
-/// and clear nothing, and a skipped filter is moved on by the frames skipped
-/// (`EnvelopeFilter::advance`), so it is where the filter called through the silence is. The clear
-/// starts the filter's 16-frame design interval at the end of the call that reports, so the designs
-/// of the sound that comes back fall on the graph's multiples of 16 only when that call ends on
-/// one. The dsp filter states no tail while the cutoff can still move on silence (while the level
-/// falls toward the one that designs the cutoff of silence, and while the coefficients ramp), and
-/// the silence is counted from the end of the first call after a sound, or after a stretch with no
-/// figure, that states one, up to about 40 release time constants after the sound. A write to a
-/// cell wakes a skipped node (`Processor::wakes`), which moves the filter on by the frames skipped
-/// before it reads the cell, so from that call on it plays as a node called all along does.
-///
-/// # Example
+/// A 4 kHz tone through a low-pass at 500 Hz: a quiet one is cut off, and a loud one opens the
+/// filter and passes:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{EnvelopeFilter, FilterResponse};
-/// use tutti_units::Semitones;
+/// use tutti_units::{Hz, Semitones};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut wah, controls) = EnvelopeFilter::<f32>::new(ChannelMap::STEREO, FilterResponse::BandPass);
-/// controls.depth.store(Semitones::new(24.0));
-/// let (declaration, _processor) = prepare_alone(&mut wah, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // How much of the tone's height comes out.
+/// let passed = |height: f32| -> Result<f32, Box<dyn std::error::Error>> {
+///     let (mut wah, knobs) = EnvelopeFilter::<f32>::new(ChannelMap::MONO, FilterResponse::LowPass);
+///     knobs.base.store(Hz::new(500.0));
+///     knobs.depth.store(Semitones::new(48.0)); // four octaves
+///     let mut rig = NodeRig::prepare(&mut wah, RenderConfig::default())?;
+///     let [signal, ..] = rig.declaration().audio_inputs().indices::<6>()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     let mut peak = 0.0f32;
+///     for block in 0..10 {
+///         for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///             *x = height * (std::f32::consts::TAU * ((block * 512 + i) % 12) as f32 / 12.0).sin();
+///         }
+/// #         let start =
+/// #             OutputFrame::new(Frame::new((block * 512) as u64), Alignment::ZERO, Arrival::ZERO);
+///         rig.run(Samples::new(512), start)?;
+///         peak = rig.audio_output(out).plane(0).iter().fold(0.0, |p, x| p.max(x.abs()));
+///     }
+///     Ok(peak / height)
+/// };
+///
+/// assert!(passed(0.01)? < 0.05);
+/// assert!(passed(1.0)? > 0.8);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | then | a mono control input each: base, depth, quality, attack, release |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There is no side-chain.
+///
+/// # Changing settings while it plays
+///
+/// The attack and release inputs act at every sample, and those of the base, depth and quality
+/// every
+/// 8. The cutoff is worked out every 16 samples and glides between.
+///
+/// The 8-sample points are counted from when the node was built, or from the graph's first sample
+/// for a node that rested or was added while playing.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node rests after silence, once the filter has rung out and the measured
+/// level has fallen, which can take about 40 release times.
+///
+/// Resting restarts the 16-sample count at the end of the block where it happens. So after a
+/// silence the output can differ a little between one block length and another.
+///
+/// # How the cutoff is found
+///
+/// The cutoff is `base * 2^(depth * level / 12)`, with the depth in semitones and the level from 0
+/// to
+/// 1. The filter is a second-order state-variable filter, of the [`FilterResponse`] you chose.
 #[derive(Debug)]
 pub struct EnvelopeFilter<F> {
     map: ChannelMap,
@@ -114,8 +134,10 @@ pub struct EnvelopeFilter<F> {
 }
 
 impl<F: Float> EnvelopeFilter<F> {
-    /// A filter over `map` of `response`, at a base of 1 kHz, a depth of an octave (12 semitones), a
-    /// Butterworth quality, an attack of 10 ms and a release of 100 ms, and the cells that move them.
+    /// Creates a filter of the given `response` for a signal with the channels of `map`, and its
+    /// knobs.
+    ///
+    /// See [`EnvelopeFilter`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, response: FilterResponse) -> (Self, EnvelopeFilterControls) {
         let defaults = RunnerControls::default();

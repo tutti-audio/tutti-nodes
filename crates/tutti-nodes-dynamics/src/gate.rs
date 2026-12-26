@@ -18,50 +18,58 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
 
-/// The frames between two reads of the cells and the ratio's control input, at every frame that is a
-/// multiple of it.
+/// The frames between two reads of the cells and the ratio's control input, at every frame that is
+/// a multiple of it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`Gate`]; clones share the cells.
+/// The knobs of a [`Gate`].
 ///
-/// Each cell is kept inside its range: the threshold from the level of silence (`Db::FLOOR`,
-/// -144 dB) up to the dsp's `MAX_THRESHOLD`, the times and the hold from zero up, the range from the
-/// dsp's `MAX_RANGE` below zero up to 0 dB.
-/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct GateControls {
-    /// The key level at or above which the gate opens, in dB. A control input adds dB.
+    /// The level at or above which the gate opens, in dB. A control input adds dB.
+    ///
+    /// It is kept from -144 dB (silence) to 400 dB.
     pub threshold: Param<Db>,
-    /// The time constant of the gate opening. A control input moves it in octaves.
+    /// How fast the gate opens, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the gate closing. A control input moves it in octaves.
+    /// How fast the gate closes, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
-    /// How long the gate stays open after the key falls under the threshold. A control input adds
-    /// seconds.
+    /// How long the gate stays open after the sound falls under the threshold.
+    ///
+    /// It stops the gate from fluttering between words. A control input adds seconds.
+    /// It is never below 0.
     pub hold: Param<Seconds>,
-    /// The gain of a closed gate, in dB, 0 or under. A control input adds dB.
+    /// The gain of a closed gate, in dB: 0 or under. A control input adds dB.
+    ///
+    /// It is kept from -400 dB to 0 dB.
     pub range: Param<Db>,
 }
 
-/// The cells an app writes to move an [`Expander`]; clones share the cells.
+/// The knobs of an [`Expander`].
 ///
-/// The ranges are the [`GateControls`]'s, and the ratio is kept from 1 up.
+/// They are those of [`GateControls`], with the same ranges, and a ratio.
 #[derive(Clone, Debug, Controls)]
 pub struct ExpanderControls {
-    /// The key level under which the expander turns the signal down, in dB. A control input adds
-    /// dB.
+    /// The level under which the signal is turned down, in dB. A control input adds dB.
     pub threshold: Param<Db>,
-    /// The ratio, 1 (none) and up: the gain falls `ratio - 1` dB for each dB the key is under the
-    /// threshold, down to the range. A control input moves it in octaves.
+    /// How steeply it turns down: the gain falls `ratio - 1` dB for each dB under the threshold.
+    ///
+    /// 1 does nothing, and it is never lower. A control input moves it in octaves.
     pub ratio: Param<CompressionRatio>,
-    /// The time constant of the expander opening. A control input moves it in octaves.
+    /// How fast the volume comes back up, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub attack: Param<Seconds>,
-    /// The time constant of the expander turning down. A control input moves it in octaves.
+    /// How fast the volume goes down, as a time constant. A control input moves it in octaves.
+    /// It is never below 0.
     pub release: Param<Seconds>,
-    /// How long the expander stays open after the key falls under the threshold. A control input
-    /// adds seconds.
+    /// How long it stays open after the sound falls under the threshold. A control input adds
+    /// seconds.
+    /// It is never below 0.
     pub hold: Param<Seconds>,
-    /// The lowest gain of the expander, in dB, 0 or under. A control input adds dB.
+    /// The most it turns down, as a gain in dB: 0 or under. A control input adds dB.
     pub range: Param<Db>,
 }
 
@@ -184,69 +192,66 @@ fn aim(values: [f64; 8], expands: bool, filter: Option<&KeyFilterPorts>) -> Runn
     }
 }
 
-/// A noise gate over tutti-dsp-dynamics, of a width and a key chosen when it is built: one open
-/// or closed decision from the loudest key channel, applied as one gain to every channel.
+/// A noise gate: silences the sound while it is quieter than a threshold.
 ///
-/// The gate opens when the key is at or over the threshold (the attack time constant toward fully
-/// open), stays open for the hold after the key falls under it, then closes toward the range (the
-/// release time constant). Whatever the key does, the gain stays between the range and 0 dB.
+/// Use it to remove hiss and breaths between words. At or over the *threshold* the gate is open and
+/// the sound passes. Under it the gate waits for the *hold* time and then closes to the *range*, a
+/// very low gain. One gain, decided by the loudest channel, applies to every channel.
+/// Whatever the key does, the gain stays between the range and 0 dB.
 ///
-/// # Ports
+/// It starts at -40 dB, an attack of 1 ms, a release of 100 ms, a hold of 10 ms and a range of
+/// -80 dB.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
-/// 3. a control input each, mono, for the threshold, the attack, the release, the hold and the
-///    range, in that order, each an offset in the unit [`GateControls`] names, and after them, only
-///    with [`with_key_filter`](Self::with_key_filter), one for the key filter's cutoff and one for
-///    its quality ([`KeyFilterControls`]);
-/// 4. audio output 0: the gated signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The threshold, the times, the hold and the range take their control inputs at every frame
-/// (`GateSignals`), so an input at audio rate acts per frame; the hold of a frame is the one an
-/// open frame starts. The cells, and the expander's ratio control input, are read at every frame
-/// that is a multiple of 16 counted from frame 0 of the graph's outputs, and on the first frame of
-/// a node added past frame 0, so the output does not depend on where the blocks were cut; the range
-/// cell ramps to a new value over 5 ms. The design is made again only when a value it is made from
-/// moved. The key is filtered only with [`with_key_filter`](Self::with_key_filter); the filter's
-/// cutoff and quality are aimed with the other cells and take effect at once. The dsp's figure for
-/// the filter's ring, which the tail counts, assumes a key within full scale (a peak of 1). A
-/// control input is never ramped: it is added to the control at
-/// every frame by the dsp runner, which keeps the sum in its own domain, not in the range of the
-/// cell. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency. A gate that is closed on silence reports idle once the signal, the key and
-/// every control input have been silent for the dsp gate's tail to 120 dB down (`Gate::tail`: the
-/// hold, then the release), and clears the gate's state in that call. A gate that rests open (a
-/// threshold at the level of silence or under it opens the gate on silence) or part open (an
-/// expander) reports idle once the dsp gate says it is at rest (`Gate::is_at_rest`), and keeps its
-/// state, which is where the silence leaves it. While the range is still ramping the node does not
-/// report: the dsp gate has nothing that moves a ramp over skipped frames. A write to a cell wakes
-/// a skipped node (`Processor::wakes`), which asks the gate again whether it is at rest, so from
-/// that call on it plays as a node called all along does.
-///
-/// # Example
+/// A sound at -60 dB is under the threshold, and one at -6 dB is over it:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Gate, Key};
-/// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut gate, controls) = Gate::<f32>::new(ChannelMap::MONO, Key::Own);
-/// controls.range.store(Db::new(-60.0));
-/// let (declaration, _processor) = prepare_alone(&mut gate, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let play = |level: f32| -> Result<f32, Box<dyn std::error::Error>> {
+///     let (mut gate, _knobs) = Gate::<f32>::new(ChannelMap::MONO, Key::Own);
+///     let mut rig = NodeRig::prepare(&mut gate, RenderConfig::default())?;
+///     let [signal, ..] = rig.declaration().audio_inputs().indices::<6>()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     rig.audio_input_mut(signal).plane_mut(0).fill(level);
+/// #     let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     Ok(rig.audio_output(out).plane(0)[511])
+/// };
+///
+/// assert!((play(0.5)? - 0.5).abs() < 0.001); // open
+/// assert!(play(0.001)? < 0.000_001); // closed: 80 dB down
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | only with [`Key::SideChain`]: the key, with the signal's channels |
+/// | then | a mono control input each: threshold, attack, release, hold, range |
+/// | then | only with a key filter: cutoff and quality |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// # Changing settings while it plays
+///
+/// The control inputs act at every sample, except the key filter's, which are read every 16. A new
+/// hold applies from the next sample the gate is open. The range knob glides over 5 ms.
+/// The key filter's knobs take effect at once.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. A gate that closes on silence rests once its hold and release are over. One
+/// that silence leaves open or part open (a threshold of -144 dB or less, or an [`Expander`]) rests
+/// once it has stopped moving, and keeps that gain.
+/// It does not rest while the range is still gliding.
+///
+/// With a key filter, the rest time assumes a key within full scale.
 #[derive(Debug)]
 pub struct Gate<F> {
     cells: Cells,
@@ -254,8 +259,9 @@ pub struct Gate<F> {
 }
 
 impl<F: Float> Gate<F> {
-    /// A gate over `map` keyed by `key`, at -40 dB, an attack of 1 ms, a release of 100 ms, a hold
-    /// of 10 ms and a range of -80 dB, and the cells that move them.
+    /// Creates a gate for a signal with the channels of `map`, and the knobs that move it.
+    ///
+    /// `key` says what it listens to. See [`Gate`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key) -> (Self, GateControls) {
         let controls = GateControls {
@@ -282,9 +288,10 @@ impl<F: Float> Gate<F> {
         (node, controls)
     }
 
-    /// This gate with its detector reading the key through a filter of `kind`, and the cells
-    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
-    /// quality's, are added after the range's.
+    /// Makes the gate listen through a filter, and returns the filter's knobs.
+    ///
+    /// The sound you hear is not filtered. See
+    /// [`Compressor::with_key_filter`](crate::Compressor::with_key_filter) for an example.
     #[must_use]
     pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
         let (filter, controls) = KeyFilterCells::new(kind);
@@ -302,34 +309,50 @@ impl<F: Float> Node<F> for Gate<F> {
     }
 }
 
-/// A downward expander over tutti-dsp-dynamics: a [`Gate`] whose closed gain follows a ratio, so
-/// that the signal under the threshold is turned down by `ratio - 1` dB for each dB it is under,
-/// down to the range.
+/// A gentle gate: turns quiet sound down by a ratio, not all the way.
 ///
-/// The ports, the controls, the latency, the tail and the idle rule are the [`Gate`]'s, with a
-/// ratio control input after the threshold's:
+/// For each dB the sound is under the threshold, it loses a further `ratio - 1` dB, down to the
+/// *range*. So it lowers background noise without cutting it off.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1, only with [`Key::SideChain`]: the key, of the signal's map;
-/// 3. a control input each, mono, for the threshold, the ratio, the attack, the release, the hold
-///    and the range, in that order, each an offset in the unit [`ExpanderControls`] names;
-/// 4. audio output 0: the expanded signal, of the signal's map.
+/// It starts at -40 dB, 2:1, an attack of 1 ms, a release of 100 ms, a hold of 10 ms and a range of
+/// -80 dB.
 ///
-/// # Example
+/// # Examples
+///
+/// A sound at -50 dB is 10 dB under the threshold. At 2:1 it loses 10 dB more:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::{Expander, Key};
-/// use tutti_units::CompressionRatio;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut expander, controls) = Expander::<f32>::new(ChannelMap::STEREO, Key::Own);
-/// controls.ratio.store(CompressionRatio::new(3.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut expander, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 7);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut expander, _knobs) = Expander::<f32>::new(ChannelMap::MONO, Key::Own);
+///
+/// let mut rig = NodeRig::prepare(&mut expander, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<7>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.003_162); // -50 dB
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// // -60 dB is 0.001.
+/// assert!((rig.audio_output(out).plane(0)[511] - 0.001).abs() < 0.000_05);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | only with [`Key::SideChain`]: the key, with the signal's channels |
+/// | then | a mono control input each: threshold, ratio, attack, release, hold, range |
+/// | then | only with a key filter: cutoff and quality |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// The ratio's control input is read every 16 samples. Latency, resting and the other settings are
+/// as for [`Gate`].
 #[derive(Debug)]
 pub struct Expander<F> {
     cells: Cells,
@@ -337,8 +360,9 @@ pub struct Expander<F> {
 }
 
 impl<F: Float> Expander<F> {
-    /// An expander over `map` keyed by `key`, at -40 dB, 2:1, an attack of 1 ms, a release of
-    /// 100 ms, a hold of 10 ms and a range of -80 dB, and the cells that move them.
+    /// Creates an expander for a signal with the channels of `map`, and the knobs that move it.
+    ///
+    /// See [`Expander`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap, key: Key) -> (Self, ExpanderControls) {
         let controls = ExpanderControls {
@@ -366,9 +390,9 @@ impl<F: Float> Expander<F> {
         (node, controls)
     }
 
-    /// This expander with its detector reading the key through a filter of `kind`, and the cells
-    /// that move the filter. The signal is not filtered. Two control inputs, the cutoff's and the
-    /// quality's, are added after the range's.
+    /// Makes the expander listen through a filter, and returns the filter's knobs.
+    ///
+    /// See [`Compressor::with_key_filter`](crate::Compressor::with_key_filter) for an example.
     #[must_use]
     pub fn with_key_filter(mut self, kind: KeyFilterKind) -> (Self, KeyFilterControls) {
         let (filter, controls) = KeyFilterCells::new(kind);

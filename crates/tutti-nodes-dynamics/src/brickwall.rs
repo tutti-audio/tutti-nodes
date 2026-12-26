@@ -17,64 +17,64 @@ use tutti_units::Db;
 /// The frames between two reads of the cell, at every frame that is a multiple of it.
 const GRID: usize = 16;
 
-/// The cell an app writes to move a [`Brickwall`]; clones share the cell.
+/// The knob of a [`Brickwall`].
 ///
-/// The cell is kept from the level of silence (`Db::FLOOR`, -144 dB) up to the dsp's
-/// `MAX_THRESHOLD`.
-/// What a control input adds at a frame is bounded by the dsp's domain and not by the cell's range.
+/// Clones are the same knob, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct BrickwallControls {
     /// The level no sample passes, in dB: 0 dB is full scale. A control input adds dB.
+    ///
+    /// It is kept from -144 dB (silence) to 400 dB.
     pub ceiling: Param<Db>,
 }
 
-/// A hard clip at a ceiling over tutti-dsp-dynamics, of a width chosen when it is built: every
-/// sample of every channel is limited to `-ceiling..=ceiling` and one under it passes untouched.
+/// A hard clip: cuts off whatever is louder than a ceiling.
 ///
-/// It is a clip, not a limiter: it distorts what is over the ceiling, where a
-/// [`Limiter`](crate::Limiter) turns the gain down, and is the stage after a limiter that makes the
-/// ceiling a guarantee.
+/// Every sample of every channel is limited to plus or minus the ceiling, and quieter ones pass
+/// untouched. Cutting the tops off a wave is heard as distortion. To turn the volume down instead,
+/// use a [`Limiter`](crate::Limiter). A brickwall after a limiter makes the ceiling a guarantee.
 ///
-/// # Ports
+/// The ceiling starts at 0 dB.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the ceiling control input, mono, an offset added to the ceiling in dB;
-/// 3. audio output 0: the clipped signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// A control input is added to the ceiling at every frame (`BrickwallSignals`), so it acts per
-/// frame at audio rate. The cell is read at every frame that is a multiple of 16 counted from frame
-/// 0 of the graph's outputs, and on the first frame of a node added past frame 0. A control input
-/// is never ramped: it is added to the control at every frame by the dsp runner, which keeps the
-/// sum in its own domain, not in the range of the cell. A frame that is not finite moves nothing.
-///
-/// # Latency, tail and idle
-///
-/// There is no latency and no tail: a clip has no memory. The node reports idle at the first block
-/// in which the signal and the control input are silent, which the dsp states as the tail
-/// (`Brickwall::tail` is `Tail::None`). A write to the ceiling wakes a skipped node
-/// (`Processor::wakes`), so from that call on it plays as a node called all along does.
-///
-/// # Example
+/// A ceiling of -6 dB, about one half:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_dynamics::Brickwall;
 /// use tutti_units::Db;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut wall, controls) = Brickwall::<f32>::new(ChannelMap::STEREO);
-/// controls.ceiling.store(Db::new(-6.0));
-/// let (declaration, _processor) = prepare_alone(&mut wall, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut wall, knobs) = Brickwall::<f32>::new(ChannelMap::MONO);
+/// knobs.ceiling.store(Db::new(-6.0206));
+///
+/// let mut rig = NodeRig::prepare(&mut wall, RenderConfig::default())?;
+/// let [signal, _ceiling] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[..3].copy_from_slice(&[0.25, 0.75, -2.0]);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(3), start)?;
+///
+/// let played = rig.audio_output(out).plane(0);
+/// assert_eq!(played[0], 0.25); // quiet: unchanged
+/// assert!((played[1] - 0.5).abs() < 1e-4 && (played[2] + 0.5).abs() < 1e-4); // cut
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the ceiling control input, mono: dB to add |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// # Latency, tail and idle
+///
+/// A clip has no memory, so there is no latency and no tail. The node rests at the first silent
+/// block. The ceiling does not glide.
 #[derive(Debug)]
 pub struct Brickwall<F> {
     map: ChannelMap,
@@ -83,7 +83,9 @@ pub struct Brickwall<F> {
 }
 
 impl<F: Float> Brickwall<F> {
-    /// A brickwall over `map` at 0 dB (full scale), and the cell that moves it.
+    /// Creates a brickwall for a signal with the channels of `map`, and the knob that moves it.
+    ///
+    /// See [`Brickwall`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, BrickwallControls) {
         let controls = BrickwallControls {
