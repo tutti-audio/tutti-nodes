@@ -9,6 +9,13 @@ pub(crate) trait Tree {
 
     /// The text of the file at `path`, or `None` when there is no such file or it is not UTF-8.
     fn read(&self, path: &str) -> Option<String>;
+
+    /// Every file git tracks, in order.
+    ///
+    /// # Errors
+    ///
+    /// Why the files cannot be listed.
+    fn tracked(&self) -> Result<Vec<String>, String>;
 }
 
 /// The tree on disk.
@@ -50,6 +57,25 @@ impl Tree for Disk {
     fn read(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.root.join(path)).ok()
     }
+
+    fn tracked(&self) -> Result<Vec<String>, String> {
+        let listing = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.root)
+            .args(["ls-files", "-z"])
+            .output()
+            .map_err(|fault| format!("git ls-files did not start: {fault}"))?;
+        if !listing.status.success() {
+            let fault = String::from_utf8_lossy(&listing.stderr);
+            return Err(format!("git ls-files failed: {}", fault.trim()));
+        }
+        Ok(listing
+            .stdout
+            .split(|&byte| byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
+    }
 }
 
 /// A tree made of the files a test gives it.
@@ -69,5 +95,9 @@ impl Tree for Memory {
 
     fn read(&self, path: &str) -> Option<String> {
         self.0.get(path).cloned()
+    }
+
+    fn tracked(&self) -> Result<Vec<String>, String> {
+        Ok(self.0.keys().cloned().collect())
     }
 }

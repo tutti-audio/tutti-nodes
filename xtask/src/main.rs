@@ -14,7 +14,8 @@ use std::process::ExitCode;
 const HELP: &str = "cargo xtask <command>
 
   check-layers      every dependency between the crates goes down the levels of the README's table
-  check-revisions   Cargo.lock takes one revision of each tutti-audio repository";
+  check-revisions   Cargo.lock takes one revision of each tutti-audio repository,
+                    and every rev in a tracked *.md file is that revision";
 
 /// What a gate found: lines that say what it checked, and one line for each fault.
 #[derive(Debug, Default)]
