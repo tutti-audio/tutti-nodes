@@ -13,55 +13,80 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Latency, ModulationIndex, Samples};
 
-/// The cells an app writes to move an [`Fm`] voice; clones share the cells.
+/// The knobs of an [`Fm`] voice.
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct FmControls {
-    /// The voice's frequency, which the operators' ratios multiply, clamped to 0 up to half the
-    /// sample rate. A control input adds octaves to it, at every frame.
+    /// The pitch, in hertz: each operator's ratio is multiplied by it.
+    ///
+    /// It is kept from 0 to half the sample rate. A control input moves it in octaves, at every
+    /// sample.
     pub frequency: Param<Hz>,
-    /// The level of the sum of the carriers. A control input adds decibels to it.
+    /// The level of the operators you hear (the *carriers*), added together.
+    ///
+    /// A control input adds decibels. The node limits it to
+    /// [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub level: Param<Amplitude>,
-    /// The index every modulator's output is scaled by, in radians. A control input adds to it,
-    /// at every frame.
+    /// How strongly the bending operators (the *modulators*) bend, in radians. More is brighter.
+    ///
+    /// A control input adds to it, at every sample. It is never below 0.
     pub index: Param<ModulationIndex>,
-    /// The index of the operators' feedback. A control input adds to it.
+    /// How strongly an operator with feedback bends itself, in radians. A control input adds to it.
     pub feedback: Param<ModulationIndex>,
 }
 
-/// A voice of up to six sine operators in frequency (phase) modulation, over
-/// tutti-dsp-synthesis' `FmVoice`, run oversampled.
+/// A synthesizer voice of up to six sine waves that bend each other, known as *FM*.
+///
+/// Each sine is an *operator*. An [`Algorithm`](crate::Algorithm) says which operators bend which
+/// and which you hear, and an [`FmPatch`] adds the settings of each. Strictly it is the phase that
+/// is bent, as in the classic FM synthesizers.
+///
+/// The voice is computed at twice the sample rate and filtered down, so that its bright tones do
+/// not turn into wrong pitches. It starts with a level of 1, and an index and feedback of 0.
+///
+/// # Examples
+///
+/// With an index of 0 nothing is bent, so two operators in a chain sound as one sine:
+///
+/// ```
+/// use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
+/// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let patch = FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()));
+/// let (mut voice, knobs) = Fm::<f32>::new(patch, Hz::new(1_000.0));
+/// knobs.level.store(Amplitude::clamped(0.5));
+///
+/// let mut rig = NodeRig::prepare(&mut voice, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// // Past the filter's delay, the peak is the level.
+/// let peak = rig.audio_output(out).plane(0)[256..].iter().fold(0.0f32, |p, x| p.max(x.abs()));
+/// assert!((peak - 0.5).abs() < 0.005);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// 1. audio inputs 0 to 3: the control inputs of the frequency (octaves), the level (decibels), the
-///    index and the feedback, mono;
-/// 2. audio output 0: the voice, mono.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the level control input, mono: decibels |
+/// | audio input 2 | the index control input, mono: added |
+/// | audio input 3 | the feedback control input, mono: added |
+/// | audio output 0 | the voice, mono |
 ///
-/// The cells, and the level and feedback inputs, are read on the [`GRID`] and ramped
-/// to over the grid's frames; the frequency and index inputs are read at every frame.
+/// The frequency and index inputs act at every sample. The knobs, and the level and feedback
+/// inputs, are read every [`GRID`] samples and glided to.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the delay of the down-sampling filter, rounded up to a whole frame. The node
-/// never reports idle: an envelope shapes it through a `Vca`. A control frame that is not finite
-/// moves nothing.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
-/// use tutti_units::{Hz, ModulationIndex};
-///
-/// // One operator modulating another.
-/// let patch = FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()));
-/// let (mut voice, controls) = Fm::<f32>::new(patch, Hz::new(220.0));
-/// controls.index.store(ModulationIndex::clamped(2.0));
-/// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The latency is the delay of the filter that brings the voice down to the graph's rate, rounded
+/// up to a whole sample. The node never rests.
 #[derive(Debug)]
 pub struct Fm<F> {
     patch: FmPatch,
@@ -71,8 +96,9 @@ pub struct Fm<F> {
 }
 
 impl<F: Float> Fm<F> {
-    /// A voice of `patch` at `frequency`, at twice the sample rate, and the cells that move it: a
-    /// level of 1, and an index and a feedback of 0.
+    /// Creates a voice of `patch` at `frequency`, and the knobs that move it.
+    ///
+    /// See [`Fm`] for an example.
     #[must_use]
     pub fn new(patch: FmPatch, frequency: Hz) -> (Self, FmControls) {
         let defaults = dsp::FmControls::DEFAULT;
@@ -91,7 +117,21 @@ impl<F: Float> Fm<F> {
         (node, controls)
     }
 
-    /// The voice run at `oversampling`.
+    /// Changes how many times the sample rate the voice is computed at.
+    ///
+    /// It is twice by default. More is cleaner and costs more.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount, Oversampling, OversamplingFactor};
+    /// use tutti_units::Hz;
+    ///
+    /// let patch = FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()));
+    /// let (voice, _knobs) = Fm::<f32>::new(patch, Hz::new(220.0));
+    /// let cleaner = voice.with_oversampling(Oversampling::new(OversamplingFactor::X4));
+    /// # let _ = cleaner;
+    /// ```
     #[must_use]
     pub const fn with_oversampling(mut self, oversampling: Oversampling) -> Self {
         self.oversampling = oversampling;

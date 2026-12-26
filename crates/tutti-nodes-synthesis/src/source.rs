@@ -9,11 +9,16 @@ use tutti_nodes_control::{Control, Grid, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
 
-/// The frames between two reads of the cells: the step of the control grid.
+/// The number of samples between two readings of the knobs.
+///
+/// The nodes read them at every sample that is a multiple of this, counted from the first sample
+/// the graph plays.
 pub const GRID: usize = 16;
 
-/// The largest amplitude the nodes play, a linear gain of one million (120 dB): a larger amplitude
-/// reads as this, so the output of an `f32` graph stays finite.
+/// The largest amplitude a node plays: a factor of one million, or 120 dB.
+///
+/// A larger amplitude, stored or reached through a control input, is limited to this. The output of
+/// an `f32` graph then stays finite.
 pub const MAX_AMPLITUDE: f64 = 1.0e6;
 
 /// Adds an amplitude control input to `ports`: `cell` moved by decibels and kept at or below

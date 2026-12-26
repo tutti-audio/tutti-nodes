@@ -13,71 +13,98 @@ use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Amplitude, Hz, Losses, Seconds};
 
-/// What an app reads of an [`Fof`]. A clone reads the same count.
+/// What a [`Fof`] node reports. Clones read the same count.
 #[derive(Clone, Debug)]
 pub struct FofReadings {
-    /// The grains that found every place taken and were not started
-    /// ([`Losses::refused`]), since the node was built.
+    /// The bursts that were not started because too many were already sounding.
+    ///
+    /// It counts since the node was made, in `refused`.
     pub losses: Counter<Losses>,
 }
 
-/// The cells an app writes to move an [`Fof`], and what it reads of it; clones share
-/// both.
+/// The knobs of an [`Fof`] node, and what it reports.
+///
+/// Clones are the same knobs and count, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct FofControls {
-    /// The pitch: the rate grains start at, clamped to 1 Hz up to half the sample rate. A control
-    /// input adds octaves to it, at every frame.
+    /// The pitch, in hertz: how often a new burst starts.
+    ///
+    /// It is kept from 1 Hz to half the sample rate. A control input moves it in octaves, at every
+    /// sample.
     pub fundamental: Param<Hz>,
-    /// The formant's centre, clamped to 1 Hz up to 0.499 of the sample rate. A control input adds
-    /// octaves to it.
+    /// The centre of the *formant*, the strong band of frequencies that gives the tone its vowel.
+    ///
+    /// It is kept from 1 Hz to 0.499 of the sample rate. A control input moves it in octaves.
     pub formant: Param<Hz>,
-    /// The formant's bandwidth, clamped to 1 Hz up to half the sample rate. A control input adds
-    /// octaves to it.
+    /// How wide the formant is, in hertz. A wider one dies away faster.
+    ///
+    /// It is kept from 1 Hz to half the sample rate. A control input moves it in octaves.
     pub bandwidth: Param<Hz>,
-    /// The time a grain's onset takes, clamped to 0.1 ms up to 1 s. A control input adds seconds
-    /// to it.
+    /// The time a burst takes to reach full strength, from 0.1 ms to 1 s. A control input adds
+    /// seconds.
     pub rise: Param<Seconds>,
-    /// How long a grain lasts, clamped to 1 ms up to 10 s. A control input adds seconds to it.
+    /// How long a burst lasts, from 1 ms to 10 s. A control input adds seconds.
     pub duration: Param<Seconds>,
-    /// The level of the sum. A control input adds decibels to it, at every frame.
+    /// The level of the sum of the bursts. A control input adds decibels, at every sample.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
-    /// What the app reads of the node.
+    /// What the node reports.
     #[controls(skip)]
     pub readings: FofReadings,
 }
 
-/// Formant-wave-function synthesis, over tutti-dsp-synthesis' `Fof`: each period of the pitch a
-/// damped sine at the formant starts, and the grains are summed. The sum is not normalised.
+/// A singing tone made of overlapping bursts, by the method called *FOF*.
+///
+/// Each cycle of the pitch starts a short sine at the formant that dies away. The bursts are added
+/// together, and the sum is not scaled down, so overlapping ones can pass full scale.
+///
+/// It starts with a bandwidth of 80 Hz, a rise of 3 ms, a duration of 20 ms and an amplitude of 1.
+///
+/// # Examples
+///
+/// With room for only one burst, a new one that arrives while it sounds is dropped and counted:
+///
+/// ```
+/// use tutti_nodes_synthesis::{Fof, MaxGrains};
+/// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let one = MaxGrains::new(1).unwrap();
+/// let (mut voice, knobs) = Fof::<f32>::new(one, Hz::new(1_000.0), Hz::new(600.0));
+///
+/// let mut rig = NodeRig::prepare(&mut voice, RenderConfig::default())?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?; // ten cycles of 48 samples, each burst 20 ms long
+///
+/// assert_eq!(knobs.readings.losses.get().refused, 9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// 1. audio inputs 0 to 5: the control inputs of the fundamental (octaves), the formant (octaves),
-///    the bandwidth (octaves), the rise (seconds), the duration (seconds) and the amplitude
-///    (decibels), mono;
-/// 2. audio output 0: the grains, mono.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the fundamental control input, mono: octaves |
+/// | audio input 1 | the formant control input, mono: octaves |
+/// | audio input 2 | the bandwidth control input, mono: octaves |
+/// | audio input 3 | the rise control input, mono: seconds |
+/// | audio input 4 | the duration control input, mono: seconds |
+/// | audio input 5 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the bursts, mono |
 ///
-/// The fundamental and amplitude are read at every frame; the others on the
-/// [`GRID`](crate::GRID), and they shape the grains that start from then on.
+/// The fundamental and amplitude are read at every sample. The others are read every
+/// [`GRID`](crate::GRID) samples and shape the bursts that start from then on.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node never reports idle.
+/// There is no latency. The node never rests.
 ///
-/// # Example
+/// # Preparing again
 ///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_synthesis::{Fof, MaxGrains};
-/// use tutti_units::Hz;
-///
-/// let grains = MaxGrains::new(32).unwrap();
-/// let (mut voice, controls) = Fof::<f32>::new(grains, Hz::new(110.0), Hz::new(600.0));
-/// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// assert_eq!(controls.readings.losses.get().refused, 0);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// The count of dropped bursts has one writer. Preparing the node again, as after a change of
+/// sample rate, fails while the processor from the last time still exists.
 #[derive(Debug)]
 pub struct Fof<F> {
     grains: MaxGrains,
@@ -86,8 +113,9 @@ pub struct Fof<F> {
 }
 
 impl<F: Float> Fof<F> {
-    /// Grains at `formant` started at `fundamental`, at most `grains` at once, and the cells that
-    /// move them: a bandwidth of 80 Hz, a rise of 3 ms, a duration of 20 ms and an amplitude of 1.
+    /// Creates a node that sounds at most `grains` bursts at once, and its knobs.
+    ///
+    /// See [`Fof`] for an example.
     #[must_use]
     pub fn new(grains: MaxGrains, fundamental: Hz, formant: Hz) -> (Self, FofControls) {
         let (_, losses) = counter::<Losses>();

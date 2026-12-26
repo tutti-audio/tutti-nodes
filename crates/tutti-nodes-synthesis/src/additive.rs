@@ -12,46 +12,66 @@ use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Samples};
 
-/// The cells an app writes to move an [`Additive`] bank; clones share the cells.
+/// The knobs of an [`Additive`] node.
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct AdditiveControls {
-    /// The frequency the partials' ratios multiply, clamped to 0 up to half the sample rate. A
-    /// control input adds octaves to it.
+    /// The pitch, in hertz: each partial's ratio is multiplied by it.
+    ///
+    /// It is kept from 0 to half the sample rate. A control input moves it in octaves.
     pub frequency: Param<Hz>,
-    /// The level of the sum. A control input adds decibels to it.
+    /// The level of the whole sum, as a plain factor. A control input adds decibels.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub level: Param<Amplitude>,
 }
 
-/// A sum of sine partials, over tutti-dsp-synthesis' `AdditiveBank`. A partial at or above half
-/// the sample rate is left out, so the sum does not alias.
+/// A tone built by adding sine waves, like the drawbars of an organ.
+///
+/// Each sine is a *partial*, with its own frequency ratio and height. You choose them with
+/// [`Partials`], by hand or from a [`HarmonicSeries`](crate::HarmonicSeries). A partial at or above
+/// half the sample rate is left out, so the sum never turns into wrong pitches.
+///
+/// # Examples
+///
+/// The first partial of a sawtooth alone is a sine of height `2 / pi`, about 0.637:
+///
+/// ```
+/// use tutti_nodes_synthesis::{Additive, HarmonicSeries, PartialCount, Partials};
+/// use tutti_units::{Amplitude, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let one = Partials::harmonics(HarmonicSeries::Sawtooth, PartialCount::new(1).unwrap());
+/// let (mut organ, knobs) = Additive::<f32>::new(one, Hz::new(1_000.0));
+/// knobs.level.store(Amplitude::clamped(0.5));
+///
+/// let mut rig = NodeRig::prepare(&mut organ, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(96), start)?; // two cycles
+///
+/// let peak = rig.audio_output(out).plane(0).iter().fold(0.0f32, |p, x| p.max(x.abs()));
+/// // Times the level of 0.5.
+/// assert!((peak - 0.318).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// 1. audio inputs 0 and 1: the control inputs of the frequency (octaves) and the level
-///    (decibels), mono;
-/// 2. audio output 0: the sum, mono.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the frequency control input, mono: octaves |
+/// | audio input 1 | the level control input, mono: decibels |
+/// | audio output 0 | the sum, mono |
 ///
-/// The controls are read on the [`GRID`]: the frequency moves there at once, and the
-/// level ramps over the grid's frames.
+/// The knobs and inputs are read every [`GRID`] samples. The frequency moves at once, and the level
+/// glides over as many samples.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node never reports idle.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_synthesis::{Additive, HarmonicSeries, PartialCount, Partials};
-/// use tutti_units::Hz;
-///
-/// let square = Partials::harmonics(HarmonicSeries::Square, PartialCount::new(8).unwrap());
-/// let (mut organ, _controls) = Additive::<f32>::new(square, Hz::new(220.0));
-/// let (declaration, _processor) = prepare_alone(&mut organ, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// There is no latency. The node never rests.
 #[derive(Debug)]
 pub struct Additive<F> {
     partials: Partials,
@@ -60,7 +80,9 @@ pub struct Additive<F> {
 }
 
 impl<F: Float> Additive<F> {
-    /// A bank of `partials` at `frequency` and a level of 1, and the cells that move it.
+    /// Creates a node that plays `partials` at `frequency`, and the knobs that move it.
+    ///
+    /// The level starts at 1. See [`Additive`] for an example.
     #[must_use]
     pub fn new(partials: Partials, frequency: Hz) -> (Self, AdditiveControls) {
         let controls = AdditiveControls {

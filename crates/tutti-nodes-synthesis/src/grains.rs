@@ -12,77 +12,107 @@ use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Cents, Hz, Losses, Normalized, Seconds};
 
-/// What an app reads of a [`Grains`] node. A clone reads the same count.
+/// What a [`Grains`] node reports. Clones read the same count.
 #[derive(Clone, Debug)]
 pub struct GrainReadings {
-    /// The grains that found every place taken and were not started ([`Losses::refused`]), since
-    /// the node was built.
+    /// The grains that were not started because too many were already sounding.
+    ///
+    /// It counts since the node was made, in `refused`.
     pub losses: Counter<Losses>,
 }
 
-/// The cells an app writes to move a [`Grains`] node, and what it reads of it; clones share
-/// both.
+/// The knobs of a [`Grains`] node, and what it reports.
+///
+/// Clones are the same knobs and count, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct GrainControls {
-    /// The grains started each second, clamped to 0.01 up to the sample rate. A control input adds
-    /// octaves to it.
+    /// The number of grains started each second, from 0.01 to the sample rate.
+    ///
+    /// A control input moves it in octaves.
     pub density: Param<Hz>,
-    /// How long a grain lasts, clamped to 0 up to 10 s. A control input adds seconds to it.
+    /// How long a grain lasts, from 0 to 10 s. A control input adds seconds.
     pub length: Param<Seconds>,
-    /// Where in the source a grain starts, a share of its length. A control input adds to it.
+    /// Where in the recording a grain starts: 0 is its beginning, 1 its end. A control input adds
+    /// to it.
     pub position: Param<Normalized>,
-    /// How far a grain is transposed, clamped to two octaves either way. A control input adds
-    /// cents to it.
+    /// How far a grain is raised or lowered, in cents (hundredths of a semitone).
+    ///
+    /// It is kept within two octaves either way. A control input adds cents.
     pub pitch: Param<Cents>,
-    /// How far a grain's start is scattered. A control input adds to it.
+    /// How much the grains' starting places are scattered at random, from 0 to 1. A control input
+    /// adds to it.
     pub position_jitter: Param<Normalized>,
-    /// How far a grain's onset is scattered. A control input adds to it.
+    /// How much the grains' starting times are scattered at random, from 0 to 1. A control input
+    /// adds to it.
     pub timing_jitter: Param<Normalized>,
-    /// What the app reads of the node.
+    /// What the node reports.
     #[controls(skip)]
     pub readings: GrainReadings,
 }
 
-/// Grains of a recording under Hann windows, over tutti-dsp-synthesis' `Granular`.
+/// A cloud of tiny pieces, called *grains*, cut from a recording.
 ///
-/// # Ports
+/// Each grain fades in and out (under a *Hann window*, a smooth bell shape). Many of them
+/// overlapped make a texture: a frozen note, a stretched voice, a shimmer. The knobs say how often
+/// they start, how long they last, where in the recording they come from and at what pitch.
 ///
-/// 1. audio inputs 0 to 5: the control inputs of the density (octaves), the length (seconds), the
-///    position, the pitch (cents), the position jitter and the timing jitter, mono;
-/// 2. audio output 0: the grains, of the [`ChannelMap`] given to [`new`](Self::new).
+/// The scatter is random but repeatable: the *seed* given to [`new`](Self::new) picks it.
 ///
-/// The controls are read on the [`GRID`](crate::GRID), and shape the grains that start from then
-/// on. The grains are scattered by the seed given to [`new`](Self::new): every prepare starts the
-/// same stream again.
+/// # Examples
 ///
-/// # Latency, tail and idle
-///
-/// The latency is none. The node never reports idle.
-///
-/// # Example
+/// A grain of a constant recording is the bell shape itself, at full height in its middle:
 ///
 /// ```
 /// use std::sync::Arc;
 /// use tutti_buffers::{ChannelMap, PlanesBuf};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_synthesis::{GrainSource, Grains, MaxGrains};
 /// use tutti_units::{Hz, SampleRate, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let recording = Arc::new(PlanesBuf::from_mono(&[0.0_f32; 48_000]));
-/// let source = GrainSource::new(recording, SampleRate::new(48_000.0).unwrap());
-/// let (mut cloud, _controls) = Grains::new(
-///     ChannelMap::STEREO,
+/// let recording = Arc::new(PlanesBuf::from_mono(&[1.0_f32; 48_000]));
+/// let source = GrainSource::new(recording, SampleRate::HZ_48000);
+/// let (mut cloud, _knobs) = Grains::new(
+///     ChannelMap::MONO,
 ///     source,
 ///     MaxGrains::new(64).unwrap(),
-///     7,
-///     Hz::new(20.0),
-///     Seconds::new(0.08),
+///     7,                  // the seed
+///     Hz::new(20.0),      // grains a second
+///     Seconds::new(0.01), // each 480 samples long
 /// );
-/// let (declaration, _processor) = prepare_alone(&mut cloud, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut cloud, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// assert!((rig.audio_output(out).plane(0)[240] - 1.0).abs() < 0.01);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the density control input, mono: octaves |
+/// | audio input 1 | the length control input, mono: seconds |
+/// | audio input 2 | the position control input, mono: added |
+/// | audio input 3 | the pitch control input, mono: cents |
+/// | audio input 4 | the position jitter control input, mono: added |
+/// | audio input 5 | the timing jitter control input, mono: added |
+/// | audio output 0 | the grains, with the channels given to [`new`](Self::new) |
+///
+/// The knobs and inputs are read every [`GRID`](crate::GRID) samples and shape the grains that
+/// start from then on.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The node never rests.
+///
+/// # Preparing again
+///
+/// Preparing the node again starts the same scatter from the beginning. It fails while the
+/// processor from the last time still exists, as the count of dropped grains has one writer.
 #[derive(Debug)]
 pub struct Grains<F: Float> {
     map: ChannelMap,
@@ -93,9 +123,10 @@ pub struct Grains<F: Float> {
 }
 
 impl<F: Float> Grains<F> {
-    /// Grains of `source` over `map`, at most `grains` at once, `density` a second and `length`
-    /// long, and the cells that move them: the start of the source, no transposing and no
-    /// scatter.
+    /// Creates a player of grains of `source`, and the knobs that move it.
+    ///
+    /// At most `grains` sound at once. They start at the beginning of the recording, at its own
+    /// pitch and with no scatter. See [`Grains`] for an example.
     #[must_use]
     pub fn new(
         map: ChannelMap,

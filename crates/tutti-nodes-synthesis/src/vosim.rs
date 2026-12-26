@@ -12,51 +12,80 @@ use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized};
 
-/// The cells an app writes to move a [`Vosim`]; clones share the cells.
+/// The knobs of a [`Vosim`] node.
+///
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct VosimControls {
-    /// The pitch: the rate of the pulse trains, clamped to 1 Hz up to half the sample rate. A
-    /// control input adds octaves to it, at every frame.
+    /// The pitch, in hertz: how often a new train of pulses starts.
+    ///
+    /// It is kept from 1 Hz to half the sample rate. A control input moves it in octaves, at every
+    /// sample.
     pub fundamental: Param<Hz>,
-    /// The formant: the reciprocal of a pulse's width, clamped to 1 Hz up to 0.499 of the sample
-    /// rate. A control input adds octaves to it.
+    /// The *formant*, a strong band of frequencies that gives the tone its vowel.
+    ///
+    /// Each pulse lasts `1 / formant` seconds. It is kept from 1 Hz to 0.499 of the sample rate. A
+    /// control input moves it in octaves.
     pub formant: Param<Hz>,
-    /// Each pulse's height as a share of the one before. A control input adds to it.
+    /// Each pulse's height as a share of the one before, from 0 to 1. A control input adds to it.
     pub decay: Param<Normalized>,
-    /// The height of the first pulse. A control input adds decibels to it, at every frame.
+    /// The height of the first pulse. A control input adds decibels, at every sample.
+    ///
+    /// The node limits it to [`MAX_AMPLITUDE`](crate::MAX_AMPLITUDE).
     pub amplitude: Param<Amplitude>,
 }
 
-/// VOSIM, over tutti-dsp-synthesis' `Vosim`: each period of the pitch, a train of squared-sine
-/// pulses whose width places a formant. The pulses are positive, so the output has a DC part.
+/// A vowel-like tone made of short bursts, by the method called *VOSIM*.
+///
+/// In each cycle of the pitch a few pulses follow each other, each a squared sine and a little
+/// lower than the one before. How short they are sets the formant. The pulses are all positive, so
+/// the output is not centred on zero.
+///
+/// It starts with a decay of 0.8 and an amplitude of 1.
+///
+/// # Examples
+///
+/// Four pulses at a formant of 700 Hz take 274 samples of the 436 in a cycle of 110 Hz. The rest is
+/// silence:
+///
+/// ```
+/// use tutti_nodes_synthesis::{PulseCount, Vosim};
+/// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let pulses = PulseCount::new(4).unwrap();
+/// let (mut voice, _knobs) = Vosim::<f32>::new(pulses, Hz::new(110.0), Hz::new(700.0));
+///
+/// let mut rig = NodeRig::prepare(&mut voice, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(436), start)?;
+///
+/// let wave = rig.audio_output(out).plane(0);
+/// assert!(wave.iter().all(|&x| x >= 0.0));
+/// let peak = wave.iter().fold(0.0f32, |p, &x| p.max(x));
+/// assert!((peak - 1.0).abs() < 0.01); // the first pulse
+/// assert_eq!(wave[350], 0.0); // after the fourth
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 ///
 /// # Ports
 ///
-/// 1. audio inputs 0 to 3: the control inputs of the fundamental (octaves), the formant (octaves),
-///    the decay and the amplitude (decibels), mono;
-/// 2. audio output 0: the pulses, mono.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the fundamental control input, mono: octaves |
+/// | audio input 1 | the formant control input, mono: octaves |
+/// | audio input 2 | the decay control input, mono: added |
+/// | audio input 3 | the amplitude control input, mono: decibels |
+/// | audio output 0 | the pulses, mono |
 ///
-/// The formant and decay are read on the [`GRID`](crate::GRID), the fundamental and amplitude at
-/// every frame.
+/// The fundamental and amplitude are read at every sample, the formant and decay every
+/// [`GRID`](crate::GRID) samples.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node never reports idle.
-///
-/// # Example
-///
-/// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_synthesis::{PulseCount, Vosim};
-/// use tutti_units::Hz;
-///
-/// let pulses = PulseCount::new(4).unwrap();
-/// let (mut voice, _controls) = Vosim::<f32>::new(pulses, Hz::new(110.0), Hz::new(700.0));
-/// let (declaration, _processor) = prepare_alone(&mut voice, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 4);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// There is no latency. The node never rests.
 #[derive(Debug)]
 pub struct Vosim<F> {
     pulses: PulseCount,
@@ -65,8 +94,9 @@ pub struct Vosim<F> {
 }
 
 impl<F: Float> Vosim<F> {
-    /// Trains of `pulses` pulses at `fundamental`, with their formant at `formant`, and the cells
-    /// that move them: a decay of 0.8 and an amplitude of 1.
+    /// Creates a node with `pulses` pulses a cycle, and the knobs that move it.
+    ///
+    /// See [`Vosim`] for an example.
     #[must_use]
     pub fn new(pulses: PulseCount, fundamental: Hz, formant: Hz) -> (Self, VosimControls) {
         let controls = VosimControls {

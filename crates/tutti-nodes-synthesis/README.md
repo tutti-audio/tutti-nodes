@@ -1,34 +1,65 @@
 # tutti-nodes-synthesis
 
-Synthesis source nodes for the tutti graph: each makes a stream from its controls alone.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Node | What it does | Ports, in order |
-|---|---|---|
-| `Fm<F>` | A voice of up to six sine operators in frequency modulation, oversampled. | frequency, level, index and feedback control inputs, output |
-| `Additive<F>` | A sum of sine partials below Nyquist. | frequency and level control inputs, output |
-| `Vosim<F>` | Trains of squared-sine pulses, whose width places a formant. | fundamental, formant, decay and amplitude control inputs, output |
-| `Fof<F>` | Formant-wave-function synthesis: a damped sine each period. | fundamental, formant, bandwidth, rise, duration and amplitude control inputs, output |
-| `Grains<F>` | Grains of a recording under Hann windows. | density, length, position, pitch, position jitter and timing jitter control inputs, output |
+Synthesizer voices for an audio graph: FM, additive, vowel-like and granular sound.
 
-None has a signal input or reports idle: a voice is shaped by an `Envelope` of `tutti-nodes-modulation` through a `Vca` of
-`tutti-nodes-gain`. Every output is mono but `Grains`, which has the map it is given. `Fof` and `Grains` count the grains they
-drop.
+- Bells and electric pianos (FM), organ tones (additive), singing vowels, and clouds of grains from a recording.
+- Change pitch and colour from any thread, or let another signal move them.
 
-```rust
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_synthesis::{Additive, HarmonicSeries, PartialCount, Partials};
-use tutti_units::{Amplitude, Hz};
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let saw = Partials::harmonics(HarmonicSeries::Sawtooth, PartialCount::new(16).unwrap());
-let (mut node, controls) = Additive::<f32>::new(saw, Hz::new(110.0));
-controls.level.store(Amplitude::clamped(0.5));
+## Example
 
-let (declaration, _processor) = prepare_alone(&mut node, &RenderConfig::default())?;
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+```toml
+[dependencies]
+tutti-nodes-synthesis = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-The crate adapts generators of `tutti-dsp-synthesis` to the node interface and holds none of its own.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+A bright FM tone:
+
+```rust
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
+use tutti_units::{Hz, ModulationIndex};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    // Two sine waves: the first bends the second.
+    let patch = FmPatch::new(Algorithm::chain(OperatorCount::new(2).unwrap()));
+    let (voice, knobs) = Fm::<f32>::new(patch, Hz::new(440.0));
+    knobs.index.store(ModulationIndex::clamped(2.0)); // how strongly: more is brighter
+
+    // Add the voice and a speaker, and wire them.
+    let voice_key = NodeKey::new(1);
+    let [voice_out] = graph.add(voice_key, voice)?.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
+    graph.connect(Wire::audio(Port::new(voice_key, voice_out), speaker))?;
+    graph.commit()?;
+
+    // On the audio thread: compute 100 ms.
+    let mut peak = 0.0f32;
+    renderer.render(Samples::new(4_800), |_, _, planes| {
+        peak = planes.plane(0).iter().fold(peak, |p, x| p.max(x.abs()));
+    });
+    assert!(peak > 0.9 && peak < 1.1);
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-synthesis/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-synthesis`.
+
+The optional `serde` feature saves and loads settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

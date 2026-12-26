@@ -3,7 +3,7 @@ name = "tutti-nodes-synthesis"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Synthesis source nodes for the tutti graph: FM, additive, VOSIM, FOF and granular, each with its controls as cells and control inputs"
+description = "Synthesizer nodes for an audio graph: FM, additive, vowel-like (VOSIM, FOF) and granular"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -53,6 +53,8 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples play a voice through a graph.
+tutti-graph.workspace = true
 
 [[test]]
 name = "synthesis"
