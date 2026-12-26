@@ -53,6 +53,28 @@ impl Outputs {
     }
 }
 
+/// A count of outputs is saved as its number.
+#[cfg(feature = "serde")]
+impl serde::Serialize for Outputs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(self.0 as u64)
+    }
+}
+
+/// Read back through [`Outputs::new`].
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Outputs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let count = <usize as serde::Deserialize>::deserialize(deserializer)?;
+        Self::new(count).ok_or_else(|| {
+            serde::de::Error::custom(format_args!(
+                "an SFZ node has 1 to {} outputs, not {count}",
+                Self::MAX
+            ))
+        })
+    }
+}
+
 impl Default for Outputs {
     fn default() -> Self {
         Self(1)
@@ -61,6 +83,8 @@ impl Default for Outputs {
 
 /// What an [`SfzNode`] is built with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct SfzConfig {
     /// How many voices sound at once, 64 unless said otherwise. A voice is one region sounding
     /// one note, so one note can take several.

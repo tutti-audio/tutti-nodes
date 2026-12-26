@@ -19,6 +19,8 @@ Which regions a note starts, releases and turns off, and how a region sounds, ar
 `tutti-sfz`'s, whose documentation states how the format is read. The node keeps each channel's
 controllers and the voices.
 
+The `serde` feature adds `Serialize` and `Deserialize` to `SfzConfig` and its `Outputs`.
+
 ## Outputs, level and controllers
 
 A node has one stereo output, or as many as its config asks for, and after them the four sends

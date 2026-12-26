@@ -35,6 +35,9 @@ assert!(matches!(commands, [VoiceCommand::Start { .. }]));
 
 It is no node and takes nothing of the tutti graph. Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
 
+The `serde` feature, which enables no `std`, adds `Serialize` and `Deserialize` to the rules a preset names: `Mode`,
+`Retrigger`, `Order` and `Steal`.
+
 ## License
 
 Licensed under either of Apache License, Version 2.0 or MIT license at your option.

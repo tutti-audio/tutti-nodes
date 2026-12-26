@@ -54,6 +54,7 @@ pub(crate) mod sealed {
 /// The response of an [`SvfFilter`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SvfResponse {
     /// Low-pass, 12 dB an octave.
     #[default]
@@ -132,6 +133,8 @@ impl VoiceFilter for SvfFilter {}
 /// [`LadderSaturation::PerStage`] costs about an order of magnitude more a frame than
 /// [`LadderSaturation::Input`], the default.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct LadderFilter {
     /// The response and its slope: low-pass or high-pass, 12 or 24 dB an octave.
     pub ladder_type: LadderType,

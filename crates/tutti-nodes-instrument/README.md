@@ -10,6 +10,10 @@ Instruments for the tutti graph: an event input's notes on voices, in stereo.
 
 Part of [tutti-nodes](https://github.com/tutti-audio/tutti-nodes).
 
+The `serde` feature adds `Serialize` and `Deserialize` to what a preset of a subtractive synth names: `Wave`,
+`LfoShape`, `SvfResponse`, `LadderFilter` with its `LadderType` and `LadderSaturation`, `NoiseColour`, `Unison`, and
+the rules of `tutti-voice-allocation`.
+
 ## License
 
 Licensed under either of Apache License, Version 2.0 or MIT license at your option.

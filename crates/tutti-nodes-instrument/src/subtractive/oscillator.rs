@@ -12,6 +12,7 @@ use super::GRID;
 /// The wave of one of a [`SubtractiveVoice`](crate::SubtractiveVoice)'s oscillators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Wave {
     /// A rising sawtooth.
     #[default]

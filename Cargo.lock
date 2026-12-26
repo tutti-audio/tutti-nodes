@@ -1635,6 +1635,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
  "num-complex",
+ "serde",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-nonlinear",
@@ -1765,6 +1766,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "rand_core",
  "rand_xoshiro",
+ "serde",
  "tutti-units",
 ]
 
@@ -1788,6 +1790,7 @@ name = "tutti-dsp-oscillator"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "tutti-units",
 ]
 
@@ -2290,6 +2293,7 @@ name = "tutti-mpe"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d6119cf191ae0a56c231fbc5d53cfbbc54246f5c#d6119cf191ae0a56c231fbc5d53cfbbc54246f5c"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",
@@ -2649,6 +2653,8 @@ dependencies = [
  "arrayvec",
  "assert_no_alloc",
  "criterion",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-analog-filter",
  "tutti-dsp-interpolation",
@@ -2881,6 +2887,8 @@ dependencies = [
  "assert_no_alloc",
  "atomic_refcell",
  "criterion",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -3533,6 +3541,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d6119cf191ae0a56c231fbc5d53cfbbc54246f5c#d6119cf191ae0a56c231fbc5d53cfbbc54246f5c"
 dependencies = [
  "bytemuck",
+ "serde",
  "thiserror",
  "tutti-midi-derive",
  "tutti-midi-set",
@@ -3547,6 +3556,8 @@ name = "tutti-voice-allocation"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-general-midi",
  "tutti-midi-ci-profiles",
  "tutti-midi-set",

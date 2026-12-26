@@ -4,6 +4,7 @@ use super::*;
 
 /// How many voices sound for a channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Mode {
     /// Any number, up to the polyphony.
     Poly,
@@ -18,6 +19,7 @@ pub enum Mode {
 
 /// What a key struck again does while an earlier strike of it sounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Retrigger {
     /// Releases the earlier strike's voices at once, whatever holds them.
     Replace,
@@ -30,6 +32,7 @@ pub enum Retrigger {
 /// released always goes before any one still kept open; among released voices the quietest
 /// goes first. A strike never takes a voice it started itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Order {
     /// The one started longest ago.
     Oldest,
@@ -45,6 +48,7 @@ pub enum Order {
 
 /// What happens to a note when no slot is free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Steal {
     /// The note is dropped; nothing sounding is disturbed.
     Never,

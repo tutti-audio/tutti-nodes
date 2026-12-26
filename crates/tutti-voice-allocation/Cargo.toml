@@ -14,6 +14,11 @@ exclude.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` of the rules a preset names: `Mode`, `Retrigger`, `Order` and
+# `Steal`. It enables no `std`.
+serde = ["dep:serde"]
+
 [dependencies]
 tutti-ump = { workspace = true, features = ["receiver"] }
 tutti-midi1 = { workspace = true, features = ["receiver"] }
@@ -22,8 +27,11 @@ tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 tutti-general-midi = { workspace = true, features = ["mpe"] }
 tutti-mpe = { workspace = true }
 tutti-units = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 assert_no_alloc = { workspace = true }
 tutti-midi-ci-profiles = { workspace = true }
 

@@ -18,6 +18,17 @@ std-only = true
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` of the choices a subtractive synth's preset names, and of
+# tutti-voice-allocation's rules.
+serde = [
+    "dep:serde",
+    "tutti-dsp-analog-filter/serde",
+    "tutti-dsp-noise/serde",
+    "tutti-dsp-oscillator/serde",
+    "tutti-voice-allocation/serde",
+]
+
 [dependencies]
 # The replies of a block, of fixed room.
 arrayvec.workspace = true
@@ -54,8 +65,11 @@ tutti-units = { workspace = true, features = ["metrics"] }
 tutti-rt-metrics.workspace = true
 # `ChannelMap` and `Float`.
 tutti-buffers.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }

@@ -59,6 +59,7 @@ const MOST_LFO_HERTZ: f64 = 1_000.0;
 /// The wave of a [`SubtractiveVoice`]'s LFO, one of the two General MIDI 2 allows for vibrato.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LfoShape {
     /// A sine.
     #[default]
