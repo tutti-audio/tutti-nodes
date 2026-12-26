@@ -28,7 +28,7 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo fmt --all --check
-      # Dependencies between the crates go down the levels of the README's table.
+      # Dependencies between the crates go down the levels of CONTRIBUTING's table.
       - run: cargo xtask check-layers
       # Every tutti-audio repository is in Cargo.lock at one revision, or its types do not unify.
       - run: cargo xtask check-revisions

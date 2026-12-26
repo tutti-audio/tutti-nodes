@@ -1,6 +1,6 @@
 //! `check-layers`: dependencies between the workspace's crates go one way.
 //!
-//! The one list is the table of crates in `README.md`, a level for each published
+//! The one list is the table of crates in `CONTRIBUTING.md`, a level for each published
 //! crate. Every normal, build and optional dependency of a published crate on a
 //! member of the workspace (target-specific ones too) points to a lower level, so
 //! nothing published depends on an unpublished member. A dev-dependency may go
@@ -39,7 +39,7 @@ pub(crate) fn check(tree: &dyn Tree) -> Report {
     for name in levels.keys() {
         if !members.get(name).is_some_and(|m| m.published) {
             report.findings.push(format!(
-                "{name} is in the README table and is not a published crate here"
+                "{name} is in the CONTRIBUTING table and is not a published crate here"
             ));
         }
     }
@@ -47,7 +47,7 @@ pub(crate) fn check(tree: &dyn Tree) -> Report {
         let Some(&own) = levels.get(name) else {
             report
                 .findings
-                .push(format!("{name} has no row in the README table"));
+                .push(format!("{name} has no row in the CONTRIBUTING table"));
             continue;
         };
         let mut highest = None;
@@ -79,7 +79,7 @@ pub(crate) fn check(tree: &dyn Tree) -> Report {
         let computed = highest.map_or(0, |h| h + 1);
         if !wrong && own != computed {
             report.findings.push(format!(
-                "{name} is at level {own} in the README table; its dependencies put it at level {computed}"
+                "{name} is at level {own} in the CONTRIBUTING table; its dependencies put it at level {computed}"
             ));
         }
     }
@@ -92,8 +92,8 @@ pub(crate) fn check(tree: &dyn Tree) -> Report {
 /// The level of each crate, from the rows `| N | [`name`](crates/name) | .. |`.
 fn table(tree: &dyn Tree, findings: &mut Vec<String>) -> BTreeMap<String, u32> {
     let mut levels = BTreeMap::new();
-    let readme = tree.read("README.md").unwrap_or_default();
-    for row in readme.lines() {
+    let contributing = tree.read("CONTRIBUTING.md").unwrap_or_default();
+    for row in contributing.lines() {
         let mut cells = row.split('|').map(str::trim);
         let (Some(""), Some(level), Some(link)) = (cells.next(), cells.next(), cells.next()) else {
             continue;
@@ -106,7 +106,9 @@ fn table(tree: &dyn Tree, findings: &mut Vec<String>) -> BTreeMap<String, u32> {
             continue;
         };
         if levels.insert(name.to_owned(), level).is_some() {
-            findings.push(format!("{name} has more than one row in the README table"));
+            findings.push(format!(
+                "{name} has more than one row in the CONTRIBUTING table"
+            ));
         }
     }
     levels
@@ -235,7 +237,7 @@ mod tests {
         "other-name = { path = \"crates/low\", package = \"low\" }\n",
     );
 
-    const README: &str = concat!(
+    const CONTRIBUTING: &str = concat!(
         "| Level | Crate | What it is |\n|---|---|---|\n",
         "| 0 | [`low`](crates/low) | the low one |\n",
         "| 1 | [`high`](crates/high) | the high one |\n",
@@ -243,7 +245,7 @@ mod tests {
 
     /// Two crates, `high` on `low`, and an unpublished `rig`; `high` adds `extra` to its
     /// manifest and `low` adds `low_extra`.
-    fn tree(low_extra: &str, extra: &str, readme: &str) -> Memory {
+    fn tree(low_extra: &str, extra: &str, contributing: &str) -> Memory {
         let low = format!("[package]\nname = \"low\"\n{low_extra}");
         let high = format!(
             "[package]\nname = \"high\"\n[dependencies]\nlow.workspace = true\nserde = \"1\"\n{extra}"
@@ -252,7 +254,7 @@ mod tests {
         Memory(
             [
                 ("Cargo.toml", ROOT),
-                ("README.md", readme),
+                ("CONTRIBUTING.md", contributing),
                 ("crates/low/Cargo.toml", &low),
                 ("crates/high/Cargo.toml", &high),
                 ("testing/rig/Cargo.toml", rig),
@@ -263,14 +265,14 @@ mod tests {
         )
     }
 
-    fn findings(low_extra: &str, extra: &str, readme: &str) -> Vec<String> {
-        check(&tree(low_extra, extra, readme)).findings
+    fn findings(low_extra: &str, extra: &str, contributing: &str) -> Vec<String> {
+        check(&tree(low_extra, extra, contributing)).findings
     }
 
     #[test]
     fn dependencies_that_go_down_and_a_dev_dependency_that_goes_up_pass() {
         let up = "[dev-dependencies]\nhigh = { path = \"../high\" }\nrig = { path = \"../../testing/rig\" }\n";
-        assert_eq!(findings(up, "", README), Vec::<String>::new());
+        assert_eq!(findings(up, "", CONTRIBUTING), Vec::<String>::new());
     }
 
     #[test]
@@ -283,7 +285,7 @@ mod tests {
         ] {
             let up = format!("{table}\nhigh = {{ path = \"../high\" }}\n");
             assert_eq!(
-                findings(&up, "", README),
+                findings(&up, "", CONTRIBUTING),
                 [format!(
                     "low (level 0) depends on high (level 1){how}: a dependency goes to a lower level"
                 )],
@@ -298,25 +300,25 @@ mod tests {
             "[dependencies]\nalias = { path = \"../high\", package = \"high\" }\n",
             "[dependencies.alias]\npath = \"../high\"\npackage = \"high\"\n",
         ] {
-            assert_eq!(findings(up, "", README).len(), 1, "{up}");
+            assert_eq!(findings(up, "", CONTRIBUTING).len(), 1, "{up}");
         }
         // Renamed in the root, taken with `workspace = true`: it is `low`, so `high` stays at 1.
         let inherited = "other-name.workspace = true\n";
-        assert_eq!(findings("", inherited, README), Vec::<String>::new());
+        assert_eq!(findings("", inherited, CONTRIBUTING), Vec::<String>::new());
     }
 
     #[test]
     fn a_published_crate_on_an_unpublished_one_fails() {
         let up = "[dependencies]\nrig = { path = \"../../testing/rig\" }\n";
         assert_eq!(
-            findings(up, "", README),
+            findings(up, "", CONTRIBUTING),
             ["low depends on rig, which has no level"]
         );
     }
 
     #[test]
     fn an_optional_dependency_goes_down_and_raises_the_level() {
-        let flat = README.replace("| 1 | [`high`]", "| 0 | [`high`]");
+        let flat = CONTRIBUTING.replace("| 1 | [`high`]", "| 0 | [`high`]");
         let mut tree = tree("", "", &flat);
         tree.0.insert(
             "crates/high/Cargo.toml".to_owned(),
@@ -329,7 +331,8 @@ mod tests {
                 "high (level 0) depends on low (level 0) [optional]: a dependency goes to a lower level"
             ]
         );
-        tree.0.insert("README.md".to_owned(), README.to_owned());
+        tree.0
+            .insert("CONTRIBUTING.md".to_owned(), CONTRIBUTING.to_owned());
         assert_eq!(check(&tree).findings, Vec::<String>::new());
     }
 
@@ -337,24 +340,24 @@ mod tests {
     fn the_table_names_each_published_crate_once_at_its_level() {
         let cases = [
             (
-                README.replace("| 1 | [`high`]", "| 2 | [`high`]"),
-                "high is at level 2 in the README table; its dependencies put it at level 1",
+                CONTRIBUTING.replace("| 1 | [`high`]", "| 2 | [`high`]"),
+                "high is at level 2 in the CONTRIBUTING table; its dependencies put it at level 1",
             ),
             (
-                README.replace("| 0 | [`low`](crates/low) | the low one |\n", ""),
-                "low has no row in the README table",
+                CONTRIBUTING.replace("| 0 | [`low`](crates/low) | the low one |\n", ""),
+                "low has no row in the CONTRIBUTING table",
             ),
             (
-                format!("{README}| 1 | [`gone`](crates/gone) | |\n"),
-                "gone is in the README table and is not a published crate here",
+                format!("{CONTRIBUTING}| 1 | [`gone`](crates/gone) | |\n"),
+                "gone is in the CONTRIBUTING table and is not a published crate here",
             ),
             (
-                format!("{README}| 1 | [`high`](crates/high) | |\n"),
-                "high has more than one row in the README table",
+                format!("{CONTRIBUTING}| 1 | [`high`](crates/high) | |\n"),
+                "high has more than one row in the CONTRIBUTING table",
             ),
         ];
-        for (readme, finding) in cases {
-            let found = findings("", "", &readme);
+        for (contributing, finding) in cases {
+            let found = findings("", "", &contributing);
             assert!(found.iter().any(|f| f == finding), "{finding}: {found:?}");
         }
     }
@@ -375,7 +378,7 @@ mod tests {
         );
         assert!(!check(&Memory(Default::default())).findings.is_empty());
         assert_eq!(
-            findings("not toml\n", "", README)[0],
+            findings("not toml\n", "", CONTRIBUTING)[0],
             "crates/low/Cargo.toml: line 3 is not TOML this reads"
         );
     }
