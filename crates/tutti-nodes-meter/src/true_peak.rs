@@ -11,35 +11,49 @@ use tutti_param::Controls;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame};
 
-/// What an app writes to move a [`TruePeakMeter`]: the request that clears the kept peak.
+/// The reset and the readings of a [`TruePeakMeter`].
+///
+/// Keep it when the node goes into the graph. Clones are the same meter.
 #[derive(Clone, Debug, Controls)]
 pub struct TruePeakControls {
-    /// Clears the kept peak; the next block measures from nothing.
+    /// Forgets the highest peak so far.
     #[controls(skip)]
     pub reset: Reset,
-    /// What the app reads of the meter.
+    /// What the meter measured.
     #[controls(skip)]
     pub readings: TruePeakReadings,
 }
 
-/// The readings a [`TruePeakMeter`] writes; clones read the same cells.
+/// The readings of a [`TruePeakMeter`].
+///
+/// Each is the highest peak since the start or the last reset, in dB TP (decibels relative to
+/// full scale, peaks between samples included). Silence is `-inf`. Clones read the same meter.
 #[derive(Clone, Debug)]
 pub struct TruePeakReadings {
-    /// The largest true peak of any channel since the start or the last reset, in dB TP; silence
-    /// is `-inf`.
+    /// The highest peak of any channel.
     pub peak: Readout<Db>,
     channels: Box<[Readout<Db>]>,
 }
 
 impl TruePeakReadings {
-    /// The largest true peak of channel `channel` since the start or the last reset, in dB TP;
-    /// silence is `-inf`. `None` for a channel the meter lacks.
+    /// Returns the highest peak of `channel`, or `None` if the meter has no such channel.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_meter::TruePeakMeter;
+    ///
+    /// let (_node, controls) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
+    /// assert!(controls.readings.channel(1).is_some());
+    /// assert!(controls.readings.channel(2).is_none());
+    /// ```
     #[must_use]
     pub fn channel(&self, channel: usize) -> Option<Reading<Db>> {
         self.channels.get(channel).map(Readout::get)
     }
 
-    /// The channels that are read.
+    /// Returns the number of channels measured.
     #[must_use]
     pub fn channels(&self) -> usize {
         self.channels.len()
@@ -53,48 +67,65 @@ struct TruePeakWriters {
     channels: Box<[Writer<Db>]>,
 }
 
-/// A true-peak meter: the largest magnitude of the signal oversampled four times by the 48-tap
-/// interpolating filter of ITU-R BS.1770-5 Annex 2, kept until the app resets it. It has no
-/// output.
+/// A true-peak meter: the highest peak of a signal, including those between its samples.
+///
+/// A wave can rise higher between two samples than either of them, and then distort on playback.
+/// A sample peak meter, such as [`LevelMeter`](crate::LevelMeter) with
+/// [`Level::Peak`](crate::Level::Peak), cannot see that.
+///
+/// The meter keeps the highest peak it has seen until you reset it.
+///
+/// A NaN in the signal does not count. An infinity reads as the largest number there is, until the
+/// next reset.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new).
+/// It has no audio output and no control input.
 ///
-/// There is no control input, since nothing the meter does is moved while it runs;
-/// [`TruePeakControls`] has the request that clears the hold. The meter has no audio output, as
-/// [`LevelMeter`](crate::LevelMeter) explains.
+/// # Latency, tail and idle
 ///
-/// # Readings
+/// A meter adds no latency and has no tail. It never rests.
 ///
-/// A [`Readout`] for each channel and one for the largest of them, each written every block: the
-/// kept peak in dB TP, stamped with the output frame at the end of the block. A NaN in the signal does not count as a peak, and an infinity holds the
-/// largest peak an `f64` has until the reset. The filter's coefficients are the standard's for
-/// 48 kHz; the dsp meter reads any rate with them, within the standard's allowance at 48 kHz and
-/// above.
+/// # Examples
 ///
-/// # Latency and idle
-///
-/// A meter has no latency. It never reports idle, because the kept peak is a running state a
-/// skip would not change but the stamp of each block is what tells a reader the graph is running.
-///
-/// # Example
+/// A tone at a quarter of the sample rate, sampled beside its crests. No sample is above 0.707
+/// (-3 dB), yet the wave reaches full scale (0 dB). Here the node runs alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::TruePeakMeter;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut meter, controls) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
-/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
-/// assert!(declaration.audio_outputs().is_empty());
-/// controls.reset.request();
-/// assert_eq!(controls.readings.peak.get().value(), None);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut meter, controls) = TruePeakMeter::<f32>::new(ChannelMap::MONO);
+///
+/// let mut rig = NodeRig::prepare(&mut meter, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// for (n, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///     // A quarter turn per sample, starting half way to the crest.
+///     *x = (std::f32::consts::FRAC_PI_2 * n as f32 + std::f32::consts::FRAC_PI_4).sin();
+/// }
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let peak = controls.readings.peak.get().value().unwrap();
+/// assert!(peak.get().abs() < 0.1); // 0 dB, not -3 dB
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Specification
+///
+/// The meter is that of ITU-R BS.1770-5, Annex 2. It works out three more points between every
+/// two samples (*four times oversampling*) with the example filter the standard gives. At the
+/// quarter-rate tone above it is within 0.17 dB of the true peak, and within 0.69 dB at any
+/// frequency.
+///
+/// The standard's filter is written for 48 kHz and allows less oversampling at higher rates. This
+/// meter oversamples four times at every rate, which is within that allowance at 48 kHz and above.
 #[derive(Debug)]
 pub struct TruePeakMeter<F> {
     map: ChannelMap,
@@ -104,8 +135,18 @@ pub struct TruePeakMeter<F> {
 }
 
 impl<F: Float> TruePeakMeter<F> {
-    /// A meter over `map`, and the request that clears it, with the readings it writes in
-    /// [`readings`](TruePeakControls::readings). Allocates.
+    /// Creates a meter for a signal with the channels of `map`, with its reset and readings.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_meter::TruePeakMeter;
+    ///
+    /// let (_node, controls) = TruePeakMeter::<f32>::new(ChannelMap::STEREO);
+    /// assert_eq!(controls.readings.channels(), 2);
+    /// assert_eq!(controls.readings.peak.get().value(), None);
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, TruePeakControls) {
         let (peak_writer, peak) = cell();

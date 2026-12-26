@@ -14,100 +14,158 @@ use tutti_param::Controls;
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Db, Frame, Seconds};
 
-/// What an app writes to move a [`LoudnessMeter`]: the request that starts the measurement again.
+/// The reset and the readings of a [`LoudnessMeter`].
+///
+/// Keep it when the node goes into the graph. Clones are the same meter.
 #[derive(Clone, Debug, Controls)]
 pub struct LoudnessControls {
-    /// Clears the integrated loudness and the loudness range, the windows of the momentary and
-    /// short-term loudness and the true peaks; the next block measures from nothing.
+    /// Starts the measurement again, as at the beginning of a new song.
     #[controls(skip)]
     pub reset: Reset,
-    /// What the app reads of the meter.
+    /// What the meter measured.
     #[controls(skip)]
     pub readings: LoudnessReadings,
 }
 
-/// The readings a [`LoudnessMeter`] writes; clones read the same cells.
+/// The readings of a [`LoudnessMeter`].
 ///
-/// A loudness is in LUFS (LKFS), and the loudness range in LU; both are a [`Db`]. A reading holds
-/// `None` until its window has filled, and `-inf` for silence.
+/// A loudness is in LUFS (also written LKFS), where -23 LUFS is the level European broadcasters
+/// aim at. The loudness range is in LU, a difference in loudness. Both come as a [`Db`].
+///
+/// Each value is `None` until there is something to report. Clones read the same meter.
 #[derive(Clone, Debug)]
 pub struct LoudnessReadings {
-    /// The last gating block of 400 ms, not gated (EBU Tech 3341).
+    /// The loudness of the last 400 ms.
+    ///
+    /// `None` for the first 400 ms, then `-inf` for silence.
     pub momentary: Readout<Db>,
-    /// The last 3 s, not gated (EBU Tech 3341).
+    /// The loudness of the last 3 s.
+    ///
+    /// `None` for the first 3 s, then `-inf` for silence.
     pub short_term: Readout<Db>,
-    /// Everything since the start or the last reset, gated (BS.1770-5, eq. 5 to 7). Refreshed
-    /// once per second of output frames.
+    /// The loudness of the whole programme so far, since the start or the last reset.
+    ///
+    /// This is the figure a delivery specification asks for. Quiet stretches are left out of it,
+    /// and it is `None` while nothing has been louder than -70 LUFS. It is written once per second.
     pub integrated: Readout<Db>,
-    /// The loudness range of everything since the start or the last reset (EBU Tech 3342).
-    /// Refreshed once per second of output frames.
+    /// The *loudness range* of the programme so far: how much its loudness varies, in LU.
+    ///
+    /// It is `None` until 3 s of sound louder than -70 LUFS. It is written once per second.
     pub range: Readout<Db>,
     true_peaks: Box<[Readout<Db>]>,
 }
 
 impl LoudnessReadings {
-    /// The largest true peak of channel `channel` since the start or the last reset, in dB TP
-    /// (BS.1770-5 Annex 2, the "maximum true peak level" of EBU Tech 3341); silence is `-inf`.
-    /// Every channel of the map has one, the LFE too, which has no weight in the loudness.
-    /// `None` for a channel the meter lacks.
+    /// Returns the highest *true peak* of `channel` since the start or the last reset.
+    ///
+    /// `None` if the meter has no such channel. The value is in dB TP (decibels relative to full
+    /// scale, peaks between samples included), and `-inf` for silence. Every channel has one, the
+    /// low-frequency effects channel too.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_meter::LoudnessMeter;
+    ///
+    /// let (_node, controls) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
+    /// assert!(controls.readings.true_peak(1).is_some());
+    /// assert!(controls.readings.true_peak(2).is_none());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn true_peak(&self, channel: usize) -> Option<Reading<Db>> {
         self.true_peaks.get(channel).map(Readout::get)
     }
 
-    /// The channels that have a true peak.
+    /// Returns the number of channels that have a true peak.
     #[must_use]
     pub fn channels(&self) -> usize {
         self.true_peaks.len()
     }
 }
 
-/// A loudness meter of a signal: the measurement of ITU-R BS.1770-5 over `tutti-dsp-dynamics`'
-/// `LoudnessMeter` and the true peak of each channel of its `TruePeakMeter`, with no output.
+/// A loudness meter: how loud a programme sounds, in LUFS.
+///
+/// Broadcasters and streaming services give their delivery levels in this unit. Unlike a level
+/// meter it weighs low and high frequencies as the ear does, and it adds up all the channels into
+/// one figure. It also reads the true peak of each channel.
+///
+/// For a plain level of each channel, use [`LevelMeter`](crate::LevelMeter).
+///
+/// The channels must be the speakers of a known layout, such as mono, stereo or 5.1, because a
+/// speaker's place sets its weight.
+///
+/// The true peaks are of the signal as it comes in, before any weighting.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new).
+/// It has no audio output and no control input.
 ///
-/// The map must be a layout of a known sound system (a discrete map has no speaker angles to weigh
-/// by), and the channels are weighted by their place: the surrounds 1.41, the LFE nothing. There is
-/// no control input, since the meter has no value an app moves while it runs; [`LoudnessControls`]
-/// has the request that starts it again. The meter has no audio output, as [`LevelMeter`](crate::LevelMeter)
-/// explains.
+/// # Latency, tail and idle
 ///
-/// # Readings
+/// A meter adds no latency and has no tail. It never rests, so silence counts as time passing.
 ///
-/// [`LoudnessReadings`] holds four [`Readout`]s of loudness and one of the true peak of each
-/// channel ([`true_peak`](LoudnessReadings::true_peak)). The momentary and short-term loudness and
-/// the true peaks are written every block; the true peaks are of the unweighted signal, oversampled
-/// as [`TruePeakMeter`](crate::TruePeakMeter) does it. The integrated loudness and the loudness range are each a pass over a histogram of
-/// 1000 bins, so they are written once per second of output frames, by the block that reaches a new
-/// second, and by the block that takes a reset; before the first of those they are
-/// [`Reading::none`](crate::Reading::none). The histograms are a fixed size, so the pass and the meter's memory do not
-/// grow with the programme, and nothing is left out of a long one.
+/// The momentary and short-term loudness and the true peaks are written every block. The
+/// integrated loudness and the range are written by each block that reaches a new second, and by
+/// the block that takes a reset.
 ///
-/// # Latency and idle
+/// # Examples
 ///
-/// A meter has no latency. It never reports idle: its integrated loudness is a running measurement
-/// whose store a skipped silence would not advance, and every reading is stamped with the frame of
-/// its block, which a reader needs to advance to tell a quiet signal from a stalled graph.
-///
-/// # Example
+/// The test signal of BS.1770: a 997 Hz sine at full scale in one channel reads -3.01 LUFS. Here
+/// the node runs alone, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::LoudnessMeter;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut meter, controls) = LoudnessMeter::<f32>::new(ChannelMap::STEREO)?;
-/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
-/// assert_eq!(controls.readings.momentary.get().value(), None);
+/// let (mut meter, controls) = LoudnessMeter::<f32>::new(ChannelMap::MONO)?;
+///
+/// let mut rig = NodeRig::prepare(&mut meter, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+///
+/// // Four seconds at 48 kHz, in blocks of 480 samples.
+/// for block in 0..400u32 {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().take(480).enumerate() {
+///         let n = f64::from(block * 480 + i as u32);
+///         *x = (std::f64::consts::TAU * 997.0 * n / 48_000.0).sin() as f32;
+///     }
+/// #     let start = OutputFrame::new(
+/// #         Frame::new(u64::from(block) * 480),
+/// #         Alignment::ZERO,
+/// #         Arrival::ZERO,
+/// #     );
+///     rig.run(Samples::new(480), start)?;
+/// }
+///
+/// let loudness = controls.readings.integrated.get().value().unwrap();
+/// assert!((loudness.get() + 3.01).abs() < 0.02);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Specification
+///
+/// The measurement is that of ITU-R BS.1770-5, with the time windows of the European Broadcasting
+/// Union (EBU):
+///
+/// - Each channel is filtered to weigh frequencies as the ear does, then the powers are added with
+///   a weight for each speaker (Annex 1, equations 1 to 4).
+/// - Speakers at the listener's side weigh 1.41, the others 1, and the low-frequency effects
+///   channel nothing (Annex 3, Table 4).
+/// - The integrated loudness first drops 400 ms stretches under -70 LUFS, then those more than
+///   10 LU under the average of the rest (Annex 1, equations 5 to 7).
+/// - The momentary and short-term windows, 400 ms and 3 s, are those of EBU Tech 3341.
+/// - The loudness range is that of EBU Tech 3342.
+/// - The true peak is measured as [`TruePeakMeter`](crate::TruePeakMeter) does (Annex 2).
+///
+/// The meter's memory does not grow with the programme. To that end it counts loudness in steps
+/// of 0.1 LU, so a stretch within 0.1 LU of the second threshold can fall on either side of it.
 #[derive(Debug)]
 pub struct LoudnessMeter<F> {
     map: ChannelMap,
@@ -118,13 +176,30 @@ pub struct LoudnessMeter<F> {
 }
 
 impl<F: Float> LoudnessMeter<F> {
-    /// A meter over `map`, and the request that clears it, with the readings it writes in
-    /// [`readings`](LoudnessControls::readings). Allocates.
+    /// Creates a meter for a signal with the channels of `map`, with its reset and readings.
     ///
     /// # Errors
     ///
-    /// [`ChannelWeightError`] when `map` is ambisonic or its channels are not the speakers of a
-    /// sound system.
+    /// Returns [`ChannelWeightError`] if:
+    ///
+    /// - `map` is ambisonic (a format that describes a sound field rather than speakers);
+    /// - its channels are not speakers, or not those of a known layout.
+    ///
+    /// Adding the node to a graph fails if the sample rate is under about 3.4 kHz, too low for its
+    /// filter.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelCount, ChannelMap};
+    /// use tutti_nodes_meter::LoudnessMeter;
+    ///
+    /// assert!(LoudnessMeter::<f32>::new(ChannelMap::STEREO).is_ok());
+    ///
+    /// // Two channels with no speaker named have no weights.
+    /// let unnamed = ChannelMap::Discrete(ChannelCount::clamped(2));
+    /// assert!(LoudnessMeter::<f32>::new(unnamed).is_err());
+    /// ```
     pub fn new(map: ChannelMap) -> Result<(Self, LoudnessControls), ChannelWeightError> {
         let weights = channel_weights(&map)?;
         let (momentary_writer, momentary) = cell();

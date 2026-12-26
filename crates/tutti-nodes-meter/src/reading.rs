@@ -1,5 +1,5 @@
-//! The reading a meter publishes: a quantity and the output frame it covers, copied whole by a
-//! reader, and the cells that carry it.
+//! The reading a meter gives: a value and the frame it was measured up to, and how it leaves the
+//! audio thread.
 
 use bytemuck::{Pod, Zeroable};
 use core::marker::PhantomData;
@@ -10,9 +10,20 @@ use tutti_rt_seqlock::{Attempt, SeqLockReader, SeqLockWriter};
 use tutti_rt_slot::{Returned, SlotReceiver, SlotSender, slot};
 use tutti_units::{Bipolar, Db, Frame};
 
-/// A quantity a [`Reading`] holds, stored as the `f64` its [`tutti_units::Quantity::get`] gives.
+/// A unit a [`Reading`] can hold: [`Db`] or [`Bipolar`].
 pub trait ReadingValue: tutti_units::Quantity + 'static {
-    /// The quantity stored as `value`, or `None` for a value the quantity refuses.
+    /// Returns `value` in this unit, or `None` if the unit does not allow it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_meter::ReadingValue;
+    /// use tutti_units::Bipolar;
+    ///
+    /// assert!(Bipolar::from_f64(-1.0).is_some());
+    /// // A correlation or a balance stays within -1 to 1.
+    /// assert!(Bipolar::from_f64(1.5).is_none());
+    /// ```
     #[must_use]
     fn from_f64(value: f64) -> Option<Self>;
 }
@@ -29,20 +40,24 @@ impl ReadingValue for Bipolar {
     }
 }
 
-/// A quantity and the output frame it covers, exactly as the node measured them.
+/// One measurement: a value, and the frame it was measured up to.
 ///
-/// [`frame`](Self::frame) is the output frame the reading is current at: the measurement covers
-/// every frame before it. It is the graph's output frame of the block's end, so an app compares
-/// it with the frame the session is playing and delays what it shows by the difference. A
-/// [`Readout`] never gives a quantity with another reading's frame.
+/// The [`frame`](Self::frame) counts the samples the graph has played: the measurement covers the
+/// signal before it. To show a meter in step with the sound, wait until the sound card has played
+/// that frame. The value and the frame of a reading always belong together.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_nodes_meter::Reading;
 /// use tutti_units::{Db, Frame};
 ///
-/// let reading = Reading::new(Frame::new(48_000), Some(Db::new(-3.014)));
+/// // One second in at 48 kHz, a level of -3 dB.
+/// let reading = Reading::new(Frame::new(48_000), Some(Db::new(-3.0)));
 /// assert_eq!(reading.frame(), Frame::new(48_000));
-/// assert_eq!(reading.value(), Some(Db::new(-3.014)));
+/// assert_eq!(reading.value(), Some(Db::new(-3.0)));
+///
+/// // Before anything is measured there is no value.
 /// assert_eq!(Reading::<Db>::none().value(), None);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,33 +67,35 @@ pub struct Reading<Q> {
 }
 
 impl<Q: ReadingValue> Reading<Q> {
-    /// The reading of `value` at `frame`; `None` is a reading of nothing yet, as a loudness
-    /// before its window has filled.
+    /// Creates a reading of `value` measured up to `frame`.
+    ///
+    /// A meter makes these for you. A `value` of `None` means nothing is measured yet. See
+    /// [`Reading`] for an example.
     #[must_use]
     pub const fn new(frame: Frame, value: Option<Q>) -> Self {
         Self { frame, value }
     }
 
-    /// Nothing measured, at frame 0: what a [`Readout`] gives until the node writes it.
+    /// Returns the reading a meter has before it runs: no value, at frame 0.
     #[must_use]
     pub const fn none() -> Self {
         Self::new(Frame::ZERO, None)
     }
 
-    /// The output frame the reading is current at.
+    /// Returns the frame the value was measured up to.
     #[must_use]
     pub const fn frame(self) -> Frame {
         self.frame
     }
 
-    /// The quantity, or `None` before anything was measured.
+    /// Returns the value, or `None` if nothing has been measured yet.
     #[must_use]
     pub const fn value(self) -> Option<Q> {
         self.value
     }
 }
 
-/// [`Reading::none`].
+/// Returns [`Reading::none`].
 impl<Q: ReadingValue> Default for Reading<Q> {
     fn default() -> Self {
         Self::none()
@@ -113,11 +130,10 @@ impl<Q: ReadingValue> Writer<Q> {
     }
 }
 
-/// The reading of a meter, read from any thread. Clones read the same cell.
+/// One value of a meter, which you read from any thread.
 ///
-/// A read gives the last reading the node wrote, whole: its quantity and its frame are from one
-/// write, and both are the exact values the node measured. Before the first write it is
-/// [`Reading::none`].
+/// It gives the latest [`Reading`] the meter wrote. Clones read the same value. Before the meter
+/// first runs it gives [`Reading::none`].
 #[derive(Debug)]
 pub struct Readout<Q> {
     cell: SeqLockReader<Raw>,
@@ -134,10 +150,10 @@ impl<Q> Clone for Readout<Q> {
 }
 
 impl<Q: ReadingValue> Readout<Q> {
-    /// The last reading the node wrote.
+    /// Returns the latest reading.
     ///
-    /// Wait-free for the node. A read that overlaps a write is discarded and made again, so it
-    /// ends once the write, a few stores, has.
+    /// It never makes the audio thread wait. A call that meets a write in progress tries again,
+    /// which takes as long as that write, a few instructions.
     #[must_use]
     pub fn get(&self) -> Reading<Q> {
         loop {
@@ -245,27 +261,37 @@ pub(crate) fn cells<Q: ReadingValue>(count: usize) -> Cells<Q> {
 /// The request flag a [`Reset`] raises.
 const CLEAR: RequestFlag = RequestFlag::new(0).unwrap();
 
-/// The request an app raises to start a meter's measurement again: a true peak's hold, a
-/// loudness's integrated reading and loudness range. Clones share the request; the node takes it
-/// at its next block.
+/// Asks a meter to start its measurement again.
+///
+/// A [`TruePeakMeter`](crate::TruePeakMeter) forgets its peak, and a
+/// [`LoudnessMeter`](crate::LoudnessMeter) forgets the programme so far. The meter acts on the
+/// request at its next block. Clones send the same request.
+///
+/// # Examples
 ///
 /// ```
-/// use tutti_nodes_meter::Reset;
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_meter::TruePeakMeter;
 ///
-/// let reset = Reset::new();
-/// reset.request();
+/// let (_node, controls) = TruePeakMeter::<f32>::new(ChannelMap::MONO);
+/// // From any thread, at any time.
+/// controls.reset.request();
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct Reset(Arc<AtomicRequestFlags>);
 
 impl Reset {
-    /// A request that nothing has raised. Allocates; call it on the control side.
+    /// Creates a request that no meter listens to yet.
+    ///
+    /// The `reset` field of a meter's controls is the one you want.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Asks the node to start again. Wait-free, from any thread.
+    /// Asks for a fresh start.
+    ///
+    /// It never waits, and can be called from any thread. See [`Reset`] for an example.
     pub fn request(&self) {
         self.0.raise(CLEAR);
     }

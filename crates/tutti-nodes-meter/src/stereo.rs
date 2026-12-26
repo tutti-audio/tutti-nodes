@@ -18,85 +18,99 @@ use tutti_units::{Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};
 /// The frames the smoothing time is read on, counted from frame 0 of the graph's outputs.
 const GRID: usize = 16;
 
-/// The time constant of a [`StereoMeter`] at first: 300 ms, as the RMS meter's.
+/// The default smoothing time of a [`StereoMeter`], the same as [`RMS_TIME`](crate::RMS_TIME).
 pub const STEREO_TIME: Seconds = crate::RMS_TIME;
 
-/// The cell an app writes to move a [`StereoMeter`]; clones share the cell.
+/// The knob and the readings of a [`StereoMeter`].
 ///
-/// The time is clamped to zero up to [`MAX_TIME`](crate::MAX_TIME) where the meter reads it, after
-/// the control input has moved it; the cell keeps what was written.
+/// Keep it when the node goes into the graph. Clones are the same knob and the same readings.
+///
+/// The node limits the time to 0 up to [`MAX_TIME`](crate::MAX_TIME) when it reads it, and takes
+/// NaN as 0. The knob keeps what you wrote.
 #[derive(Clone, Debug, Controls)]
 pub struct StereoControls {
-    /// The time constant of the smoothing of every reading. A control input moves it linearly,
-    /// in seconds.
+    /// The time constant of the smoothing: larger values give a calmer, slower meter.
     pub time: Param<Seconds>,
-    /// What the app reads of the meter.
+    /// What the meter measured. See [Reading a meter](crate#reading-a-meter).
     #[controls(skip)]
     pub readings: StereoReadings,
 }
 
-/// The readings a [`StereoMeter`] writes; clones read the same cells.
+/// The readings of a [`StereoMeter`].
+///
+/// Clones read the same meter.
 #[derive(Clone, Debug)]
 pub struct StereoReadings {
-    /// The inter-channel correlation: +1 for identical channels, 0 for uncorrelated ones, -1 for
-    /// inverted ones.
+    /// How alike the two channels are.
+    ///
+    /// +1 means identical, 0 unrelated, and -1 one the inverse of the other. Near -1 they cancel
+    /// when played as one mono channel.
     pub correlation: Readout<Bipolar>,
-    /// Where the energy sits: -1 for a silent right channel, +1 for a silent left, 0 for equal
-    /// levels.
+    /// Which side is louder: -1 is all left, +1 all right, and 0 equal levels.
     pub balance: Readout<Bipolar>,
-    /// The RMS level of the mid, `(l + r) / 2`, in dB relative to full scale.
+    /// The RMS level of the *mid*, `(left + right) / 2`: what both channels share. In dB.
     pub mid: Readout<Db>,
-    /// The RMS level of the side, `(l - r) / 2`, in dB relative to full scale.
+    /// The RMS level of the *side*, `(left - right) / 2`: how the channels differ. In dB.
     pub side: Readout<Db>,
 }
 
-/// A stereo meter: the correlation, balance, mid level and side level of two channels. A one-pole
-/// follower smooths each of the five mean products of `tutti-dsp-analysis`'s [`StereoSums`] (of
-/// `l l`, `r r`, `l r`, and of the squares of the mid and of the side), and the readings are read
-/// from the smoothed sums, so the correlation and the balance are those of the recent signal
-/// weighted by its level. It has no output.
+/// A stereo meter: how alike the two channels are, and where the sound sits between them.
+///
+/// Use it to check that a stereo mix still sounds right in mono, or that it leans to one side.
+///
+/// The readings describe the recent signal, with loud moments counting for more than quiet ones.
+/// Before any sound it reads a correlation and a balance of 0, with mid and side at `-inf`. In
+/// the silence after a sound the two levels fall, while the correlation and the balance stay.
+///
+/// A frame with a NaN or an infinity in either channel is left out.
+///
+/// The length of the blocks the graph computes does not change the readings at a given frame.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the stereo signal: channel 0 is left, channel 1 right |
+/// | audio input 1 | the time control input, mono: seconds to add to the time |
 ///
-/// 1. audio input 0: the stereo signal;
-/// 2. audio input 1: the time control input, mono, an offset in seconds.
+/// It has no audio output.
 ///
-/// The meter has no audio output, as [`LevelMeter`](crate::LevelMeter) explains.
+/// # Latency, tail and idle
 ///
-/// # Readings
+/// A meter adds no latency and has no tail. It never rests.
 ///
-/// [`StereoReadings`] holds four [`Readout`]s, written every block with the readings at its last
-/// frame and stamped with the output frame at its end. Before any sound the meter reads
-/// uncorrelated and centred, with no mid and no side; the silence after a signal lowers every sum
-/// alike, so the levels fall while the correlation and the balance stay those of the signal. A frame
-/// with a NaN or an infinity is left out of all five sums.
+/// # Examples
 ///
-/// # Controls
-///
-/// The time is read at every frame that is a multiple of 16 (counted from frame 0 of the graph's
-/// outputs), and the follower retargeted when it moved, so the readings at a frame do not depend on
-/// where the blocks were cut.
-///
-/// # Latency and idle
-///
-/// A meter has no latency. It never reports idle, for the reason [`LevelMeter`](crate::LevelMeter)
-/// gives.
-///
-/// # Example
+/// The same signal in both channels is mono: fully correlated, centred, with no side. Here the
+/// node runs alone, without a graph:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::StereoMeter;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let (mut meter, controls) = StereoMeter::<f32>::new();
-/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// assert_eq!(controls.readings.correlation.get().value(), None);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut meter, RenderConfig::default())?;
+/// let [signal, _time] = rig.declaration().audio_inputs().indices()?;
+/// for channel in 0..2 {
+///     rig.audio_input_mut(signal).plane_mut(channel).fill(0.5);
+/// }
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let readings = &controls.readings;
+/// assert_eq!(readings.correlation.get().value().unwrap().get(), 1.0);
+/// assert_eq!(readings.balance.get().value().unwrap().get(), 0.0);
+/// assert_eq!(readings.side.get().value().unwrap().get(), f64::NEG_INFINITY);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Algorithm
+///
+/// Five averages are smoothed over time: of `left²`, `right²`, `left × right`, `mid²` and
+/// `side²`. The readings are then worked out from the averages, as
+/// `tutti_dsp_analysis::StereoSums` does.
 #[derive(Debug)]
 pub struct StereoMeter<F> {
     time: Param<Seconds>,
@@ -105,8 +119,19 @@ pub struct StereoMeter<F> {
 }
 
 impl<F: Float> StereoMeter<F> {
-    /// A meter with the default time constant, and the cell that moves it, with the readings it
-    /// writes in [`readings`](StereoControls::readings).
+    /// Creates a stereo meter, with its knob and readings.
+    ///
+    /// The time starts at [`STEREO_TIME`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_meter::{STEREO_TIME, StereoMeter};
+    ///
+    /// let (_node, controls) = StereoMeter::<f32>::new();
+    /// assert_eq!(controls.time.load(), STEREO_TIME);
+    /// assert_eq!(controls.readings.correlation.get().value(), None);
+    /// ```
     #[must_use]
     pub fn new() -> (Self, StereoControls) {
         let (correlation_writer, correlation) = cell();

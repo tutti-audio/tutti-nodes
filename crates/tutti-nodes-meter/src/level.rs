@@ -17,119 +17,157 @@ use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};
 /// The frames a smoothing time is read on, counted from frame 0 of the graph's outputs.
 const GRID: usize = 16;
 
-/// The longest smoothing time.
+/// The longest smoothing time of a meter, one minute.
 pub const MAX_TIME: Seconds = Seconds::new(60.0);
 
-/// What a [`LevelMeter`] reads of the signal.
+/// Which level a [`LevelMeter`] measures: the peak or the RMS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Level {
-    /// The sample peak: the magnitude of the samples, followed up at once and let go with the
-    /// time constant of the control.
+    /// The size of the largest samples.
     ///
-    /// The default time constant, [`PEAK_FALL_TIME`], is a fall of 20 dB in 1.7 s, the return time of
-    /// the peak programme meter of IEC 60268-18.
+    /// The reading rises at once and then falls slowly. With the default time,
+    /// [`PEAK_FALL_TIME`], it falls by 20 dB in 1.7 s, as the peak programme meter of IEC 60268-18
+    /// does.
     Peak,
-    /// The root of the mean square, smoothed with the time constant of the control both ways.
+    /// The *root mean square*: the average strength of the signal.
     ///
-    /// The default time constant, [`RMS_TIME`], is the VU meter's: a steady signal reaches 99% of
-    /// its power in 300 ms (IEC 60268-17).
+    /// The reading rises and falls slowly. With the default time, [`RMS_TIME`], a steady signal
+    /// reaches 99% of its mean square in 300 ms, the rise time of a VU meter (IEC 60268-17).
     Rms,
 }
 
-/// The time constant at which a [`Level::Peak`] reading falls 20 dB in 1.7 s: `1.7 s / ln 10`.
+/// The default time of a [`Level::Peak`] meter: a fall of 20 dB in 1.7 s.
+///
+/// It is a *time constant*, `1.7 s / ln 10`, about 0.74 s: the time in which the level falls to
+/// 37% of itself.
 pub const PEAK_FALL_TIME: Seconds = Seconds::new(1.7 / core::f64::consts::LN_10);
 
-/// The time constant at which a [`Level::Rms`] reading of a steady signal reaches 99% of its
-/// mean square in 300 ms: `0.3 s / ln 100`.
+/// The default time of a [`Level::Rms`] meter: 99% of a steady signal's mean square in 300 ms.
+///
+/// It is a *time constant*, `0.3 s / ln 100`, about 65 ms.
 pub const RMS_TIME: Seconds = Seconds::new(0.3 / (2.0 * core::f64::consts::LN_10));
 
-/// The cell an app writes to move a [`LevelMeter`]; clones share the cell.
+/// The knob and the readings of a [`LevelMeter`].
 ///
-/// The time is clamped to zero up to [`MAX_TIME`] where the meter reads it, after the control
-/// input has moved it; the cell keeps what was written.
+/// Keep it when the node goes into the graph. Clones are the same knob and the same readings.
+///
+/// The node limits the time to 0 up to [`MAX_TIME`] when it reads it, and takes NaN as 0. The
+/// knob keeps what you wrote.
 #[derive(Clone, Debug, Controls)]
 pub struct LevelControls {
-    /// The time constant. A control input moves it linearly, in seconds.
+    /// The smoothing time constant.
+    ///
+    /// For a peak meter it is how slowly the reading falls. For an RMS meter it is how slowly it
+    /// rises and falls.
     pub time: Param<Seconds>,
-    /// What the app reads of the meter.
+    /// What the meter measured. See [Reading a meter](crate#reading-a-meter).
     #[controls(skip)]
     pub readings: LevelReadings,
 }
 
-/// The readings a [`LevelMeter`] writes, one per channel; clones read the same cells.
+/// The readings of a [`LevelMeter`], one for each channel.
+///
+/// Clones read the same meter.
 #[derive(Clone, Debug)]
 pub struct LevelReadings {
     channels: Box<[Readout<Db>]>,
 }
 
 impl LevelReadings {
-    /// The reading of channel `channel` in dB relative to full scale: the level at the end of the
-    /// last block the meter ran, stamped with that frame. `None` for a channel the meter lacks.
+    /// Returns the latest reading of `channel`, or `None` if the meter has no such channel.
+    ///
+    /// The value is in dB relative to full scale, so 0 dB is full scale and silence is `-inf`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_meter::{Level, LevelMeter};
+    ///
+    /// let (_node, controls) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Peak);
+    ///
+    /// // The right channel, before the node has run: there, but with no value yet.
+    /// assert_eq!(controls.readings.channel(1).unwrap().value(), None);
+    /// // A stereo meter has no third channel.
+    /// assert_eq!(controls.readings.channel(2), None);
+    /// ```
     #[must_use]
     pub fn channel(&self, channel: usize) -> Option<Reading<Db>> {
         self.channels.get(channel).map(Readout::get)
     }
 
-    /// The channels that are read.
+    /// Returns the number of channels measured.
     #[must_use]
     pub fn channels(&self) -> usize {
         self.channels.len()
     }
 }
 
-/// A peak or RMS level meter of every channel of a signal, with no output: it reads and publishes.
+/// A level meter: the peak or the RMS of each channel of a signal.
+///
+/// Choose [`Level::Peak`] to see whether a signal is near full scale, and [`Level::Rms`] for how
+/// strong it is on average. For loudness as a listener hears it, use
+/// [`LoudnessMeter`](crate::LoudnessMeter).
+///
+/// A peak reading is the highest level reached within the last block, so a short peak still
+/// shows. An RMS reading is the level at the end of the block. A NaN or an infinite sample leaves
+/// the level where it was.
+///
+/// # Block length
+///
+/// The graph computes the sound in blocks. Their length does not change an RMS reading at a given
+/// frame. A peak reading covers its own block, so it depends on where that block began.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the time control input, mono: seconds to add to the time |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the time control input, mono, an offset in seconds.
+/// It has no audio output.
 ///
-/// The meter has no audio output. The graph runs a node with no outputs every block, and a source
-/// reaches any number of sinks, so a meter is wired beside the path it measures and costs it
-/// nothing; a pass-through would only copy the signal. A control input left unwired reads silence,
-/// which moves nothing.
+/// # Latency, tail and idle
 ///
-/// # Readings
+/// A meter adds no latency and has no tail, since nothing comes out of it. It never rests.
 ///
-/// [`LevelReadings`] holds one [`Readout`] for each channel, written once per block with the level in
-/// dB relative to full scale and the output frame at the end of the block. A [`Level::Peak`]
-/// reading is the highest level the follower had within the block, so a peak shorter than the
-/// block shows; a [`Level::Rms`] reading is the level at the end of it. Silence reads `-inf`.
-/// A sample that is NaN or infinite leaves the level where it was.
+/// # Examples
 ///
-/// # Controls
-///
-/// The time constant is read at every frame that is a multiple of 16 (counted from frame 0 of
-/// the graph's outputs) and the followers are retargeted when it moved, so the level the followers
-/// are at in a frame does not depend on where the blocks were cut: an RMS reading at a frame is the
-/// same bits at every cut. A peak reading is the highest level within its block, so it depends on the
-/// block that ends there.
-///
-/// # Latency and idle
-///
-/// A meter has no latency, since nothing comes out of it. It never reports idle: its reading is
-/// stamped with the frame of each block, and the stamp is how a reader tells a quiet signal from
-/// a stalled graph, which a skipped node would leave looking alike; and the followers cost one
-/// multiply per sample.
-///
-/// # Example
+/// A sine wave at full scale has an RMS level of -3 dB, here measured by running the node alone,
+/// without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_meter::{Level, LevelMeter};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut meter, controls) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Rms);
-/// let (declaration, _processor) = prepare_alone(&mut meter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// assert!(declaration.audio_outputs().is_empty());
-/// assert_eq!(controls.readings.channels(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut meter, controls) = LevelMeter::<f32>::new(ChannelMap::MONO, Level::Rms);
+///
+/// let mut rig = NodeRig::prepare(&mut meter, RenderConfig::default())?;
+/// let [signal, _time] = rig.declaration().audio_inputs().indices()?;
+///
+/// // One second of a 1000 Hz sine at 48 kHz, in blocks of 480 samples.
+/// for block in 0..100u32 {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().take(480).enumerate() {
+///         let n = block * 480 + i as u32;
+///         *x = (std::f32::consts::TAU * 1000.0 * n as f32 / 48_000.0).sin();
+///     }
+/// #     let start = OutputFrame::new(
+/// #         Frame::new(u64::from(block) * 480),
+/// #         Alignment::ZERO,
+/// #         Arrival::ZERO,
+/// #     );
+///     rig.run(Samples::new(480), start)?;
+/// }
+///
+/// let level = controls.readings.channel(0).unwrap().value().unwrap();
+/// assert!((level.get() + 3.01).abs() < 0.05);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The [crate page](crate#examples) has a peak meter in a graph.
 #[derive(Debug)]
 pub struct LevelMeter<F> {
     map: ChannelMap,
@@ -140,8 +178,24 @@ pub struct LevelMeter<F> {
 }
 
 impl<F: Float> LevelMeter<F> {
-    /// A meter of `level` over `map`, with the default time constant of the level, and the cell
-    /// that moves it, with the readings it writes in [`readings`](LevelControls::readings).
+    /// Creates a meter for a signal with the channels of `map`, and its knob and readings.
+    ///
+    /// The time starts at [`PEAK_FALL_TIME`] or [`RMS_TIME`], by `level`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_meter::{Level, LevelMeter, PEAK_FALL_TIME};
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, controls) = LevelMeter::<f32>::new(ChannelMap::STEREO, Level::Peak);
+    /// assert_eq!(controls.readings.channels(), 2);
+    /// assert_eq!(controls.time.load(), PEAK_FALL_TIME);
+    ///
+    /// // A peak that falls faster.
+    /// controls.time.store(Seconds::new(0.2));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, level: Level) -> (Self, LevelControls) {
         let Cells { writers, readouts } = cells(map.channels().count());

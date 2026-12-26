@@ -3,7 +3,7 @@ name = "tutti-nodes-meter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Meter nodes for the tutti graph: peak, RMS, BS.1770 loudness, true-peak and stereo meters that read a signal and publish their readings as gauges stamped with the output frame"
+description = "Meters for an audio graph: how loud a signal is, and how wide its stereo image is"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -59,6 +59,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples play a tone through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [package.metadata.docs.rs]
 all-features = true
