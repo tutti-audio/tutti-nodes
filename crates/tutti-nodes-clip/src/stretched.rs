@@ -35,11 +35,43 @@ fn reading(settings: &VocoderSettings, transients: Transients) -> Reading {
     }
 }
 
-/// What a stretched clip plays: a [`ClipValue`] with whether transients are kept. It has no
-/// interpolation, since the vocoder reads whole frames of the source.
+/// What a stretched clip plays: a [`ClipValue`], and whether transients are kept.
 ///
-/// Its time map reads a quarter of a frame to four frames an output frame. The pitch is the
-/// source's at any speed; to transpose, put a pitch shifter after the node.
+/// *Transients* are the sharp attacks of drums and plucked notes. There is no interpolation to
+/// choose, since the vocoder reads whole frames of the source.
+///
+/// Its time map reads a quarter of a frame to four frames for each output frame. The pitch is the
+/// source's at any speed. To change the pitch, put a pitch shifter after the node.
+///
+/// # Examples
+///
+/// A clip at half speed, with transients read as any other sound:
+///
+/// ```
+/// use std::sync::Arc;
+/// use tutti_buffers::AudioBuf;
+/// use tutti_dsp_sample::SampleLayout;
+/// use tutti_dsp_stft::Transients;
+/// use tutti_nodes_clip::tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
+/// use tutti_nodes_clip::{ClipAudio, StretchedClipValue};
+/// use tutti_units::{Beat, BeatDuration, SampleRate, Seconds};
+///
+/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 48_000]));
+/// let layout = SampleLayout::new(take.frames())?;
+/// let half: TimeMap<Seconds> = TimeMap::new([Segment {
+///     start: Seconds::new(0.0),
+///     source: Seconds::new(0.0),
+///     slope: SecondsPerSecond::new(0.5).unwrap(),
+/// }])?;
+/// let value: StretchedClipValue<f32> =
+///     StretchedClipValue::new(ClipAudio::Float(take), layout, Beat::ZERO)
+///         .with_length(BeatDuration::new(4.0))
+///         .with_map(half)
+///         .with_transients(Transients::Off);
+/// assert_eq!(value.transients(), Transients::Off);
+/// assert_eq!(value.clip().length(), Some(BeatDuration::new(4.0)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 pub struct StretchedClipValue<F: Float, A = ClipAudio<F>> {
     pub(crate) clip: ClipValue<F, A>,
@@ -59,7 +91,9 @@ where
 }
 
 impl<F: Float> StretchedClipValue<F> {
-    /// As [`ClipValue::new`], with transients kept.
+    /// Creates a value as [`ClipValue::new`] does, with transients kept.
+    ///
+    /// See the [type's example](StretchedClipValue#examples).
     #[must_use]
     pub fn new(audio: ClipAudio<F>, layout: SampleLayout, start: Beat) -> Self {
         Self::of(ClipValue::new(audio, layout, start))
@@ -67,7 +101,9 @@ impl<F: Float> StretchedClipValue<F> {
 }
 
 impl<F: Float> StretchedClipValue<F, Streamed> {
-    /// As [`ClipValue::streamed`], with transients kept.
+    /// Creates a value as [`ClipValue::streamed`] does, with transients kept.
+    ///
+    /// See [`ClipValue`](ClipValue#examples).
     #[must_use]
     pub fn streamed(layout: SampleLayout, start: Beat) -> Self {
         Self::of(ClipValue::streamed(layout, start))
@@ -82,56 +118,68 @@ impl<F: Float, A> StretchedClipValue<F, A> {
         }
     }
 
-    /// As [`ClipValue::with_length`].
+    /// Sets the length, as [`ClipValue::with_length`] does.
+    ///
+    /// See the [type's example](StretchedClipValue#examples).
     #[must_use]
     pub fn with_length(mut self, length: BeatDuration) -> Self {
         self.clip = self.clip.with_length(length);
         self
     }
 
-    /// As [`ClipValue::with_map`].
+    /// Sets the time map, as [`ClipValue::with_map`] does.
+    ///
+    /// See the [type's example](StretchedClipValue#examples).
     #[must_use]
     pub fn with_map(mut self, map: impl Into<ClipMap>) -> Self {
         self.clip = self.clip.with_map(map);
         self
     }
 
-    /// As [`ClipValue::with_gain`].
+    /// Sets the gain, as [`ClipValue::with_gain`] does.
+    ///
+    /// See [`ClipValue`](ClipValue#examples).
     #[must_use]
     pub fn with_gain(mut self, gain: Gain) -> Self {
         self.clip = self.clip.with_gain(gain);
         self
     }
 
-    /// As [`ClipValue::with_fade_in`].
+    /// Sets the fade-in, as [`ClipValue::with_fade_in`] does.
+    ///
+    /// See [`ClipValue`](ClipValue#examples).
     #[must_use]
     pub fn with_fade_in(mut self, fade: ClipFade) -> Self {
         self.clip = self.clip.with_fade_in(fade);
         self
     }
 
-    /// As [`ClipValue::with_fade_out`].
+    /// Sets the fade-out, as [`ClipValue::with_fade_out`] does.
+    ///
+    /// See [`ClipValue`](ClipValue#examples).
     #[must_use]
     pub fn with_fade_out(mut self, fade: ClipFade) -> Self {
         self.clip = self.clip.with_fade_out(fade);
         self
     }
 
-    /// Whether transients are found and kept whole ([`Transients::Preserve`], the default), or
-    /// read as any other sound, which costs less and primes sooner.
+    /// Sets whether transients are found and kept whole.
+    ///
+    /// [`Transients::Preserve`] is the default. Reading them as any other sound costs less and
+    /// primes sooner. See the [type's example](StretchedClipValue#examples).
     #[must_use]
     pub fn with_transients(mut self, transients: Transients) -> Self {
         self.transients = transients;
         self
     }
 
-    /// Whether transients are kept.
+    /// Returns whether transients are kept.
     #[must_use]
     pub fn transients(&self) -> Transients {
         self.transients
     }
 
-    /// The placement: everything but the transients.
+    /// Returns everything but the transients.
     #[must_use]
     pub fn clip(&self) -> &ClipValue<F, A> {
         &self.clip
@@ -196,14 +244,64 @@ impl Counts {
     }
 }
 
-/// A [`Clip`](crate::Clip) whose pitch is kept: audio in memory placed on the transport, read at
-/// the speed its time map gives through a phase vocoder that keeps transients whole
-/// (`tutti-dsp-stft`'s `PlacedVocoder`).
+/// A clip whose pitch stays the same when its speed changes.
 ///
-/// Its [`StretchedClipHandle`] sets what it plays, a [`StretchedClipValue`]. Until a value is set
-/// it is silent. What it plays, its ports, its gain and fades and [`CLIP_FADE`](crate::CLIP_FADE)
-/// are as a [`Clip`](crate::Clip)'s; `CLIP_FADE` is put on the vocoder's output, which is never
-/// left to ring out. It has no latency.
+/// It is audio in memory placed on the transport as a [`Clip`](crate::Clip) is, read through a
+/// *phase vocoder* (which changes speed without pitch, by working on short pieces of the sound)
+/// that keeps *transients*, the sharp attacks of drums, whole. It reads from a quarter to four
+/// frames of audio for each frame of output (`tutti-dsp-stft`'s `PlacedVocoder`). Use a
+/// [`Clip`](crate::Clip) where speed and pitch may move together: it costs much less.
+///
+/// # Examples
+///
+/// A clip that has to sound at once had no time to prime, so it is counted as a late priming:
+///
+/// ```
+/// use std::sync::Arc;
+/// use tutti_buffers::{AudioBuf, ChannelMap};
+/// use tutti_dsp_sample::SampleLayout;
+/// use tutti_dsp_stft::HopOffset;
+/// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
+/// use tutti_nodes_clip::{
+///     ClipAudio, Publisher, StretchedClip, StretchedClipValue, VocoderSettings,
+/// };
+/// use tutti_tempo::TempoMap;
+/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_graph_node::testing::NodeRig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+///
+/// let config = RenderConfig::default();
+/// let transport = Transport::new(
+///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+///     Default::default(),
+///     SampleRate::HZ_48000,
+///     Samples::new(512),
+/// )
+/// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+/// let transport = Publisher::new(transport);
+///
+/// let settings = VocoderSettings::new(HopOffset::spread(0));
+/// let (mut clip, mut handle) =
+///     StretchedClip::<f32>::new(&config, ChannelMap::MONO, &transport, settings);
+/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 48_000]));
+/// let layout = SampleLayout::new(take.frames())?;
+/// handle.set(StretchedClipValue::new(ClipAudio::Float(take), layout, Beat::ZERO))?;
+///
+/// let mut rig = NodeRig::prepare(&mut clip, config)?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+/// assert_eq!(handle.readings.late_primings.get().lost, 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// Put a clip in the graph [`lead`](VocoderSettings::lead) frames before it sounds, and it is
+/// primed in time.
+///
+/// # Ports and latency
+///
+/// Its ports, its gain and fades and [`CLIP_FADE`](crate::CLIP_FADE) are as a
+/// [`Clip`](crate::Clip)'s. `CLIP_FADE` is put on the vocoder's output, which is never left to ring
+/// out. The node has no latency. Until a value is set it is silent.
 ///
 /// # Priming
 ///
@@ -272,8 +370,8 @@ impl Counts {
 ///
 /// The vocoder follows where its next frame, a hop on, is then between a hop behind the last one
 /// and a window ahead of it, counting all that changes have moved since that one. A frame that
-/// would have to go back is taken where the last one was, until the path is past it. While a drag is
-/// followed, what is heard is behind it by about what it moves in a window.
+/// would have to go back is taken where the last one was, until the path is past it. While a drag
+/// is followed, what is heard is behind it by about what it moves in a window.
 ///
 /// Any other change is bridged, and a tempo dragged with such a change at every block is heard as
 /// the source for all of the drag, at its own pitch and level and not stretched. The source read
@@ -306,8 +404,11 @@ impl<F: Float> fmt::Debug for StretchedClip<F> {
 }
 
 impl<F: Float> StretchedClip<F> {
-    /// A stretched clip node with an output of `channels`, for a graph at the rate of `config`,
-    /// that follows the transport published through `transport`, and its handle.
+    /// Creates a stretched clip node and its handle.
+    ///
+    /// The node has an output of `channels`, is for a graph at the rate of `config`, and follows
+    /// the transport published through `transport`. See the
+    /// [type's example](StretchedClip#examples).
     #[must_use]
     pub fn new(
         config: &RenderConfig,
@@ -352,8 +453,7 @@ impl<F: Float + SamplePoint<F> + FftFloat> Node<F> for StretchedClip<F> {
     }
 }
 
-/// What an app reads of a [`StretchedClip`] node, each count from when the node was made. A clone
-/// reads the same counts.
+/// Counts of a [`StretchedClip`] node, from when it was made. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct StretchedClipReadings {
     /// The frames left silent because a tempo change took a segment of a beat map out of the
@@ -369,9 +469,7 @@ pub struct StretchedClipReadings {
     pub late_primings: Counter<Losses>,
 }
 
-/// The control side of a [`StretchedClip`] node.
-///
-/// As [`ClipHandle`].
+/// Sets what a [`StretchedClip`] node plays, as [`ClipHandle`] does for a clip.
 pub struct StretchedClipHandle<F: Float> {
     /// What the app reads of the node.
     pub readings: StretchedClipReadings,
@@ -387,14 +485,18 @@ impl<F: Float> fmt::Debug for StretchedClipHandle<F> {
 }
 
 impl<F: Float> StretchedClipHandle<F> {
-    /// As [`ClipHandle::set`].
+    /// Sets what the node plays, as [`ClipHandle::set`] does.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`ClipHandle::set`] gives it, and [`ClipError::Speed`] for a segment of
-    /// the map that reads under a quarter of a frame or over four an output frame. A tempo change
-    /// that takes a beat map out of that leaves its frames silent and counted in
+    /// Returns [`ClipError`] as [`ClipHandle::set`] does, and [`ClipError::Speed`] for a segment of
+    /// the time map that reads under a quarter of a frame or over four for each output frame. A
+    /// tempo change that takes a beat map out of that range leaves its frames silent and counted in
     /// [`out_of_range`](StretchedClipReadings::out_of_range).
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](StretchedClip#examples).
     pub fn set(&mut self, value: StretchedClipValue<F>) -> Result<Generation, ClipError> {
         let reading = reading(&self.settings, value.transients);
         let generation = self.handle.set_read(value.clip.clone(), reading)?;
@@ -402,12 +504,18 @@ impl<F: Float> StretchedClipHandle<F> {
         Ok(generation)
     }
 
-    /// Another stretched clip node with the value set here now, for a render of its own under
-    /// `transport`. A later [`set`](Self::set) on either handle does not reach the other.
+    /// Creates another stretched clip node with the value set here now, under `transport`.
+    ///
+    /// A later [`set`](Self::set) on either handle does not reach the other.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`set`](Self::set) gives it for the value under `config` and `transport`.
+    /// Returns [`ClipError`] as [`set`](Self::set) does for the value under `config` and
+    /// `transport`.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClipHandle::fork`], which this is the stretched twin of.
     pub fn fork(
         &self,
         config: &RenderConfig,
@@ -422,49 +530,63 @@ impl<F: Float> StretchedClipHandle<F> {
         Ok((node, handle))
     }
 
-    /// The settings the node was built with.
+    /// Returns the settings the node was built with.
     #[must_use]
     pub fn settings(&self) -> VocoderSettings {
         self.settings
     }
 
-    /// As [`ClipHandle::applied`].
+    /// Returns the generation of the value the node last played, as [`ClipHandle::applied`] does.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
     }
 
-    /// As [`ClipHandle::prepared`], with the vocoder primed for the stopped beat: from the blocks
-    /// that take its paced priming, [`lead`](VocoderSettings::lead) frames at the most.
+    /// Returns the locate count the node is ready for, as [`ClipHandle::prepared`] does.
+    ///
+    /// The vocoder also has to be primed for the stopped beat, which takes
+    /// [`lead`](VocoderSettings::lead) frames of blocks at the most.
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         self.handle.prepared()
     }
 }
 
-/// What [`StretchedStreamedClip::new`] and [`StretchedStreamedClipHandle::fork`] give, as
-/// [`StreamedParts`](crate::StreamedParts).
+/// What [`StretchedStreamedClip::new`] and [`StretchedStreamedClipHandle::fork`] return, as
+/// [`StreamedParts`](crate::StreamedParts) is.
 pub type StretchedStreamedParts<F, T> = (
     StretchedStreamedClip<F>,
     StretchedStreamedClipHandle<F>,
     ClipFeeder<F, T>,
 );
 
-/// A [`StreamedClip`] whose pitch is kept, as a [`StretchedClip`]'s is: a
-/// clip of a source too long to keep in memory, read through the same vocoder, so that with its
-/// pages in it renders what a [`StretchedClip`] of the same audio renders.
+/// A clip of a file too long for memory, whose pitch stays the same when its speed changes.
 ///
-/// Its pages, its feeder, its cues and what it counts as missing are a
-/// [`StreamedClip`]'s; its priming, its jumps and its speeds a
-/// [`StretchedClip`]'s. The vocoder reads about the clip's path and the transient detector ahead
-/// of it, some 6 000 source frames behind and 9 000 ahead at a speed of four with the default
-/// window, so the node holds that much more of the source than a
-/// [`StreamedClip`] of the same [`StreamCapacity`] does, and a frame plays
-/// only where the pages of the windows over it are in. A priming spread over blocks waits for its
-/// pages; one that is due goes on, and a transient in a page that is not in is missed.
+/// It is a [`StreamedClip`] read through the vocoder of a [`StretchedClip`]. With its pages in, it
+/// renders what a [`StretchedClip`] of the same audio renders.
 ///
-/// A stereo clip in `f32` with the default capacity holds about 0.8 MiB at speed 1, pages
-/// included, against 0.55 MiB for a [`StreamedClip`]; at a speed of 4, 1.9 against 1.7 MiB.
+/// Its pages, its feeder, its cues and what it counts as missing are a [`StreamedClip`]'s. Its
+/// priming, its jumps and its speeds are a [`StretchedClip`]'s.
+///
+/// # Examples
+///
+/// See [`new`](Self::new), and [`StreamedClip`](crate::StreamedClip#examples) for the loading.
+///
+/// # Memory
+///
+/// The vocoder reads about the clip's path, and the transient detector ahead of it: some 6 000
+/// source frames behind and 9 000 ahead at a speed of four with the default window. So the node
+/// keeps that much more of the source loaded than a [`StreamedClip`] of the same
+/// [`StreamCapacity`] does.
+///
+/// A stereo clip in `f32` with the default capacity takes about 0.8 MiB at speed 1, pages
+/// included, against 0.55 MiB for a [`StreamedClip`]. At a speed of 4 it is 1.9 against 1.7 MiB.
+///
+/// A frame plays only where the pages of the windows over it are in. A priming spread over blocks
+/// waits for its pages. One that is due goes on, and a transient in a page that is not in is
+/// missed.
+///
+/// The feeder plans at least a priming ahead, whatever the lookahead of the capacity.
 pub struct StretchedStreamedClip<F: Float> {
     node: StreamedClip<F>,
     settings: VocoderSettings,
@@ -483,11 +605,41 @@ impl<F: Float> fmt::Debug for StretchedStreamedClip<F> {
 }
 
 impl<F: Float> StretchedStreamedClip<F> {
-    /// As [`StreamedClip::new`](crate::StreamedClip::new), with the vocoder of `settings`.
+    /// Creates a stretched streamed clip node, its handle and its feeder.
+    ///
+    /// It is as [`StreamedClip::new`](crate::StreamedClip::new), with the vocoder of `settings`.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) gives it.
+    /// Returns [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_graph_node::RenderConfig;
+    /// # use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+    /// # use tutti_nodes_clip::tutti_timeline::Transport;
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_stft::HopOffset;
+    /// use tutti_nodes_clip::{
+    ///     ClipError, Publisher, StreamCapacity, StretchedStreamedClip, StretchedStreamedParts,
+    ///     VocoderSettings,
+    /// };
+    ///
+    /// fn make(
+    ///     transport: &Publisher<Transport>,
+    ///     source: MemorySource,
+    /// ) -> Result<StretchedStreamedParts<f32, MemorySource>, ClipError> {
+    ///     StretchedStreamedClip::new(
+    ///         &RenderConfig::default(),
+    ///         ChannelMap::MONO,
+    ///         transport,
+    ///         source,
+    ///         VocoderSettings::new(HopOffset::spread(0)),
+    ///         StreamCapacity::default(),
+    ///     )
+    /// }
+    /// ```
     pub fn new<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
@@ -537,8 +689,8 @@ impl<F: Float + SamplePoint<F> + FftFloat> Node<F> for StretchedStreamedClip<F> 
     }
 }
 
-/// What an app reads of a [`StretchedStreamedClip`] node, each count from when the node was made.
-/// A clone reads the same counts.
+/// Counts of a [`StretchedStreamedClip`] node, from when it was made. A clone reads the same
+/// counts.
 #[derive(Clone, Debug)]
 pub struct StretchedStreamedClipReadings {
     /// The frames left silent because a tempo change took a segment of a beat map out of the
@@ -557,9 +709,9 @@ pub struct StretchedStreamedClipReadings {
     pub late_primings: Counter<Losses>,
 }
 
-/// The control side of a [`StretchedStreamedClip`] node.
+/// Sets what a [`StretchedStreamedClip`] node plays.
 ///
-/// As [`StreamedClipHandle`] and [`StretchedClipHandle`].
+/// It is as [`StreamedClipHandle`] and [`StretchedClipHandle`].
 pub struct StretchedStreamedClipHandle<F: Float> {
     /// What the app reads of the node.
     pub readings: StretchedStreamedClipReadings,
@@ -575,11 +727,15 @@ impl<F: Float> fmt::Debug for StretchedStreamedClipHandle<F> {
 }
 
 impl<F: Float> StretchedStreamedClipHandle<F> {
-    /// As [`StretchedClipHandle::set`], for the source's audio.
+    /// Sets what the node plays, as [`StretchedClipHandle::set`] does, for the source's audio.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`StreamedClipHandle::set`] and [`StretchedClipHandle::set`] give it.
+    /// Returns [`ClipError`] as [`StreamedClipHandle::set`] and [`StretchedClipHandle::set`] do.
+    ///
+    /// # Examples
+    ///
+    /// See [`StreamedClip`](crate::StreamedClip#examples).
     pub fn set(&mut self, value: StretchedClipValue<F, Streamed>) -> Result<Generation, ClipError> {
         let reading = reading(&self.settings, value.transients);
         let generation = self.handle.set_read(value.clip.clone(), reading)?;
@@ -587,23 +743,32 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
         Ok(generation)
     }
 
-    /// As [`StreamedClipHandle::set_cues`].
+    /// Replaces the list of cues, as [`StreamedClipHandle::set_cues`] does.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`StreamedClipHandle::set_cues`] gives it.
+    /// Returns [`ClipError`] as [`StreamedClipHandle::set_cues`] does.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClipFeeder`](crate::ClipFeeder#examples).
     pub fn set_cues(&mut self, cues: &[Beat]) -> Result<Generation, ClipError> {
         self.handle.set_cues(cues)
     }
 
-    /// Another stretched streamed clip node with the value set here now, over `source`, for a
-    /// render of its own under `transport`: a node, its handle and its feeder, with the capacity
-    /// of this one and no cues.
+    /// Creates another stretched streamed clip node with the value set here now, over `source`.
+    ///
+    /// It returns a node, its handle and its feeder, with the capacity of this one and no cues, for
+    /// a render of its own under `transport`.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`StretchedStreamedClip::new`] and [`set`](Self::set) give it, and a
-    /// `source` of another length than this one's.
+    /// Returns [`ClipError`] as [`StretchedStreamedClip::new`] and [`set`](Self::set) do, and if
+    /// `source` has another length than this one's.
+    ///
+    /// # Examples
+    ///
+    /// See [`StreamedClipHandle::fork`], which this is the stretched twin of.
     pub fn fork<T: ClipSource<F>>(
         &self,
         config: &RenderConfig,
@@ -630,19 +795,22 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
         Ok((node, handle, feeder))
     }
 
-    /// The settings the node was built with.
+    /// Returns the settings the node was built with.
     #[must_use]
     pub fn settings(&self) -> VocoderSettings {
         self.settings
     }
 
-    /// As [`StreamedClipHandle::applied`].
+    /// Returns the generation of the value the node last played, as [`StreamedClipHandle::applied`]
+    /// does.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
     }
 
-    /// As [`StreamedClipHandle::prepared`], with the vocoder primed for the stopped beat.
+    /// Returns the locate count the node is ready for, as [`StreamedClipHandle::prepared`] does.
+    ///
+    /// The vocoder also has to be primed for the stopped beat.
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         self.handle.prepared()

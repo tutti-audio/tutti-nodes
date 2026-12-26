@@ -615,7 +615,8 @@ impl<F: Float + FftFloat> Head<F> {
         followed
     }
 
-    /// Looks for the first queued change after index `from`, as far as `to`, that the path jumps at.
+    /// Looks for the first queued change after index `from`, as far as `to`, that the path jumps
+    /// at.
     fn look_for_jump<A>(&mut self, path: Path<'_, F, A>, from: i64, to: i64) {
         let grid = (self.length, self.hop);
         let from = from.max(self.first);
@@ -804,8 +805,8 @@ impl<F: Float + FftFloat> Head<F> {
         }
     }
 
-    /// Writes to `out` the [`AHEAD`] frames from `index` on that the vocoder goes on to on the path it
-    /// was on. Whether it was sounding there.
+    /// Writes to `out` the [`AHEAD`] frames from `index` on that the vocoder goes on to on the path
+    /// it was on. Whether it was sounding there.
     fn keep_on<M: Material<F>>(
         &mut self,
         source: &mut Source<'_, '_, F, M>,
@@ -937,8 +938,8 @@ impl<F: Float + FftFloat> Vocoded<F> {
         (self.scout, self.moved, self.aimed) = (None, false, false);
     }
 
-    /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the path
-    /// of `anchor` reads `position`, it takes over from there.
+    /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the
+    /// path of `anchor` reads `position`, it takes over from there.
     fn switch(&mut self, anchor: Anchor, index: i64, frame: Frame, position: i128) {
         if self.prepared != Some(index) {
             return;
@@ -980,9 +981,9 @@ impl<F: Float + FftFloat> Vocoded<F> {
         self.late.add(Losses::lost(1));
     }
 
-    /// Whether the path jumps after `index` sooner than a priming takes: playback wraps, or a queued
-    /// change moves it. It asks of the path: a loop that is set and that playback is past, or far
-    /// from, answers no.
+    /// Whether the path jumps after `index` sooner than a priming takes: playback wraps, or a
+    /// queued change moves it. It asks of the path: a loop that is set and that playback is past,
+    /// or far from, answers no.
     fn jumps_soon_after<A>(&mut self, path: Path<'_, F, A>, index: i64) -> bool {
         let (from, to) = (index + 1, index + 1 + self.ahead as i64);
         let mut spans = path.transport.spans(path.frame(from)..path.frame(to));

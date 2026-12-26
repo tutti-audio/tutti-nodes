@@ -440,8 +440,8 @@ impl<F: Float> Voice<F> {
     }
 
     /// Renders the frames `span` of a piece of `frames` frames, which have one side, and passes
-    /// them through the splice. `spliced` says that the splice takes them as a new side, and `ends` that the
-    /// side does not go on to the state after.
+    /// them through the splice. `spliced` says that the splice takes them as a new side, and `ends`
+    /// that the side does not go on to the state after.
     #[expect(
         clippy::too_many_arguments,
         reason = "the material, the engine and what they render are borrowed apart"

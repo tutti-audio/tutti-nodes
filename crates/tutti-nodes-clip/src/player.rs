@@ -27,9 +27,11 @@ const PIECE: usize = FADE_LENGTH.get();
 /// A trigger or release input at or above this is high.
 const HIGH: f64 = 0.5;
 
-/// What a [`Player`] plays: audio and the layout it is read by.
+/// What a [`Player`] plays: audio, and the layout it is read by.
 ///
-/// Every [loop mode](tutti_dsp_sample::LoopMode) is one a player can play, a loop until a release included.
+/// A [`SampleLayout`] says which part of the audio is played, in which direction and whether it
+/// loops. Every [loop mode](tutti_dsp_sample::LoopMode) is one a player can play, a loop until a
+/// release included.
 #[derive(Debug)]
 pub struct PlayerValue<F: Float> {
     audio: ClipAudio<F>,
@@ -46,19 +48,21 @@ impl<F: Float> Clone for PlayerValue<F> {
 }
 
 impl<F: Float> PlayerValue<F> {
-    /// `audio`, read by `layout`.
+    /// Creates a value of `audio`, read by `layout`.
+    ///
+    /// See [`Player`](Player#examples).
     #[must_use]
     pub fn new(audio: ClipAudio<F>, layout: SampleLayout) -> Self {
         Self { audio, layout }
     }
 
-    /// The audio.
+    /// Returns the audio.
     #[must_use]
     pub fn audio(&self) -> &ClipAudio<F> {
         &self.audio
     }
 
-    /// The layout the audio is read by.
+    /// Returns the layout the audio is read by.
     #[must_use]
     pub fn layout(&self) -> SampleLayout {
         self.layout
@@ -80,67 +84,81 @@ struct Stored<F: Float> {
     loaded: Option<Loaded<F>>,
 }
 
-/// A player: audio in memory, started by a trigger and read at its own speed, off the transport.
-/// For auditioning a sample or a take; a clip on the timeline is a [`Clip`](crate::Clip).
+/// A preview player: audio in memory, started by a signal and not by the song.
 ///
-/// Its [`PlayerHandle`] sets what it plays and its speed. Until a value is set it is silent.
+/// Use it to listen to a sample or a take. For audio on the timeline, use [`Clip`](crate::Clip).
 ///
-/// # Ports
-///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the trigger, mono;
-/// 2. audio input 1: the release, mono;
-/// 3. audio input 2: the control input of the speed, mono, in octaves added to the cell;
-/// 4. audio output 0, of the [`ChannelMap`] given to [`new`](Self::new).
-///
-/// # Trigger, release and speed
-///
-/// A frame of the trigger or the release at or above 0.5 is high, one below it is low and a NaN
-/// keeps the state of the frame before; both are low before the first frame. On the frame the
-/// trigger rises the player starts at the start of the region, whatever it was doing. On the
-/// frame the release rises a [`LoopMode::UntilRelease`](tutti_dsp_sample::LoopMode::UntilRelease) loop is let go.
-///
-/// The speed is the cell's [`PlaybackRate`], read once a block, moved at every frame by the
-/// control input, whose offset may take it outside the cell's range. The read is a cubic, which
-/// does not band-limit.
-///
-/// # Jumps and the end
-///
-/// A retrigger, a [`set`](PlayerHandle::set) and the end of the region crossfade over 64 frames
-/// (`tutti-dsp-splice`): the old sound goes on as a fading tail. A start on the sample's first
-/// frame enters at full. A `set` stops what sounds; the next trigger plays the new value. A node
-/// removed from a graph fades as much as its last block has room for.
-///
-/// The player composes no frames ahead of its inputs: after each block it reads the 64 that
-/// would follow, as the old side of a `set`, so it reads them twice.
-///
-/// # Latency and idle
-///
-/// No latency. It reports idle once it has ended and its inputs are silent, and wakes for a
-/// write to its speed or a new value.
+/// Its [`PlayerHandle`] sets what it plays and how fast. Until a value is set it is silent.
 ///
 /// # Examples
+///
+/// The trigger input goes high on frame 10, and the sample is heard from that frame on:
 ///
 /// ```
 /// use std::sync::Arc;
 /// use tutti_buffers::{AudioBuf, ChannelMap};
 /// use tutti_dsp_sample::SampleLayout;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_clip::{ClipAudio, Player, PlayerValue};
-/// use tutti_units::{PlaybackRate, SampleRate};
+/// use tutti_units::SampleRate;
+/// # use tutti_graph_node::testing::NodeRig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let config = RenderConfig::default();
 /// let (mut player, mut handle) = Player::<f32>::new(&config, ChannelMap::MONO);
-/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 48_000]));
+/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
 /// let layout = SampleLayout::new(take.frames())?;
 /// handle.set(PlayerValue::new(ClipAudio::Float(take), layout))?;
-/// handle.speed().store(PlaybackRate::new(2.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut player, &config)?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
+///
+/// let mut rig = NodeRig::prepare(&mut player, config)?;
+/// let [trigger, _release, _speed] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(trigger).plane_mut(0)[10..].fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0)[9..11], [0.0, 0.5]);
+/// assert!(handle.is_playing());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the trigger, mono |
+/// | audio input 1 | the release, mono |
+/// | audio input 2 | the speed's control input, mono: octaves added to the speed |
+/// | audio output 0 | the sound, with the channels given to [`new`](Self::new) |
+///
+/// # Latency and idle
+///
+/// The node has no latency. It rests once the sound has ended and its inputs are silent, and wakes
+/// for a new speed or value.
+///
+/// # Trigger, release and speed
+///
+/// A frame of the trigger or the release at or above 0.5 is *high*. One below is low, and a NaN
+/// keeps the state of the frame before. Both are low before the first frame.
+///
+/// On the frame the trigger rises the player starts at the start of the region, whatever it was
+/// doing. On the frame the release rises, a
+/// [`LoopMode::UntilRelease`](tutti_dsp_sample::LoopMode::UntilRelease) loop is let go.
+///
+/// The speed is the handle's [`PlaybackRate`], read once a block, and moved at every frame by the
+/// control input, whose offset may take it outside the handle's range. The player adds up its own
+/// position, so the speed can be changed at audio rate. It reads between frames with a cubic curve,
+/// which does not band-limit.
+///
+/// # Jumps and the end
+///
+/// A retrigger, a [`set`](PlayerHandle::set) and the end of the region crossfade over 64 frames
+/// (`tutti-dsp-splice`): the old sound goes on as a fading tail. A start on the sample's first
+/// frame enters at full. A `set` stops what sounds, and the next trigger plays the new value. A
+/// node removed from a graph fades as much as its last block has room for.
+///
+/// The player prepares no frames ahead of its inputs. After each block it reads the 64 that would
+/// follow, as the old sound of a `set`, so it reads them twice.
 pub struct Player<F: Float> {
     rate: SampleRate,
     channels: ChannelMap,
@@ -160,8 +178,10 @@ impl<F: Float> fmt::Debug for Player<F> {
 }
 
 impl<F: Float> Player<F> {
-    /// A player with an output of `channels`, for a graph at the rate of `config`, at speed 1,
-    /// and its handle.
+    /// Creates a player at speed 1, and its handle.
+    ///
+    /// The node has an output of `channels` and is for a graph at the rate of `config`. See the
+    /// [type's example](Player#examples).
     #[must_use]
     pub fn new(config: &RenderConfig, channels: ChannelMap) -> (Self, PlayerHandle<F>) {
         let speed = Param::new(PlaybackRate::NEUTRAL);
@@ -194,7 +214,7 @@ impl<F: Float> Player<F> {
     }
 }
 
-/// The control side of a [`Player`]: it sets what the node plays and how fast.
+/// Sets what a [`Player`] plays and how fast.
 #[derive(Controls)]
 pub struct PlayerHandle<F: Float> {
     #[controls(skip)]
@@ -223,15 +243,36 @@ impl<F: Float> fmt::Debug for PlayerHandle<F> {
 }
 
 impl<F: Float> PlayerHandle<F> {
-    /// Publishes `value` for the node's next trigger, stopping what sounds, and returns the
-    /// generation [`applied`](Self::applied) reaches once the node has it.
+    /// Sets the value the next trigger plays, and returns its [`Generation`].
     ///
-    /// It allocates, and lets go of the values the node no longer reads.
+    /// What sounds is stopped. [`applied`](Self::applied) reaches the returned number once the node
+    /// has the value. It allocates, and frees the values the node no longer reads.
     ///
     /// # Errors
     ///
-    /// [`ClipError`]: another width than the port's, audio at another rate than the session's,
-    /// or a layout that does not fit the audio. A refused value changes nothing.
+    /// Returns [`ClipError`] if the audio has another number of channels than the output, is at
+    /// another sample rate than the graph's, or does not fit the layout. A refused value changes
+    /// nothing.
+    ///
+    /// # Examples
+    ///
+    /// A mono value is refused by a stereo player:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_buffers::{AudioBuf, ChannelMap};
+    /// use tutti_dsp_sample::SampleLayout;
+    /// use tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_clip::{ClipAudio, ClipError, Player, PlayerValue};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let (_player, mut handle) = Player::<f32>::new(&RenderConfig::default(), ChannelMap::STEREO);
+    /// let mono = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
+    /// let layout = SampleLayout::new(mono.frames())?;
+    /// let refused = handle.set(PlayerValue::new(ClipAudio::Float(mono), layout));
+    /// assert!(matches!(refused, Err(ClipError::Width { .. })));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set(&mut self, value: PlayerValue<F>) -> Result<Generation, ClipError> {
         let PlayerValue { audio, layout } = value;
         let port = self.channels.channels();
@@ -270,31 +311,36 @@ impl<F: Float> PlayerHandle<F> {
         Ok(self.issued)
     }
 
-    /// The cell of the speed; its clones share it.
+    /// Returns the speed: 1 is the recording's own, 2 twice as fast and an octave higher.
+    ///
+    /// Store a value in it from any thread. Clones share it.
     #[must_use]
     pub fn speed(&self) -> &Param<PlaybackRate> {
         &self.speed
     }
 
-    /// The generation of the value the node has; the value of a [`set`](Self::set) is applied
-    /// once this [has reached](Generation::has_reached) what it returned.
+    /// Returns the generation of the value the node has.
+    ///
+    /// The value of a [`set`](Self::set) is applied once this
+    /// [has reached](Generation::has_reached) what `set` returned.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.applied.get()
     }
 
-    /// Whether a sound is playing, as of the end of the node's last block: an audition button
-    /// reads it.
+    /// Returns `true` if a sound is playing, as of the end of the node's last block.
     ///
-    /// - False before the first trigger, and after the node is prepared again or removed.
-    /// - True from the block with a trigger in it. A retrigger leaves it true.
-    /// - False from the block in which the sound ends, at the end of its region or of the loop
-    ///   it was released from: the 64-frame fade that follows is not a sound playing.
-    /// - A [`set`](Self::set) stops what sounds, so once [`applied`](Self::applied) has reached
-    ///   its generation this is false until a trigger starts the new value. Before that it
-    ///   speaks of the value before. Read `applied` first: the node writes this before it.
+    /// A preview button can show it.
     ///
-    /// A trigger that starts and ends a sound within one block is never seen true.
+    /// - It is `false` before the first trigger, and after the node is prepared again or removed.
+    /// - It is `true` from the block with a trigger in it. A retrigger leaves it `true`.
+    /// - It is `false` from the block in which the sound ends, at the end of its region or of the
+    ///   loop it was released from. The 64-frame fade that follows is not a sound playing.
+    /// - A [`set`](Self::set) stops what sounds. So once [`applied`](Self::applied) has reached its
+    ///   generation, this is `false` until a trigger starts the new value. Before that it speaks of
+    ///   the value before. Read `applied` first: the node writes this before it.
+    ///
+    /// A sound that starts and ends within one block is never seen.
     #[must_use]
     pub fn is_playing(&self) -> bool {
         self.playing.get()

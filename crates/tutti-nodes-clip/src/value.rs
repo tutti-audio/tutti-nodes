@@ -13,11 +13,13 @@ use tutti_dsp_sample::{
 use tutti_timeline::TimeMap;
 use tutti_units::{Beat, BeatDuration, Gain, SampleRate, Samples, Seconds};
 
-/// The audio a clip plays, shared: a trim of a take is another [`ClipValue`] over the same audio.
+/// The audio a clip plays. It is shared, so a clone is cheap.
 ///
-/// It is at the session's rate, which [`set`](crate::ClipHandle::set) checks: audio at another
-/// rate is converted once, before (`tutti-nodes-stream`). Float audio is of the graph's float
-/// `F`; audio of the other float width cannot be given.
+/// A trim of a take is another [`ClipValue`] over the same audio. The audio is at your program's
+/// sample rate, which [`set`](crate::ClipHandle::set) checks: convert audio at another rate once,
+/// before (`tutti-nodes-stream`).
+///
+/// Float audio is of the graph's float `F`. Audio of the other float width cannot be given.
 pub enum ClipAudio<F: Float> {
     /// Samples in the graph's float.
     Float(Arc<AudioBuf<F>>),
@@ -42,19 +44,19 @@ macro_rules! each_format {
 }
 
 impl<F: Float> ClipAudio<F> {
-    /// The width.
+    /// Returns the number of channels.
     #[must_use]
     pub fn channels(&self) -> ChannelCount {
         each_format!(self, audio => audio.spec().channels.channels())
     }
 
-    /// The rate the samples were taken at.
+    /// Returns the rate the samples were taken at.
     #[must_use]
     pub fn sample_rate(&self) -> SampleRate {
         each_format!(self, audio => audio.spec().sample_rate)
     }
 
-    /// The length.
+    /// Returns the length.
     #[must_use]
     pub fn frames(&self) -> Samples {
         each_format!(self, audio => audio.frames())
@@ -127,10 +129,33 @@ impl<F: Float> fmt::Debug for ClipAudio<F> {
     }
 }
 
-/// The time map of a clip: where in the source it is, at each place from its start.
+/// A time map: where in the audio a clip is, at each point from its start.
+///
+/// It is how a clip is played at another speed, or *warped* (its parts stretched to fit the beat).
 ///
 /// Source time 0 is the sample's first frame in the direction of play, whatever the layout's
 /// region, and a negative source time reads silence.
+///
+/// # Examples
+///
+/// A take *warped* so that its first half second lasts one beat, whatever the tempo:
+///
+/// ```
+/// use tutti_nodes_clip::ClipMap;
+/// use tutti_nodes_clip::tutti_timeline::{SecondsPerBeat, TimeMap};
+/// use tutti_units::{Beat, BeatDuration, Seconds};
+///
+/// let warp = TimeMap::<Beat>::from_markers(
+///     [
+///         (BeatDuration::new(0.0), Seconds::new(0.0)),
+///         (BeatDuration::new(1.0), Seconds::new(0.5)),
+///     ],
+///     SecondsPerBeat::new(0.4).unwrap(), // seconds of source per beat after the last marker
+/// )?;
+/// let map = ClipMap::from(warp); // or give `warp` to `ClipValue::with_map`
+/// assert!(matches!(map, ClipMap::Beats(_)));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClipMap {
@@ -153,12 +178,15 @@ impl From<TimeMap<Beat>> for ClipMap {
     }
 }
 
-/// The audio of a clip that streams: none in the value, which is read from the source of the
-/// clip's [`ClipFeeder`](crate::ClipFeeder).
+/// Marks a [`ClipValue`] that holds no audio, because a source is read while it plays.
+///
+/// The audio comes from the source of the clip's [`ClipFeeder`](crate::ClipFeeder).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Streamed;
 
-/// How a clip reads between two frames of its audio. It matters only away from a speed of 1.
+/// How a clip reads between two frames of its audio.
+///
+/// It matters only at a speed other than 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClipInterpolation {
@@ -172,46 +200,82 @@ pub enum ClipInterpolation {
     Sinc,
 }
 
-/// What a clip plays, and where on the transport: audio, the layout it is read by, the beat it
-/// starts on, its length, its time map, its gain and its fades.
+/// What a clip plays and where: the audio, the start beat and how it is read.
 ///
 /// Without a [map](Self::with_map) the clip plays at its own speed from the region's start,
 /// whatever the tempo. Without a [length](Self::with_length) it has no end: it goes on for as long
 /// as the layout sounds.
 ///
-/// Each frame is its sample times the [gain](Self::with_gain) times the
-/// [fade-in](Self::with_fade_in) and the [fade-out](Self::with_fade_out) at its place from the
-/// clip's start and end, so a seek, a wrap and an offline render give the same figures. Fades
-/// that overlap multiply. Two clips with a linear fade-out and a linear fade-in over the same
-/// frames sum to one.
-///
 /// # Examples
 ///
-/// Two seconds of a take from beat 4, warped so that the second beat is stretched:
+/// Twice as fast, at half volume, with a fade-in of 48 frames (1 ms):
 ///
 /// ```
 /// use std::sync::Arc;
-/// use tutti_buffers::AudioBuf;
+/// use tutti_buffers::{AudioBuf, ChannelMap};
+/// use tutti_dsp_interpolation::Law;
 /// use tutti_dsp_sample::SampleLayout;
-/// use tutti_nodes_clip::{ClipAudio, ClipValue};
-/// use tutti_nodes_clip::tutti_timeline::{SecondsPerBeat, TimeMap};
-/// use tutti_units::{Beat, BeatDuration, SampleRate, Seconds};
+/// use tutti_nodes_clip::tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
+/// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
+/// use tutti_nodes_clip::{Clip, ClipAudio, ClipFade, ClipInterpolation, ClipValue, Publisher};
+/// use tutti_tempo::TempoMap;
+/// use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, SampleRate, Samples, Seconds};
+/// # use tutti_graph_node::testing::NodeRig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 ///
-/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 96_000]));
+/// // Frame `n` of the take is `n / 1000`.
+/// let ramp: Vec<f32> = (0..1000).map(|n| n as f32 / 1000.0).collect();
+/// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &ramp));
 /// let layout = SampleLayout::new(take.frames())?;
-/// let map = TimeMap::<Beat>::from_markers(
-///     [
-///         (BeatDuration::new(0.0), Seconds::new(0.0)),
-///         (BeatDuration::new(1.0), Seconds::new(0.5)),
-///     ],
-///     SecondsPerBeat::new(0.4).unwrap(),
-/// )?;
-/// let clip: ClipValue<f32> = ClipValue::new(ClipAudio::Float(take), layout, Beat::new(4.0))
+///
+/// // Two seconds of source for each second played.
+/// let double: TimeMap<Seconds> = TimeMap::new([Segment {
+///     start: Seconds::new(0.0),
+///     source: Seconds::new(0.0),
+///     slope: SecondsPerSecond::new(2.0).unwrap(),
+/// }])?;
+/// let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::ZERO)
 ///     .with_length(BeatDuration::new(4.0))
-///     .with_map(map);
-/// assert_eq!(clip.start(), Beat::new(4.0));
+///     .with_map(double)
+///     .with_interpolation(ClipInterpolation::Sinc)
+///     .with_interpolation(ClipInterpolation::Cubic) // the default
+///     .with_gain(Gain::new(0.5))
+///     .with_fade_in(ClipFade::new(Seconds::new(0.001), Law::Linear))
+///     .with_fade_out(ClipFade::new(Seconds::new(0.001), Law::Linear));
+/// assert_eq!(value.gain(), Gain::new(0.5));
+/// assert_eq!(value.length(), Some(BeatDuration::new(4.0)));
+///
+/// # let config = RenderConfig::default();
+/// # let transport = Transport::new(
+/// #     TempoMap::constant(Bpm::new(120.0).unwrap()),
+/// #     Default::default(),
+/// #     SampleRate::HZ_48000,
+/// #     Samples::new(512),
+/// # )
+/// # .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+/// # let transport = Publisher::new(transport);
+/// let (mut clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
+/// handle.set(value)?;
+/// # let mut rig = NodeRig::prepare(&mut clip, config)?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// # rig.run(Samples::new(128), start)?;
+/// # let [port] = rig.declaration().audio_outputs().indices()?;
+/// # let out = rig.audio_output(port);
+/// // Frame 100 plays frame 200 of the take, 0.2, at half volume.
+/// assert!((out.plane(0)[100] - 0.1).abs() < 1e-6);
+/// // Frame 24 is half way up the fade: half of 0.048, at half volume.
+/// assert!((out.plane(0)[24] - 0.012).abs() < 1e-6);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Gain and fades
+///
+/// Each frame is its sample times the [gain](Self::with_gain) times the
+/// [fade-in](Self::with_fade_in) and the [fade-out](Self::with_fade_out) at its place from the
+/// clip's start and end. So a seek, a loop and an export to a file give the same figures.
+///
+/// Fades that overlap multiply. Two clips with a linear fade-out and a linear fade-in over the same
+/// frames add up to one.
 #[derive(Debug)]
 pub struct ClipValue<F: Float, A = ClipAudio<F>> {
     pub(crate) audio: A,
@@ -244,13 +308,15 @@ impl<F: Float, A: Clone> Clone for ClipValue<F, A> {
 }
 
 impl<F: Float> ClipValue<F> {
-    /// The clip of `audio`, read by `layout`, from beat `start` of the transport.
+    /// Creates the clip of `audio`, read by `layout`, from beat `start` of the transport.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn new(audio: ClipAudio<F>, layout: SampleLayout, start: Beat) -> Self {
         Self::placed(audio, layout, start)
     }
 
-    /// The audio.
+    /// Returns the audio.
     #[must_use]
     pub fn audio(&self) -> &ClipAudio<F> {
         &self.audio
@@ -258,8 +324,10 @@ impl<F: Float> ClipValue<F> {
 }
 
 impl<F: Float> ClipValue<F, Streamed> {
-    /// The clip of the source of a [`StreamedClip`](crate::StreamedClip), read by `layout`, from
-    /// beat `start` of the transport.
+    /// Creates the clip of the source of a [`StreamedClip`](crate::StreamedClip), from beat
+    /// `start`.
+    ///
+    /// The source is read by `layout`. See [`StreamedClip`](crate::StreamedClip#examples).
     #[must_use]
     pub fn streamed(layout: SampleLayout, start: Beat) -> Self {
         Self::placed(Streamed, layout, start)
@@ -283,27 +351,35 @@ impl<F: Float, A> ClipValue<F, A> {
     }
 
     /// Ends the clip `length` beats after its start.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_length(mut self, length: BeatDuration) -> Self {
         self.length = Some(length);
         self
     }
 
-    /// Places the source through `map`, which counts from the clip's start.
+    /// Places the audio through `map`, which counts from the clip's start.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_map(mut self, map: impl Into<ClipMap>) -> Self {
         self.map = Some(map.into());
         self
     }
 
-    /// Reads between frames as `interpolation` says.
+    /// Sets how the clip reads between frames.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_interpolation(mut self, interpolation: ClipInterpolation) -> Self {
         self.interpolation = interpolation;
         self
     }
 
-    /// Multiplies every frame by `gain`.
+    /// Multiplies every frame by `gain`, a plain factor: 1 changes nothing and 0.5 halves the size.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_gain(mut self, gain: Gain) -> Self {
         self.gain = gain;
@@ -311,63 +387,68 @@ impl<F: Float, A> ClipValue<F, A> {
     }
 
     /// Fades in from the clip's first frame.
+    ///
+    /// See the [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_fade_in(mut self, fade: ClipFade) -> Self {
         self.fade_in = Some(fade);
         self
     }
 
-    /// Fades out to the clip's end, which a [length](Self::with_length) states: a clip without
-    /// one has no end to fade to, and [`set`](crate::ClipHandle::set) refuses it.
+    /// Fades out to the clip's end.
+    ///
+    /// The end is set by a [length](Self::with_length). A clip without one has no end to fade to,
+    /// and [`set`](crate::ClipHandle::set) refuses it. See the
+    /// [type's example](ClipValue#examples).
     #[must_use]
     pub fn with_fade_out(mut self, fade: ClipFade) -> Self {
         self.fade_out = Some(fade);
         self
     }
 
-    /// The gain.
+    /// Returns the gain.
     #[must_use]
     pub fn gain(&self) -> Gain {
         self.gain
     }
 
-    /// The fade-in, if any.
+    /// Returns the fade-in, if any.
     #[must_use]
     pub fn fade_in(&self) -> Option<ClipFade> {
         self.fade_in
     }
 
-    /// The fade-out, if any.
+    /// Returns the fade-out, if any.
     #[must_use]
     pub fn fade_out(&self) -> Option<ClipFade> {
         self.fade_out
     }
 
-    /// The layout the audio is read by.
+    /// Returns the layout the audio is read by.
     #[must_use]
     pub fn layout(&self) -> SampleLayout {
         self.layout
     }
 
-    /// The beat the clip starts on.
+    /// Returns the beat the clip starts on.
     #[must_use]
     pub fn start(&self) -> Beat {
         self.start
     }
 
-    /// The beats from the start to the end, `None` for no end.
+    /// Returns the beats from the start to the end, or `None` for no end.
     #[must_use]
     pub fn length(&self) -> Option<BeatDuration> {
         self.length
     }
 
-    /// The time map, `None` for the source's own speed from the region's start.
+    /// Returns the time map, or `None` for the audio's own speed from the region's start.
     #[must_use]
     pub fn map(&self) -> Option<&ClipMap> {
         self.map.as_ref()
     }
 
-    /// How the clip reads between frames.
+    /// Returns how the clip reads between frames.
     #[must_use]
     pub fn interpolation(&self) -> ClipInterpolation {
         self.interpolation

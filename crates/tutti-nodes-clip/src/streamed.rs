@@ -52,8 +52,9 @@ pub enum Target {
     },
 }
 
-/// Whether a jump of playback to a beat would find its pages: what [`ClipFeeder::covers`]
-/// answers.
+/// Whether a jump of playback to a beat would find its pages loaded.
+///
+/// [`ClipFeeder::covers`] returns it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     /// Every page its margin reads is in the node's slots or on its way there.
@@ -81,7 +82,7 @@ pub(crate) struct Cues {
     pub(crate) beats: Box<[Beat]>,
 }
 
-/// Whether a [`Target`]'s pages are kept.
+/// Whether the pages of a [`Target`] are kept loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pin {
     /// Every page its margin reads is wanted and has a slot.
@@ -93,26 +94,43 @@ pub enum Pin {
     Silent,
 }
 
-/// What [`StreamedClip::new`] and [`StreamedClipHandle::fork`] give: the node, which goes into
-/// the graph; its handle, which stays with what sets it; and its feeder, which goes to what loads
-/// its pages.
+/// What [`StreamedClip::new`] and [`StreamedClipHandle::fork`] return.
+///
+/// The node goes into the graph. The handle stays with what sets it, and the feeder goes to what
+/// loads its pages.
 pub type StreamedParts<F, T> = (StreamedClip<F>, StreamedClipHandle<F>, ClipFeeder<F, T>);
 
-/// The room a streamed clip is built with, fixed for as long as it lives.
+/// How much a streamed clip loads, set when it is made.
 ///
-/// The default holds pages of 8192 frames, reads one second ahead, plays up to twice the
-/// source's speed and has no cues.
+/// A *page* is a fixed number of frames of the source, and the *lookahead* is how far ahead of the
+/// playhead it is read. The default is pages of 8192 frames, one second of lookahead, half a second
+/// of margin, up to twice the source's speed and no cues.
 ///
-/// At that, once a [`fill`](ClipFeeder::fill) has answered [`Filled::Ready`] and a block has
-/// rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB, 0.9 MiB,
-/// for what is about to sound, and none while it is further off than the lookahead. Each
-/// [`Target`] where it sounds adds at most 8, 512 KiB: the loop's start while a loop is armed,
-/// a queued jump, and each cue. While seeks come faster than pages load, the pages of places
-/// left stay until a `fill` has nothing more to read, and a clip can have 31 buffers, and 8
-/// more for each cue the capacity has room for.
+/// # Memory
 ///
-/// The memory grows with the channels, the lookahead, the margin, the cues and the fastest
-/// speed, up to the source's own pages and two more.
+/// With the default, once a [`fill`](ClipFeeder::fill) has answered [`Filled::Ready`] and a block
+/// has rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB (0.9 MiB)
+/// for what is about to sound, and none while it is further off than the lookahead.
+///
+/// Each [`Target`] where it sounds adds at most 8 (512 KiB): the loop's start while a loop is on, a
+/// queued jump, and each cue. While seeks come faster than pages load, the pages of places left
+/// stay until a `fill` has nothing more to read. A clip can then have 31 buffers, and 8 more for
+/// each cue there is room for.
+///
+/// The memory grows with the channels, the lookahead, the margin, the cues and the fastest speed,
+/// up to the source's own pages and two more.
+///
+/// # Examples
+///
+/// The default, with room for four cues:
+///
+/// ```
+/// use tutti_nodes_clip::StreamCapacity;
+///
+/// let capacity = StreamCapacity { cues: 4, ..StreamCapacity::default() };
+/// assert_eq!(capacity.page.get(), 8192);
+/// assert_eq!(capacity.lookahead.get(), 1.0);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -181,47 +199,29 @@ impl StreamCapacity {
     }
 }
 
-/// A clip of a source too long to keep in memory, placed on the transport as a
-/// [`Clip`](crate::Clip) is and read by the same processor: with its pages in, it renders what a
-/// memory clip of the same audio renders.
+/// A clip of a file too long to keep in memory, read while it plays.
 ///
-/// The source is read a page at a time by the [`ClipFeeder`], off the audio thread, which loads
-/// what the transport will read within the capacity's lookahead: what follows the node while the
-/// transport rolls, its loop, a queued start or seek and the jumps of the map with it, and what a
-/// play would read while it is stopped. A clip further off than that holds no pages.
+/// It is placed on the transport as a [`Clip`](crate::Clip) is. With its pages loaded it renders
+/// what a clip in memory of the same audio renders, bit for bit.
 ///
-/// A frame is played only where its page is in, with those of the 64 frames after it: what plays
-/// into a gap fades out ahead of it, and what arrives fades in. The frames silent for want of
-/// pages are counted, as [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing)
-/// reads them; those a fade is over are
-/// not. A source that fails leaves the pages from there absent, and
-/// [`ClipFeeder::fault`] says how it failed.
-///
-/// # Ports
-///
-/// One audio output of the [`ChannelMap`] given to [`new`](Self::new), which the source is as
-/// wide as.
-///
-/// # Latency and idle
-///
-/// No latency. It reports idle once the fade is done, it is
-/// [prepared](StreamedClipHandle::prepared) and the transport is stopped, or rolls with the clip
-/// not about to sound within the [lookahead](StreamCapacity::lookahead), as [`Clip`](crate::Clip)
-/// does with 64 frames. It wakes for a new transport or value, for pages that have arrived, and the
-/// lookahead before its clip may sound, so that the feeder asks for its pages in time.
+/// Three parts come from [`new`](Self::new). The node goes into the graph. The handle says what it
+/// plays. The [`ClipFeeder`] reads the source a page at a time, and your program runs it off the
+/// audio thread.
 ///
 /// # Examples
+///
+/// Load the pages, then play. A source in memory stands in here for a decoder over a file:
 ///
 /// ```
 /// use tutti_buffers::{AudioBuf, ChannelMap};
 /// use tutti_dsp_sample::SampleLayout;
-/// use tutti_graph_node::testing::NodeRig;
-/// use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 /// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 /// use tutti_nodes_clip::{ClipValue, Filled, Publisher, StreamCapacity, StreamedClip};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_graph_node::testing::NodeRig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 ///
 /// let config = RenderConfig::default();
 /// let transport = Transport::new(
@@ -233,9 +233,7 @@ impl StreamCapacity {
 /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
 /// let transport = Publisher::new(transport);
 ///
-/// // A source in memory stands in for a decoder over a file.
-/// let file = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]);
-/// let source = MemorySource::new(file);
+/// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
 /// let (mut clip, mut handle, mut feeder) = StreamedClip::<f32>::new(
 ///     &config,
 ///     ChannelMap::MONO,
@@ -249,11 +247,48 @@ impl StreamCapacity {
 /// while matches!(feeder.fill()?, Filled::Read { .. }) {}
 ///
 /// let mut rig = NodeRig::prepare(&mut clip, config)?;
-/// rig.run(Samples::new(16), OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO))?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(16), start)?;
 /// let [port] = rig.declaration().audio_outputs().indices()?;
 /// assert_eq!(rig.audio_output(port).plane(0)[..2], [0.5, 0.5]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 0 | the clip, with the channels given to [`new`](Self::new) |
+///
+/// # Latency and idle
+///
+/// The node has no latency. It rests once the fade is done, it is
+/// [ready](StreamedClipHandle::prepared) and the transport is stopped, or plays with the clip not
+/// about to sound within the [lookahead](StreamCapacity::lookahead). It wakes for a new transport
+/// or value, for pages that have arrived, and the lookahead before its clip may sound, so that the
+/// feeder asks for its pages in time.
+///
+/// # What is loaded
+///
+/// The feeder loads what the transport will read within the lookahead: what follows the node while
+/// the transport plays, its loop, a queued start or seek and the jumps of the time map with it, and
+/// what a play would read while it is stopped. A clip further off than that holds no pages.
+///
+/// # When pages are missing
+///
+/// A frame is played only where its page is in, with those of the 64 frames after it. What plays
+/// into a gap fades out ahead of it, and what arrives fades in, on time. The frames silent for want
+/// of pages are counted in [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing),
+/// except those a fade is over.
+///
+/// A source that fails leaves the pages from there absent, and [`ClipFeeder::fault`] says how it
+/// failed.
+///
+/// # Memory
+///
+/// The pages belong to the node. Its processor borrows them and gives them back, so nothing is
+/// freed on the audio thread, and a node prepared again reads what it had. See [`StreamCapacity`]
+/// for how much is loaded.
 pub struct StreamedClip<F: Float> {
     shared: Shared<F, Streamed>,
     /// The node's pages, lent to one processor at a time.
@@ -287,15 +322,20 @@ impl<F: Float> fmt::Debug for StreamedClip<F> {
 }
 
 impl<F: Float> StreamedClip<F> {
-    /// A clip node of `source` with an output of `channels`, for a graph at the rate of `config`,
-    /// that follows the transport published through `transport`; its handle; and the feeder that
-    /// loads its pages, which the app runs.
+    /// Creates a clip node of `source`, its handle and its feeder.
+    ///
+    /// The node has an output of `channels`, is for a graph at the rate of `config`, and follows
+    /// the transport published through `transport`. `capacity` says how much is loaded.
     ///
     /// # Errors
     ///
-    /// [`ClipError`]: a source of another width than `channels` or another rate than the
-    /// configuration's, which is converted first, and a source that cannot be paged with
-    /// `capacity`.
+    /// Returns [`ClipError`] if the source has another number of channels than `channels` or
+    /// another sample rate than the configuration's (convert it first), or if it cannot be paged
+    /// with `capacity`.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](StreamedClip#examples).
     pub fn new<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
@@ -439,9 +479,9 @@ impl<F: Float + SamplePoint<F>> StreamedClip<F> {
 
 /// What one [`ClipFeeder::fill`] did.
 ///
-/// `within` is how long playback has, from where the node is, before it reaches output frames
-/// whose pages were not all sent: what a caller that runs many feeders orders them by. It is zero
-/// after a seek or a new value, until a `fill` answers [`Ready`](Self::Ready).
+/// `within` is how long playback has, from where the node is, before it reaches output frames whose
+/// pages were not all sent. A program that runs many feeders orders them by it. It is zero after a
+/// seek or a new value, until a `fill` answers [`Ready`](Self::Ready).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filled {
     /// A page was sent, or a slot emptied. Call again.
@@ -472,19 +512,70 @@ pub enum Filled {
 
 /// Loads the pages of a [`StreamedClip`], off the audio thread.
 ///
-/// The app runs it: it starts no thread, and each [`fill`](Self::fill) is one bounded step, at
-/// most one page read. It reads the transport and the value the node reads, and where the node
-/// is, so it needs no word of a seek or a `set`. It keeps its plan while the transport, the value
-/// and the frames it covers are what they were, so the calls between two blocks plan once.
+/// Your program runs it. It starts no thread, and each [`fill`](Self::fill) is one bounded step, at
+/// most one page read. It reads the transport and the value the node reads, and where the node is,
+/// so you need not tell it of a seek or a `set`. It plans again only when one of these changes, so
+/// the calls between two blocks plan once.
 ///
-/// A wrap of the transport's loop cannot wait for a page, so the margin from the loop's start is
-/// kept loaded while the loop is armed, and so are the margins from the beat of a queued start
-/// or seek and from each of the app's cues: the [`Target`]s, which [`targets`](Self::targets)
-/// reports. They have slots of their own, taken from nothing the read-ahead uses.
+/// # Examples
 ///
-/// An offline render fills until [`Filled::Ready`] before each block, and has succeeded only if no
-/// feeder faulted and
-/// [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing) did not rise.
+/// A ten-second file with one cue at beat 8:
+///
+/// ```
+/// use tutti_buffers::{AudioBuf, ChannelMap};
+/// use tutti_dsp_sample::SampleLayout;
+/// use tutti_graph_node::RenderConfig;
+/// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+/// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
+/// use tutti_nodes_clip::{
+///     ClipValue, Cover, Filled, Pin, Publisher, StreamCapacity, StreamedClip, Target,
+/// };
+/// use tutti_tempo::TempoMap;
+/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+///
+/// let transport = Transport::new(
+///     TempoMap::constant(Bpm::new(120.0).unwrap()), // 24 000 frames a beat
+///     Default::default(),
+///     SampleRate::HZ_48000,
+///     Samples::new(512),
+/// )
+/// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+/// let transport = Publisher::new(transport);
+/// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &vec![0.0f32; 480_000]));
+/// let capacity = StreamCapacity { cues: 1, ..StreamCapacity::default() };
+/// let (_clip, mut handle, mut feeder) = StreamedClip::<f32>::new(
+///     &RenderConfig::default(),
+///     ChannelMap::MONO,
+///     &transport,
+///     source,
+///     capacity,
+/// )?;
+/// let layout = SampleLayout::new(Samples::new(480_000))?;
+/// handle.set(ClipValue::streamed(layout, Beat::ZERO))?;
+///
+/// let cues = handle.set_cues(&[Beat::new(8.0)])?;
+/// while matches!(feeder.fill()?, Filled::Read { .. }) {}
+///
+/// assert_eq!(feeder.targets(), [(Target::Cue { of: cues, place: 0 }, Pin::Kept)]);
+/// assert_eq!(feeder.covers(Beat::new(8.0)), Cover::Hit); // a cue
+/// assert_eq!(feeder.covers(Beat::new(16.0)), Cover::Miss); // not loaded
+/// assert_eq!(feeder.covers(Beat::new(100.0)), Cover::Silent); // the file has ended
+/// assert!(feeder.fault().is_none());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Places it can jump to
+///
+/// A loop cannot wait for a page when it goes round. So the margin from the loop's start is kept
+/// loaded while the loop is on, and so are the margins from the beat of a queued start or seek and
+/// from each of your cues. These are the [`Target`]s, which [`targets`](Self::targets) reports.
+/// They have slots of their own, taken from nothing the lookahead uses.
+///
+/// # Exporting to a file
+///
+/// An offline render fills until [`Filled::Ready`] before each block. It has succeeded only if no
+/// feeder faulted and [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing) did
+/// not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
     transport: Publisher<Transport>,
@@ -588,14 +679,18 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         spans
     }
 
-    /// Whether playback that jumped to `beat` now would find what it reads in the margin from
-    /// there, under the transport and the value the handle and the app have set: from what
+    /// Returns whether a jump to `beat` now would find what it reads loaded.
+    ///
+    /// It looks at the margin from `beat`, under the transport and value set now, and at what
     /// [`fill`](Self::fill) has sent, wherever it was sent for. A [`Target`] that is
     /// [kept](Pin::Kept) is a [`Cover::Hit`] once a `fill` has answered [`Filled::Ready`].
     ///
-    /// It is the margin's reading, as [`targets`](Self::targets) is: what follows the margin is
-    /// the lookahead's to load. A beat that is not finite is [`Cover::Silent`]. The node has a
-    /// page that was sent once it has rendered a block.
+    /// What follows the margin is the lookahead's to load. A beat that is not finite is
+    /// [`Cover::Silent`]. The node has a page that was sent once it has rendered a block.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](ClipFeeder#examples).
     #[must_use]
     pub fn covers(&self, beat: Beat) -> Cover {
         let transport = self.transport.current();
@@ -673,19 +768,23 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         Frame::new(self.at.get().saturating_sub(1))
     }
 
-    /// One step towards having what the lookahead reads in the node's slots: at most one page
-    /// read and sent.
+    /// Loads one step of what the lookahead reads: at most one page read and sent.
     ///
-    /// Call it again at once while it answers [`Filled::Read`]. At [`Filled::Ready`] come back
-    /// after a while: a quarter of the lookahead keeps a rolling transport fed, and the interval
-    /// is also how long a seek or a new value can go unnoticed, silent where its pages are not
-    /// loaded. At [`Filled::Waiting`] nothing is read until the node has rendered a block, which
-    /// gives back what it replaced: call again after a block's time. A node that is not being
-    /// rendered never does.
+    /// Call it again at once while it returns [`Filled::Read`]. After [`Filled::Ready`], come back
+    /// after a while: a quarter of the lookahead keeps a playing transport fed. That interval is
+    /// also how long a seek or a new value can go unnoticed, silent where its pages are not loaded.
+    ///
+    /// After [`Filled::Waiting`] nothing is read until the node has rendered a block, which gives
+    /// back what it replaced: call again after a block's time. A node that is not being rendered
+    /// never does.
     ///
     /// # Errors
     ///
-    /// [`FeedError`], as [`Feeder::fill`] gives it.
+    /// Returns [`FeedError`], as [`Feeder::fill`] does.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](ClipFeeder#examples).
     pub fn fill(&mut self) -> Result<Filled, FeedError> {
         let transport = self.transport.current();
         let value = self.values.current();
@@ -772,46 +871,61 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
         })
     }
 
-    /// Has the node notify `notifier` after each block with a frame silent for want of pages, for
-    /// an app that would rather be woken than call [`fill`](Self::fill) more often. It is late by
-    /// that block at the least: after a seek or a `set` of its own, an app calls `fill` at once.
+    /// Has the node notify `notifier` after a block with frames silent for want of pages.
+    ///
+    /// Use it to be woken instead of calling [`fill`](Self::fill) more often. It is late by that
+    /// block at the least, so after a seek or a `set` of your own, call `fill` at once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_clip::ClipFeeder;
+    /// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+    /// use tutti_rt_notify::Notifier;
+    ///
+    /// fn wake_me(feeder: ClipFeeder<f32, MemorySource>, notifier: Notifier) -> ClipFeeder<f32, MemorySource> {
+    ///     feeder.with_notify(notifier)
+    /// }
+    /// ```
     #[must_use]
     pub fn with_notify(self, notifier: Notifier) -> Self {
         self.notify.publish(Some(notifier));
         self
     }
 
-    /// How the source failed, while it stands: every [`fill`](Self::fill) answers
-    /// [`FeedError::Faulted`] until [`retry`](Self::retry).
+    /// Returns how the source failed, if it did and [`retry`](Self::retry) has not cleared it.
+    ///
+    /// Every [`fill`](Self::fill) answers [`FeedError::Faulted`] until then.
     #[must_use]
     pub fn fault(&self) -> Option<&Fault<T::Error>> {
         self.feeder.fault()
     }
 
-    /// As [`Feeder::retry`].
+    /// Clears a fault, as [`Feeder::retry`] does.
     ///
     /// # Errors
     ///
-    /// [`SourcePanicked`] after a panic, which stands for good.
+    /// Returns [`SourcePanicked`] after a panic. That fault is kept for good.
     pub fn retry(&mut self) -> Result<(), SourcePanicked> {
         self.feeder.retry()
     }
 
-    /// Each target planned for, and whether its pages are kept, as of the last
-    /// [`fill`](Self::fill).
+    /// Returns each target and whether its pages are kept, as of the last [`fill`](Self::fill).
     ///
-    /// A `fill` reads at most one page, in this order: what is about to sound, then the targets
-    /// as they are listed here: the loop's start, the queued jump, and the cues in the order of
-    /// the app's list. A target's pages are in the node once [`Filled::Ready`] has been answered
-    /// and a block has rendered. The slots for targets go in the same order, so that where they
-    /// run out, the targets listed first are the ones kept.
+    /// A `fill` reads at most one page, in this order: what is about to sound, then the targets as
+    /// listed here (the loop's start, the queued jump, and the cues in the order of your list). A
+    /// target's pages are in the node once [`Filled::Ready`] has been answered and a block has
+    /// rendered. The slots for targets go in the same order, so where they run out, the targets
+    /// listed first are kept.
     #[must_use]
     pub fn targets(&self) -> &[(Target, Pin)] {
         &self.pins
     }
 
-    /// The page buffers alive now, as [`Feeder::buffers`] counts them: none, once the node has
-    /// answered, for a clip further off than the lookahead that sounds at no [`Target`].
+    /// Returns the number of page buffers alive now, as [`Feeder::buffers`] counts them.
+    ///
+    /// None, once the node has answered, for a clip further off than the lookahead that sounds at
+    /// no [`Target`].
     #[must_use]
     pub fn buffers(&self) -> usize {
         self.feeder.buffers()

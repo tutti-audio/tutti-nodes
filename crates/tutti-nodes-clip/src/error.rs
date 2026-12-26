@@ -6,7 +6,8 @@ use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
 /// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set), a
-/// [fork](crate::ClipHandle::fork), a streamed clip's constructor or `prepare`. A refused value changes nothing.
+/// [fork](crate::ClipHandle::fork), a streamed clip's constructor or `prepare`. A refused value
+/// changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClipError {

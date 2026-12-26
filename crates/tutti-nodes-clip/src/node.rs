@@ -14,68 +14,25 @@ use tutti_graph_node::{
 };
 use tutti_timeline::Transport;
 
-/// A clip: audio in memory placed on the transport, read at the speed its time map gives, so that
-/// speed and pitch move together.
+/// A piece of audio in memory, placed on the timeline.
 ///
-/// Its [`ClipHandle`] sets what it plays. Until a value is set it is silent.
-///
-/// # Ports
-///
-/// One audio output of the [`ChannelMap`] given to [`new`](Self::new), which the audio set must
-/// be as wide as.
-///
-/// # What it plays
-///
-/// The place in the source is a function of the transport's position and the value, so a seek, a
-/// loop's wrap, a late start and an offline render need no case of their own, and no output frame
-/// depends on where blocks are cut. A clip sounds only while the transport rolls, from the first
-/// frame at or after its start beat to the one at or after its end.
-///
-/// # Jumps
-///
-/// Nothing is cut hard. Where what plays changes at once (a stop, a start, a seek, a wrap, a jump
-/// of the map, an end of the window or the region, a [`set`](ClipHandle::set), a change of the
-/// graph's latency), the old signal runs on for [`CLIP_FADE`](crate::CLIP_FADE) frames as a fading
-/// tail and the new one takes what the tail leaves (`tutti-dsp-splice`). A new side that starts on the sample's first frame
-/// enters at full, so its attack is kept. The node composes 64 frames ahead, which is no latency:
-/// the transport at those frames is known. A node removed from a graph fades as much as its last
-/// block has room for.
-///
-/// # Locate
-///
-/// [`ClipHandle::prepared`] is what a [`Locate`](tutti_timeline::Locate) waits on: stop the
-/// transport, seek, report each clip's reading, and play when the locate says to roll. From the
-/// frame playback rolls on, the output does not depend on how long that took.
-///
-/// While the transport is stopped, the reading is of the place it plays from next: where a queued
-/// change starts it, or where the last one queued leaves it.
-///
-/// # A queued change
-///
-/// A clip follows each change queued on the transport
-/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) on its frame, wherever in
-/// a block that is. One published after the clip has composed that frame, which is up to 64
-/// frames ahead of what it has output, is faded in from the next block on.
-///
-/// # Latency and idle
-///
-/// No latency. It reports idle once the fade is done and the transport is stopped, or rolls with
-/// the clip not about to sound: outside its window, or with its audio run out, under a time map
-/// on the map's last segment. It wakes for a new transport or value, and 64 frames before the
-/// clip may sound: at its start, or where a loop's wrap brings it round.
+/// Its [`ClipHandle`] sets what it plays. Until a value is set it is silent. For a file too long to
+/// keep in memory, use [`StreamedClip`](crate::StreamedClip).
 ///
 /// # Examples
+///
+/// A clip that starts a few frames into the song, here run alone, without a graph:
 ///
 /// ```
 /// use std::sync::Arc;
 /// use tutti_buffers::{AudioBuf, ChannelMap};
 /// use tutti_dsp_sample::SampleLayout;
-/// use tutti_graph_node::testing::NodeRig;
-/// use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 /// use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
 /// use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_graph_node::testing::NodeRig;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 ///
 /// let config = RenderConfig::default();
 /// let transport = Transport::new(
@@ -94,13 +51,71 @@ use tutti_timeline::Transport;
 /// let set = handle.set(ClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.00025)))?;
 ///
 /// let mut rig = NodeRig::prepare(&mut clip, config)?;
-/// rig.run(Samples::new(16), OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO))?;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(16), start)?;
 /// let [port] = rig.declaration().audio_outputs().indices()?;
 /// let out = rig.audio_output(port);
 /// assert_eq!(out.plane(0)[5..7], [0.0, 0.5]);
 /// assert!(handle.applied().has_reached(set));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 0 | the clip, with the channels given to [`new`](Self::new) |
+///
+/// The audio a clip is set to must have the same number of channels.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. It rests once the fade is done and the transport is stopped, or plays
+/// with the clip not about to sound: outside its window, or with its audio run out, under a time
+/// map on the map's last segment. It wakes for a new transport or value, and 64 frames before the
+/// clip may sound, at its start or where a loop brings it round.
+///
+/// # What it plays
+///
+/// Which frame of the audio sounds depends only on the transport's position and the value. So a
+/// seek, a loop, a late start and an export to a file need no special care, and the output does not
+/// depend on where blocks are cut.
+///
+/// A clip sounds only while the transport plays, from the first frame at or after its start beat to
+/// the one at or after its end. A start between two frames is the next one, so a clip at speed 1
+/// reads its samples exactly.
+///
+/// Without a time map the clip plays at its own speed. A [`ClipMap`](crate::ClipMap) changes the
+/// speed, and speed and pitch move together.
+///
+/// # Jumps
+///
+/// Nothing is cut hard. Where what plays changes at once, the old signal runs on for
+/// [`CLIP_FADE`](crate::CLIP_FADE) frames as a fading tail, and the new one takes what the tail
+/// leaves (`tutti-dsp-splice`). That covers a stop, a start, a seek, a loop's wrap, a jump of the
+/// time map, an end of the window or the region, a [`set`](ClipHandle::set) and a change of the
+/// graph's latency.
+///
+/// A new sound that starts on the sample's first frame enters at full, so its attack is kept. The
+/// node prepares 64 frames ahead, which is no latency, since the transport at those frames is
+/// known. A node removed from a graph fades as much as its last block has room for.
+///
+/// # Locate
+///
+/// To move a stopped song and start it only when every clip is ready, use
+/// [`Locate`](tutti_timeline::Locate) with [`ClipHandle::prepared`]: stop the transport, seek,
+/// report each clip's answer, and play when the locate says so. From the frame playback starts, the
+/// output does not depend on how long that took.
+///
+/// While the transport is stopped, the answer is about the place it plays from next: where a queued
+/// change starts it, or where the last one queued leaves it.
+///
+/// # A queued change
+///
+/// A clip follows each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) on its frame, wherever in a
+/// block that is. One published after the clip has prepared that frame, up to 64 frames ahead of
+/// its output, is faded in from the next block on.
 pub struct Clip<F: Float> {
     shared: Shared<F, ClipAudio<F>>,
 }
@@ -115,8 +130,10 @@ impl<F: Float> fmt::Debug for Clip<F> {
 }
 
 impl<F: Float> Clip<F> {
-    /// A clip node with an output of `channels`, for a graph at the rate of `config`, that
-    /// follows the transport published through `transport`, and its handle.
+    /// Creates a clip node and its handle.
+    ///
+    /// The node has an output of `channels`, is for a graph at the rate of `config`, and follows
+    /// the transport published through `transport`. See the [type's example](Clip#examples).
     #[must_use]
     pub fn new(
         config: &RenderConfig,

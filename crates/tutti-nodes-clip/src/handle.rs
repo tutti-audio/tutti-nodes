@@ -145,8 +145,9 @@ impl<F: Float, A> Prepared<F, A> {
     }
 }
 
-/// What an app reads of a [`Clip`] node, each count from when the node was made. A clone reads the
-/// same counts.
+/// Counts of the silent frames of a [`Clip`] node, from when it was made.
+///
+/// A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct ClipReadings {
     /// The frames left silent because a tempo change took a segment of a beat map out of the
@@ -156,8 +157,10 @@ pub struct ClipReadings {
     pub other_rate: Counter<Losses>,
 }
 
-/// What an app reads of a [`StreamedClip`] node, each count from when the node was made. A clone
-/// reads the same counts.
+/// Counts of the silent frames of a [`StreamedClip`] node, from when it was
+/// made.
+///
+/// A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct StreamedClipReadings {
     /// The frames left silent because a tempo change took a segment of a beat map out of the
@@ -170,13 +173,16 @@ pub struct StreamedClipReadings {
     pub missing: Counter<Losses>,
 }
 
-/// The control side of a [`Clip`] node: it sets what the node plays. Its parts are also what a
-/// [`StreamedClipHandle`] is made of.
+/// Sets what a [`Clip`] node plays.
 ///
-/// [`set`](Self::set) is the door: it refuses, by name, a value the node cannot play, and a
-/// refused value changes nothing. The value set is pending until [`applied`](Self::applied) has
-/// reached the generation `set` returned. A replaced value's audio is let go of by
-/// `Graph::reclaim`, or at the next `set`.
+/// [`set`](Self::set) refuses a value the node cannot play, with an error that says why, and a
+/// refused value changes nothing. A value is pending until [`applied`](Self::applied) has reached
+/// the generation `set` returned. The audio of a replaced value is freed by `Graph::reclaim`, or at
+/// the next `set`.
+///
+/// # Examples
+///
+/// See the [crate page](crate#examples).
 pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
     /// What the app reads of the node.
     pub readings: ClipReadings,
@@ -272,22 +278,25 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         (node, handle)
     }
 
-    /// The generation of the value the node last rendered from; the value of a
-    /// [`set`](Self::set) is applied once this [has reached](Generation::has_reached) what it
-    /// returned.
+    /// Returns the generation of the value the node last played.
+    ///
+    /// The value of a [`set`](Self::set) is applied once this
+    /// [has reached](Generation::has_reached) what `set` returned. See
+    /// [`Clip`](crate::Clip#examples).
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.applied.get()
     }
 
-    /// The [locate count](Transport::locates) the node is prepared for, in the shape
-    /// [`Locate::report`](tutti_timeline::Locate::report) takes: `None` while the value of the
-    /// last [`set`](Self::set) is not [applied](Self::applied), before the node has rendered,
-    /// and under a transport of another rate than the session's.
+    /// Returns the [locate count](Transport::locates) the node is ready for, if it is.
     ///
-    /// The audio of a [`Clip`] is in memory, so it is prepared for a position from the block in
-    /// which it reads the transport on it: a locate waits one block for it, and a skipped node
-    /// wakes for that block.
+    /// Give it to [`Locate::report`](tutti_timeline::Locate::report). It is `None` while the value
+    /// of the last [`set`](Self::set) is not [applied](Self::applied), before the node has
+    /// rendered, and under a transport of another sample rate than the graph's.
+    ///
+    /// The audio of a [`Clip`] is in memory, so it is ready for a position from the
+    /// block in which it reads the transport there. A locate waits one block for it, and a skipped
+    /// node wakes for that block.
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         // The node writes this before the generation, so once that has reached the set in
@@ -414,21 +423,57 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
 }
 
 impl<F: Float> ClipHandle<F> {
-    /// Publishes `value` for the node to play from its next block on, and returns the generation
-    /// [`applied`](Self::applied) reaches once it does. What changes is crossfaded, as a jump of
-    /// the transport is.
+    /// Sets what the node plays from its next block on, and returns its [`Generation`].
     ///
-    /// It allocates, and lets go of the values the node no longer reads.
+    /// What changes is crossfaded, as a jump of the transport is. It allocates, and frees the
+    /// values the node no longer reads.
     ///
     /// # Errors
     ///
-    /// [`ClipError`]: another width than the port's; audio or a published transport at another
-    /// rate than the session's; a layout that does not fit the audio, or loops until a release;
-    /// a start or a length that is not a finite one; a gain or a fade's length that is not
-    /// finite, or a fade-out on a clip with no length; or a segment of the map that reads at a
-    /// speed out of range or lasts under 64 output frames. A beat map is measured under the
-    /// tempo map published now: a later tempo change that takes a segment out of range leaves
-    /// its frames silent and counted in [`out_of_range`](ClipReadings::out_of_range).
+    /// Returns [`ClipError`] if:
+    ///
+    /// - the audio has another number of channels than the node's output;
+    /// - the audio, or the published transport, is at another sample rate than the graph's;
+    /// - the layout does not fit the audio, or loops until a release;
+    /// - the start or the length is not a finite number;
+    /// - the gain or a fade's length is not finite, or there is a fade-out on a clip with no
+    ///   length;
+    /// - a segment of the time map reads at a speed out of range or lasts under 64 output frames.
+    ///
+    /// A beat map is measured under the tempo map published now. A later tempo change that takes a
+    /// segment out of range leaves its frames silent, counted in
+    /// [`out_of_range`](ClipReadings::out_of_range).
+    ///
+    /// # Examples
+    ///
+    /// A fade-out needs a length:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_buffers::{AudioBuf, ChannelMap};
+    /// use tutti_dsp_interpolation::Law;
+    /// use tutti_dsp_sample::SampleLayout;
+    /// use tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_clip::tutti_timeline::Transport;
+    /// use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipFade, ClipValue, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{Beat, Bpm, SampleRate, Samples, Seconds};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (_clip, mut handle) =
+    ///     Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
+    /// let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 100]));
+    /// let layout = SampleLayout::new(take.frames())?;
+    /// let fade = ClipFade::new(Seconds::new(0.001), Law::Linear);
+    /// let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::ZERO).with_fade_out(fade);
+    /// assert_eq!(handle.set(value), Err(ClipError::FadeOutWithoutEnd));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
         self.set_read(value, Reading::DIRECT)
     }
@@ -462,13 +507,30 @@ impl<F: Float> ClipHandle<F> {
         Ok(self.publish(value, prepared, changed))
     }
 
-    /// Another clip node with the value set here now, for a render of its own under
-    /// `transport`, such as a bounce while this one plays. A later [`set`](Self::set) on either
-    /// handle does not reach the other.
+    /// Creates another clip node with the value set here now, under `transport`.
+    ///
+    /// Use it for a render of its own, such as an export while this one plays. A later
+    /// [`set`](Self::set) on either handle does not reach the other.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`set`](Self::set) gives it for the value under `config` and `transport`.
+    /// Returns [`ClipError`] as [`set`](Self::set) does for the value under `config` and
+    /// `transport`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_graph_node::RenderConfig;
+    /// # use tutti_nodes_clip::tutti_timeline::Transport;
+    /// # use tutti_nodes_clip::{Clip, ClipError, ClipHandle, Publisher};
+    /// /// A second node for the export, which follows a transport of its own.
+    /// fn for_export(
+    ///     handle: &ClipHandle<f32>,
+    ///     transport: &Publisher<Transport>,
+    /// ) -> Result<(Clip<f32>, ClipHandle<f32>), ClipError> {
+    ///     handle.fork(&RenderConfig::default(), transport)
+    /// }
+    /// ```
     pub fn fork(
         &self,
         config: &RenderConfig,
@@ -489,10 +551,10 @@ pub(crate) struct SourceBounds {
     pub(crate) most: ReadRate,
 }
 
-/// The control side of a [`StreamedClip`] node: it sets what the node
-/// plays.
+/// Sets what a [`StreamedClip`] node plays.
 ///
-/// As [`ClipHandle`], for a value that holds no audio.
+/// It is as [`ClipHandle`], for a value that holds no audio. See the
+/// [`StreamedClip` example](crate::StreamedClip#examples).
 pub struct StreamedClipHandle<F: Float> {
     /// What the app reads of the node.
     pub readings: StreamedClipReadings,
@@ -535,15 +597,20 @@ impl<F: Float> StreamedClipHandle<F> {
         }
     }
 
-    /// Replaces the list of cues: beats the app may jump to, whose pages the feeder keeps
-    /// loaded from its next [`fill`](crate::ClipFeeder::fill) on, as [`Target::Cue`](crate::Target::Cue)s. Returns
-    /// the generation [`Filled::Ready`](crate::Filled::Ready) reaches in `cues_sent`, and each
-    /// target names.
+    /// Replaces the list of cues: beats you may jump to, whose pages are kept loaded.
+    ///
+    /// The feeder loads them from its next [`fill`](crate::ClipFeeder::fill) on, as
+    /// [`Target::Cue`](crate::Target::Cue)s. Returns the generation that
+    /// [`Filled::Ready`](crate::Filled::Ready) reaches in `cues_sent`, and that each target names.
     ///
     /// # Errors
     ///
-    /// [`ClipError`]: more cues than the capacity has room for, or one that is not a finite
-    /// beat. The list set before stays.
+    /// Returns [`ClipError`] if there are more cues than the capacity has room for, or if one is
+    /// not a finite beat. The list set before stays.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClipFeeder`](crate::ClipFeeder#examples).
     pub fn set_cues(&mut self, cues: &[Beat]) -> Result<Generation, ClipError> {
         let most = self.capacity.cues;
         if cues.len() > most {
@@ -561,31 +628,52 @@ impl<F: Float> StreamedClipHandle<F> {
         Ok(self.cued)
     }
 
-    /// The [locate count](Transport::locates) the node is prepared for, in the shape
-    /// [`Locate::report`](tutti_timeline::Locate::report) takes, or `None`.
+    /// Returns the [locate count](Transport::locates) the node is ready for, if it is.
     ///
-    /// Stopped, the node is prepared once its slots have what a play from there reads first: the
-    /// capacity's margin, or its lookahead where that is shorter. That takes the feeder's
-    /// [`fill`](crate::ClipFeeder::fill)s and a block; the feeder's
-    /// [`Filled::Ready`](crate::Filled::Ready) says only that the pages were sent. A further
-    /// locate or a [`set`](Self::set) prepares again, and the node does not report idle until it
-    /// is prepared. Rolling, it is prepared while the frames composed ahead have their pages. As
-    /// [`ClipHandle::prepared`], it is `None` while the value set last is not applied, before the
-    /// node has rendered and under a transport of another rate.
+    /// Give it to [`Locate::report`](tutti_timeline::Locate::report). It is `None` as
+    /// [`ClipHandle::prepared`] is: while the value set last is not applied, before the node has
+    /// rendered, and under a transport of another sample rate.
+    ///
+    /// While the transport is stopped, the node is ready once it has the pages that a play from
+    /// there reads first: the capacity's margin, or its lookahead where that is shorter. That takes
+    /// the feeder's [`fill`](crate::ClipFeeder::fill)s and a block. The feeder's
+    /// [`Filled::Ready`](crate::Filled::Ready) says only that the pages were sent.
+    ///
+    /// A further locate or a [`set`](Self::set) prepares again, and the node does not report idle
+    /// until it is ready. While the transport plays, it is ready while the frames prepared ahead
+    /// have their pages.
     #[must_use]
     pub fn prepared(&self) -> Option<Locates> {
         self.handle.prepared()
     }
 
-    /// Another streamed clip node with the value set here now, over `source`, for a render of its
-    /// own under `transport`, such as a bounce while this one plays: a node, its handle and its
-    /// feeder, with the capacity of this one and no cues. A later [`set`](Self::set) on either
-    /// handle does not reach the other.
+    /// Creates another streamed clip node with the value set here now, over `source`.
+    ///
+    /// It returns a node, its handle and its feeder, with the capacity of this one and no cues. Use
+    /// it for a render of its own under `transport`, such as an export while this one plays. A
+    /// later [`set`](Self::set) on either handle does not reach the other.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) and [`set`](Self::set)
-    /// give it, and a `source` of another length than this one's.
+    /// Returns [`ClipError`] as [`StreamedClip::new`](crate::StreamedClip::new) and
+    /// [`set`](Self::set) do, and if `source` has another length than this one's.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_graph_node::RenderConfig;
+    /// # use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+    /// # use tutti_nodes_clip::tutti_timeline::Transport;
+    /// # use tutti_nodes_clip::{ClipError, Publisher, StreamedClipHandle, StreamedParts};
+    /// /// A second stream of the same recording, for an export.
+    /// fn for_export(
+    ///     handle: &StreamedClipHandle<f32>,
+    ///     transport: &Publisher<Transport>,
+    ///     source: MemorySource,
+    /// ) -> Result<StreamedParts<f32, MemorySource>, ClipError> {
+    ///     handle.fork(&RenderConfig::default(), transport, source)
+    /// }
+    /// ```
     pub fn fork<T: ClipSource<F>>(
         &self,
         config: &RenderConfig,
@@ -611,12 +699,16 @@ impl<F: Float> StreamedClipHandle<F> {
         Ok((node, handle, feeder))
     }
 
-    /// As [`ClipHandle::set`], for the source's audio.
+    /// Sets what the node plays, as [`ClipHandle::set`] does, for the source's audio.
     ///
     /// # Errors
     ///
-    /// [`ClipError`] as [`ClipHandle::set`] gives it, a layout of another length than the
-    /// source's, and a speed above the capacity's [`max_speed`](crate::StreamCapacity).
+    /// Returns [`ClipError`] as [`ClipHandle::set`] does, and if the layout has another length than
+    /// the source's or the speed is above the capacity's [`max_speed`](crate::StreamCapacity).
+    ///
+    /// # Examples
+    ///
+    /// See [`StreamedClip`](crate::StreamedClip#examples).
     pub fn set(&mut self, value: ClipValue<F, Streamed>) -> Result<Generation, ClipError> {
         self.set_read(value, Reading::DIRECT)
     }
@@ -650,7 +742,7 @@ impl<F: Float> StreamedClipHandle<F> {
         Ok(self.handle.publish(value, prepared, changed))
     }
 
-    /// As [`ClipHandle::applied`].
+    /// Returns the generation of the value the node last played, as [`ClipHandle::applied`] does.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.handle.applied()
