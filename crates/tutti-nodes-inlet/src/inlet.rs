@@ -1,4 +1,4 @@
-//! The inlet that plays its ring as it is.
+//! The inlet that plays its queue as it is.
 
 use crate::error::InletError;
 use crate::ring::{Home, InletWriter, Loan, RingEnd, pop_into, ring};
@@ -11,64 +11,39 @@ use tutti_graph_node::{
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 
-/// A node that plays the frames a producer writes into a ring, one ring frame for each output
-/// frame.
+/// Plays the samples a producer writes, exactly as written.
+///
+/// Take it when the producer keeps pace with the graph: it waits while the queue is full, or the
+/// same sound card times it. If the producer has a clock of its own, such as a second device, the
+/// queue slowly fills or runs out; use [`FollowingInlet`](crate::FollowingInlet) then.
+///
+/// No gain or rate change is applied, and no sample is dropped or repeated. When the queue has too
+/// few frames for a block, the rest of the block is silence, and [`InletWriter::losses`] counts
+/// the missing frames.
+///
+/// A longer queue rides out longer pauses of the producer. It adds no delay on its own: what is in
+/// it when a block starts plays in that block.
 ///
 /// # Ports
 ///
-/// One audio output, of the [`ChannelMap`] given to [`new`](Self::new), and no input.
-///
-/// # The ring
-///
-/// The ring holds the capacity given to [`new`](Self::new), in frames, and the producer's end is
-/// the [`InletWriter`] `new` returns. The node reads what the ring holds at the start of each
-/// block, at most the block's length, in the order it was written, and plays frames the ring does
-/// not hold as silence and counts them in [`InletWriter::losses`]. Whatever the ring holds is
-/// played bit for bit: no gain, no rate change, nothing dropped or repeated, so a producer whose
-/// clock is not the graph's fills the ring or runs it dry over time, which the writer's refusals
-/// and the losses show. A producer whose clock drifts is read by a [`FollowingInlet`](crate::FollowingInlet).
-///
-/// # Positions
-///
-/// [`InletWriter::positions`] reads which accepted frame the node played at which output frame:
-/// a whole number, at a [`ratio`](crate::InletPosition::ratio) of 1, written by each block that
-/// plays a frame.
-///
-/// # Rate
-///
-/// The `rate` given to [`new`](Self::new) is the producer's nominal rate. A graph that runs at
-/// another rate is refused when the node is prepared, with [`InletError::RateMismatch`]: an
-/// inlet is never resampled between rates.
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 0 | the samples, with the channels given to [`new`](Self::new) |
 ///
 /// # Latency, tail and idle
 ///
-/// No latency: a frame the ring holds when the block starts plays in it. The node never reports
-/// idle, because nothing in a ring can wake a skipped node and a skipped inlet would let the
-/// ring fill; it is the source of a stream, so the renderer calls it every block.
+/// The inlet adds no latency and has no tail. It never rests.
 ///
-/// A ring has one reader at a time: the graph may prepare the node again (a restart with another
-/// configuration) once the previous processor is dropped, and a `prepare` while that processor is
-/// alive is refused with [`InletError::AlreadyPrepared`]. The ring and the losses go on across the
-/// two.
+/// # Preparing it again
 ///
-/// # Example
+/// A graph may prepare a node more than once, after its earlier processor is gone. The queue and
+/// the loss count carry on. While that processor is alive, preparing fails with
+/// [`InletError::AlreadyPrepared`].
 ///
-/// ```
-/// use tutti_buffers::{ChannelMap, Interleaved};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_inlet::Inlet;
-/// use tutti_units::{SampleRate, Samples};
+/// # Examples
 ///
-/// let (mut inlet, mut writer) =
-///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(1024), SampleRate::HZ_48000);
-/// writer.push(Interleaved::mono(&[0.25, 0.5])).unwrap();
-///
-/// let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// assert_eq!(declaration.audio_inputs().len(), 0);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
-/// ```
+/// See the [crate page](crate#examples) for an inlet in a graph, and [`InletError`] for a graph at
+/// another rate.
 #[derive(Debug)]
 pub struct Inlet<F: Float> {
     map: ChannelMap,
@@ -79,8 +54,23 @@ pub struct Inlet<F: Float> {
 }
 
 impl<F: Float> Inlet<F> {
-    /// An inlet of `map` over a ring of `capacity` frames, for a graph at `rate`, and the
-    /// writer the producer holds.
+    /// Creates an inlet for the channels of `map`, and its writer.
+    ///
+    /// The queue holds `capacity` frames. `rate` is the sample rate the producer writes at; the
+    /// graph must run at the same.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_inlet::Inlet;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let (_node, writer) =
+    ///     Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(4096), SampleRate::HZ_48000);
+    /// assert_eq!(writer.capacity(), Samples::new(4096));
+    /// assert_eq!(writer.sample_rate(), SampleRate::HZ_48000);
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, capacity: Samples, rate: SampleRate) -> (Self, InletWriter<F>) {
         let (losses, reading) = counter::<Losses>();

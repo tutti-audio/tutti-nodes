@@ -18,17 +18,33 @@ use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
 /// The length of the sinc the resampler interpolates with, in taps.
 const SINC_LEN: usize = 64;
 
-/// The frames the resampler delays its input by at the nominal rate: the sinc is centred between
-/// its middle taps, `SINC_LEN / 2 - 1` frames behind the frame it is read for.
-///
-/// The resampler's own `output_delay` reports `SINC_LEN / 2`, a frame more: the first call takes
-/// a frame more input than it gives, which `prepare` counts in the ring it needs.
+/// The delay of the [`FollowingInlet`]'s resampler, 31 frames.
 pub const OUTPUT_DELAY: Samples = Samples::new(SINC_LEN / 2 - 1);
 
-/// The readings of a [`FollowingInlet`]. Clones share the cells.
+/// What a [`FollowingInlet`] is doing, read from any thread without waiting.
 ///
-/// The ratio, the fill, the losses and the lead are values the node writes, so reading them from
-/// any thread is wait-free.
+/// Clones read the same inlet.
+///
+/// # Examples
+///
+/// Before the node has run:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_inlet::{ClockRatio, FollowingInlet};
+/// use tutti_units::{SampleRate, Samples};
+///
+/// let (_node, _writer, readings) = FollowingInlet::<f32>::new(
+///     ChannelMap::MONO,
+///     Samples::new(4096),
+///     SampleRate::HZ_48000,
+///     Samples::new(1024),
+/// );
+/// assert_eq!(readings.ratio(), ClockRatio::UNITY);
+/// assert_eq!(readings.fill(), Samples::ZERO);
+/// // The target fill plus the resampler's delay.
+/// assert_eq!(readings.lead(), Samples::new(1024 + 31));
+/// ```
 #[derive(Clone, Debug)]
 pub struct FollowReadings {
     ratio: Gauge<ClockRatio>,
@@ -39,196 +55,201 @@ pub struct FollowReadings {
 }
 
 impl FollowReadings {
-    /// The reader of which input frame the node played at which output frame, with the fraction
-    /// the resampler reads at and its delay taken in. It is [`InletWriter::positions`].
+    /// Returns the reader of which written frame was played at which output frame.
+    ///
+    /// It is the same as [`InletWriter::positions`].
     #[must_use]
     pub fn positions(&self) -> InletPositions {
         self.positions.clone()
     }
 
-    /// The ratio the last block read the ring at: input frames per output frame.
-    /// [`ClockRatio::UNITY`] until the first block. Away from unity by the producer's drift once the
-    /// loop has converged: [`ClockRatio::to_ppm`] reads it in parts per million.
+    /// Returns the speed the last block read the queue at, 1 before the first.
+    ///
+    /// Once the loop has found the producer's clock, the distance from 1 is its drift, which
+    /// [`ClockRatio::to_ppm`] gives in parts per million.
     #[must_use]
     pub fn ratio(&self) -> ClockRatio {
         self.ratio.get()
     }
 
-    /// The frames the ring had when the last block began: zero until the first block. In a block
-    /// that starts to play it is the target, with the older frames dropped.
+    /// Returns the number of frames that were queued when the last block began, zero before the
+    /// first.
+    ///
+    /// In the block where playing starts it is the target, after older frames are dropped.
     #[must_use]
     pub fn fill(&self) -> Samples {
         Samples::new(usize::try_from(self.fill.get()).unwrap_or(usize::MAX))
     }
 
-    /// The frames of input the node played as silence because the ring did not have them, from
-    /// the block that ran the ring dry until the one that plays again: cumulative, never reset on
-    /// read.
+    /// Returns how many frames were played as silence because the queue had run out.
+    ///
+    /// It counts from the block that ran out until the inlet plays again, only grows, and is not
+    /// reset by reading it. It is the same count as [`InletWriter::losses`].
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses.get()
     }
 
-    /// The frames between the producer's newest frame and the one at the output: the fill the loop
-    /// keeps and the resampler's [`OUTPUT_DELAY`].
+    /// Returns about how far behind the producer the output plays, in frames.
     ///
-    /// The fill the loop keeps is the target for the first second a start plays, and from then the
-    /// mean fill of that second. The distance at the start of a block is within a push and an
-    /// output callback of this, the depth of the ring's sawtooth: the ring is read at the start of
-    /// a block, it rises by a push and falls by the blocks of a callback. A target under what a
-    /// block reads is raised to that when the node is prepared.
+    /// It is the fill the loop keeps plus the resampler's [`OUTPUT_DELAY`]. The distance at the
+    /// start of any one block is within one write and one sound-card callback of it.
     ///
-    /// It is a reading, not latency the graph compensates: the node declares none.
+    /// The graph does not compensate for this delay: the node declares no latency.
     #[must_use]
     pub fn lead(&self) -> Samples {
         Samples::new(usize::try_from(self.lead.get()).unwrap_or(usize::MAX))
     }
 }
 
-/// An audio inlet that follows its producer's clock.
+/// Plays the samples of a producer whose clock drifts, without gaps or repeats.
 ///
-/// A producer whose clock is a little fast or slow against the graph's fills the ring of an
-/// [`Inlet`](crate::Inlet) or runs it dry. This node reads its ring through a sinc resampler
-/// whose ratio a PI loop on the ring's fill steers every block, holding the fill at a target: the
-/// resampler absorbs the drift and no frame is dropped or repeated. It corrects drift only. The
-/// ratio stays within the [`ClockRatio`] band, 1000 ppm either way (a drift of up to about 810 ppm is followed with the loop's model, see [`FillController`]), and the producer's nominal
-/// rate is the graph's: a graph prepared at another rate is refused, with
-/// [`InletError::RateMismatch`].
+/// Two devices never count samples at quite the same speed, so a plain [`Inlet`](crate::Inlet)
+/// between them slowly fills up or runs out. This one resamples: it plays very slightly faster or
+/// slower, steered by how full its queue is, so the queue stays near a chosen fill, the *target*.
+///
+/// It corrects drift only, at most 1000 ppm either way. The producer must write at the graph's
+/// nominal sample rate.
+///
+/// # Choosing the target and capacity
+///
+/// The target is what protects against gaps. It must cover one write of the producer, plus all the
+/// frames one callback of your sound card asks the graph for (all the blocks it renders before the
+/// producer can write again), plus what the drift adds in a second (48 frames at 1000 ppm and
+/// 48 kHz). A target smaller than one block reads is raised to that.
+///
+/// The queue's capacity must hold the target, the resampler's window and one largest block. A
+/// smaller queue is refused with [`InletError::RingTooSmall`], which says the size needed. Leave
+/// room for one write above the target too, or the queue may never reach it.
 ///
 /// # Ports
 ///
-/// One audio output, of the [`ChannelMap`] given to [`new`](Self::new), and no input.
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 0 | the samples, with the channels given to [`new`](Self::new) |
 ///
-/// # The loop
+/// # Latency, tail and idle
 ///
-/// The loop is a [`FillController`] at the graph's rate, which keeps the mean fill of a start's
-/// first second (see "Starting"): a low-pass on the fill's error and a
-/// critically damped PI loop, its natural frequency the
-/// [`with_bandwidth`](Self::with_bandwidth) (0.05 Hz by default), so a producer `d` fast moves the
-/// fill at most `0.452 d / w` frames off the target and the fill is within 1% of that peak after
-/// `8 / w`, the controller's documentation has the model. The ratio the loop converges at is
-/// `1 + d`; read it from [`FollowReadings::ratio`].
+/// The node declares no latency, since it has no input to line up with, and it has no tail. The
+/// output plays behind the producer by about [`FollowReadings::lead`]. It never rests.
 ///
-/// # Block length
+/// # Examples
 ///
-/// The loop reads the fill once a block, at its start, so the output depends on where the stream
-/// is cut. At equal rates, with the fill on its target, the ratio is 1 and every cut gives the same
-/// bits; with a drifting producer two cuts read the stream within a frame of each other.
-///
-/// # Pushes and the ratio
-///
-/// The low-pass takes the sawtooth of a producer's pushes out of the ratio: at the default
-/// bandwidth a producer level with the graph that pushes up to 2048 frames at a time swings it by
-/// under 10 ppm (0.02 cent). A producer whose clock drifts, or whose pushes are near a whole ratio
-/// of the blocks' length, also beats against the blocks, and the slow sawtooth that leaves in the
-/// fill passes the low-pass: several hundred ppm at 500 ppm of drift in blocks of 64 frames, about
-/// 1000 ppm where pushes and blocks are of one length. The controller's documentation has the
-/// figures and why no filter of the fill removes it.
-///
-/// # Starting
-///
-/// The node plays silence until the ring has the target fill, and the one frame more that the
-/// resampler's window takes ahead. In the block that finds them there, the node drops the frames
-/// older than those and plays: the output is the target's distance behind the newest frame from
-/// its first frame on. A producer that never brings the target is never played, and nothing is
-/// counted: no frame was missing from a stream that did not start. A ring with no room for the
-/// target and one of the producer's pushes may never have the target.
-///
-/// For the first second that plays, the ratio is not steered: 1 at the first start, and after a
-/// gap what the loop had learned. The mean fill of that second is what the loop keeps from then
-/// ([`FillController`], "The set point"), so the delay stays where the start put it. The fill at
-/// a start is at the top of its sawtooth, and the mean is under the target by about half a push
-/// and half an output callback: the ring then falls a push and a callback under the target, and
-/// at times a little more where their lengths share no large divisor. So `target` covers the
-/// producer's push, the whole output callback of the graph (every block it renders before the
-/// producer can push again, not one block), and the frames a drift moves in a second (48 at
-/// 1000 ppm and 48 kHz).
-///
-/// A block that finds fewer frames than it reads plays them, then silence, and the node waits for
-/// the target again as at its start, so a producer that stalls is heard as one gap and not as a
-/// stream chopped for as long as the loop takes to fill the ring. The new start empties the
-/// resampler, whose window would otherwise join frames from both sides of the gap. The loop keeps
-/// its integral: what it has learned is the producer's clock, which a gap does not change. While
-/// the ring runs out before the gap the loop reads an error it did not cause, of which the low-pass
-/// has passed little on by the gap, and the new start forgets the rest: the integral moves by about
-/// `100 (w T)^4 / 24` for a target `T` and a natural frequency `w` in radians per frame where that
-/// is small, under 1 ppm at 2048 frames and the default bandwidth.
-///
-/// A ring that runs dry twice in a row within that first second has a target too small for its
-/// pushes, or a producer past the band, and a loop that only ever averaged would not learn
-/// either: the next start keeps the target itself, closing the loop at once, which raises the
-/// mean fill and learns the drift.
-///
-/// # Latency and the lead
-///
-/// The node declares no latency. The resampler delays its input by [`OUTPUT_DELAY`] frames and the
-/// ring is kept ahead of the output, at the fill the loop keeps, so that a producer's pushes do not
-/// run it dry; the two make [`FollowReadings::lead`], a reading of how far behind its producer the
-/// output plays. The ring is read a block at a time, so it cannot be kept under what a block
-/// reads: a `target` below the largest block at the top of the band, and two frames, is raised to
-/// that.
-///
-/// It is not declared as latency: a source with no input has nothing to align one to, and a
-/// declared latency would delay every parallel path of the mix for a live input.
-///
-/// # Positions
-///
-/// [`FollowReadings::positions`] reads which accepted frame, with its fraction, the node played at
-/// which output frame, the resampler's [`OUTPUT_DELAY`] taken in, written by each block that plays
-/// one. The first frames after a start are the resampler's window filling, up to the delay: the
-/// pair of the block that has them is of its first output frame at or past the start's first
-/// input.
-///
-/// # The ring
-///
-/// A ring that cannot hold the target, the resampler's delay and the input one block of
-/// the largest length reads at the top of the band is refused when the node is prepared, with
-/// [`InletError::RingTooSmall`] and both figures in frames.
-///
-/// # Losses
-///
-/// A ring that has fewer frames than a block's read needs plays the missing frames as silence
-/// into the resampler and counts them in [`FollowReadings::losses`] and [`InletWriter::losses`],
-/// the same cell, and every frame of silence from then until the node plays again counts with
-/// them. The silence before the first start is no loss, nor are the older frames a start drops. A
-/// ring the loop cannot keep at its target (a drift past the band) fills until the writer's push is
-/// refused, or runs dry.
-///
-/// # Real time
-///
-/// The resampler is built in `prepare`, sized for the largest block at the top of the band, and the
-/// processor allocates and locks nothing. A NaN or an infinity in the ring passes through the
-/// resampler's window and is gone from its output once the window has moved past; nothing latches.
-/// A start drops frames by moving the ring's read index, however many they are.
-///
-/// The node never reports idle. A ring has one reader at a time: the graph may prepare the node again
-/// (a restart at another block size) once the previous processor is dropped, which builds the
-/// resampler and the loop anew for the new configuration and keeps the ring and the readings, and a
-/// `prepare` while that processor is alive is refused with [`InletError::AlreadyPrepared`].
-///
-/// # Example
+/// A producer and a graph that agree on the speed. The samples come out unchanged, the lead later.
+/// The node runs alone here, without a graph:
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Interleaved};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_inlet::{ClockRatio, FollowingInlet};
 /// use tutti_units::{SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::Frame;
 ///
 /// let (mut inlet, mut writer, readings) = FollowingInlet::<f32>::new(
 ///     ChannelMap::MONO,
-///     Samples::new(4096),
+///     Samples::new(8192),
 ///     SampleRate::HZ_48000,
-///     Samples::new(1024),
+///     Samples::new(1024), // the target
 /// );
-/// writer.push(Interleaved::mono(&[0.0; 512])).unwrap();
-/// assert_eq!(readings.ratio(), ClockRatio::UNITY);
-/// assert_eq!(readings.lead(), Samples::new(1024 + 31));
+/// let mut rig = NodeRig::prepare(&mut inlet, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
 ///
-/// let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // A steady level of 0.5: first fill the queue, then write and play block by block.
+/// writer.push(Interleaved::mono(&[0.5; 1024]))?;
+/// for block in 0..100u64 {
+///     writer.push(Interleaved::mono(&[0.5; 64]))?;
+/// #     let start = OutputFrame::new(Frame::new(block * 64), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(64), start)?;
+/// }
+///
+/// assert_eq!(readings.ratio(), ClockRatio::UNITY);
+/// assert_eq!(readings.losses().lost, 0);
+/// assert!((rig.audio_output(out).plane(0)[0] - 0.5).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// A producer whose clock is fast by 500 ppm writes one extra frame every 2000. The inlet reads
+/// faster to match, so on average the ratio is its drift and nothing is lost:
+///
+/// ```
+/// # use tutti_buffers::{ChannelMap, Interleaved};
+/// # use tutti_nodes_inlet::FollowingInlet;
+/// # use tutti_units::{Frame, SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # let (mut inlet, mut writer, readings) = FollowingInlet::<f32>::new(
+/// #     ChannelMap::MONO,
+/// #     Samples::new(8192),
+/// #     SampleRate::HZ_48000,
+/// #     Samples::new(1024),
+/// # );
+/// # let mut rig = NodeRig::prepare(&mut inlet, RenderConfig::default())?;
+/// // As above, but the producer writes 1.0005 frames for each one played.
+/// writer.push(Interleaved::mono(&[0.0; 1024]))?;
+/// let (mut written, mut ppm) = (0u64, 0.0);
+/// let blocks = 45_000u64; // one minute of blocks of 64 frames at 48 kHz
+/// for block in 0..blocks {
+///     let due = (block + 1) * 64 * 2001 / 2000;
+///     writer.push(Interleaved::mono(&[0.0; 65][..(due - written) as usize]))?;
+///     written = due;
+/// #     let start = OutputFrame::new(Frame::new(block * 64), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(64), start)?;
+///     // Average the second half, after the loop has found the drift.
+///     if block >= blocks / 2 {
+///         ppm += readings.ratio().to_ppm() / (blocks / 2) as f64;
+///     }
+/// }
+///
+/// assert!((ppm - 500.0).abs() < 50.0, "{ppm}");
+/// assert_eq!(readings.losses().lost, 0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Starting
+///
+/// The node is silent until the queue holds the target, plus one frame the resampler reads ahead.
+/// It then drops anything older and plays, so it starts exactly the target behind the newest
+/// frame. Silence before the first start, and the frames dropped, are not losses. A producer that
+/// never reaches the target is never played.
+///
+/// For the first second it plays without steering. The average fill of that second is what it
+/// keeps from then on, so the delay stays where the start put it. That average is under the target
+/// by about half a write and half a callback, which is why the target covers both.
+///
+/// # Running out
+///
+/// When a block finds too few frames, it plays them and then silence. The node then waits for the
+/// target again, as at the start, so a producer that stalls is heard as one gap. Every frame of
+/// silence from there to the restart counts as lost. The resampler starts empty, so frames from
+/// before and after the gap are not joined.
+///
+/// What the loop learned about the producer's clock is kept. The gap moves it by about
+/// `100 (w T)^4 / 24` for a target of `T` samples and `w` in radians per sample, under 1 ppm at
+/// 2048 frames and the default bandwidth.
+///
+/// If the queue runs out twice within that first second, the next start keeps the target itself
+/// and steers at once. That raises the average fill and learns the drift.
+///
+/// # Steering
+///
+/// A [`FillController`] does the steering, with the bandwidth set by
+/// [`with_bandwidth`](Self::with_bandwidth). Its page says how fast it responds and how uneven
+/// writes affect the speed. A drift of up to about 810 ppm is followed as it describes.
+///
+/// The loop reads the fill once at the start of each block. So the output depends a little on how
+/// the sound is cut into blocks: with equal clocks and the fill on target, every cut gives the
+/// same samples, and with a drifting producer two cuts read within a frame of each other.
+///
+/// # Audio thread
+///
+/// The resampler is built when the node is prepared, and playing allocates and locks nothing. A
+/// NaN or infinity in the queue passes through the resampler and is gone once its window has moved
+/// past.
+///
+/// # Preparing it again
+///
+/// A graph may prepare the node again once the earlier processor is gone. The resampler and loop
+/// are built anew, and the queue and readings carry on. While that processor is alive, preparing
+/// fails with [`InletError::AlreadyPrepared`].
 #[derive(Debug)]
 pub struct FollowingInlet<F: Float + rubato::Sample> {
     map: ChannelMap,
@@ -243,8 +264,10 @@ pub struct FollowingInlet<F: Float + rubato::Sample> {
 }
 
 impl<F: Float + rubato::Sample> FollowingInlet<F> {
-    /// An inlet of `map` over a ring of `capacity` frames, for a graph at `rate`, holding `target`
-    /// frames in the ring; the writer the producer holds, and the readings.
+    /// Creates an inlet for the channels of `map`, its writer and its readings.
+    ///
+    /// The queue holds `capacity` frames, `rate` is the graph's sample rate, and `target` is the
+    /// fill to keep. See [`FollowingInlet`] for an example and how to choose the numbers.
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -279,8 +302,23 @@ impl<F: Float + rubato::Sample> FollowingInlet<F> {
         (node, writer, readings)
     }
 
-    /// The loop bandwidth: how fast the ratio follows the fill. The default is
-    /// [`LoopBandwidth::DEFAULT`].
+    /// Sets how quickly the speed follows the producer. The default is [`LoopBandwidth::DEFAULT`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_inlet::{FollowingInlet, LoopBandwidth};
+    /// use tutti_units::{Hz, SampleRate, Samples};
+    ///
+    /// let (node, _writer, _readings) = FollowingInlet::<f32>::new(
+    ///     ChannelMap::STEREO,
+    ///     Samples::new(8192),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(2048),
+    /// );
+    /// let node = node.with_bandwidth(LoopBandwidth::new(Hz::new(0.1)).unwrap());
+    /// ```
     #[must_use]
     pub fn with_bandwidth(self, bandwidth: LoopBandwidth) -> Self {
         Self { bandwidth, ..self }

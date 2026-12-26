@@ -1,27 +1,42 @@
-//! The loop that turns a ring's fill into the ratio the following inlet reads it at.
+//! The loop that turns a queue's fill into the speed the following inlet reads it at.
 
 use tutti_units::{Hz, SampleRate, Samples, Unit};
 
-/// The input frames the following inlet reads for each output frame: `1` is the producer's
-/// nominal rate, and the clock drift the inlet corrects is the distance from it.
+/// How fast a [`FollowingInlet`](crate::FollowingInlet) reads its queue: input samples for each
+/// output sample.
 ///
-/// The range is `0.999..=1.001`, that is 1000 ppm either way: a crystal is within some tens of ppm of
-/// its nominal rate, so the band holds every real clock with room to spare, and the resampler
-/// behind it stays so close to unity that its response does not move. The drift the loop follows
-/// as its model says is about 880 ppm: its ratio overshoots a drift `d` by 13.5%, and a drift past
-/// the band pins the ratio at its end. [`new`](Self::new) refuses
-/// NaN and anything outside the range; [`clamped`](Self::clamped) limits a number to it.
+/// 1 is the producer's nominal speed. A producer whose clock runs fast gives a ratio a little
+/// above 1. It is kept from 0.999 to 1.001, which is 1000 parts per million (ppm) either way. A
+/// sound card's clock is within some tens of ppm of its rate, so this has room to spare.
+///
+/// The loop goes past the ratio it is looking for before it comes to rest there, by up to 22% of
+/// the drift. So a drift of up to about 810 ppm is followed smoothly, and a larger one holds the
+/// ratio at the end of the range.
+///
+/// `new` returns `None` for NaN or a value outside the range, and `clamped` limits a number to it.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_inlet::ClockRatio;
+///
+/// let fast = ClockRatio::new(1.0001).unwrap(); // 100 ppm fast
+/// assert!((fast.to_ppm() - 100.0).abs() < 1e-6);
+/// assert_eq!(ClockRatio::new(1.01), None);
+/// assert_eq!(ClockRatio::clamped(1.01).get(), 1.001);
+/// ```
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Unit, bytemuck::NoUninit)]
 #[unit(range(min = 0.999, max = 1.001, neutral = 1.0), Atomic)]
 pub struct ClockRatio(f64);
 
 impl ClockRatio {
-    /// The ratio of a producer that runs at the nominal rate.
+    /// The ratio of a producer that runs at exactly its nominal speed.
     pub const UNITY: Self = Self(1.0);
 
-    /// The ratio as parts per million away from [`UNITY`](Self::UNITY): positive when the inlet
-    /// reads faster than the nominal rate, which is when its producer's clock runs fast.
+    /// Returns the distance from [`UNITY`](Self::UNITY) in parts per million.
+    ///
+    /// Positive means that the producer's clock runs fast. See [`ClockRatio`] for an example.
     #[must_use]
     pub fn to_ppm(self) -> f64 {
         (self.0 - 1.0) * 1e6
@@ -44,6 +59,23 @@ const MAX_STEP: f64 = 0.25;
     what = "a bandwidth from 0.001 to 1 Hz",
     valid = |raw| raw.get() >= 0.001 && raw.get() <= 1.0
 ))]
+/// How quickly a [`FollowingInlet`](crate::FollowingInlet) reacts to its producer: from 0.001 to
+/// 1 Hz.
+///
+/// A low value follows the slow drift of a clock and ignores the unevenness of each write. A higher
+/// one catches up sooner but lets more of that unevenness into the speed, and so into the pitch.
+/// Keep the default unless you have a reason.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_inlet::LoopBandwidth;
+/// use tutti_units::Hz;
+///
+/// assert_eq!(LoopBandwidth::default(), LoopBandwidth::DEFAULT);
+/// assert!(LoopBandwidth::new(Hz::new(0.2)).is_some());
+/// assert!(LoopBandwidth::new(Hz::new(5.0)).is_none());
+/// ```
 #[cfg_attr(feature = "serde", unit(Serde))]
 pub struct LoopBandwidth(Hz);
 
@@ -52,8 +84,7 @@ impl LoopBandwidth {
     pub const MIN: Self = Self(Hz::new(0.001));
     /// The fastest bandwidth, 1 Hz.
     pub const MAX: Self = Self(Hz::new(1.0));
-    /// The bandwidth of a controller that is given none: 0.05 Hz, slow enough to follow the
-    /// drift of a clock and not the jitter of a block.
+    /// The default, 0.05 Hz.
     pub const DEFAULT: Self = Self(Hz::new(0.05));
 }
 
@@ -63,51 +94,79 @@ impl Default for LoopBandwidth {
     }
 }
 
-/// A PI loop from a buffer's fill to a read ratio.
+/// The control loop of a [`FollowingInlet`](crate::FollowingInlet): from how full a queue is, it
+/// works out how fast to read it.
 ///
-/// # Model
+/// You need this only to build such a reader of your own. The *fill* is the number of samples
+/// waiting in the queue. When it rises, the producer is running fast, and the controller answers
+/// with a [`ClockRatio`] above 1.
 ///
-/// Per output frame the fill `f` gains what the producer writes and loses what the
-/// resampler reads, `r` input frames, so with `e = f - target` and a producer that writes
-/// `1 + d` frames per output frame, `e' = (1 + d) - r` per frame. The controller reads
-/// `r = 1 + u`, with `e` measured from the set point, the fill the loop keeps, and
+/// Call [`observe`](Self::observe) once for each block of output. The controller first observes for
+/// one second, answering 1, and takes the average fill of that second as the *set point*, the fill
+/// it keeps from then on. [`hold`](Self::hold) gives it a set point instead.
 ///
-/// ```text
-/// v = e through two one-pole low-passes, each with its corner at 10 w
-/// u = kp v + ki * (sum of v over the frames so far)
+/// # Examples
+///
+/// A queue with a steady 512 samples, then a fuller one:
+///
+/// ```
+/// use tutti_nodes_inlet::{ClockRatio, FillController};
+/// use tutti_units::{SampleRate, Samples};
+///
+/// let mut controller = FillController::new(SampleRate::HZ_48000);
+/// let block = Samples::new(64);
+///
+/// // One second at 48 kHz is 750 blocks of 64. The ratio stays at 1.
+/// for _ in 0..750 {
+///     assert_eq!(controller.observe(Samples::new(512), block), ClockRatio::UNITY);
+/// }
+/// assert_eq!(controller.set_point(), Some(Samples::new(512)));
+///
+/// // More than the set point: read faster, to draw the queue down.
+/// assert!(controller.observe(Samples::new(600), block) > ClockRatio::UNITY);
 /// ```
 ///
-/// where `w = 2 pi bandwidth / rate` radians per frame is the loop's natural frequency,
-/// `kp = 2 w` and `ki = w^2`: a critically damped second-order loop, behind a filter fast enough
-/// not to move it far. A block of `B` frames moves each pole by `1 - e^(-10 w B)` of its distance
-/// and adds `ki B v` to the sum. The form is Fons Adriaensen's for adaptive resampling
-/// ("Controlling adaptive resampling", Linux Audio Conference 2012, section 3.3, and
-/// zita-ajbridge's `Jackclient::setloop`), with the filter's corner at half the figure used there.
+/// # How fast it responds
 ///
-/// # The set point
+/// The loop's time constant is `1 / (2 pi bandwidth)`, about 3.2 seconds by default. A producer
+/// that drifts by a fraction `d` moves the fill at most `0.452 d / w` samples off the set point,
+/// with `w = 2 pi bandwidth / rate` in radians per sample: 3.5 samples for 50 ppm at 48 kHz and
+/// the default. The error is under 1% of that peak after `8 / w` samples.
 ///
-/// The controller takes its set point from the fill itself: for the first second of frames it
-/// observes (`rate` of them, to the end of the block that completes them) it answers `1` plus
-/// what it has learned, without closing the loop, and then keeps the mean of the fills it saw,
-/// each weighted by its block, to the nearest frame: the fill is in whole frames, and a loop
-/// asked for a fraction of one would move the read to and fro to make it. The loop closes on an
-/// error of nothing and an empty low-pass, so the ratio does not jump. A reader that starts on a full ring is at the top of the sawtooth of
-/// its producer's pushes, and a set point there would raise the whole sawtooth at the end of the
-/// band for as long as that takes; the mean is where the fill already is.
+/// The ratio approaches `1 + d` and overshoots it by up to 22% of `d`. Past the ends of the
+/// [`ClockRatio`] range the ratio stays at the end, and the queue fills or runs dry.
 ///
-/// A sawtooth of depth `D` frames and period `T` frames moves the mean of `W` frames by at most
-/// `D T / (8 W)`: 11 frames for pushes of 2048 and `W` of 48 000. A producer `d` fast moves the
-/// fill `d W` frames in the second, so the set point is `d W / 2` under the fill at which the loop
-/// closes, 24 frames at 1000 ppm, which the loop takes back with the drift it then learns.
+/// A very long block lowers the bandwidth in use, so that `w` times the block is at most 1/4.
 ///
-/// [`hold`](Self::hold) gives the set point instead, and the loop is closed from then.
+/// # Uneven writes
 ///
-/// # Response
+/// A producer writes in lumps, so the fill is a sawtooth. A filter keeps it out of the ratio: at
+/// the default bandwidth, writes of up to 2048 samples at 48 kHz move the ratio by under 10 ppm.
 ///
-/// With `x = s / w`, the error of a producer that starts `d` fast, against a set point the loop
-/// has from its first block, is `E = d (1 + x / 10)^2 /
-/// (w^2 q(x))`, `q(x) = x^2 (1 + x / 10)^2 + 2 x + 1`, so `e(t) = (d / w) * sum of
-/// R e^(x w t)` over the four roots `x` of `q`, with `R = (1 + x / 10)^2 / q'(x)`:
+/// A second, slow sawtooth remains when the producer drifts, or when its writes and the output
+/// blocks have nearly a whole ratio of lengths. It can move the ratio by several hundred ppm (500
+/// ppm of drift, blocks of 64), or about 1000 ppm where writes and blocks are equally long. No
+/// filter of the fill removes it, since that needs the time of each write.
+///
+/// A wider bandwidth lets more of the writes through. In blocks of 64, a producer at the nominal
+/// speed writing 1024 samples at a time swings the ratio by 1 ppm at 0.05 Hz, 60 ppm at 0.2 Hz and
+/// nearly half the range at 0.5 Hz. At 1 Hz, writes of 512 samples swing it by half the range and
+/// writes of 1024 by all of it. Below the default bandwidth the swing is under 1 ppm.
+///
+/// # Algorithm
+///
+/// The error is the fill minus the set point. It passes two one-pole low-passes, each with its
+/// corner at `10 w`, giving `v`. The ratio is `1 + kp v + ki (sum of v over the samples so far)`,
+/// with `kp = 2 w` and `ki = w^2`, a critically damped second-order loop. The sum stops growing
+/// where the ratio reaches the end of its range.
+///
+/// The form is that of Fons Adriaensen, "Controlling adaptive resampling" (Linux Audio Conference
+/// 2012, section 3.3, and `Jackclient::setloop` in zita-ajbridge), with the filter's corner at half
+/// the figure used there.
+///
+/// With the set point given from the first block and a producer that starts `d` fast, the error is
+/// `e(t) = (d / w) sum of R e^(x w t)` over the roots `x` of `x^2 (1 + x/10)^2 + 2x + 1`, with
+/// `R = (1 + x/10)^2 / q'(x)` for that polynomial `q`:
 ///
 /// | root `x` | `R` |
 /// |---|---|
@@ -115,61 +174,14 @@ impl Default for LoopBandwidth {
 /// | -2.763932 +- 1.536450 j | -0.503115 +- 0.378508 j |
 /// | -13.744576 | -0.008762 |
 ///
-/// The error peaks at `0.452 d / w` frames at `w t = 0.82` (3.5 frames for 50 ppm at 48 kHz and
-/// the default bandwidth), is under 1% of that after `8 / w`, and the ratio approaches `1 + d`,
-/// overshooting it by up to 22% of `d`. So a producer that drifts by more than 810 ppm drives the
-/// ratio into the end of the [`ClockRatio`] band and the response is no longer the one above. The
-/// time constant is `1 / w`, 3.2 seconds by default. An error `e0` already there when the loop
-/// closes adds `e0` times the derivative of that response with respect to `w t`, in frames.
+/// An error `e0` already there when the loop closes adds `e0` times the derivative of that
+/// response with respect to `w t`, in samples.
 ///
-/// # What the fill's steps do to the ratio
-///
-/// The fill is read in whole frames at the start of a block, so it steps: by a frame as the
-/// resampler reads, and by the whole of a producer's push when one arrives. The filter's corner,
-/// 0.5 Hz at the default, takes out the steps that come faster than that: the sawtooth of pushes
-/// of up to 2048 frames at 48 kHz (23 Hz and up) swings the ratio by under 10 ppm peak to peak,
-/// where the fill read without the filter swings it by the whole band.
-///
-/// It cannot take out a slow beat. A push is seen at the first block that starts after it, so
-/// where the producer's clock drifts against the graph's, or its pushes and the blocks have
-/// lengths near a whole ratio, the block in which pushes are seen moves through the pattern
-/// slowly and the fill carries a second sawtooth, as deep as the block (or the difference of the
-/// lengths, up to a whole push where they are equal) and as slow as the drift. The ratio swings
-/// with it: several hundred ppm for a producer 500 ppm off in blocks of 64 frames, and 1000 ppm
-/// and more where pushes and blocks are of one length. No filter of the fill removes it; it needs
-/// the times of the pushes, finer than a block, which this controller is not given.
-///
-/// The bandwidth moves the filter with it, and the pushes get through a wider loop: level with the
-/// graph in blocks of 64, pushes of 1024 frames swing the ratio by 1 ppm at 0.05 Hz, 60 ppm at
-/// 0.2 Hz and nearly half the band at 0.5 Hz; at 1 Hz pushes of 512 frames swing it by half the
-/// band and pushes of 1024 by the whole of it. A bandwidth below the default has the swing under
-/// 1 ppm.
-///
-/// # Range
-///
-/// The ratio is kept within the [`ClockRatio`] band, and the sum stops where the clamped ratio
-/// stops so it does not wind up. A drift past the band is a fill that grows or falls without
-/// bound, which a ring shows as a push it refuses or frames it lacks.
-///
-/// The ratio is input frames per output frame: the one quantity the fill loop and the
-/// resampler share, with no sample rate or pitch in it. The rate in [`new`](Self::new) turns
-/// the bandwidth in hertz into radians per frame; the block cadence is the argument of
-/// [`observe`](Self::observe), so the controller holds no clock.
-///
-/// ```
-/// use tutti_nodes_inlet::{ClockRatio, FillController};
-/// use tutti_units::{SampleRate, Samples};
-///
-/// let mut controller = FillController::new(SampleRate::HZ_48000);
-/// // A second of a fill of 512 frames is read at the nominal rate, and gives the set point.
-/// for _ in 0..750 {
-///     assert_eq!(controller.observe(Samples::new(512), Samples::new(64)), ClockRatio::UNITY);
-/// }
-/// assert_eq!(controller.set_point(), Some(Samples::new(512)));
-/// assert_eq!(controller.observe(Samples::new(512), Samples::new(64)), ClockRatio::UNITY);
-/// // A fill over it reads faster, to draw it down.
-/// assert!(controller.observe(Samples::new(600), Samples::new(64)) > ClockRatio::UNITY);
-/// ```
+/// The set point is rounded to a whole sample, as the fill is. A sawtooth `D` samples deep with
+/// period `T` moves the average of `W` samples by at most `D T / (8 W)`: 11 samples for writes of
+/// 2048 and one second at 48 kHz. A producer `d` fast moves the fill `d W` samples in that second,
+/// so the set point is `d W / 2` under the fill where the loop closes (24 samples at 1000 ppm),
+/// which the loop makes up once it has learned the drift.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FillController {
     /// The fill the loop keeps, frames; `None` while the first second is averaged.
@@ -187,8 +199,9 @@ pub struct FillController {
 }
 
 impl FillController {
-    /// A controller at the output `rate`, with the [`LoopBandwidth::DEFAULT`], which takes its
-    /// set point from the first second of fills it observes.
+    /// Creates a controller for output at `rate`, with the [`LoopBandwidth::DEFAULT`].
+    ///
+    /// See [`FillController`] for an example.
     #[must_use]
     pub const fn new(rate: SampleRate) -> Self {
         Self {
@@ -202,29 +215,68 @@ impl FillController {
         }
     }
 
-    /// The loop bandwidth, its natural frequency.
+    /// Sets how quickly the loop reacts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_inlet::{FillController, LoopBandwidth};
+    /// use tutti_units::{Hz, SampleRate};
+    ///
+    /// let quick = LoopBandwidth::new(Hz::new(0.2)).unwrap();
+    /// let controller = FillController::new(SampleRate::HZ_48000).with_bandwidth(quick);
+    /// assert_eq!(controller.set_point(), None);
+    /// ```
     #[must_use]
     pub const fn with_bandwidth(mut self, bandwidth: LoopBandwidth) -> Self {
         self.bandwidth = bandwidth;
         self
     }
 
-    /// The fill the loop keeps: `None` until the controller has one.
+    /// Returns the fill the loop keeps, or `None` while it has none yet.
     #[must_use]
     pub fn set_point(&self) -> Option<Samples> {
         self.set_point.map(|frames| Samples::new(frames as usize))
     }
 
-    /// Keeps `fill` from the next observation on, with no averaging, and keeps what the loop
-    /// learned.
+    /// Keeps the queue at `fill` from the next observation on, without observing for a second
+    /// first.
+    ///
+    /// What the loop learned about the producer's clock is kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_inlet::{ClockRatio, FillController};
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let mut controller = FillController::new(SampleRate::HZ_48000);
+    /// controller.hold(Samples::new(512));
+    ///
+    /// // Under the set point: read slower, to let the queue fill.
+    /// assert!(controller.observe(Samples::new(100), Samples::new(64)) < ClockRatio::UNITY);
+    /// ```
     pub fn hold(&mut self, fill: Samples) {
         self.restart();
         self.set_point = Some(fill.get() as f64);
     }
 
-    /// Forgets the set point and the errors in the low-pass and keeps what the loop learned, the
-    /// producer's clock: for a fill that starts again after a gap. The next second of fills gives
-    /// the set point, read at the learned ratio.
+    /// Forgets the set point, and keeps what the loop learned about the producer's clock.
+    ///
+    /// Use it when the queue starts again after a gap. The next second of observations gives a new
+    /// set point, read at the learned speed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_inlet::FillController;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let mut controller = FillController::new(SampleRate::HZ_48000);
+    /// controller.hold(Samples::new(512));
+    /// controller.restart();
+    /// assert_eq!(controller.set_point(), None);
+    /// ```
     pub fn restart(&mut self) {
         self.set_point = None;
         self.sum = 0.0;
@@ -232,17 +284,17 @@ impl FillController {
         self.filtered = [0.0; 2];
     }
 
-    /// Forgets the set point and what the loop learned.
+    /// Forgets the set point and everything the loop learned.
     pub fn reset(&mut self) {
         self.integral = 0.0;
         self.restart();
     }
 
-    /// The ratio to read the next block at, given the `fill` observed and the `block` of
-    /// output frames the last ratio ran for. No allocation.
+    /// Returns the ratio to read the next block at.
     ///
-    /// The bandwidth is kept under a quarter of the block rate (`w B <= 1/4`) so a long
-    /// block does not make the loop unstable.
+    /// `fill` is the number of samples in the queue now, and `block` the number of output samples
+    /// the previous ratio was used for. It does not allocate. See [`FillController`] for an
+    /// example.
     #[must_use]
     pub fn observe(&mut self, fill: Samples, block: Samples) -> ClockRatio {
         let span = block.get() as f64;

@@ -1,33 +1,66 @@
 # tutti-nodes-inlet
 
-Inlet nodes for the tutti graph: audio and events that a producer outside the graph writes into a ring, and an audio inlet that follows its producer's clock.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-`Inlet<F>` plays the frames of its ring one for one. `Inlet::new(map, capacity, rate)` returns the node and the `InletWriter` the producer holds; `push` writes whole frames or none and, when the ring is full, returns them in a `PushError::Full`, refuses a view of another width than the inlet's with `PushError::Width` (both widths named, nothing written) and never waits. A block that finds fewer frames in the ring than it has plays silence for the rest and counts the missing frames as losses, which the writer reads. The ring is never resampled: a graph that runs at another rate than the one the inlet was made for is refused when the node is prepared, by `InletError::RateMismatch`.
+Bring sound and notes into an audio graph from the rest of your program.
 
-```rust
-use tutti_buffers::{ChannelMap, Interleaved};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_inlet::Inlet;
-use tutti_units::{SampleRate, Samples};
+- Play samples that a decoder or another thread produces.
+- Play a microphone or a network stream whose clock drifts, without gaps or clicks.
+- Send in MIDI events, each at its exact moment.
+- Writing never waits, and the audio thread never does either.
 
-let (mut inlet, mut writer) =
-    Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(4096), SampleRate::HZ_48000);
-writer.push(Interleaved::new(&[0.1, -0.1, 0.2, -0.2], ChannelMap::STEREO.channels()).unwrap()).unwrap();
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let (declaration, _processor) = prepare_alone(&mut inlet, &RenderConfig::default())?;
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+## Example
+
+```toml
+[dependencies]
+tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
 ```
 
-`FollowingInlet<F>` is the inlet for a producer whose clock is a little fast or slow against the graph's: a PI loop on the ring's fill (`FillController`, with the bandwidth of a `LoopBandwidth`) steers a sinc resampler, so the fill stays where it is and no frame is dropped or repeated while it plays. It plays silence until the ring has the target, then starts at the target's distance behind the newest frame, reads that first second without steering and keeps its mean fill, so the delay stays where the start put it, and does the same after the ring ran dry. The target covers a push of the producer and a whole output callback of the graph. It corrects drift only, within a `ClockRatio` of 1000 ppm either way (the loop's model holds to about 810 ppm of drift), at the same nominal rate as the graph. `FollowingInlet::new(map, capacity, rate, target)` returns the node, the writer and the `FollowReadings`: the ratio and the fill as gauges, the losses as a counter, and the lead (the fill the loop keeps and the resampler's delay), which the distance behind the producer is within a push and a callback of from the first frame played. A target under what a block reads is raised to it. A low-pass on the fill keeps the producer's pushes out of the ratio; the beat of a drifting producer's pushes against the blocks is slower than it and still moves the ratio.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-Both audio inlets say which input frame they played at which output frame: `positions()` on the writer (and on the readings) gives an `InletPositions` to read from any thread, whose `latest()` is an `InletPosition` of the graph's output frame, the input frame there, counted in the frames the writer accepted (which `accepted()` reads) and with the resampler's delay taken in, and the ratio from there on. A ring too small to hold the target, the resampler's delay and the input of one block at the top of the band is refused when the node is prepared, with both figures.
+Samples written by a producer come out of the graph:
 
-`EventInlet` plays events (`Ump`) with the frame of the graph's outputs each is due at. It does no drift correction: the producer takes the frame from the graph's clock. A removed wire out of it, and its removal, give a Note Off for each note it played that has none, and then lift the damper, Sostenuto and Hold 2 pedals it left down.
+```rust
+use tutti_buffers::Interleaved;
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
+use tutti_nodes_inlet::Inlet;
 
-None of the inlets reports idle: nothing in a ring can wake a skipped inlet. A ring has one reader at a time: a node can be prepared again once its previous processor is dropped.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().sample_rate(SampleRate::HZ_48000).build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-The crate is the one that depends on `rubato`, the resampler behind `FollowingInlet`.
+    // The inlet goes into the graph, and you keep its writer. The queue holds 4096 samples.
+    let (inlet, mut writer) =
+        Inlet::<f32>::new(ChannelMap::MONO, Samples::new(4096), SampleRate::HZ_48000);
+    let inlet_key = NodeKey::new(1);
+    let [inlet_out] = graph.add(inlet_key, inlet)?.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
+    graph.connect(Wire::audio(Port::new(inlet_key, inlet_out), speaker))?;
+    graph.commit()?;
 
-The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `LoopBandwidth`.
+    // The producer's side: write some sound. This never waits.
+    writer.push(Interleaved::mono(&[0.25, 0.5, -0.5]))?;
+
+    // The audio thread: play four samples. The queue has three, so the last one is silence.
+    let mut played = Vec::new();
+    renderer.render(Samples::new(4), |_, _, planes| played.extend_from_slice(planes.plane(0)));
+    assert_eq!(played, [0.25, 0.5, -0.5, 0.0]);
+    assert_eq!(writer.losses().lost, 1);
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-inlet/src/lib.rs) says when the producer needs `FollowingInlet`, which follows a clock that drifts, instead. Build it with `cargo doc --open -p tutti-nodes-inlet`.
+
+The optional `serde` feature saves and loads the loop bandwidth. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

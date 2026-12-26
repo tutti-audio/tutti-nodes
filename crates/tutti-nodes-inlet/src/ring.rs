@@ -1,4 +1,4 @@
-//! The ring between a producer and an inlet, and the writer the producer holds.
+//! The queue between a producer and an audio inlet, and the writer the producer holds.
 
 use crate::position::{PositionWriter, positions};
 use crate::{InletPositions, PushError, WidthMismatch};
@@ -9,12 +9,12 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, Planes, Planes
 use tutti_rt_metrics::Counter;
 use tutti_units::{Losses, SampleRate, Samples};
 
-/// The producer's end of an audio inlet's ring.
+/// The producer's end of an audio inlet's queue.
 ///
-/// It writes whole frames only: a push that does not fit is refused and its frames come back to the
-/// caller, a push of another width than the inlet's is refused by name, and nothing waits. It is
-/// `Send`, so a producer thread (a device callback, a decoder) owns it; one thread writes at a
-/// time.
+/// It writes whole frames (a *frame* is one sample of each channel), and it never waits. It can
+/// move to another thread, and one thread writes at a time.
+///
+/// See [`PushError`] and the [crate page](crate#examples) for examples.
 #[derive(Debug)]
 pub struct InletWriter<F: Float> {
     producer: Producer<F>,
@@ -28,20 +28,19 @@ pub struct InletWriter<F: Float> {
 }
 
 impl<F: Float> InletWriter<F> {
-    /// The channels of a frame the writer takes: the inlet's.
+    /// Returns the channels a frame must have.
     #[must_use]
     pub const fn map(&self) -> ChannelMap {
         self.map
     }
 
-    /// The nominal rate the producer writes at, which is the rate of the graph the inlet is
-    /// prepared in.
+    /// Returns the sample rate the producer writes at, which is the graph's.
     #[must_use]
     pub const fn sample_rate(&self) -> SampleRate {
         self.rate
     }
 
-    /// The frames the ring holds when it is full.
+    /// Returns the number of frames the queue holds when full.
     #[must_use]
     pub const fn capacity(&self) -> Samples {
         self.capacity
@@ -57,41 +56,64 @@ impl<F: Float> InletWriter<F> {
         }
     }
 
-    /// The frames the ring has room for now.
+    /// Returns the number of frames there is room for now.
     #[must_use]
     pub fn remaining_capacity(&self) -> Samples {
         Samples::new(self.producer.slots() / self.map.channels().count().max(1))
     }
 
-    /// The frames the node played as silence because the ring had not been filled: cumulative,
-    /// never reset on read. Each missing frame counts once, whatever the width.
+    /// Returns how many frames the node played as silence because the queue had run out.
+    ///
+    /// The count is in the `lost` field, only grows, and is not reset by reading it.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses.get()
     }
 
-    /// The frames accepted so far, those of every push that wrote: the number the next accepted
-    /// frame gets, from 0, as [`InletPosition::input`](crate::InletPosition::input) counts.
+    /// Returns the number of frames written so far.
+    ///
+    /// This is also the number the next frame written gets, counting from 0, which
+    /// [`InletPosition::input`](crate::InletPosition::input) refers to.
     #[must_use]
     pub const fn accepted(&self) -> u64 {
         self.accepted
     }
 
-    /// The reader of which input frame the node played at which output frame, the frames of the
-    /// input counted as this writer's accepted pushes are.
+    /// Returns a reader of which written frame was played at which output frame.
+    ///
+    /// See [`InletPositions`] for an example.
     #[must_use]
     pub fn positions(&self) -> InletPositions {
         self.positions.clone()
     }
 
-    /// Writes `frames` to the ring, all of them or none.
+    /// Writes `frames` to the queue, all of them or none.
+    ///
+    /// The samples are *interleaved*: left, right, left, right.
     ///
     /// # Errors
     ///
-    /// [`PushError::Full`] with `frames` when the ring has not room for all of them,
-    /// [`PushError::Disconnected`] with `frames` when the node has been dropped, and
-    /// [`PushError::Width`] when `frames` is not as wide as [`map`](Self::map). Nothing is
-    /// written then, nothing is counted as lost, and nothing waits.
+    /// Returns [`PushError::Full`] with `frames` if there is not room for all of them,
+    /// [`PushError::Disconnected`] with `frames` if the node has been dropped, and
+    /// [`PushError::Width`] if `frames` has another number of channels than [`map`](Self::map).
+    /// Nothing is written then, and nothing counts as lost.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Interleaved};
+    /// use tutti_nodes_inlet::Inlet;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let (_node, mut writer) =
+    ///     Inlet::<f32>::new(ChannelMap::STEREO, Samples::new(1024), SampleRate::HZ_48000);
+    /// // Two stereo frames.
+    /// let frames = Interleaved::new(&[0.1, -0.1, 0.2, -0.2], ChannelMap::STEREO.channels()).unwrap();
+    /// writer.push(frames)?;
+    /// assert_eq!(writer.accepted(), 2);
+    /// assert_eq!(writer.remaining_capacity(), Samples::new(1022));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn push<'a>(
         &mut self,
         frames: Interleaved<'a, F>,
@@ -113,11 +135,27 @@ impl<F: Float> InletWriter<F> {
         Ok(())
     }
 
-    /// Writes `frames` to the ring, all of them or none, as [`push`](Self::push) does.
+    /// Writes `frames`, stored one channel after another (*planar*), to the queue.
+    ///
+    /// It is otherwise [`push`](Self::push).
     ///
     /// # Errors
     ///
-    /// As [`push`](Self::push), with `frames` back.
+    /// As [`push`](Self::push).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Planes};
+    /// use tutti_nodes_inlet::Inlet;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let (_node, mut writer) =
+    ///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(1024), SampleRate::HZ_48000);
+    /// writer.push_planes(Planes::mono(&[0.1, 0.2]))?;
+    /// assert_eq!(writer.accepted(), 2);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn push_planes<'a>(
         &mut self,
         frames: Planes<'a, F>,

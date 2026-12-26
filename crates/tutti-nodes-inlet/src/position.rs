@@ -5,51 +5,69 @@ use bytemuck::{Pod, Zeroable};
 use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
 use tutti_units::{Frame, SampleSpan};
 
-/// One pair of an inlet's two streams: at output frame [`output`](Self::output) the node played
-/// input frame [`input`](Self::input).
-///
-/// `output` is a frame of the graph's outputs, the numbering a tap downstream stamps its frames
-/// with and [`Io::output_frame`](tutti_graph_node::Io::output_frame) gives.
-///
-/// `input` counts the frames the [`InletWriter`](crate::InletWriter) accepted, from 0, whether the
-/// node played them or a start dropped them: the first frame of the first accepted push is frame
-/// 0. A push the writer refused has no number; a producer that drops what is refused counts that
-/// itself. It has a fraction where the node resamples, and the resampler's delay is already in it.
+/// One point of the match between what was written and what was played: at output frame `output`
+/// the node played input frame `input`.
 ///
 /// # Carrying it to another frame
 ///
-/// At output frame `output + n` the node plays input `input + n * ratio`, with `ratio` the input
-/// frames per output frame, 1 for the plain inlet. It is exact at `output`, and for the plain inlet
-/// at every frame until the ring runs dry. The following inlet's ratio moves once a block, within
-/// the [`ClockRatio`] band, so `n` frames away the figure is off by at most the ratio's change
-/// since, 2000 ppm of `n` at the very most; take the newest reading and carry it as little as
-/// possible. Nothing carries across a gap: after the ring ran dry, which the losses show, the pair
-/// from before it says nothing about what follows. Nor does it carry across a jump of the graph's
-/// output frame.
+/// At output frame `output + n` the node plays input `input + n * ratio`. For a plain
+/// [`Inlet`](crate::Inlet) that holds until the queue runs out. A
+/// [`FollowingInlet`](crate::FollowingInlet) changes its ratio once a block, so the answer drifts
+/// by at most 2000 ppm of `n`. Take the newest point and carry it as little as possible.
+///
+/// Nothing carries across a gap, after the queue ran out, or across a jump of the graph's output
+/// frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InletPosition {
-    /// The frame of the graph's outputs.
+    /// The frame of the graph's output, the numbering a tap records with.
     pub output: Frame,
-    /// The input frame played there, counted in accepted frames from 0.
+    /// The input frame played there, counting the frames the writer accepted from 0.
+    ///
+    /// Frames dropped at a start are counted, and pushes that failed are not. It has a fraction
+    /// where the node resamples, and the resampler's delay is already taken in.
     pub input: SampleSpan,
-    /// The input frames per output frame from there.
+    /// The input frames per output frame from there on: 1 for the plain inlet.
     pub ratio: ClockRatio,
 }
 
-/// The [`InletPosition`] a node last wrote, read from any thread. Clones read the same cell.
+/// Reads the latest [`InletPosition`] of an inlet from any thread. Clones read the same inlet.
+///
+/// # Examples
+///
+/// A plain inlet after one block, run here alone, without a graph:
+///
+/// ```
+/// use tutti_buffers::{ChannelMap, Interleaved};
+/// use tutti_nodes_inlet::Inlet;
+/// use tutti_units::{Frame, SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+///
+/// let (mut inlet, mut writer) =
+///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(1024), SampleRate::HZ_48000);
+/// let positions = writer.positions();
+/// assert!(positions.latest().is_none()); // nothing played yet
+///
+/// writer.push(Interleaved::mono(&[0.0; 64]))?;
+/// let mut rig = NodeRig::prepare(&mut inlet, RenderConfig::default())?;
+/// # let start = OutputFrame::new(Frame::new(500), Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?; // the block that starts at output frame 500
+///
+/// let point = positions.latest().unwrap();
+/// assert_eq!(point.output, Frame::new(500));
+/// assert_eq!(point.input.get(), 0.0); // the first frame written
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone)]
 pub struct InletPositions {
     cell: SeqLockReader<Raw>,
 }
 
 impl InletPositions {
-    /// The pair of the last block that played a frame, its three figures from that one block;
-    /// `None` before the node played one. It does not wait: it makes at most 64 copies of the
-    /// cell, and gives `None` too when the node was writing during every one of them, which a
-    /// later call does not meet.
+    /// Returns the point of the last block that played a frame, or `None` before there is one.
     ///
-    /// After the ring ran dry it stays the pair from before the gap until a frame of the new start
-    /// is played.
+    /// It does not wait. In the rare case that the node is writing every time it tries (64 times),
+    /// it gives `None` and a later call succeeds. After the queue ran out, it keeps the point from
+    /// before the gap until the inlet plays again.
     #[must_use]
     pub fn latest(&self) -> Option<InletPosition> {
         let raw = self.cell.read()?;

@@ -1,4 +1,4 @@
-//! The inlet that plays events a producer writes into a ring.
+//! The inlet that plays events a producer writes into a queue.
 
 use crate::error::InletError;
 use crate::ring::{Home, Loan};
@@ -17,10 +17,10 @@ use tutti_units::{Frame, Losses, Samples};
 /// An event and the frame of the graph's outputs it is due at.
 type Due = (Frame, Ump);
 
-/// The producer's end of an [`EventInlet`]'s ring.
+/// The producer's end of an [`EventInlet`]'s queue.
 ///
-/// It writes one event at a time and never waits: a push that does not fit is refused and the
-/// event comes back. It is `Send`; one thread writes at a time.
+/// It writes one event at a time and never waits. It can move to another thread, and one thread
+/// writes at a time.
 #[derive(Debug)]
 pub struct EventInletWriter {
     producer: Producer<Due>,
@@ -29,16 +29,32 @@ pub struct EventInletWriter {
 }
 
 impl EventInletWriter {
-    /// Writes `event`, due at `frame` of the graph's outputs.
+    /// Queues `event` to happen at output frame `frame`.
     ///
-    /// Events are written in the order of their frames. An event whose frame is already past when
-    /// the node reaches it, or earlier than the event before it, plays at the first frame the block
-    /// still has open and counts as [`late`](Losses::late) in [`losses`](Self::losses).
+    /// Write events in the order of their frames. An event whose frame has already passed, or is
+    /// earlier than the one before it, plays as soon as it can and counts as
+    /// [`late`](Losses::late) in [`losses`](Self::losses).
     ///
     /// # Errors
     ///
-    /// [`TrySendError::Full`] with the frame and the event when the ring is full, and
-    /// [`TrySendError::Disconnected`] with them when the node has been dropped. Nothing waits.
+    /// Returns [`TrySendError::Full`] if the queue is full, and [`TrySendError::Disconnected`] if
+    /// the node has been dropped. Both give the frame and event back.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::mpsc::TrySendError;
+    /// use tutti_nodes_inlet::EventInlet;
+    /// use tutti_ump::Ump;
+    /// use tutti_units::Frame;
+    ///
+    /// let (_node, mut writer) = EventInlet::new(1);
+    /// writer.push(Frame::new(100), Ump::default())?;
+    /// // The queue holds one event.
+    /// let full = writer.push(Frame::new(200), Ump::default());
+    /// assert!(matches!(full, Err(TrySendError::Full(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn push(&mut self, frame: Frame, event: Ump) -> Result<(), TrySendError<(Frame, Ump)>> {
         if self.producer.is_abandoned() {
             return Err(TrySendError::Disconnected((frame, event)));
@@ -48,77 +64,95 @@ impl EventInletWriter {
             .map_err(|rtrb::PushError::Full(due)| TrySendError::Full(due))
     }
 
-    /// The events the ring holds when it is full.
+    /// Returns the number of events the queue holds when full.
     #[must_use]
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
-    /// The events the ring has room for now.
+    /// Returns the number of events there is room for now.
     #[must_use]
     pub fn remaining_capacity(&self) -> usize {
         self.producer.slots()
     }
 
-    /// The events that were not played as written, cumulative and never reset on read: those
-    /// [`late`](Losses::late), and those the graph's event port [`refused`](Losses::refused)
-    /// past its rate, or that are Note Ons past the node's note capacity.
+    /// Returns how many events were not played as written.
+    ///
+    /// [`late`](Losses::late) counts events that played after their frame.
+    /// [`refused`](Losses::refused) counts events dropped: more than the output could carry, or a
+    /// note start beyond the node's [note capacity](EventInlet::with_note_capacity). The counts
+    /// only grow.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses.get()
     }
 }
 
-/// A node that plays the events a producer writes into a ring, each at its frame.
+/// Plays timed MIDI events that a producer writes, each at its own frame.
+///
+/// Use it to send notes into the graph from a keyboard, a network or a sequencer of your own. The
+/// producer gives each event the output frame it should happen at, so take those frames from the
+/// graph. Unlike [`FollowingInlet`](crate::FollowingInlet) it corrects no drift.
+///
+/// An event later than the current block waits in the queue for its block.
 ///
 /// # Ports
 ///
-/// One event output, of a rate of twice the ring's capacity in any window of the largest block
-/// (a window can span two calls, each of which plays at most the ring's capacity), and no input.
+/// | Port | Carries |
+/// |---|---|
+/// | event output 0 | the events |
 ///
-/// # The ring
-///
-/// The ring holds the capacity given to [`new`](Self::new), in events. In each block the node plays
-/// the events the ring holds whose frame is before the block's end, at the offset of their frame
-/// in the block (the frame is of the graph's outputs, as [`Io::output_frame`] counts), and leaves
-/// the rest for a later block. There is no drift correction: an event is placed by its frame, which
-/// is the producer's to take from the graph's clock.
-///
-/// # Late events and refusals
-///
-/// An event whose frame is before the block starts, or before the offset of the event placed
-/// ahead of it, plays at the earliest offset still open and counts as late. An event the port's
-/// rate refuses is dropped and counts as refused: both are in [`EventInletWriter::losses`].
-///
-/// # Removal
-///
-/// The node keeps the notes it played, [`NOTES`](EventInlet::NOTES) of them unless made
-/// [`with_note_capacity`](EventInlet::with_note_capacity), and asks the graph for a final call: a
-/// removed wire out of it, and its own removal, give a Note Off in the Note On's protocol for
-/// each ([`SentNotes`] has the rules), and then the
-/// damper, Sostenuto and Hold 2 pedals it played and left down are lifted. A Note On past that capacity is not played, and counts as
-/// refused. An event still in the ring is not played by the final call.
+/// The output can carry twice the queue's capacity of events in any stretch of one largest block.
 ///
 /// # Latency, tail and idle
 ///
-/// No latency. The node never reports idle, for the reason of [`Inlet`](crate::Inlet). A ring has
-/// one reader at a time: a `prepare` after the previous processor is dropped takes it again, and one while that processor is alive is refused with [`InletError::AlreadyPrepared`].
+/// The inlet adds no latency and has no tail. It never rests.
 ///
-/// # Example
+/// # Removal
+///
+/// The node remembers the notes it has started. When it is removed, or a wire from it is, it sends
+/// a *Note Off* (the key released) for each, and then lifts any of the three holding pedals
+/// (damper, Sostenuto, Hold 2) it left down. So no note sticks. Events still in the queue are not
+/// played.
+///
+/// It remembers [`NOTES`](EventInlet::NOTES) notes, or the number given to
+/// [`with_note_capacity`](EventInlet::with_note_capacity). A note start beyond that is not played.
+///
+/// # Preparing it again
+///
+/// A graph may prepare the node again once the earlier processor is gone. While it is alive,
+/// preparing fails with [`InletError::AlreadyPrepared`].
+///
+/// # Examples
+///
+/// A note start (*note on*) due 10 frames into the first block, and one that is already late,
+/// here by running the node alone, without a graph:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_inlet::EventInlet;
 /// use tutti_ump::Ump;
-/// use tutti_units::Frame;
+/// use tutti_units::{Frame, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
 ///
 /// let (mut inlet, mut writer) = EventInlet::new(64);
-/// writer.push(Frame::new(10), Ump::default()).unwrap();
+/// let mut rig = NodeRig::<f32>::prepare(&mut inlet, RenderConfig::default())?;
+/// let [events] = rig.declaration().event_outputs().indices()?;
 ///
-/// let (declaration, _processor) = prepare_alone::<f32>(&mut inlet, &RenderConfig::default())?;
-/// assert_eq!(declaration.event_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // MIDI 1.0 note on, note 60 (middle C), at frame 1010.
+/// writer.push(Frame::new(1010), Ump::masked([0x2090_3C64, 0, 0, 0]))?;
+/// # let start = OutputFrame::new(Frame::new(1000), Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?; // the block that starts at frame 1000
+///
+/// let played = rig.event_output(events).events(Samples::new(64));
+/// let at: Vec<_> = played.iter().map(|e| e.offset).collect();
+/// assert_eq!(at, [Samples::new(10)]);
+///
+/// // Due at frame 1000, which has passed: it plays at the start of the next block.
+/// writer.push(Frame::new(1000), Ump::masked([0x2090_4064, 0, 0, 0]))?;
+/// # let start = OutputFrame::new(Frame::new(1064), Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+/// assert_eq!(writer.losses().late, 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct EventInlet {
@@ -129,10 +163,20 @@ pub struct EventInlet {
 }
 
 impl EventInlet {
-    /// The notes the node keeps at once unless it is made with another number.
+    /// The number of notes the node remembers unless told otherwise, 128.
     pub const NOTES: usize = 128;
 
-    /// An inlet over a ring of `capacity` events, and the writer the producer holds.
+    /// Creates an event inlet and its writer, with a queue of `capacity` events.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_inlet::EventInlet;
+    ///
+    /// let (_node, writer) = EventInlet::new(256);
+    /// assert_eq!(writer.capacity(), 256);
+    /// assert_eq!(writer.remaining_capacity(), 256);
+    /// ```
     #[must_use]
     pub fn new(capacity: usize) -> (Self, EventInletWriter) {
         let (producer, consumer) = RingBuffer::new(capacity);
@@ -151,7 +195,16 @@ impl EventInlet {
         (node, writer)
     }
 
-    /// The node keeping `notes` notes it played ([`NOTES`](Self::NOTES) without this).
+    /// Sets how many sounding notes the node can remember, [`NOTES`](Self::NOTES) by default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_inlet::EventInlet;
+    ///
+    /// let (node, _writer) = EventInlet::new(256);
+    /// let node = node.with_note_capacity(512);
+    /// ```
     #[must_use]
     pub fn with_note_capacity(mut self, notes: usize) -> Self {
         self.notes = notes;

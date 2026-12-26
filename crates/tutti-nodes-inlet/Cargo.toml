@@ -3,7 +3,7 @@ name = "tutti-nodes-inlet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Inlet nodes for the tutti graph: audio and events a producer writes into a ring, and an audio inlet that follows its producer's clock with a resampler steered by the ring's fill"
+description = "Inlets for an audio graph: bring sound and events in from another thread or device"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -57,6 +57,8 @@ assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The range contract of `ClockRatio` and `LoopBandwidth`.
 tutti-test-support.workspace = true
+# The examples play an inlet through a graph.
+tutti-graph.workspace = true
 
 [[test]]
 name = "inlet"

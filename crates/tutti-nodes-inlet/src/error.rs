@@ -1,31 +1,54 @@
-//! Why an inlet is refused when the graph prepares it.
+//! The errors of the inlets.
 
 use core::fmt;
 use tutti_buffers::ChannelCount;
 use tutti_units::{SampleRate, Samples};
 
-/// Why an inlet node could not be prepared; it is the cause of the `PrepareError::Failed` the
-/// node's `prepare` returns.
+/// Why an inlet could not be added to a graph.
+///
+/// It is the cause inside the `PrepareError::Failed` that the graph reports.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_graph_node::{PrepareError, RenderConfig, testing::NodeRig};
+/// use tutti_nodes_inlet::{Inlet, InletError};
+/// use tutti_buffers::ChannelMap;
+/// use tutti_units::{SampleRate, Samples};
+///
+/// // Made for 44.1 kHz, put into a graph at 48 kHz (the default).
+/// let (mut inlet, _writer) =
+///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(64), SampleRate::HZ_44100);
+///
+/// let Err(PrepareError::Failed(cause)) = NodeRig::prepare(&mut inlet, RenderConfig::default())
+/// else {
+///     panic!("the rates differ");
+/// };
+/// assert!(matches!(
+///     cause.downcast_ref::<InletError>(),
+///     Some(InletError::RateMismatch { .. })
+/// ));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InletError {
-    /// The graph's sample rate is not the rate the inlet was made for. An inlet never resamples
-    /// between two nominal rates; a producer at another rate is converted before it is written.
+    /// The inlet was made for another sample rate than the graph's. An inlet does not convert
+    /// between rates, so convert before you write.
     RateMismatch {
-        /// The nominal rate the producer writes at, the one the inlet was made for.
+        /// The rate the inlet was made for.
         inlet: SampleRate,
-        /// The rate of the graph that prepared the inlet.
+        /// The rate of the graph.
         graph: SampleRate,
     },
-    /// The ring cannot hold the fill the following inlet is to keep and the input one block reads.
+    /// The queue of a [`FollowingInlet`](crate::FollowingInlet) is too small for its target fill.
     RingTooSmall {
-        /// The frames the ring must hold: the target fill, the resampler's delay and the input of
-        /// a block of the largest length at the top of the [`ClockRatio`](crate::ClockRatio) band.
+        /// The smallest capacity that works: the target fill and what one block of the largest
+        /// length reads at the fastest ratio, with room for the resampler's window.
         need: Samples,
-        /// The frames the ring holds.
+        /// The capacity the queue has.
         have: Samples,
     },
-    /// The node was prepared before: its ring has one reader, which the first processor took.
+    /// The node is already running: its queue has one reader at a time.
     AlreadyPrepared,
 }
 
@@ -53,12 +76,12 @@ impl fmt::Display for InletError {
 
 impl std::error::Error for InletError {}
 
-/// A view of another width than the inlet's: what a push refuses with [`PushError::Width`].
+/// A push with another number of channels than the inlet's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WidthMismatch {
-    /// The channels of a frame the inlet takes.
+    /// The number of channels of the inlet.
     pub inlet: ChannelCount,
-    /// The channels of a frame the view has.
+    /// The number of channels of the samples pushed.
     pub view: ChannelCount,
 }
 
@@ -77,17 +100,42 @@ impl std::error::Error for WidthMismatch {}
 
 /// Why a push to an [`InletWriter`](crate::InletWriter) wrote nothing.
 ///
-/// `Full` and `Disconnected` carry the refused frames back, as
-/// [`std::sync::mpsc::TrySendError`] does; `Width` carries both widths, since no frames of that
-/// width can be written to this inlet.
+/// `Full` and `Disconnected` give the samples back, as [`std::sync::mpsc::TrySendError`] does.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::{ChannelMap, Interleaved};
+/// use tutti_nodes_inlet::{Inlet, PushError};
+/// use tutti_units::{SampleRate, Samples};
+///
+/// let (inlet, mut writer) =
+///     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(2), SampleRate::HZ_48000);
+///
+/// // Three samples do not fit a queue of two. Nothing is written.
+/// let three = Interleaved::mono(&[0.1, 0.2, 0.3]);
+/// let Err(PushError::Full(back)) = writer.push(three) else {
+///     panic!("it did not fit");
+/// };
+/// assert_eq!(back.samples(), [0.1, 0.2, 0.3]);
+///
+/// // Stereo samples into a mono inlet.
+/// let stereo = Interleaved::new(&[0.0, 0.0], ChannelMap::STEREO.channels()).unwrap();
+/// assert!(matches!(writer.push(stereo), Err(PushError::Width(_))));
+///
+/// // The node is gone.
+/// drop(inlet);
+/// let one = Interleaved::mono(&[0.1]);
+/// assert!(matches!(writer.push(one), Err(PushError::Disconnected(_))));
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PushError<T> {
-    /// The ring has not room for all of the frames.
+    /// The queue has not room for all of it.
     Full(T),
-    /// The node has been dropped.
+    /// The node no longer exists.
     Disconnected(T),
-    /// The view is not as wide as the inlet's map.
+    /// The samples have another number of channels than the inlet.
     Width(WidthMismatch),
 }
 
