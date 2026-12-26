@@ -3,6 +3,7 @@
 use crate::Pull;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
+use std::sync::atomic::{Ordering, fence};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -20,11 +21,13 @@ use tutti_units::{Frame, Losses, Samples};
 pub const MARKS: usize = 64;
 
 /// Where a span starts: its first frame is the `first_accepted`th frame the tap accepted, and comes
-/// out at output frame `frame`.
+/// out at output frame `frame`. The tap has lost `lost_before` frames before it, of all it was
+/// given.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
     first_accepted: u64,
     frame: Frame,
+    lost_before: u64,
 }
 
 /// A recorder: copies the audio wired into it to a queue that your program reads.
@@ -49,10 +52,11 @@ struct Mark {
 /// Each frame is copied with its output frame, the position at which the graph plays it.
 ///
 /// When the queue has no room for a whole block, the oldest frames that fit are taken and the rest
-/// are lost. The loss is counted in [`AudioTapReader::losses`]. The next [`Span`] you read says how
-/// long the hole is.
+/// are lost. The loss is counted in [`AudioTapReader::losses`]. The [`Span`] that comes after
+/// them says how many they were.
 ///
-/// A jump of the output frame, as after a seek, starts a new span too.
+/// A jump of the output frame, as after a seek, starts a new span too. Skipped frames are not
+/// counted as [`lost`](Span::lost), only in the [`gap`](Span::gap).
 ///
 /// # Latency, tail and idle
 ///
@@ -139,6 +143,8 @@ impl<F: Float> AudioTap<F> {
             marks,
             lost,
             written: 0,
+            lost_count: 0,
+            marked_lost: 0,
             next: None,
         };
         let reader = AudioTapReader {
@@ -149,6 +155,8 @@ impl<F: Float> AudioTap<F> {
             read: 0,
             pending: None,
             stamp: None,
+            stamp_lost: 0,
+            read_lost: 0,
             previous_end: None,
         };
         (
@@ -184,6 +192,10 @@ struct Writer<F: Float> {
     lost: CounterWriter<Losses>,
     /// The frames accepted so far.
     written: u64,
+    /// The frames lost so far.
+    lost_count: u64,
+    /// How many of them the last mark counts.
+    marked_lost: u64,
     /// The output frame the next accepted frame continues, or `None` before the first.
     next: Option<Frame>,
 }
@@ -203,12 +215,16 @@ impl<F: Float> Processor<F> for Tap<F> {
         let input = io.audio_input(self.input);
         let channels = w.channels.count();
         let mut take = frames.min(w.samples.slots() / channels);
-        if take > 0 && w.next != Some(start) {
+        // Frames can be lost with no jump to show for it, if the output frame jumps back as far.
+        if take > 0 && (w.next != Some(start) || w.marked_lost != w.lost_count) {
             let mark = Mark {
                 first_accepted: w.written,
                 frame: start,
+                lost_before: w.lost_count,
             };
-            if w.marks.push(mark).is_err() {
+            if w.marks.push(mark).is_ok() {
+                w.marked_lost = w.lost_count;
+            } else {
                 take = 0;
             }
         }
@@ -227,7 +243,11 @@ impl<F: Float> Processor<F> for Tap<F> {
             take = 0;
         }
         if take < frames {
-            w.lost.add(Losses::lost((frames - take) as u64));
+            let lost = (frames - take) as u64;
+            w.lost_count += lost;
+            // Whoever reads this count finds the frames accepted before the loss in the queue.
+            fence(Ordering::Release);
+            w.lost.add(Losses::lost(lost));
         }
     }
 }
@@ -239,11 +259,17 @@ pub struct Span {
     pub start: Frame,
     /// How many frames were written into the buffer.
     pub frames: Samples,
-    /// The frames missing between the previous span and this one.
+    /// How much further on this span starts than the previous one ended.
     ///
-    /// They were lost to a full queue or skipped by a jump ahead. It is zero for the first span,
-    /// for a span that carries straight on, and after a jump back.
+    /// Frames in between were [lost](Self::lost), or skipped by a jump ahead. It is zero for the
+    /// first span, and for one that starts where the previous one ended, or before that.
     pub gap: Samples,
+    /// How many frames were lost to a full queue between the previous span and this one.
+    ///
+    /// Those of all spans read so far add up to [`AudioTapReader::losses`], less the frames lost
+    /// after the last span. If the output frame jumped too, it can be more or less than the
+    /// [`gap`](Self::gap).
+    pub lost: Samples,
 }
 
 /// The reading end of an [`AudioTap`]. No call on it waits.
@@ -258,6 +284,10 @@ pub struct AudioTapReader<F: Float> {
     pending: Option<Mark>,
     /// The output frame of the next frame to read, once a mark has been reached.
     stamp: Option<Frame>,
+    /// The frames lost before that one.
+    stamp_lost: u64,
+    /// How many of them the spans read so far count.
+    read_lost: u64,
     /// The output frame after the last frame read.
     previous_end: Option<Frame>,
 }
@@ -344,6 +374,7 @@ impl<F: Float> AudioTapReader<F> {
             && mark.first_accepted == self.read
         {
             self.stamp = Some(mark.frame);
+            self.stamp_lost = mark.lost_before;
             self.pending = self.marks.pop().ok();
         }
         let Some(start) = self.stamp else {
@@ -378,6 +409,13 @@ impl<F: Float> AudioTapReader<F> {
         self.read += take as u64;
         self.stamp = Some(start + frames);
         self.previous_end = self.stamp;
-        Pull::Ready(Span { start, frames, gap })
+        let lost = Samples::new((self.stamp_lost - self.read_lost) as usize);
+        self.read_lost = self.stamp_lost;
+        Pull::Ready(Span {
+            start,
+            frames,
+            gap,
+            lost,
+        })
     }
 }
