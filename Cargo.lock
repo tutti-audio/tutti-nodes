@@ -2654,6 +2654,8 @@ dependencies = [
 name = "tutti-nodes-idle"
 version = "0.1.0"
 dependencies = [
+ "tutti-buffers",
+ "tutti-graph-node",
  "tutti-units",
 ]
 

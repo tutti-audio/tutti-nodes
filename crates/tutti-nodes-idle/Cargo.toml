@@ -3,7 +3,7 @@ name = "tutti-nodes-idle"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "When a tutti node may report idle: the count of silent input frames against the node's tail"
+description = "Lets an audio node rest while it has nothing left to play"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -17,6 +17,11 @@ workspace = true
 [dependencies]
 # `Tail` and `Samples`: the ring-out the count is measured against and the frames it counts.
 tutti-units.workspace = true
+
+[dev-dependencies]
+# The example node, and the rig that runs it alone.
+tutti-graph-node = { workspace = true, features = ["testing"] }
+tutti-buffers.workspace = true
 
 [[test]]
 name = "ring_out"
