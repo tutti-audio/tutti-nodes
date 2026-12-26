@@ -14,64 +14,82 @@ use tutti_units::{Samples, Tail};
 /// buffers.
 const CHUNK: usize = 64;
 
-/// What a [`Quantizer`] reports; clones share the counts.
+/// What a [`Quantizer`] reports.
+///
+/// Clones share the counts, so any thread can read them.
 #[derive(Clone, Debug, Default)]
 pub struct QuantizerReadings {
-    /// The samples, over all channels, that fell outside the format's range and were clipped to it,
-    /// since the node was built. It only grows.
+    /// The number of samples, over all channels, that were too loud for the format and were
+    /// clipped.
+    ///
+    /// It counts since the node was made, and only grows.
     pub clipped: SharedCounter<Samples>,
 }
 
-/// A requantizer to the sample format `I`, with dither and noise shaping, over
-/// tutti-dsp-quantization's `Quantizer`: what a signal is on the way to a 16 or 24 bit file or
-/// device, heard in the graph's own format.
+/// Rounds a signal to a sample format such as 16 bits, and hides the damage.
 ///
-/// Each sample gets the dither's noise, one step of `I` wide, is rounded to `I` (half to even,
-/// clipped to the range, NaN as silence) and is converted back to `F`. With
-/// [`with_noise_shaping`](Self::with_noise_shaping) the error is fed back through a filter that
-/// moves it in the spectrum. A format with no step (`f32`, `f64`) is passed through as the
-/// conversion alone.
+/// This is what happens on the way to a 16 or 24 bit file or sound card. The node does it inside
+/// the graph, so you can hear it. `I` is the format (`i16` by default); the output is converted
+/// back to the graph's own samples.
 ///
-/// A step of `i32` is finer than `f32` resolves, and dither for `I24` sits on the grid of an `f32`
-/// near full scale: for a format wider than 16 bits use `F = f64`.
+/// Rounding a quiet sound distorts it. *Dither*, a very quiet noise added first, turns that
+/// distortion into a steady hiss. *Noise shaping* moves the hiss to where the ear hears it less.
+/// The noise is scaled to one step of `I`.
 ///
-/// # Ports
+/// Each sample is rounded to the nearest step (halves to the even one) and clipped to the format's
+/// range; a NaN becomes silence. A format with no steps (`f32`, `f64`) is only converted.
 ///
-/// The declaration is audio input 0, the signal, and audio output 0, the requantized signal, both
-/// of the [`ChannelMap`] given to [`new`](Self::new). There are no controls.
+/// For a format wider than 16 bits use `F = f64`. The steps of `i32` are finer than `f32` can hold,
+/// and near full scale the dither of a 24-bit format is lost in `f32`.
 ///
-/// # The noise
+/// # Examples
 ///
-/// The dither is a stream seeded when the node is built: the same seed, width and shape give the
-/// same noise, and every [`prepare`](Node::prepare) starts it again. It is drawn a sample at a time,
-/// frame by frame and channel by channel, so the channels get different noise and the output does
-/// not depend on where the blocks were cut. It counts the frames the node is called for, so a node
-/// added mid-stream starts its noise there.
-///
-/// # Latency and idle
-///
-/// There is no latency. With no dither and no noise shaping the node has no state and silence gives
-/// exact zeros, so it reports idle in the first block of silence. With dither it is a source of
-/// noise and never reports. With noise shaping and no dither it never reports either: the dsp
-/// states no tail for the error its filter feeds back.
-///
-/// # Example
+/// Without dither, 0.3 comes out as the nearest 16-bit step, and a sample over full scale is
+/// counted:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_distortion::{DitherShape, NoiseShaping, Quantizer};
-/// use tutti_units::SampleRate;
+/// use tutti_nodes_distortion::Quantizer;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (quantizer, readings) =
-///     Quantizer::<f32, i16>::new(ChannelMap::STEREO, Some(DitherShape::Triangular), 1);
-/// let mut shaped = quantizer.with_noise_shaping(NoiseShaping::psychoacoustic(SampleRate::HZ_48000));
-/// let (declaration, _processor) = prepare_alone(&mut shaped, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
-/// assert_eq!(readings.clipped.get(), Default::default());
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut quantizer, readings) = Quantizer::<f32, i16>::new(ChannelMap::MONO, None, 0);
+///
+/// let mut rig = NodeRig::prepare(&mut quantizer, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[..2].copy_from_slice(&[0.3, 2.0]);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(2), start)?;
+///
+/// let played = rig.audio_output(out).plane(0);
+/// assert!(played[0] != 0.3 && (played[0] - 0.3).abs() < 1.0 / 32_767.0);
+/// assert!(played[1] <= 1.0);
+/// assert_eq!(readings.clipped.get(), Samples::new(1));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// There are no controls.
+///
+/// # The noise
+///
+/// The dither is a sequence picked by the *seed*. The same seed, channel count and shape give the
+/// same noise, and preparing the node again starts it over. Channels get different noise.
+///
+/// The output does not depend on how the sound is cut into blocks. The sequence only advances while
+/// the node is called, so a node added while playing starts its noise then.
+///
+/// # Latency and idle
+///
+/// There is no latency. With neither dither nor noise shaping the node has no memory and rests at
+/// the first silent block. With either it never rests.
 #[derive(Debug)]
 pub struct Quantizer<F, I = i16> {
     map: ChannelMap,
@@ -83,8 +101,10 @@ pub struct Quantizer<F, I = i16> {
 }
 
 impl<F: Float, I: Sample + Send + 'static> Quantizer<F, I> {
-    /// A quantizer of `map` with `dither` of the noise seeded by `seed` (`None` adds no noise) and no
-    /// noise shaping, and what it reports.
+    /// Creates a quantizer, and returns it with what it reports.
+    ///
+    /// `dither` of `None` adds no noise; `seed` picks the noise sequence. There is no noise shaping
+    /// until [`with_noise_shaping`](Self::with_noise_shaping). See [`Quantizer`] for an example.
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -103,8 +123,22 @@ impl<F: Float, I: Sample + Send + 'static> Quantizer<F, I> {
         (node, readings)
     }
 
-    /// This quantizer with its error fed back through `shaping`. The filter has no rate of its own:
-    /// design it for the rate the graph renders at.
+    /// Adds noise shaping: the rounding error is fed back through a filter that moves it in pitch.
+    ///
+    /// The filter has no sample rate of its own, so design it for the rate the graph plays at.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_distortion::{DitherShape, NoiseShaping, Quantizer};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let (quantizer, _readings) =
+    ///     Quantizer::<f32, i16>::new(ChannelMap::STEREO, Some(DitherShape::Triangular), 1);
+    /// let shaped = quantizer.with_noise_shaping(NoiseShaping::psychoacoustic(SampleRate::HZ_48000));
+    /// # let _ = shaped;
+    /// ```
     #[must_use]
     pub fn with_noise_shaping(mut self, shaping: dsp::NoiseShaping) -> Self {
         self.shaping = Some(shaping);

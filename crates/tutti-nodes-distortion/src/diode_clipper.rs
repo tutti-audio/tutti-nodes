@@ -13,87 +13,76 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Latency, Samples, Tail, Unit};
 
-/// The cells an app writes to move a [`DiodeClipper`]; clones share the cells.
+/// The knobs of a [`DiodeClipper`].
 ///
-/// The cutoff is kept from the dsp's `DiodeClipperControls::MIN_CUTOFF` (20 Hz) up to its
-/// `MAX_CUTOFF_FRACTION` of the rate the circuit runs at where the node reads it, after the control
-/// input has moved it; its cell keeps what was written. The drive's cell holds a [`ClipperDrive`],
-/// -60 dB to +60 dB, and what a control input adds stops at those ends.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct DiodeClipperControls {
-    /// The corner of the resistor and the capacitor, which a signal too small to switch the diodes
-    /// on is low-passed at. A control input moves it in octaves.
+    /// Where the circuit's tone control sits: a quiet signal loses the frequencies above this.
+    ///
+    /// A control input moves it in octaves. The node keeps it from 20 Hz up to a fraction of the
+    /// rate the circuit runs at (`DiodeClipperControls::MAX_CUTOFF_FRACTION`).
     pub cutoff: Param<Hz>,
-    /// The gain into the circuit in decibels over 1 V a unit of signal. A control input adds
-    /// decibels.
+    /// The gain into the circuit, from -60 to +60 dB. A control input adds decibels.
+    ///
+    /// At 0 dB a sample of 1.0 is 1 volt.
     pub drive: Param<ClipperDrive>,
 }
 
-/// A resistor, a capacitor and an antiparallel pair of diodes over tutti-dsp-nonlinear's
-/// `DiodeClipper` (after Yeh, Abel and Smith 2007), of a width chosen when it is built, optionally
-/// run at a multiple of the graph's rate.
+/// The clipping circuit of a distortion pedal: a resistor, a capacitor and two diodes.
 ///
-/// The output is the capacitor's voltage in volts, 1 V a unit of signal at 0 dB drive, so a driven
-/// signal comes out near the diodes' knee, a few hundred millivolts, whatever its level.
+/// The diodes switch on in both directions at a few hundred millivolts. So a loud signal is
+/// squashed to about that height, however loud it was. The output is the voltage on the capacitor,
+/// where 1.0 is 1 volt, and is therefore quieter than a driven input.
 ///
-/// # Ports
+/// The circuit is modelled after Yeh, Abel and Smith (2007). It starts with a cutoff of 5 kHz and a
+/// drive of +12 dB.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the cutoff control input, mono, an offset in octaves;
-/// 3. audio input 2: the drive control input, mono, an offset in decibels;
-/// 4. audio output 0: the clipped signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The circuit is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame, and the dsp ramps to it in [`GRID`] frames. A control input that is
-/// NaN or infinite at that frame moves nothing. The aim is made again only when a value moved.
-///
-/// # Oversampling
-///
-/// With a factor the circuit runs between the up- and down-sampling halves of the half-band
-/// oversampler of tutti-dsp-fir (100 dB of stopband, a passband to 0.9 of the Nyquist frequency) at
-/// the factor times the graph's rate, so the cutoff is the cutoff in hertz at that rate and the
-/// harmonics of the diodes above the graph's Nyquist frequency are removed by the down-sampling
-/// filter instead of folding.
-///
-/// # Latency, tail and idle
-///
-/// The latency is the oversampler's round trip (none without a factor); the circuit adds none. The
-/// node reports idle once the signal and both control inputs have been silent for the dsp's
-/// ring-out to 120 dB down (`DiodeClipper::tail`, at the targets it is aimed at, in frames of the
-/// rate it runs at) plus the oversampler's own ring, and clears the circuit and the half-bands in
-/// that call. A node first called past frame 0 takes the circuit to the cells on that frame; a
-/// control input is read from the next multiple of [`GRID`].
-///
-/// The dsp designs its coefficients in chunks counted from frame 0 of the graph's outputs: the
-/// first call, when it comes after frame 0, and the first call after a skip move the circuit on by
-/// the frames not called for (`DiodeClipper::advance`, in frames of the rate it runs at). A write
-/// to a cell wakes a skipped node (`Processor::wakes`), which moves the circuit on before it reads
-/// the cell, so from that call on it plays as a node called all along does.
-///
-/// # Example
+/// Both diodes behave alike, so the output is the mirror image for a mirrored input, and ten times
+/// the input gives much less than ten times the output:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_dsp_fir::OversamplingFactor;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_distortion::{ClipperDrive, DiodeClipper};
-/// use tutti_units::Db;
+/// use tutti_nodes_distortion::DiodeClipper;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut clipper, controls) =
-///     DiodeClipper::<f32>::new(ChannelMap::MONO, Some(OversamplingFactor::X2));
-/// controls.drive.store(ClipperDrive::new(Db::new(24.0)).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut clipper, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// // What a constant input comes out as.
+/// let output_for = |level: f32| -> Result<f32, Box<dyn std::error::Error>> {
+///     let (mut clipper, _knobs) = DiodeClipper::<f32>::new(ChannelMap::MONO, None);
+///     let mut rig = NodeRig::prepare(&mut clipper, RenderConfig::default())?;
+///     let [signal, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+///     let [out] = rig.declaration().audio_outputs().indices()?;
+///     rig.audio_input_mut(signal).plane_mut(0).fill(level);
+/// #     let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     Ok(rig.audio_output(out).plane(0)[511])
+/// };
+///
+/// let loud = output_for(0.5)?;
+/// assert!(loud > 0.1 && loud < 1.0);
+/// assert!((output_for(-0.5)? + loud).abs() < 1e-5);
+/// assert!(output_for(5.0)? < 2.0 * loud);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the cutoff control input, mono: octaves |
+/// | audio input 2 | the drive control input, mono: decibels |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// The knobs and inputs are read every [`GRID`] samples, and the circuit glides to the new value.
+///
+/// # Latency, tail and idle
+///
+/// The circuit adds no latency; oversampling adds its filter's. The node rests after silence, once
+/// the circuit and the filter have rung out to 120 dB down.
 #[derive(Debug)]
 pub struct DiodeClipper<F> {
     map: ChannelMap,
@@ -104,9 +93,10 @@ pub struct DiodeClipper<F> {
 }
 
 impl<F: Float> DiodeClipper<F> {
-    /// A clipper over `map` at the dsp's default cutoff (5 kHz) and drive (+12 dB), run at
-    /// `oversampling` times the graph's rate (`None`: at the graph's rate), and the cells that move
-    /// them.
+    /// Creates a diode clipper and the knobs that move it.
+    ///
+    /// With `oversampling` of `None` it runs at the graph's rate. See [`DiodeClipper`] for an
+    /// example.
     #[must_use]
     pub fn new(
         map: ChannelMap,

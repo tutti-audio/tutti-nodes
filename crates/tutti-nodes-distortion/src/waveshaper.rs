@@ -14,73 +14,80 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Samples};
 
-/// The cell an app writes to move a [`Waveshaper`]; clones share it.
+/// The knob of a [`Waveshaper`].
 ///
-/// The drive is kept from the dsp's `WaveshaperControls::MIN_DRIVE` (0) up to its `MAX_DRIVE` (a
-/// quarter of the largest `f32`, where a curve's products stop being finite) where the node reads
-/// it, after the control input has moved it; the cell keeps what was written.
+/// Clones are the same knob, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct WaveshaperControls {
-    /// The gain into the curve, or the levels per unit of a staircase. A control input moves it
-    /// in octaves: +1 doubles it.
+    /// The gain into the curve: 1 is no extra gain. For a staircase curve it is the steps per unit.
+    ///
+    /// A control input moves it in octaves: +1 doubles it. The node keeps it from 0 to a very large
+    /// limit (the drive `WaveshaperControls::MAX_DRIVE` of `tutti-dsp-nonlinear`).
     pub drive: Param<Drive>,
 }
 
-/// A memoryless waveshaper over tutti-dsp-nonlinear, of a curve, an antialiasing order and a
-/// width chosen when it is built, optionally run at a multiple of the graph's rate.
+/// A distortion that bends every sample by a curve.
 ///
-/// The curve and the order are a `Waveshape`, which holds only pairs that exist. The drive is read
-/// at every frame, so a control input at audio rate moves it per frame, and a write to its cell is
-/// heard from the next block's first frame. At unity drive `Tanh`, `Atan` and `Softsign` pass a
-/// small signal unchanged and bend a large one toward plus and minus 1; every curve passes 0 to 0.
+/// You pick the curve with a `Waveshape` of `tutti-dsp-nonlinear`: a soft `tanh`, a hard clip, a
+/// fold and others. The *drive* sets how hard the signal is pushed into it. At a drive of 1,
+/// `Tanh`, `Atan` and `Softsign` leave a quiet signal as it is and round off a loud one toward -1
+/// and 1. Silence stays silence.
 ///
-/// # Ports
+/// The node has no memory of its own, apart from what the curve's antialiasing and oversampling
+/// keep.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the drive control input, mono, an offset in octaves;
-/// 3. audio output 0: the shaped signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Oversampling
-///
-/// With a factor the curve runs between the up- and down-sampling halves of the half-band
-/// oversampler of tutti-dsp-fir (100 dB of stopband, a passband to 0.9 of the Nyquist frequency),
-/// so the harmonics the curve makes above the graph's Nyquist frequency are removed by the
-/// down-sampling filter instead of folding. Without one (`None`) the curve runs at the graph's
-/// rate.
-///
-/// # Latency, tail and idle
-///
-/// The latency is the oversampler's round trip (`Oversampler::latency`, none without a factor)
-/// plus the delay of the antialiasing order at the oversampled rate (`Antialiasing::latency` with
-/// the factor: none for no order, half a frame rounded up to 1 for the first order at the graph's
-/// rate). The tail is the same sum of ring-outs (`Antialiasing::tail`, rounded up to the graph's
-/// rate, and the oversampler's `tail`): a curve with no order and no factor has `Tail::None` and the
-/// node reports idle in the first block whose inputs are all silent, and clears the state of the
-/// half-bands and of the antialiasing in that call.
-/// A write to the drive wakes a skipped node (`Processor::wakes`), so from that call on it plays as
-/// a node called all along does.
-///
-/// # Example
+/// `tanh` of 3 times 0.5 is about 0.905:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_nonlinear::{Curve, Waveshape};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::Waveshaper;
 /// use tutti_units::Drive;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut shaper, controls) =
-///     Waveshaper::<f32>::new(ChannelMap::STEREO, Waveshape::new(Curve::Tanh), None);
-/// controls.drive.store(Drive::new(3.0));
-/// let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut shaper, knobs) =
+///     Waveshaper::<f32>::new(ChannelMap::MONO, Waveshape::new(Curve::Tanh), None);
+/// knobs.drive.store(Drive::new(3.0));
+///
+/// let mut rig = NodeRig::prepare(&mut shaper, RenderConfig::default())?;
+/// let [signal, _drive] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(0.5);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// assert!((rig.audio_output(out).plane(0)[63] - 0.905).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the drive control input, mono: octaves |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// The drive is read at every sample, so an input can move it at audio speed. A stored value is
+/// heard from the start of the next block, with no glide.
+///
+/// # Oversampling
+///
+/// With a factor the curve runs at that multiple of the sample rate. A filter then removes what is
+/// above half the graph's rate before it can alias. That filter passes frequencies up to 0.9 of
+/// half the rate and holds the rest 100 dB down.
+///
+/// # Latency, tail and idle
+///
+/// The latency is that of the oversampling filter, plus that of the curve's antialiasing order:
+/// half a sample at the first order, reported as 1 without oversampling. Without either, there is
+/// none.
+///
+/// The tail (how long it sounds after the input stops) comes from the same two. A waveshaper with
+/// neither rests at the first silent block.
 #[derive(Debug)]
 pub struct Waveshaper<F> {
     map: ChannelMap,
@@ -91,8 +98,10 @@ pub struct Waveshaper<F> {
 }
 
 impl<F: Float> Waveshaper<F> {
-    /// A waveshaper of `shape` over `map`, at unity drive, run at `oversampling` times the
-    /// graph's rate (`None`: at the graph's rate), and the cell that moves the drive.
+    /// Creates a waveshaper with the curve of `shape`, and the knob that sets its drive.
+    ///
+    /// The drive starts at 1. With `oversampling` of `None` the curve runs at the graph's rate. See
+    /// [`Waveshaper`] for an example.
     #[must_use]
     pub fn new(
         map: ChannelMap,

@@ -1,46 +1,74 @@
 # tutti-nodes-distortion
 
-Distortion nodes for the tutti graph.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Node | What it does | Ports, in order |
-|---|---|---|
-| `Waveshaper<F>` | A curve of `tutti-dsp-nonlinear` (`tanh`, `atan`, softsign, the hard clip, a fold, a staircase) at a drive (`Param<Drive>`, from 0 up to the dsp's `WaveshaperControls::MAX_DRIVE`), with the antialiasing order of its `Waveshape`. | signal, drive control input, output |
-| `DiodeClipper<F>` | The resistor, capacitor and antiparallel diodes of Yeh, Abel and Smith, with a cutoff (`Param<Hz>`) and a drive (`Param<ClipperDrive>`, -60 to +60 dB). | signal, cutoff control input, drive control input, output |
-| `TubeStage<F>` | A 12AX7 gain stage with its coupling capacitor, with a drive (`Param<TubeDrive>`, -60 to +30 dB). | signal, drive control input, output |
-| `Hysteresis<F>` | The Jiles-Atherton model of magnetic hysteresis of a material chosen when it is built, with a drive (`Param<HysteresisDrive>`, -24 to +18 dB). | signal, drive control input, output |
-| `Quantizer<F, I>` | A requantizer to the sample format `I` (`i16` by default), with seeded dither and noise shaping, and a count of the clipped samples. It has no controls. | signal, output |
-| `BitCrusher<F>` | A sample-and-hold of a hold (`Param<HoldFactor>`, in frames) and a requantizer of a depth (`Param<BitDepth>`, 1 to 32 bits). | signal, depth control input, hold control input, output |
+Distortion nodes for an audio graph: add warmth, grit or a lo-fi crunch to a sound.
 
-The first four take an optional oversampling factor when they are built (`Option<OversamplingFactor>`: `None` runs at the graph's rate). With one the dsp runner works at the factor times the rate, between the up- and down-sampling halves of the half-band oversampler of `tutti-dsp-fir`, and the node's latency is the round trip of that oversampler. The bit crusher has none: its aliasing is the effect. The quantizer has no oversampler either.
+- Soft and hard clipping, a pedal's diodes, a valve stage, and tape-like magnetic memory.
+- A bit crusher, and a quantizer that dithers down to 16 or 24 bits.
+- Change drive and tone from any thread, or let another signal move them.
 
-Each control is a cell the app writes through the node's `*Controls` struct and a mono control input that the node always declares; the value on the input is added to the cell as an offset in the cell's own unit (octaves for a frequency, a drive or a hold, decibels or bits added), and an unwired input adds nothing.
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-```rust
-use tutti_buffers::ChannelMap;
-use tutti_dsp_nonlinear::{Curve, Waveshape};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_distortion::{OversamplingFactor, Waveshaper};
-use tutti_units::Drive;
+## Example
 
-let (mut shaper, controls) = Waveshaper::<f32>::new(
-    ChannelMap::STEREO,
-    Waveshape::new(Curve::Tanh),
-    Some(OversamplingFactor::X2),
-);
-// An app moves the drive through the cell, from any thread.
-controls.drive.store(Drive::new(4.0));
-
-let (declaration, _processor) = prepare_alone(&mut shaper, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 2);
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+```toml
+[dependencies]
+tutti-nodes-distortion = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+tutti-dsp-nonlinear = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "619fb36814a7db73c835db5a59451022f4d164bc" }
 ```
 
-The waveshaper reads its drive at every frame, because the dsp `Waveshaper` takes it per frame. The circuits and the crusher are aimed every 16 frames (`GRID`) at the control inputs' values, counted from frame 0 of the graph's outputs, so the output is the same bits whatever the renderer's block length. A node reports idle once its signal and control inputs have been silent for its tail: a memoryless waveshaper without oversampling at once, the circuits for the dsp's ring-out to 120 dB, the crusher for its hold, the hysteresis stage never (the remanence holds for ever), and the quantizer at once with neither dither nor noise shaping and never with either.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-The circuits are designed in chunks of 16 frames of their rate, and the crusher holds for a count of frames; both are counted from frame 0 of the graph's outputs, over the frames a node is not called for. A write to a cell wakes a skipped node, which moves those counts on before it reads the cell, so it plays as one called all along does. A node first called past frame 0 aims at the cells on that frame and reads a control input from the next multiple of 16.
+A tone through a soft distortion:
 
-The crate adapts algorithms to the node interface and holds no algorithm of its own.
+```rust
+use tutti_dsp_nonlinear::{Curve, Waveshape};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_distortion::Waveshaper;
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_units::{Amplitude, Drive, Hz};
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let soft = Waveshape::new(Curve::Tanh);
+    let (shaper, knobs) = Waveshaper::<f32>::new(ChannelMap::MONO, soft, None);
+    knobs.drive.store(Drive::new(3.0));
+
+    // Add the two nodes and a speaker, and wire them in a row.
+    let (tone_key, shaper_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(shaper_key, shaper)?;
+    let [signal, _drive] = ports.audio_inputs().indices()?;
+    let [shaper_out] = ports.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(shaper_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(shaper_key, shaper_out), speaker))?;
+    graph.commit()?;
+
+    // On the audio thread: compute 10 ms.
+    let mut peak = 0.0f32;
+    renderer.render(Samples::new(480), |_, _, planes| {
+        peak = planes.plane(0).iter().fold(peak, |p, x| p.max(x.abs()));
+    });
+    assert!((peak - 0.995).abs() < 0.01); // tanh(3)
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-distortion/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-distortion`.
+
+The optional `serde` feature saves and loads settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

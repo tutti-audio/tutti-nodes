@@ -3,7 +3,7 @@ name = "tutti-nodes-distortion"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Distortion nodes for the tutti graph: a waveshaper, a diode clipper, a tube stage, a hysteresis stage, a bit crusher and a dithering, noise-shaping quantizer over tutti-dsp-nonlinear and tutti-dsp-quantization, each control a cell and a control input"
+description = "Distortion nodes for an audio graph: waveshaper, diode clipper, tube, tape-like hysteresis, bit crusher and quantizer"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -55,6 +55,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples distort a tone in a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "distortion"

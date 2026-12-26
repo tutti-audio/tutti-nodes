@@ -13,77 +13,74 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{BitDepth, HoldFactor, Tail};
 
-/// The cells an app writes to move a [`BitCrusher`]; clones share the cells.
+/// The knobs of a [`BitCrusher`].
 ///
-/// The depth is kept from 1 to 32 bits and the hold from 1 frame up to `HoldFactor::MAX` where the
-/// node reads them, after the control input has moved them; a cell keeps what was written.
+/// Clones are the same knobs, so any thread can have them.
 #[derive(Clone, Debug, Controls)]
 pub struct BitCrusherControls {
-    /// The word length of the quantizer, in bits; fractional values are taken. A control input
-    /// adds bits.
+    /// How many bits each sample is rounded to, from 1 to 32. Fractions are allowed.
+    ///
+    /// Fewer bits means a coarser, noisier sound. A control input adds bits.
     pub bits: Param<BitDepth>,
-    /// The frames each captured value is repeated for, rounded to the nearest whole number (ties to
-    /// even). A control input moves it in octaves.
+    /// How many samples each value is repeated for, rounded to a whole number (ties to even).
+    ///
+    /// 1 changes nothing, and larger values lower the sample rate. It is from 1 to
+    /// `HoldFactor::MAX`. A control input moves it in octaves.
     pub hold: Param<HoldFactor>,
 }
 
-/// A sample-rate reducer followed by a requantizer, over tutti-dsp-quantization's `BitCrusher`, of
-/// a width chosen when it is built.
+/// A lo-fi effect: fewer bits and a lower sample rate, like early digital gear.
 ///
-/// Every `N` frames the input is captured (`N` is the hold), the captured value is repeated for the
-/// `N` frames from the capture on with no filter before it, and every frame it goes through a
-/// uniform quantizer of `2^(bits - 1)` levels a unit, so the output is a whole number of steps of
-/// `2^-(bits - 1)`. Frequencies above the reduced Nyquist frequency alias, which is the effect;
-/// the node has no oversampling.
+/// Every `hold` samples it takes the input's value and repeats it. Each value is then rounded to a
+/// step of `2^-(bits - 1)`. Nothing filters the input first, so high tones turn into wrong pitches:
+/// that is the effect. It starts at 8 bits and a hold of 1.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the depth control input, mono, an offset in bits;
-/// 3. audio input 2: the hold control input, mono, an offset in octaves;
-/// 4. audio output 0: the crushed signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The crusher is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of the
-/// graph's outputs, so the output does not depend on where the blocks were cut), at the value each
-/// control has at that frame. The depth and the hold are not smoothed: a change is heard from its
-/// frame. The aim is made again only when a value moved. A node first called past frame 0 aims at
-/// the cells on that frame, and counts the frames before it at that hold; a control input is read from the next multiple of [`GRID`].
-///
-/// # Latency, tail and idle
-///
-/// The latency is none. The tail is the dsp's (`BitCrusher::tail`): the hold in frames, the time a
-/// value captured at the last frame of input is repeated for. The node reports idle once the signal
-/// and both control inputs have been silent for that tail, and clears the captured values in that
-/// call; a hold of millions of frames reports idle after millions of silent frames.
-///
-/// The position in the hold is counted from frame 0 of the graph's outputs: the first call, when it
-/// comes after frame 0, and the first call after a skip move it on by the frames not called for
-/// (`BitCrusher::advance`) at the hold it had, so the values are captured on the frames they are
-/// captured on for a node called through the silence. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), which moves the position on before it reads the cell, so from that call on
-/// it plays as a node called all along does.
-///
-/// # Example
+/// At 3 bits the step is 0.25. With a hold of 4, a rising input becomes a staircase:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_distortion::BitCrusher;
-/// use tutti_units::BitDepth;
+/// use tutti_units::{BitDepth, HoldFactor};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut crusher, controls) = BitCrusher::<f32>::new(ChannelMap::STEREO);
-/// controls.bits.store(BitDepth::new(4.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut crusher, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut crusher, knobs) = BitCrusher::<f32>::new(ChannelMap::MONO);
+/// knobs.bits.store(BitDepth::new(3.0).unwrap());
+/// knobs.hold.store(HoldFactor::clamped(4.0));
+///
+/// let mut rig = NodeRig::prepare(&mut crusher, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<3>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///     *x = i as f32 * 0.05;
+/// }
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(8), start)?;
+///
+/// // 0.0 is taken for four samples, then 0.2, which rounds to 0.25.
+/// assert_eq!(rig.audio_output(out).plane(0), [0.0, 0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.25]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the depth control input, mono: bits |
+/// | audio input 2 | the hold control input, mono: octaves |
+/// | audio output 0 | the result, with the signal's channels |
+///
+/// The knobs and inputs are read every [`GRID`] samples. A change is heard at once, with no glide.
+/// The hold is counted from the first sample the graph plays, over any time the node rested.
+///
+/// # Latency, tail and idle
+///
+/// There is no latency. The tail is the hold: the last value taken is repeated that long. The node
+/// rests once its inputs have been silent for it, so a hold of millions of samples takes millions
+/// of silent samples.
 #[derive(Debug)]
 pub struct BitCrusher<F> {
     map: ChannelMap,
@@ -93,8 +90,9 @@ pub struct BitCrusher<F> {
 }
 
 impl<F: Float> BitCrusher<F> {
-    /// A crusher over `map` at 8 bits and a hold of 1 frame (which is no sample-rate reduction),
-    /// and the cells that move them.
+    /// Creates a bit crusher and the knobs that move it.
+    ///
+    /// See [`BitCrusher`] for an example.
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, BitCrusherControls) {
         let aim = Aim::DEFAULT;

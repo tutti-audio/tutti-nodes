@@ -15,75 +15,69 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Samples, Tail, Unit};
 
-/// The cell an app writes to move a [`Hysteresis`]; clones share it.
+/// The knob of a [`Hysteresis`].
 ///
-/// The cell holds a [`HysteresisDrive`], -24 dB to +18 dB, and what a control input adds stops at
-/// those ends.
+/// Clones are the same knob, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct HysteresisControls {
-    /// The field into the material in decibels over one unit of the model's field scale per unit
-    /// of signal. A control input adds decibels.
+    /// How strong a magnetic field the signal makes, from -24 to +18 dB. A control input adds
+    /// decibels.
+    ///
+    /// At 0 dB a sample of 1.0 is one unit of the model's field.
     pub drive: Param<HysteresisDrive>,
 }
 
-/// The Jiles-Atherton model of magnetic hysteresis over tutti-dsp-nonlinear's `Hysteresis`, of a
-/// material and a width chosen when it is built, optionally run at a multiple of the graph's rate.
+/// The magnetism of tape and transformers, which remembers what came before.
 ///
-/// The output depends on the history of the input: the material keeps the magnetization it was
-/// left at, so the same input value gives a different output on a rising and a falling stretch
-/// (the loop), and a signal that stops leaves a remanence.
+/// A magnetic material keeps some of its magnetism when the signal is taken away. So the output for
+/// one input value depends on whether the input was rising or falling, which is called
+/// *hysteresis*. It gives a soft, thick distortion.
 ///
-/// # Ports
+/// It follows the Jiles-Atherton model, for the `HysteresisMaterial` you choose. The drive starts
+/// at +12 dB.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the drive control input, mono, an offset in decibels;
-/// 3. audio output 0: the magnetization, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The material is aimed at every frame that is a multiple of [`GRID`] (counted from frame 0 of
-/// the graph's outputs, so the output does not depend on where the blocks were cut), at the drive
-/// at that frame, and the dsp ramps to it in [`GRID`] frames. The aim is made again only when the
-/// value moved.
-///
-/// # Oversampling
-///
-/// With a factor the material runs between the up- and down-sampling halves of the half-band
-/// oversampler of tutti-dsp-fir (100 dB of stopband, a passband to 0.9 of the Nyquist frequency) at
-/// the factor times the graph's rate, so the harmonics above the graph's Nyquist frequency are
-/// removed by the down-sampling filter instead of folding.
-///
-/// # Latency, tail and idle
-///
-/// The latency is the oversampler's round trip (none without a factor); the material adds none.
-/// The dsp's tail is `Tail::Unbounded` (`Hysteresis::tail`: the remanence it was left at holds for
-/// ever), so the node never reports idle.
-///
-/// The dsp designs the drive in chunks counted from frame 0 of the graph's outputs: a first call
-/// that comes after frame 0 moves the material, at rest, on by the frames before it
-/// (`Hysteresis::advance`, in frames of the rate it runs at).
-///
-/// # Example
+/// After a push, the input returns to zero and the output does not:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_nonlinear::HysteresisMaterial;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_distortion::{Hysteresis, HysteresisDrive};
-/// use tutti_units::Db;
+/// use tutti_nodes_distortion::Hysteresis;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut tape, controls) =
+/// let (mut tape, _knobs) =
 ///     Hysteresis::<f32>::new(ChannelMap::MONO, HysteresisMaterial::default(), None);
-/// controls.drive.store(HysteresisDrive::new(Db::new(6.0)).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut tape, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+///
+/// let mut rig = NodeRig::prepare(&mut tape, RenderConfig::default())?;
+/// let [signal, _drive] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// // Rise to 1, fall back to 0, and stay there.
+/// for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().enumerate() {
+///     *x = (1.0 - (i as f32 - 100.0).abs() / 100.0).max(0.0);
+/// }
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// assert!(rig.audio_output(out).plane(0)[511] > 0.01); // the material remembers
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the drive control input, mono: decibels |
+/// | audio output 0 | the material's magnetism, with the signal's channels |
+///
+/// The knob and input are read every [`GRID`] samples, and the model glides to the new value.
+///
+/// # Latency, tail and idle
+///
+/// The model adds no latency; oversampling adds its filter's. What the material keeps never fades,
+/// so the node never rests.
 #[derive(Debug)]
 pub struct Hysteresis<F> {
     map: ChannelMap,
@@ -94,9 +88,10 @@ pub struct Hysteresis<F> {
 }
 
 impl<F: Float> Hysteresis<F> {
-    /// A hysteresis stage of `material` over `map` at the dsp's default drive (+12 dB), run at
-    /// `oversampling` times the graph's rate (`None`: at the graph's rate), and the cell that moves
-    /// the drive.
+    /// Creates a hysteresis stage of `material`, and the knob that sets its drive.
+    ///
+    /// With `oversampling` of `None` it runs at the graph's rate. See [`Hysteresis`] for an
+    /// example.
     #[must_use]
     pub fn new(
         map: ChannelMap,
