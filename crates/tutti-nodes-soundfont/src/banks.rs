@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
 use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
 use tutti_units::Amplitude;
@@ -87,12 +87,14 @@ pub struct BanksInUse;
 ///
 /// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A set
 /// wakes a sleeping node.
-#[derive(Debug)]
+#[derive(Debug, Controls)]
 pub struct SoundFontHandle {
     /// The gain over the whole output: [`InstrumentControls::level`].
     pub level: Param<Amplitude>,
     /// The counts.
+    #[controls(skip)]
     pub readings: InstrumentReadings,
+    #[controls(skip)]
     places: Replacer<Bank>,
 }
 

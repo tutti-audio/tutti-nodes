@@ -138,6 +138,8 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
 /// Every clone of a cell has the same label. No other cell has it while one of the clones, such as
 /// the node's own, exists.
 ///
+/// Do not save a label: a node that is built again has others, and so does another run.
+///
 /// ```
 /// use tutti_dsp_interpolation::Offset;
 /// use tutti_nodes_control::{Control, Ports, control_label};

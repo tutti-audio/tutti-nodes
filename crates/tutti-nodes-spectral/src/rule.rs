@@ -37,7 +37,7 @@ pub struct SmoothedControls {
 /// of `tutti-dsp-spectral-mask`, or a rule of the app's own.
 pub trait TunedRule: GainRule + Clone + Send + 'static {
     /// The cells an app writes.
-    type Cells: Clone + Send + core::fmt::Debug + 'static;
+    type Cells: Controls + Clone + Send + core::fmt::Debug + 'static;
 
     /// The controls of a prepared node, which read the cells and the control inputs.
     type Wired: Send + 'static;

@@ -21,7 +21,7 @@ pub(crate) mod sealed {
     /// What a voice asks of its filter.
     pub trait Filter: Clone + core::fmt::Debug + Send + 'static {
         /// The cells that are the filter's own.
-        type Cells: Clone + core::fmt::Debug + Send + Sync + 'static;
+        type Cells: tutti_param::Controls + Clone + core::fmt::Debug + Send + Sync + 'static;
         /// What of those cells changes the response's shape. A change of it is reached in a
         /// straight line between the two sets of coefficients.
         type Shape: Copy + PartialEq + core::fmt::Debug + Send + 'static;

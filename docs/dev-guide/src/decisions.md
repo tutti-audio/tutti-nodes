@@ -934,6 +934,6 @@ of the fields, so renaming a field changes what a saved project calls it.
   such as the pattern of an arpeggiator. Without the mark the struct does not compile, so no control is forgotten.
 - `PluginControls` does not derive it: the parameters of a plugin are listed by the plugin.
 - `Control::declare` labels each control input with `control_label` of the cell it moves, the address of the cell. A session
-  finds the input of a control by it, and no node says anything itself. The label is a number the graph never reads, so the
-  graph does not hold the cells.
+  finds the input of a control by it, and no node has to add anything. The label is only a number, so the declaration that
+  the graph keeps holds no cell.
 - Keys, saving and the session itself stay out of this repository.

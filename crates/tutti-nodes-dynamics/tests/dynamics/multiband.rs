@@ -14,13 +14,15 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
-use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_after, first_call_equals_silence_before,
     render_honouring_idle,
 };
+use tutti_nodes_control::control_label;
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
+use tutti_param::{Controls, NamedParam};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
 /// Three bands: two splits and fifteen band controls.
@@ -729,4 +731,23 @@ fn a_split_written_as_the_tail_runs_out_is_ramped_before_the_multiband_is_skippe
     a_write_as_the_multiband_tail_runs_out_is_heard(Db::UNITY, |controls| {
         controls.splits[0].store(Hz::new(5_000.0));
     });
+}
+
+/// The settings of each band have inputs of their own, and the switches have none.
+#[test]
+fn the_label_of_each_control_finds_its_input() {
+    let (mut node, controls) = three_band::<f32>();
+    let rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
+    let declaration = rig.declaration();
+    let (switches, moved): (Vec<_>, Vec<_>) = controls
+        .params()
+        .into_iter()
+        .partition(|param| param.unit().step_count().is_some());
+    let find = |param: &NamedParam| declaration.find_audio_input(control_label(param.cell()));
+    assert_eq!(switches.len(), 6);
+    assert!(switches.iter().all(|param| find(param).is_none()));
+    let found: Vec<_> = moved.iter().map(find).collect();
+    let inputs = declaration.audio_inputs().iter().skip(THREE.signals);
+    let inputs: Vec<_> = inputs.map(|(port, _)| Some(port)).collect();
+    assert_eq!(found, inputs, "in the order of the list");
 }

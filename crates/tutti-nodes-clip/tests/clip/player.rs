@@ -11,6 +11,8 @@ use tutti_graph_node::{
     RenderMode,
 };
 use tutti_nodes_clip::{ClipAudio, ClipError, Player, PlayerHandle, PlayerValue};
+use tutti_nodes_control::control_label;
+use tutti_param::Controls;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 
 /// What a test drives into the trigger, the release and the control input, by frame.
@@ -505,4 +507,17 @@ fn refusals_are_by_name_and_change_nothing() {
     );
     drop(first);
     NodeRig::<f32>::prepare(&mut player, RenderConfig::default()).unwrap();
+}
+
+#[test]
+fn the_handle_lists_the_speed_and_its_input() {
+    let rig = Playing::new(ChannelMap::MONO, QUIET);
+    let [_trigger, _release, speed] = rig.ins;
+    let params = rig.handle.params();
+    let [param] = &params[..] else {
+        panic!("{params:?}");
+    };
+    assert_eq!(param.name(), "speed");
+    let label = control_label(param.cell());
+    assert_eq!(rig.node.declaration().find_audio_input(label), Some(speed));
 }
