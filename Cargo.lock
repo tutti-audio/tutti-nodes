@@ -2753,6 +2753,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
+ "tutti-graph",
  "tutti-graph-node",
  "tutti-music",
  "tutti-nodes-contract",

@@ -23,90 +23,122 @@ use tutti_units::{Db, Frame, Losses, Samples, Tail};
 /// The frames between two reads of the level, and the frames it takes to reach a new one.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`Metronome`]; clones share the cells.
+/// The controls of a [`Metronome`]: its level, its count-in and what it reports.
+///
+/// Keep it when the node goes into the graph. Clones are the same controls.
 #[derive(Clone, Debug, Controls)]
 pub struct MetronomeControls {
-    /// The gain of the clicks, within [`MetronomeControls::MIN`] and [`MetronomeControls::MAX`];
-    /// [`Db::FLOOR`] is silence.
+    /// The level of the clicks in decibels, from [`MIN`](Self::MIN) to [`MAX`](Self::MAX).
+    ///
+    /// 0 dB plays the clicks as [`ClickControls`] sets them.
     pub level: Param<Db>,
-    /// The count-in before the transport's play start, `None` for none: publishing `None` calls
-    /// one off.
+    /// The count-in before the song. Publish `Some` to count, and `None` to call it off. See
+    /// [`CountIn`].
     #[controls(skip)]
     pub count_in: Publisher<Option<CountIn>>,
-    /// What the app reads of the node.
+    /// What the node reports about following the transport. See
+    /// [Falling behind the transport](Metronome#falling-behind-the-transport).
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
 impl MetronomeControls {
-    /// The lowest level: silence.
+    /// The lowest level, -144 dB: exact silence.
     pub const MIN: Db = Db::FLOOR;
 
-    /// The highest level.
+    /// The highest level, +60 dB.
     pub const MAX: Db = Db::new(60.0);
 }
 
-/// A metronome over tutti-dsp-synthesis's `Click`: mono audio with a click that starts on the frame
-/// of each beat of a published transport's meter, an accent on the first beat of each bar.
+/// A metronome: a click on every beat while the song plays, louder on the first beat of each bar.
 ///
-/// The frames of the beats are the transport's (`Transport::next_grid_frame` of the beat length of
-/// the signature in force), asked at the frame each sample comes out at (`Io::output_frame`), so a
-/// change of tempo or of meter, a loop wrap and a seek move the clicks with the song. A stopped
-/// transport gives none but a [`CountIn`]'s; a click that is sounding rings to its end. A node
-/// first called part way through a click, past frame 0, gives the rest of it, as one that had
-/// been running does.
+/// A beat is the meter's, so a bar of 7/8 has seven clicks an eighth note apart. When the tempo or
+/// meter changes, or the song loops or jumps, the clicks move with it. A click that is sounding
+/// when the transport stops plays to its end. A metronome added in the middle of a click plays the
+/// rest of it.
+///
+/// A stopped transport gives no clicks, except those of a [`CountIn`].
 ///
 /// # Ports
 ///
-/// 1. audio input 0: the level control input, mono, an offset in decibels added to the cell;
-/// 2. audio output 0: the clicks, mono.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the level control input, mono: decibels to add to the level |
+/// | audio output 0 | the clicks, mono |
 ///
-/// The level is read at every frame that is a multiple of 16, counted from frame 0 of the graph's
-/// outputs, and reaches a new value in 16 frames.
+/// # Changing the level
+///
+/// Store a value in [`MetronomeControls::level`] from any thread. A signal wired to the control
+/// input is added to it. The node looks at both every 16 frames, counted from the first frame the
+/// graph plays, and reaches a new level in 16 frames.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node reports idle once the transport has been stopped with no count-in to come, and the
-/// level's input silent, for the length of a click, and a publication of the transport or of the
-/// count-in, or a queued change of the transport, wakes it (`Processor::wakes`). While the transport plays it never reports.
+/// The node adds no latency. It rests once the transport has been stopped for the length of a
+/// click, with no count-in coming and nothing on the control input. A published transport or
+/// count-in wakes it. While the transport plays it does not rest.
 ///
-/// # The transport's rate
+/// # Falling behind the transport
 ///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the node gives no clicks, those of a
-/// count-in included, and a click that is sounding rings to its end: no click is better than one off the beat.
+/// A transport must count frames at the graph's sample rate. Adding the node fails with
+/// [`TransportRateError`](crate::TransportRateError) otherwise. A transport published later at
+/// another rate is not followed: it is counted in
+/// [`transport_losses`](TransportReadings::transport_losses), and until a good one arrives there
+/// are no clicks. No click is better than one off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// A change queued on the transport ([`Transport::next_change`]) is followed on its frame. If it
+/// is published after the node has passed that frame, it takes effect from the next one and is
+/// counted as lost, and a beat in between is not clicked. So give
+/// [`Machine::command`](tutti_timeline::Machine::command) a frame the graph has not rendered yet.
 ///
-/// # Example
+/// # Examples
+///
+/// A bar counted in, then the song. Each beat is half a second at 120 BPM, and the count's first
+/// click and the song's first are the loud ones. The node runs alone here, without a graph:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_metronome::tutti_timeline::Transport;
-/// use tutti_nodes_metronome::{ClickControls, Metronome, Publisher};
+/// use core::num::NonZeroU32;
+/// use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
+/// use tutti_nodes_metronome::{CountIn, Metronome, Publisher};
 /// use tutti_tempo::TempoMap;
-/// use tutti_units::{Bpm, SampleRate, Samples, Seconds};
+/// use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
 ///
-/// let transport = Publisher::new(Transport::new(
-///     TempoMap::constant(Bpm::new(90.0).unwrap()),
-///     Default::default(),
+/// let stopped = Transport::new(
+///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+///     Default::default(), // 4/4
 ///     SampleRate::HZ_48000,
 ///     Samples::new(512),
-/// ));
-/// let clicks = ClickControls {
-///     length: Seconds::new(0.05),
-///     ..ClickControls::DEFAULT
+/// );
+/// let publisher = Publisher::new(stopped.clone());
+/// let (mut metronome, controls) = Metronome::<f32>::new(&publisher);
+///
+/// // Count one bar in, and start the song when it ends.
+/// let bars = NonZeroU32::MIN;
+/// let play_at = Frame::new(CountIn::length(&stopped, bars).unwrap().get() as u64);
+/// controls.count_in.publish(Some(CountIn { play_at, bars }));
+/// publisher.publish(
+///     stopped.with_playback(Playback::Playing { since: play_at, from: Beat::new(0.0) })?,
+/// );
+///
+/// let mut rig = NodeRig::prepare(&mut metronome, RenderConfig::default())?;
+/// let [_level] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..250u64 {
+/// #     let start = OutputFrame::new(Frame::new(block * 480), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(480), start)?;
+///     heard.extend_from_slice(&rig.audio_output(out).plane(0)[..480]);
+/// }
+///
+/// // The peak of the click that starts on beat `n`.
+/// let click = |n: usize| {
+///     heard[n * 24_000..][..1_440].iter().fold(0.0f32, |p, x| p.max(x.abs()))
 /// };
-/// let (metronome, _controls) = Metronome::<f32>::new(&transport);
-/// let mut metronome = metronome.with_clicks(clicks);
-/// let (declaration, _processor) = prepare_alone(&mut metronome, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// for (n, loudness) in [(0, 1.0), (1, 0.7), (2, 0.7), (3, 0.7), (4, 1.0)] {
+///     assert!((click(n) - loudness).abs() < 0.01, "beat {n}");
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Metronome<F> {
@@ -119,8 +151,28 @@ pub struct Metronome<F> {
 }
 
 impl<F: Float> Metronome<F> {
-    /// A metronome on the beats of `transport`, with the dsp's clicks
-    /// (`ClickControls::DEFAULT`) at 0 dB, and the cells that move it.
+    /// Creates a metronome that follows `transport`, and its controls.
+    ///
+    /// The clicks are [`ClickControls::DEFAULT`](crate::ClickControls::DEFAULT) at 0 dB.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_metronome::tutti_timeline::Transport;
+    /// use tutti_nodes_metronome::{Metronome, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{Bpm, Db, SampleRate, Samples};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(90.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (_node, controls) = Metronome::<f32>::new(&transport);
+    /// assert_eq!(controls.level.load(), Db::new(0.0));
+    /// controls.level.store(Db::new(-12.0)); // quieter
+    /// ```
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> (Self, MetronomeControls) {
         let controls = MetronomeControls {
@@ -139,7 +191,27 @@ impl<F: Float> Metronome<F> {
         (node, controls)
     }
 
-    /// The metronome with the tones and lengths of `clicks`.
+    /// Sets the pitch, loudness and length of the two clicks.
+    ///
+    /// # Examples
+    ///
+    /// A longer, lower pair:
+    ///
+    /// ```
+    /// use tutti_nodes_metronome::tutti_timeline::Transport;
+    /// use tutti_nodes_metronome::{ClickControls, Metronome, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{Bpm, SampleRate, Samples, Seconds};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(90.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let clicks = ClickControls { length: Seconds::new(0.05), ..ClickControls::DEFAULT };
+    /// let node = Metronome::<f32>::new(&transport).0.with_clicks(clicks);
+    /// ```
     #[must_use]
     pub fn with_clicks(mut self, clicks: ClickControls) -> Self {
         self.clicks = clicks;

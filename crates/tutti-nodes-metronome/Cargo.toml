@@ -3,7 +3,7 @@ name = "tutti-nodes-metronome"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A metronome node for the tutti graph: a click on each beat of a published transport's meter, accented on each bar's first, over tutti-dsp-synthesis"
+description = "A metronome for an audio graph: a click on every beat of the song, and a count-in before it"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -58,6 +58,8 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The examples play the clicks through a graph.
+tutti-graph.workspace = true
 
 [[test]]
 name = "metronome"

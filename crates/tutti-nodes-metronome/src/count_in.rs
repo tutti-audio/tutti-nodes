@@ -1,50 +1,56 @@
-//! [`CountIn`]: the bars counted before the transport's play start, and the frames of their
-//! beats.
+//! The bars counted before the song starts.
 
 use core::num::NonZeroU32;
 use tutti_dsp_synthesis::ClickKind;
 use tutti_timeline::Transport;
 use tutti_units::{Frame, Samples};
 
-/// Bars of clicks that end where the song starts, which an app publishes through
-/// [`MetronomeControls::count_in`](crate::MetronomeControls) before it starts the transport at
-/// [`play_at`](Self::play_at).
+/// Bars of clicks that lead into the start of the song.
 ///
-/// The bars are of the signature, and the beats of the tempo, at the beat the transport is to
-/// start from, the whole way: a count-in has no place in the song whose changes it could follow.
-/// Each bar is whole, whatever place in its bar that beat has, with an accent on its first beat.
+/// Give one to the metronome through [`MetronomeControls::count_in`](crate::MetronomeControls),
+/// then start the transport playing on the frame [`play_at`](Self::play_at). The clicks end one
+/// beat before it, so the first beat of the song follows in time.
 ///
-/// The metronome gives these clicks on the frames before [`play_at`](Self::play_at) on which the
-/// transport does not move; from the frame it plays on, the clicks are the song's. A transport
-/// that never starts gives no click past [`play_at`](Self::play_at).
+/// The count keeps the tempo and meter of the beat the song starts from. Every bar counted is
+/// whole, with a loud click on its first beat, even if the song starts in the middle of a bar.
+///
+/// Clicks before `play_at` sound only while the transport is not moving. From the frame it plays,
+/// the clicks are the song's. If it never starts, the clicks stop at `play_at`.
+///
+/// # Examples
+///
+/// Two bars before the song starts:
 ///
 /// ```
 /// use core::num::NonZeroU32;
 /// use tutti_nodes_metronome::tutti_timeline::Transport;
-/// use tutti_nodes_metronome::CountIn;
+/// use tutti_nodes_metronome::{CountIn, Metronome, Publisher};
 /// use tutti_tempo::TempoMap;
 /// use tutti_units::{Bpm, Frame, SampleRate, Samples};
 ///
 /// let transport = Transport::new(
 ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
-///     Default::default(),
+///     Default::default(), // 4/4
 ///     SampleRate::HZ_48000,
 ///     Samples::new(512),
 /// );
 /// let bars = NonZeroU32::new(2).unwrap();
-/// // Two bars of 4/4 at 120 BPM are four seconds.
+/// // Two bars of 4/4 at 120 BPM take four seconds.
 /// let length = CountIn::length(&transport, bars).unwrap();
 /// assert_eq!(length, Samples::new(192_000));
-/// let now = Frame::new(1_000);
-/// let count_in = CountIn { play_at: Frame::new(now.get() + length.get() as u64), bars };
-/// assert_eq!(count_in.play_at, Frame::new(193_000));
+///
+/// let publisher = Publisher::new(transport);
+/// let (_node, controls) = Metronome::<f32>::new(&publisher);
+/// let now = Frame::new(1_000); // the next frame to be rendered
+/// let play_at = Frame::new(now.get() + length.get() as u64);
+/// controls.count_in.publish(Some(CountIn { play_at, bars }));
+/// // Then publish a transport that plays from `play_at`.
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CountIn {
-    /// The frame the app starts the transport on, on the engine's clock: the count ends one beat
-    /// before it.
+    /// The frame of the graph's output on which you start the transport.
     pub play_at: Frame,
-    /// The bars counted.
+    /// The number of bars to count.
     pub bars: NonZeroU32,
 }
 
@@ -80,8 +86,10 @@ impl Count {
 }
 
 impl CountIn {
-    /// The frames from the first click of `bars` counted under `transport` to the play start,
-    /// or `None` for a tempo too slow to count.
+    /// Returns the time `bars` of count-in take under `transport`, in frames.
+    ///
+    /// It is the time from the first click to [`play_at`](Self::play_at). Returns `None` for a
+    /// tempo too slow for the count to be a number of frames. See [`CountIn`] for an example.
     #[must_use]
     pub fn length(transport: &Transport, bars: NonZeroU32) -> Option<Samples> {
         let count = Count::new(transport, bars)?;
