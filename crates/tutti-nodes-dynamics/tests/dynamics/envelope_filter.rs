@@ -1,5 +1,6 @@
 //! The envelope filter: the response at the cutoff the level sets, the control inputs and idle.
 
+use crate::support::skipped_and_running;
 use crate::support::{
     BLOCK, assert_near, assert_widths_agree, blocks, driven_between_silences_in,
     driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
@@ -558,5 +559,39 @@ fn honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them(
 fn a_filter_first_called_late_plays_as_one_called_from_the_start() {
     for first in [3, 1_003] {
         first_call_equals_silence_before(following::<f32>, SHAPE, RenderConfig::default(), first);
+    }
+}
+
+/// Resting keeps the 16-sample count, so what follows a silence does not depend on where the
+/// blocks fell: the same burst, silence and burst in blocks of five lengths, skipped as the renderer
+/// skips, agree to within the 120 dB the node rests at.
+#[test]
+fn what_follows_a_silence_does_not_depend_on_the_block_length() {
+    let (sound, silence) = (38_400, 96_000);
+    let run = |block: usize| {
+        let step = |source| Step::new(block, source, Source::Silence);
+        let mut script = blocks(sound / block, step(KILOHERTZ));
+        script.extend(blocks(silence / block, step(Source::Silence)));
+        script.extend(blocks(sound / block, step(KILOHERTZ)));
+        let make = || {
+            let (node, controls) =
+                EnvelopeFilter::<f64>::new(ChannelMap::MONO, FilterResponse::LowPass);
+            controls.base.store(Hz::new(100.0));
+            controls.depth.store(Semitones::new(60.0));
+            controls.attack.store(Seconds::new(0.002));
+            controls.release.store(Seconds::new(0.001));
+            Instance::new(node)
+        };
+        let (honoured, _, skipped) = skipped_and_running(make, SHAPE, &script);
+        assert!(skipped > 0, "blocks of {block}: the node never rested");
+        honoured
+    };
+    let want = run(64);
+    for block in [100, 128, 256, 480] {
+        let got = run(block);
+        let worst = (sound + silence..want.len())
+            .map(|n| (got[n] - want[n]).abs())
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-6, "blocks of {block}: {worst:e}");
     }
 }
