@@ -9,19 +9,45 @@ use tutti_graph_node::{
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
-/// The send half of a feedback pair: it writes its input into the ring and has no output.
+/// The way into a feedback loop: takes a signal, which the
+/// [`FeedbackReturn`](crate::FeedbackReturn) plays later.
 ///
-/// Make the pair with [`feedback`](crate::feedback).
+/// Make both with [`feedback`](crate::feedback), and add both to the graph in one commit.
 ///
 /// # Ports
 ///
-/// The declaration is audio input 0, the signal, of the [`ChannelMap`] the pair was made with.
-/// There is no output.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`feedback`](crate::feedback) |
+///
+/// It has no output.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the delay is musical, not processing. The node never reports idle, as
-/// a skipped send leaves the return reading frames nothing wrote.
+/// It has no latency. It never reports idle: the return would then read frames nothing wrote.
+///
+/// # Examples
+///
+/// Run alone, the send soon finds that nothing is reading the loop:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_graph_node::testing::NodeRig;
+/// use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+/// use tutti_nodes_feedback::feedback;
+/// use tutti_units::{Frame, Losses, Samples};
+///
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512));
+/// let losses = send.losses();
+/// let mut rig = NodeRig::prepare(&mut send, RenderConfig::default())?;
+/// let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+///
+/// rig.run(Samples::new(64), start)?;
+/// assert_eq!(losses.get(), Losses::ZERO);
+/// rig.run(Samples::new(64), start)?; // the return is a block behind
+/// assert_eq!(losses.get(), Losses::lost(64));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 pub struct FeedbackSend<F: Float + AtomicSample> {
     pub(crate) ring: Arc<Ring<F>>,
@@ -29,8 +55,12 @@ pub struct FeedbackSend<F: Float + AtomicSample> {
 }
 
 impl<F: Float + AtomicSample> FeedbackSend<F> {
-    /// The count of frames of the blocks in which this half found the return out of step with it; the return
-    /// adds to the same count.
+    /// Returns the count of frames lost because the two ends were out of step.
+    ///
+    /// Both ends add to the one count. It stays 0 while both are in the graph. Keep it before the
+    /// node goes into the graph.
+    ///
+    /// See [`FeedbackSend`] for an example.
     #[must_use]
     pub fn losses(&self) -> SharedCounter<Losses> {
         self.ring.losses()

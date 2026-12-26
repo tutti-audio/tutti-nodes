@@ -7,13 +7,29 @@ use tutti_buffers::{AtomicSample, AtomicSamples, Float};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
-/// The delay of a pair is shorter than the largest block its graph renders, so the ring cannot
-/// hold a whole block ahead of the read.
+/// The delay of a loop is shorter than the longest block its graph computes.
+///
+/// `prepare` of either end fails with this.
+///
+/// # Examples
+///
+/// A delay of one frame, in a graph with blocks of up to 512:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_graph_node::RenderConfig;
+/// use tutti_graph_node::testing::NodeRig;
+/// use tutti_nodes_feedback::feedback;
+/// use tutti_units::Samples;
+///
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(1));
+/// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_err());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DelayShorterThanBlock {
-    /// The delay of the pair, in frames.
+    /// The delay of the loop, in frames.
     pub delay: usize,
-    /// The largest block of the graph, in frames.
+    /// The longest block of the graph, in frames.
     pub max_block: usize,
 }
 
@@ -29,7 +45,24 @@ impl fmt::Display for DelayShorterThanBlock {
 
 impl core::error::Error for DelayShorterThanBlock {}
 
-/// A half of a pair is prepared again while the processor its last `prepare` made is alive.
+/// An end of a loop was prepared again while the processor from before is still alive.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_graph_node::RenderConfig;
+/// use tutti_graph_node::testing::NodeRig;
+/// use tutti_nodes_feedback::feedback;
+/// use tutti_units::Samples;
+///
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512));
+/// let first = NodeRig::prepare(&mut send, RenderConfig::default())?;
+/// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_err());
+/// drop(first);
+/// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_ok());
+/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub struct PreviousProcessorAlive;
 
@@ -44,11 +77,11 @@ impl core::error::Error for PreviousProcessorAlive {}
 /// The state the two halves of a pair share.
 ///
 /// Stream position `q` of a channel is the sample at index `q % capacity` of its ring. The send
-/// writes stream positions `delay + position ..` and the return reads `position ..`, where `position` is the number
-/// of frames each half has been called for. The ring holds `2 * delay` frames, so for a block of
-/// `n <= delay` frames the two ranges are `delay` apart and never share an index: either half may
-/// run first, or both at once. The stream positions under `delay` are the silence the ring starts
-/// with.
+/// writes stream positions `delay + position ..` and the return reads `position ..`, where
+/// `position` is the number of frames each half has been called for. The ring holds `2 * delay`
+/// frames, so for a block of `n <= delay` frames the two ranges are `delay` apart and never share
+/// an index: either half may run first, or both at once. The stream positions under `delay` are the
+/// silence the ring starts with.
 pub(crate) struct Ring<F: Float + AtomicSample> {
     cells: Box<[F::Atom]>,
     channels: usize,
@@ -141,9 +174,10 @@ impl<F: Float + AtomicSample> Ring<F> {
         }
     }
 
-    /// Whether the half that is not `half` has been called for as many frames as `half`, or for
-    /// the block `half` is about to run as well. Anything else means the two have been called a
-    /// different number of times or for different lengths, and the frames of the block are counted as lost.
+    /// Whether the half that is not `half` has been called for as many frames as `half`, or for the
+    /// block `half` is about to run as well. Anything else means the two have been called a
+    /// different number of times or for different lengths, and the frames of the block are counted
+    /// as lost.
     pub(crate) fn is_in_step(&self, half: Half, position: u64, frames: usize) -> bool {
         let other = match half {
             Half::Send => &self.returned,
