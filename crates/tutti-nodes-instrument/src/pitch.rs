@@ -73,14 +73,14 @@ impl GlidingPitch {
     }
 
     /// Takes a per-note pitch.
-    pub(crate) fn set_told(&mut self, pitch: Semitones) {
-        self.note.set_told(pitch);
+    pub(crate) fn set_pitch(&mut self, pitch: Semitones) {
+        self.note.set_pitch(pitch);
         self.restart_glide();
     }
 
     /// Drops the per-note pitch.
-    pub(crate) fn clear_told(&mut self) {
-        self.note.clear_told();
+    pub(crate) fn clear_pitch(&mut self) {
+        self.note.clear_pitch();
         self.restart_glide();
     }
 

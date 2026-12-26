@@ -1104,7 +1104,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
 
     fn control(&mut self, control: NoteControl) {
         match control {
-            NoteControl::Pitch(pitch) => self.pitch.set_told(pitch.to_semitones()),
+            NoteControl::Pitch(pitch) => self.pitch.set_pitch(pitch.to_semitones()),
             NoteControl::Pressure(value) => self.note.pressure.retarget(part(value)),
             NoteControl::Registered(RegisteredPerNoteController::SoundController5, value) => {
                 self.note.timbre.retarget(about_centre(value));
@@ -1117,7 +1117,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     }
 
     fn reset_controls(&mut self) {
-        self.pitch.clear_told();
+        self.pitch.clear_pitch();
         self.note.pressure.retarget(0.0);
         self.note.timbre.retarget(0.0);
         self.note.volume.retarget(1.0);

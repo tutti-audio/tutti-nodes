@@ -480,7 +480,7 @@ impl NoteVoice for SoundFontVoice {
     fn control(&mut self, control: NoteControl) {
         match control {
             NoteControl::Pitch(pitch) => {
-                self.note.pitch.set_told(pitch.to_semitones());
+                self.note.pitch.set_pitch(pitch.to_semitones());
                 self.apply_offset();
             }
             NoteControl::Pressure(pressure) => {
@@ -492,7 +492,7 @@ impl NoteVoice for SoundFontVoice {
     }
 
     fn reset_controls(&mut self) {
-        self.note.pitch.clear_told();
+        self.note.pitch.clear_pitch();
         self.note.pressure = U7::MIN;
         self.apply_offset();
         self.voice.set_pressure(U7::MIN);

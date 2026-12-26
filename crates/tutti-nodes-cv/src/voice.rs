@@ -261,13 +261,13 @@ fn apply(
         VoiceCommand::Tune { tune, .. } => note.pitch.set_tune(tune),
         VoiceCommand::Control { control, .. } => {
             if let NoteControl::Pitch(pitch) = control {
-                note.pitch.set_told(pitch.to_semitones());
+                note.pitch.set_pitch(pitch.to_semitones());
             } else {
                 expression(voice, Expression::Set(control));
             }
         }
         VoiceCommand::ResetControls(_) => {
-            note.pitch.clear_told();
+            note.pitch.clear_pitch();
             expression(voice, Expression::Clear);
         }
         VoiceCommand::Start { .. }
