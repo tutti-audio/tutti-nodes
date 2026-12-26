@@ -11,8 +11,8 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_synthesis::tutti_units::{Hz, ModulationIndex};
 //! use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
-//! use tutti_units::{Hz, ModulationIndex};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -89,6 +89,12 @@
 //! Only [`Fm`] has *latency* (a delay before its sound comes out). No node here ever rests: the
 //! graph calls it in every block.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for the settings of the crates below.
@@ -115,12 +121,27 @@ pub use fm::{Fm, FmControls};
 pub use fof::{Fof, FofControls, FofReadings};
 pub use grains::{GrainControls, GrainReadings, Grains};
 pub use source::{GRID, MAX_AMPLITUDE};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The oversampling settings of [`Fm`], re-exported.
+pub use tutti_dsp_fir;
 pub use tutti_dsp_fir::{Oversampling, OversamplingFactor};
+/// The patches, partials and grain sources the synthesis nodes take, re-exported.
+pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{
     Algorithm, AlgorithmError, FmPatch, GrainSource, HarmonicSeries, MAX_OPERATORS, MAX_PARTIALS,
     MaxGrains, Operator, OperatorCount, OperatorFrequency, OperatorSpec, Partial, PartialCount,
     Partials, PulseCount, Route,
 };
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use vosim::{Vosim, VosimControls};
 
 #[cfg(doctest)]

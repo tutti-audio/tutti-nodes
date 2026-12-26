@@ -18,8 +18,6 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-tempo = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -28,10 +26,10 @@ A second of clicks at 120 beats per minute:
 
 ```rust
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_metronome::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
+use tutti_nodes_metronome::tutti_units::{Beat, Bpm, Frame, SampleRate};
 use tutti_nodes_metronome::{Metronome, Publisher};
-use tutti_tempo::TempoMap;
-use tutti_units::{Beat, Bpm, Frame, SampleRate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A song at 120 BPM in 4/4, playing from its start.

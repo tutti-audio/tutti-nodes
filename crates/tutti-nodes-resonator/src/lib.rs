@@ -12,8 +12,8 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+//! use tutti_nodes_resonator::tutti_units::{Amplitude, Hz, Mix};
 //! use tutti_nodes_resonator::{FormantFilter, Voice, Vowel};
-//! use tutti_units::{Amplitude, Hz, Mix};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -73,6 +73,12 @@
 //!
 //! A NaN or an infinity in the signal passes through, and the node then clears its memory.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Voice`], [`Vowel`] and the modes
@@ -95,7 +101,18 @@ mod runner;
 pub use formant::{FormantFilter, FormantFilterControls, Voice, Vowel};
 pub use modal::{ModalResonator, ModalResonatorControls};
 pub use runner::{GRID, MAX_DECAY};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The modes a [`ModalResonator`] rings at, re-exported.
+pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{MAX_MODES, Mode, ModeCount, Modes};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

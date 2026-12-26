@@ -17,11 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "3c42d355fc81ac0080e1730eab11e79d32729cbe" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -33,12 +29,12 @@ use std::sync::Arc;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_soundfont::soundfont_instrument;
-use tutti_soundfont::BankLoader;
-use tutti_ump::midi1::channel_voice::{self, NoteNumber};
-use tutti_ump::midi1::{MidiChannel, U7};
-use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::Frame;
-use tutti_voice_allocation::VoiceConfig;
+use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
+use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_nodes_soundfont::tutti_ump::midi1::{MidiChannel, U7};
+use tutti_nodes_soundfont::tutti_ump::{Address, Group, Message, Ump};
+use tutti_nodes_soundfont::tutti_units::Frame;
+use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bank = Arc::new(BankLoader::new(std::fs::read("piano.sf2")?).run()?);

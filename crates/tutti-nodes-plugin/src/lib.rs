@@ -12,15 +12,15 @@
 //! ```no_run
 //! use std::thread;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
-//! use tutti_graph_node::RenderConfig;
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+//! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_plugin::tutti_plugin::in_process::Plugin;
 //! use tutti_nodes_plugin::tutti_plugin::param::Param;
 //! use tutti_nodes_plugin::tutti_plugin::{Host, Layout, MainThreadMarker, Setup};
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
 //! use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
+//! use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
 //! use tutti_nodes_plugin::{PluginNode, Publisher};
-//! use tutti_units::{Amplitude, Bpm, Hz};
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
@@ -180,6 +180,12 @@
 //!
 //! The crate needs the standard library and 64-bit atomics. A browser runs no plugins, so on
 //! `wasm32` the crate is empty. Audio Units run on macOS only.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // A browser runs no plugins: the crate is empty there.
@@ -207,12 +213,27 @@ pub use node::{AddControlError, PluginNode};
 
 /// The cell a node reads its transport from.
 pub use arc_lend::Publisher;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// Why `prepare` refuses a synced node's transport.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
 /// Loads the plugins this crate's nodes run.
 pub use tutti_plugin;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
 /// The playback state a node tells its plugin.
 pub use tutti_timeline;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

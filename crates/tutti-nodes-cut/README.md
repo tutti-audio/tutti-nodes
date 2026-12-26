@@ -14,16 +14,13 @@ Stops a sound at once without a click, by fading out what it would have played n
 ```toml
 [dependencies]
 tutti-nodes-cut = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 A note that is stopped, faded over four samples:
 
 ```rust
 use tutti_nodes_cut::CutFade;
-use tutti_units::Samples;
+use tutti_nodes_cut::tutti_units::Samples;
 
 fn main() {
     let mut fade = CutFade::<f32, 1>::new(Samples::new(4));

@@ -13,11 +13,11 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_cv::NoteToCv;
+//! use tutti_nodes_cv::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+//! use tutti_nodes_cv::tutti_ump::midi2::{ChannelVoice, Velocity};
+//! use tutti_nodes_cv::tutti_ump::tutti_units::Frame;
+//! use tutti_nodes_cv::tutti_ump::{Message, Ump};
 //! use tutti_nodes_inlet::EventInlet;
-//! use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
-//! use tutti_ump::midi2::{ChannelVoice, Velocity};
-//! use tutti_ump::{Message, Ump};
-//! use tutti_units::Frame;
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -66,6 +66,12 @@
 //! that changes it. All of them also read standard System Exclusive messages such as master
 //! tuning, Active Sensing and System Reset.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_buffers`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Signal`].
@@ -88,6 +94,17 @@ mod voice;
 pub use controllers_to_cv::{ControllersToCv, Signal, SignalError};
 pub use note_to_cv::NoteToCv;
 pub use poly_to_cv::{MAX_VOICES, PolyToCv, TooManyVoices};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// MIDI device numbers and tunings, re-exported.
+pub use tutti_universal_sysex;
+/// The settings of which voice plays which note, re-exported.
+pub use tutti_voice_allocation;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

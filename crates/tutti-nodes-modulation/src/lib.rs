@@ -29,16 +29,19 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_gain::{Gain, Mix};
+//! use tutti_nodes_modulation::tutti_units::{Amplitude, Db, Hz};
 //! use tutti_nodes_modulation::{Lfo, LfoWave};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Db, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
 //! let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
 //! let (lfo, _rate) = Lfo::<f32>::new(LfoWave::Sine, Hz::new(2.0));
-//! let (depth, _) = Mix::new(ChannelMap::MONO, &[tutti_units::Gain::new(6.0)]);
+//! let (depth, _) = Mix::new(
+//!     ChannelMap::MONO,
+//!     &[tutti_nodes_modulation::tutti_units::Gain::new(6.0)],
+//! );
 //! let (volume, _) = Gain::new(ChannelMap::MONO, Db::new(-6.0));
 //!
 //! // Add the four nodes and a speaker, each under a key you choose.
@@ -112,6 +115,12 @@
 //! The LFO and the follower look at their settings every [`GRID`] frames (16), counted from the
 //! first frame the graph plays, so the output does not depend on the block length.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`LfoWave`], [`BreakpointCurve`],
@@ -140,15 +149,34 @@ pub use envelope::{Envelope, EnvelopeControls, MAX_STAGE_TIME};
 pub use follower::{EnvelopeFollower, EnvelopeFollowerControls};
 pub use lfo::{Lfo, LfoControls, SyncedLfoControls};
 pub use recorder::AutomationRecorder;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The curves and breakpoints of automation and envelopes, re-exported.
+pub use tutti_dsp_interpolation;
 pub use tutti_dsp_interpolation::{
     Breakpoint, BreakpointCurve, BreakpointError, Curvature, Exponent, Law,
 };
+/// The wave shapes of an [`Lfo`], re-exported.
+pub use tutti_dsp_oscillator;
 pub use tutti_dsp_oscillator::LfoWave;
+/// The curve shapes of an [`Envelope`], re-exported.
+pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+/// The [`AudioTap`](tutti_nodes_tap::AudioTap) whose audio a recorder reads, re-exported.
+pub use tutti_nodes_tap;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
 /// The crate that says where a song is: playing or stopped, at which beat and tempo.
 pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 /// How often, in frames, the sources look at their settings: every 16th frame.
 ///

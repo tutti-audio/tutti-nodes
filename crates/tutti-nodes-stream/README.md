@@ -21,20 +21,16 @@ players are built on this crate:
 ```toml
 [dependencies]
 tutti-nodes-stream = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 Ten seconds of audio are read a page at a time, only where they are needed:
 
 ```rust
 use std::num::NonZeroUsize;
-use tutti_buffers::AudioBuf;
+use tutti_nodes_stream::tutti_buffers::AudioBuf;
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+use tutti_nodes_stream::tutti_units::{SampleRate, Samples};
 use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
-use tutti_units::{SampleRate, Samples};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Frame `n` of this recording has the value `n`. In a program it is a file.

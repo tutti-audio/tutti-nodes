@@ -11,9 +11,9 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_filter::tutti_units::{Amplitude, Hz, Q};
 //! use tutti_nodes_filter::{Response, Svf};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Hz, Q};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -113,6 +113,12 @@
 //! stops: that is its *tail*. Once its inputs are silent and the tail, to 120 dB down, is over,
 //! the node rests, and writing a knob wakes it. A filter set to oscillate never rests.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Response`], [`BandShape`] and
@@ -163,11 +169,26 @@ pub use slew::{Slew, SlewControls};
 pub use svf::{Svf, SvfControls};
 pub use tilt::{Tilt, TiltControls};
 
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The modes and saturation settings of the analog-style filters, re-exported.
+pub use tutti_dsp_analog_filter;
 pub use tutti_dsp_analog_filter::{MAX_DRIVE, MIN_DRIVE};
+/// The forms of a [`Comb`] filter, re-exported.
+pub use tutti_dsp_delay_line;
+/// The designs of the cut filters and the graphic equalizer, re-exported.
+pub use tutti_dsp_recursive_design;
 pub use tutti_dsp_recursive_design::{
     CutAlignment, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder, Order,
     PassbandRipple, StopbandAttenuation,
 };
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

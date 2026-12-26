@@ -15,19 +15,19 @@
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_inlet::EventInlet;
 //! use tutti_nodes_soundfont::soundfont_instrument;
-//! use tutti_soundfont::BankLoader;
-//! use tutti_ump::midi1::channel_voice::{self, NoteNumber};
-//! use tutti_ump::midi1::{MidiChannel, U7};
-//! use tutti_ump::{Address, Group, Message, Ump};
-//! use tutti_units::Frame;
-//! use tutti_voice_allocation::VoiceConfig;
+//! use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
+//! use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+//! use tutti_nodes_soundfont::tutti_ump::midi1::{MidiChannel, U7};
+//! use tutti_nodes_soundfont::tutti_ump::{Address, Group, Message, Ump};
+//! use tutti_nodes_soundfont::tutti_units::Frame;
+//! use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 //! # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
 //! # fn square_wave_file() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-//! #     use tutti_soundfont_file::{
+//! #     use tutti_nodes_soundfont::tutti_soundfont_file::{
 //! #         Bank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset, PresetZone,
 //! #         Sample, SampleGenerators, SampleMode,
 //! #     };
-//! #     use tutti_ump::midi1::channel_voice::NoteNumber;
+//! #     use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::NoteNumber;
 //! #     let mut file = Bank::new(InfoText::new("Squares")?);
 //! #     let points = (0..200).map(|n| if n % 100 < 50 { 8000 } else { -8000 }).collect::<Vec<i16>>();
 //! #     let sample = file.push_sample(Sample {
@@ -203,6 +203,12 @@
 //! [`SoundFontFeeder::faults`] names the sample. A node prepared `Offline` reads for itself as it
 //! renders, so a bounce needs no feeder and is never late. A compressed (SF3) bank is loaded whole.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `sf3` (off by default): decodes the Ogg Vorbis samples of a version 3 (SF3) bank when the bank
@@ -238,8 +244,34 @@ use tutti_voice_allocation::VoiceConfig;
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
 pub use feeder::SoundFontFeeder;
 pub use patch::{SoundFontPatch, preset};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The General MIDI settings, such as programs and controllers, re-exported.
+pub use tutti_general_midi;
+/// What a patch is prepared with, and why preparing it fails, re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
+/// The instrument a SoundFont patch plays in, and the traits it implements, re-exported.
+pub use tutti_nodes_instrument;
+/// What a feeder counts and why it fails, re-exported.
+pub use tutti_nodes_stream;
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked, VoiceFilled};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
+/// The banks and presets of a SoundFont, re-exported.
+pub use tutti_soundfont;
 pub use tutti_soundfont::{Lead, LeadError, OpenSampleError, StreamSettings};
+/// The names read from a SoundFont file, re-exported.
+pub use tutti_soundfont_file;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
+/// The settings of which voice plays which note, re-exported.
+pub use tutti_voice_allocation;
 pub use voice::SoundFontVoice;
 
 /// An [`Instrument`] that plays a SoundFont bank.

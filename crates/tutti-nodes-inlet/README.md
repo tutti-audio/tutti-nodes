@@ -18,7 +18,6 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -26,9 +25,9 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 Samples written by a producer come out of the graph:
 
 ```rust
-use tutti_buffers::Interleaved;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
 use tutti_nodes_inlet::Inlet;
+use tutti_nodes_inlet::tutti_buffers::Interleaved;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().sample_rate(SampleRate::HZ_48000).build()?;

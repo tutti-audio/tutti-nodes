@@ -16,16 +16,13 @@ It is for writers of nodes for [tutti-graph](https://github.com/tutti-audio/tutt
 ```toml
 [dependencies]
 tutti-nodes-idle = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 A node that keeps sounding for 100 frames (samples of each channel) after its input stops:
 
 ```rust
 use tutti_nodes_idle::Idle;
-use tutti_units::{Samples, Tail};
+use tutti_nodes_idle::tutti_units::{Samples, Tail};
 
 fn main() {
     let mut idle = Idle::new(Tail::Finite(Samples::new(100)));

@@ -9,11 +9,11 @@
 //! to the middle while it plays:
 //!
 //! ```
-//! use tutti_buffers::ChannelMap;
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+//! use tutti_nodes_spatial::tutti_buffers::ChannelMap;
+//! use tutti_nodes_spatial::tutti_units::{Amplitude, Hz, Pan};
 //! use tutti_nodes_spatial::{PanLaw, Panner};
-//! use tutti_units::{Amplitude, Hz, Pan};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -119,6 +119,12 @@
 //! Skipping does not change the output. A woken node first moves its glide on by the frames it
 //! missed. Storing a knob wakes it.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `fft` (off by default): `Hrtf`, the headphone renderer.
@@ -168,12 +174,26 @@ pub use steer::GRID;
 pub use vbap::{Vbap, VbapControls};
 pub use width::{Width, WidthControls};
 
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The float types a head-related filter works in, re-exported.
+#[cfg(feature = "fft")]
+pub use tutti_dsp_fir;
+/// The speaker layouts, pan laws and head measurements this crate takes, re-exported.
+pub use tutti_dsp_spatial;
 pub use tutti_dsp_spatial::{
     AmbisonicFormatError, DistanceDesign, FoldError, FoldLevels, HarmonicsError, PanLaw,
     ReferenceDistance, SpeakerLayout, SpreadAngle,
 };
 #[cfg(feature = "fft")]
 pub use tutti_dsp_spatial::{HrtfError, HrtfMeasurement, HrtfRateMismatch, HrtfSet};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

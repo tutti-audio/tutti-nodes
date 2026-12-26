@@ -11,8 +11,8 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_gain::Gain;
+//! use tutti_nodes_gain::tutti_units::{Amplitude, Db, Hz};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Db, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -80,6 +80,12 @@
 //! The points where a node looks are counted from the first frame the graph plays. So the output
 //! is the same, bit for bit, whatever the block length.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`FadeLaw`].
@@ -106,7 +112,18 @@ pub use crossfade::{Crossfade, CrossfadeControls};
 pub use fade::{Fade, FadeControls};
 pub use gain::{Gain, GainControls};
 pub use mix::{Mix, MixControls};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The fade laws, re-exported.
+pub use tutti_dsp_interpolation;
 pub use tutti_dsp_interpolation::FadeLaw;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use vca::Vca;
 pub use weigh::GRID;
 

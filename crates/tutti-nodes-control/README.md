@@ -18,9 +18,6 @@ The graph that runs the nodes is [tutti-graph](https://github.com/tutti-audio/tu
 [dependencies]
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "619fb36814a7db73c835db5a59451022f4d164bc" }
-tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -29,13 +26,13 @@ A node with one control, run in a graph:
 
 ```rust
 use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
-use tutti_dsp_interpolation::Offset;
+use tutti_nodes_control::tutti_dsp_interpolation::Offset;
 use tutti_graph::{
     AudioOutput, ChannelMap, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_nodes_control::tutti_param::Param;
+use tutti_nodes_control::tutti_units::Gain;
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::Param;
-use tutti_units::Gain;
 
 /// Puts out the level of its knob, moved by its control input.
 struct Level(Param<Gain>);

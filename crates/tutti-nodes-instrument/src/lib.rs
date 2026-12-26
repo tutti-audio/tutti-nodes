@@ -15,12 +15,12 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_inlet::EventInlet;
+//! use tutti_nodes_instrument::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+//! use tutti_nodes_instrument::tutti_ump::midi1::{MidiChannel, U7};
+//! use tutti_nodes_instrument::tutti_ump::{Address, Group, Message, Ump};
+//! use tutti_nodes_instrument::tutti_units::Frame;
+//! use tutti_nodes_instrument::tutti_voice_allocation::VoiceConfig;
 //! use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
-//! use tutti_ump::midi1::channel_voice::{self, NoteNumber};
-//! use tutti_ump::midi1::{MidiChannel, U7};
-//! use tutti_ump::{Address, Group, Message, Ump};
-//! use tutti_units::Frame;
-//! use tutti_voice_allocation::VoiceConfig;
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -92,6 +92,12 @@
 //! A MIDI controller, such as the volume of a channel, is a message like a note. It acts from its
 //! frame, and what it does is up to the voice.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for what a saved sound of a
@@ -140,6 +146,31 @@ pub use subtractive::{
     UnisonCopies, VoiceFilter, Wave,
 };
 pub use synth::{DAMP_TIME, LFO_RATE, MelodicPatch, SynthControls, SynthVoice};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The ladder filter settings of a subtractive voice, re-exported.
+pub use tutti_dsp_analog_filter;
+/// The colours of a subtractive voice's noise, re-exported.
+pub use tutti_dsp_noise;
+/// The unison settings of a subtractive voice, re-exported.
+pub use tutti_dsp_oscillator;
+/// The General MIDI settings, such as programs and controllers, re-exported.
+pub use tutti_general_midi;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
+/// MIDI device numbers and tunings, re-exported.
+pub use tutti_universal_sysex;
+/// The settings of which voice plays which note, re-exported.
+pub use tutti_voice_allocation;
 pub use voice::{InstrumentVoice, VoiceOutputs};
 
 #[cfg(doctest)]

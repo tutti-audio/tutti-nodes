@@ -12,12 +12,12 @@
 //! time step of audio, one sample for each channel.
 //!
 //! ```
-//! use tutti_buffers::ChannelMap;
-//! use tutti_dsp_delay_line::DelayTime;
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_delay::FeedbackDelay;
+//! use tutti_nodes_delay::tutti_buffers::ChannelMap;
+//! use tutti_nodes_delay::tutti_dsp_delay_line::DelayTime;
+//! use tutti_nodes_delay::tutti_units::{Amplitude, Feedback, Hz, Seconds};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Feedback, Hz, Seconds};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -169,6 +169,12 @@
 //! computed yet: the frames rendered so far, plus the graph's output latency. A change that arrives
 //! later is followed from the next frame, and is counted too.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`SyncedSweep`] and for the
@@ -194,10 +200,25 @@ pub use arc_lend::Publisher;
 pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDelayControls};
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// Delay times in seconds or in note lengths, and why one is refused, re-exported.
+pub use tutti_dsp_delay_line;
+/// The sweep settings of the chorus, flanger and phaser, re-exported.
+pub use tutti_dsp_time_varying_delay;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// What a synced node is given its transport with, what it counts, and why it refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
 /// The crate that describes a song's transport: tempo, meter and play position.
 pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use vibrato::{SyncedVibratoControls, Vibrato, VibratoControls};
 
 #[cfg(doctest)]

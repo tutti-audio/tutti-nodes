@@ -10,11 +10,11 @@
 //! the distortion, flattens the top of the wave:
 //!
 //! ```
-//! use tutti_dsp_nonlinear::{Curve, Waveshape};
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_distortion::Waveshaper;
+//! use tutti_nodes_distortion::tutti_dsp_nonlinear::{Curve, Waveshape};
+//! use tutti_nodes_distortion::tutti_units::{Amplitude, Drive, Hz};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Drive, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -115,6 +115,12 @@
 //! A node added while the graph is playing takes its knobs at once. The nodes that read every
 //! [`GRID`] samples read their control inputs from the next such sample on.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for the settings of the crates below.
@@ -143,9 +149,26 @@ pub use diode_clipper::{DiodeClipper, DiodeClipperControls};
 pub use hysteresis::{Hysteresis, HysteresisControls};
 pub use quantizer::{Quantizer, QuantizerReadings};
 pub use tube_stage::{TubeStage, TubeStageControls};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The oversampling factors, re-exported.
+pub use tutti_dsp_fir;
 pub use tutti_dsp_fir::OversamplingFactor;
+/// The drive settings and curve shapes of the distortion nodes, re-exported.
+pub use tutti_dsp_nonlinear;
 pub use tutti_dsp_nonlinear::{ClipperDrive, HysteresisDrive, TubeDrive};
+/// The dither and noise shaping settings of a [`Quantizer`], re-exported.
+pub use tutti_dsp_quantization;
 pub use tutti_dsp_quantization::{DitherShape, NoiseShaping, NoiseShapingError, SigmaDeltaOrder};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use waveshaper::{Waveshaper, WaveshaperControls};
 
 /// The number of samples between two readings of the knobs of the circuit nodes and the bit

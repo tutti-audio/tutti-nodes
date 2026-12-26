@@ -13,10 +13,10 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_metronome::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
+//! use tutti_nodes_metronome::tutti_units::{Beat, Bpm, Frame, SampleRate};
 //! use tutti_nodes_metronome::{Metronome, Publisher};
-//! use tutti_tempo::TempoMap;
-//! use tutti_units::{Beat, Bpm, Frame, SampleRate};
 //!
 //! // A song at 120 BPM in 4/4, playing from its start.
 //! let song = Transport::new(
@@ -66,6 +66,12 @@
 //! when the tempo changes or the user presses play. Inside a plugin, give it the source of a
 //! `HostTransportWriter` from `tutti-nodes-control` instead, which follows the host.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`ClickControls`] and
@@ -92,12 +98,25 @@ pub use metronome::{Metronome, MetronomeControls};
 
 /// The sender a program publishes transports through.
 pub use arc_lend::Publisher;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The sounds of the clicks, re-exported.
+pub use tutti_dsp_synthesis;
 /// The tones and lengths of the two clicks.
 pub use tutti_dsp_synthesis::{ClickControls, ClickTone};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// The transport a metronome follows, its readings and the error of a transport at another rate.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
 /// The crate of the transport: tempo, meter and playback.
 pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

@@ -10,9 +10,9 @@
 //! Samples written by a producer come out of the graph, one for one:
 //!
 //! ```
-//! use tutti_buffers::Interleaved;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
 //! use tutti_nodes_inlet::Inlet;
+//! use tutti_nodes_inlet::tutti_buffers::Interleaved;
 //!
 //! let parts = Graph::<f32>::builder().sample_rate(SampleRate::HZ_48000).build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -66,6 +66,12 @@
 //!
 //! An inlet never rests: the queue could not wake it.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`LoopBandwidth`].
@@ -99,6 +105,15 @@ pub use ring::InletWriter;
 /// The resampling crate: a [`FollowingInlet`]'s sample type also implements its
 /// [`Sample`](rubato::Sample).
 pub use rubato;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 // An app moves a writer to its producer thread and reads the counts from any thread.
 const _: () = {

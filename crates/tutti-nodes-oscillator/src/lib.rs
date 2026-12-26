@@ -10,8 +10,8 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_oscillator::tutti_units::{Amplitude, Hz};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -115,6 +115,12 @@
 //! and its wave stands still. The graph then stops calling it until a knob is written or that input
 //! carries a signal.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `min-blep-design` (off by default): `design_min_blep_table`, which builds the table of a
@@ -152,16 +158,38 @@ pub use oscillator::{Oscillator, OscillatorControls};
 pub use pulse::{PulseControls, PulseOscillator};
 pub use source::MAX_AMPLITUDE;
 pub use synced::{MinBlepSynced, SyncedControls, SyncedOscillator};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The chaotic systems and the ranges of their coefficients, re-exported.
+pub use tutti_dsp_chaos;
 pub use tutti_dsp_chaos::{
     Coefficient, Henon, HenonA, HenonB, Logistic, LogisticRate, Lorenz, Rossler, StepSize,
 };
+/// Why designing a MinBLEP table fails, re-exported.
+#[cfg(feature = "min-blep-design")]
+pub use tutti_dsp_fir;
 #[cfg(feature = "min-blep-design")]
 pub use tutti_dsp_fir::FirError;
+/// The colours of noise, re-exported.
+pub use tutti_dsp_noise;
 pub use tutti_dsp_noise::NoiseColour;
+/// The wave shapes and MinBLEP tables of the oscillators, re-exported.
+pub use tutti_dsp_oscillator;
 #[cfg(feature = "min-blep-design")]
 pub use tutti_dsp_oscillator::MinBlepError;
 pub use tutti_dsp_oscillator::{MinBlepTable, MinBlepWave, OscillatorWave};
+/// The [`Wavetable`] a wavetable oscillator plays, re-exported.
+pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::Wavetable;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use wavetable::{WavetableControls, WavetableOscillator};
 
 #[cfg(doctest)]

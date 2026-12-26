@@ -9,8 +9,8 @@
 //! A transposer moves a Note On up seven semitones:
 //!
 //! ```
+//! use tutti_midi_effects::tutti_ump::Ump;
 //! use tutti_midi_effects::{Transpose, Transposition};
-//! use tutti_ump::Ump;
 //!
 //! let mut transpose = Transpose::new(64, Transposition(7));
 //! let mut out = Vec::new();
@@ -58,6 +58,12 @@
 //!
 //! After an effect is made it does not allocate, so it can work on the audio thread. It makes no
 //! sound and starts no thread.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 //!
 //! # Crate features
 //!
@@ -114,10 +120,18 @@ pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
 /// Clips and MIDI files, whose timelines a [`ClipTimeline`] is made from.
 pub use tutti_midi_file;
+/// Sets of MIDI channels and other small values, re-exported.
+pub use tutti_midi_set;
 /// The set of Groups, channels or kinds a [`Pass`] names.
 pub use tutti_midi_set::Set;
+/// The MIDI channel, note and controller numbers this crate takes, re-exported.
+pub use tutti_midi1;
 /// The playback state a synced effect reads.
 pub use tutti_timeline;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 /// The Universal messages an effect reads and sends, a time code among them
 /// ([`mtc::TimeCode`](tutti_universal_sysex::mtc::TimeCode)).
 pub use tutti_universal_sysex;

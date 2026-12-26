@@ -13,9 +13,9 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_meter::tutti_units::{Amplitude, Frame, Hz};
 //! use tutti_nodes_meter::{Level, LevelMeter};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Frame, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -85,6 +85,12 @@
 //! The meter looks at the time every 16 frames, counted from the first frame the graph plays. The
 //! sum is limited to 0 up to [`MAX_TIME`]. There is no glide.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Level`].
@@ -113,6 +119,17 @@ pub use loudness::{LoudnessControls, LoudnessMeter, LoudnessReadings};
 pub use reading::{Reading, ReadingValue, Readout, Reset};
 pub use stereo::{STEREO_TIME, StereoControls, StereoMeter, StereoReadings};
 pub use true_peak::{TruePeakControls, TruePeakMeter, TruePeakReadings};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The settings and errors of level detection this crate takes, re-exported.
+pub use tutti_dsp_dynamics;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 // A reading is taken, and a meter cleared, from any thread.
 const _: () = {

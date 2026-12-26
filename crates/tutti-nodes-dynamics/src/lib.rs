@@ -16,9 +16,9 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_dynamics::tutti_units::{Amplitude, Db, Hz, Seconds};
 //! use tutti_nodes_dynamics::{Compressor, Key};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Db, Hz, Seconds};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -139,6 +139,12 @@
 //! "Silent" and "finished" are judged down to 120 dB below full scale (`Idle::FLOOR` of
 //! `tutti-nodes-idle`).
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Key`], [`KeyFilterKind`],
@@ -176,9 +182,20 @@ pub use leveller::{Leveller, LevellerControls};
 pub use limiter::{Detection, Limiter, LimiterControls};
 pub use multiband::{BandControls, Multiband, MultibandControls};
 pub use transient::{TransientControls, TransientShaper};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The settings and errors of level detection this crate takes, re-exported.
+pub use tutti_dsp_dynamics;
 pub use tutti_dsp_dynamics::{
     DynamicMode, FilterResponse, Lookahead, TransientTime, TransientTimes, TransientTimesError,
 };
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 pub use upward::{UpwardCompressor, UpwardControls, UpwardExpander};
 
 #[cfg(doctest)]

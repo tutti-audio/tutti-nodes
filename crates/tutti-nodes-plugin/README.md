@@ -18,8 +18,6 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 tutti-nodes-plugin = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -29,15 +27,15 @@ Load a synthesizer plugin, send it to a speaker, and let a slow wave turn one of
 ```rust,no_run
 use std::thread;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
-use tutti_graph_node::RenderConfig;
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 use tutti_nodes_plugin::tutti_plugin::in_process::Plugin;
 use tutti_nodes_plugin::tutti_plugin::param::Param;
 use tutti_nodes_plugin::tutti_plugin::{Host, Layout, MainThreadMarker, Setup};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
+use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
 use tutti_nodes_plugin::{PluginNode, Publisher};
-use tutti_units::{Amplitude, Bpm, Hz};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512

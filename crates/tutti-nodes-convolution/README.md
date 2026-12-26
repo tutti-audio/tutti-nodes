@@ -18,8 +18,6 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 tutti-nodes-convolution = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -27,11 +25,11 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A tone goes through a tiny response that halves it, which is then replaced:
 
 ```rust
-use tutti_buffers::{ChannelMap, Planes};
 use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
+use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
 use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-use tutti_units::{Amplitude, Hz, SampleRate};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A response is built before it reaches the audio thread.

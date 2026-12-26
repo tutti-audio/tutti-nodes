@@ -15,7 +15,7 @@
 //!     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 //! };
 //! use tutti_nodes_idle::Idle;
-//! use tutti_units::{Samples, Tail};
+//! use tutti_nodes_idle::tutti_units::{Samples, Tail};
 //!
 //! /// Plays its input four frames late.
 //! struct Late;
@@ -66,7 +66,7 @@
 //! }
 //! # use tutti_graph_node::testing::NodeRig;
 //! # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-//! # use tutti_units::Frame;
+//! # use tutti_nodes_idle::tutti_units::Frame;
 //!
 //! let mut rig = NodeRig::prepare(&mut Late, RenderConfig::default())?;
 //! let [input] = rig.declaration().audio_inputs().indices()?;
@@ -109,8 +109,17 @@
 //! [`Idle::FLOOR`].
 //!
 //! This crate is `no_std`. It builds for targets without 64-bit atomics.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 #![no_std]
+
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 use tutti_units::{Db, Frame, Samples, Tail};
 

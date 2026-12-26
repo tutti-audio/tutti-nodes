@@ -11,14 +11,14 @@
 //!
 //! ```
 //! use std::sync::Arc;
-//! use tutti_buffers::AudioBuf;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
-//! use tutti_graph_node::RenderConfig;
+//! use tutti_nodes_clip::tutti_buffers::AudioBuf;
 //! use tutti_nodes_clip::tutti_dsp_sample::SampleLayout;
+//! use tutti_nodes_clip::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
+//! use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
 //! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, Publisher};
-//! use tutti_units::{Beat, Bpm, Frame, SampleRate};
 //!
 //! let config = RenderConfig::default(); // as the graph: 48 kHz
 //! let parts = Graph::<f32>::builder().build()?;
@@ -106,6 +106,12 @@
 //! [`examples/many_clips.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/many_clips.rs
 //! [`examples/record.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/record.rs
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `fft` (off by default): the stretched clips, over a phase vocoder.
@@ -173,6 +179,8 @@ pub const CLIP_FADE: tutti_units::Samples = tutti_dsp_splice::FADE_LENGTH;
 
 /// The handle a clip reads its transport through; a program publishes each new transport here.
 pub use arc_lend::Publisher;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
 /// The curves of a clip's fades.
 pub use tutti_dsp_interpolation;
 /// The layout of a clip's audio.
@@ -180,12 +188,25 @@ pub use tutti_dsp_sample;
 /// The window, hop and hop offset of a stretched clip's vocoder, and its transients.
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
 /// The source a streamed clip reads, and what its feeder answers.
 pub use tutti_nodes_stream;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The `Notifier` with which the audio thread wakes your program, re-exported.
+pub use tutti_rt_notify;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
 /// Which [`set`](ClipHandle::set) a clip has applied.
 pub use tutti_rt_seqlock::Generation;
 /// The playback state a clip follows, and its time maps.
 pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

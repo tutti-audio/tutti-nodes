@@ -14,13 +14,13 @@
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_inlet::EventInlet;
+//! use tutti_nodes_sfz::tutti_ump::midi1::channel_voice::{self, NoteNumber};
+//! use tutti_nodes_sfz::tutti_ump::midi1::{MidiChannel, U7};
+//! use tutti_nodes_sfz::tutti_ump::{Address, Group, Message, Ump};
+//! use tutti_nodes_sfz::tutti_units::Frame;
 //! use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
-//! use tutti_ump::midi1::channel_voice::{self, NoteNumber};
-//! use tutti_ump::midi1::{MidiChannel, U7};
-//! use tutti_ump::{Address, Group, Message, Ump};
-//! use tutti_units::Frame;
-//! # use tutti_sfz::SampleSource;
-//! # use tutti_sfz_file::{Limits, NoIncludes, Text};
+//! # use tutti_nodes_sfz::tutti_sfz::SampleSource;
+//! # use tutti_nodes_sfz::tutti_sfz_file::{Limits, NoIncludes, Text};
 //! # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
 //! # struct NoFiles;
 //! # impl SampleSource for NoFiles {
@@ -35,7 +35,7 @@
 //! // Read the text and load the instrument. `NoFiles` is a hidden source of recordings:
 //! // see "Loading your own files" below.
 //! let text = b"<region> sample=*sine";
-//! let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default())?;
+//! let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default())?;
 //! let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles).run()?;
 //!
 //! let parts = Graph::<f32>::builder().build()?;
@@ -173,6 +173,12 @@
 //! wire them from other nodes. The `effects` example does this with a delay and a reverb, and moves
 //! the delay's feedback with a controller.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `decode-wav`, `decode-aiff`, `decode-flac`, `decode-vorbis`, `decode-mp3` (none on by
@@ -208,10 +214,39 @@ pub use feeder::SfzFeeder;
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode, SfzReadings};
 pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The sample types a sampler plays through, re-exported.
+pub use tutti_dsp_sample;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The zones and layouts of MIDI Polyphonic Expression, re-exported.
+pub use tutti_mpe;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 pub use tutti_nodes_control::TransportSource;
+/// What a feeder counts and why it fails, re-exported.
+pub use tutti_nodes_stream;
 pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked, VoiceFilled};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
+/// Where an SFZ instrument's recordings come from, and why loading them fails, re-exported.
+pub use tutti_sfz;
 pub use tutti_sfz::ControllerError;
 pub use tutti_sfz::{Lead, LeadError, OpenSampleError, SampleFileError, StreamSettings};
+/// The parsed text of an SFZ instrument, re-exported.
+pub use tutti_sfz_file;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
+/// MIDI device numbers and tunings, re-exported.
+pub use tutti_universal_sysex;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

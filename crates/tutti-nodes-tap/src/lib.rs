@@ -10,11 +10,11 @@
 //! beside it gets the same signal:
 //!
 //! ```
-//! use tutti_buffers::PlanesBuf;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+//! use tutti_nodes_tap::tutti_buffers::PlanesBuf;
+//! use tutti_nodes_tap::tutti_units::{Amplitude, Hz};
 //! use tutti_nodes_tap::{AudioTap, Pull};
-//! use tutti_units::{Amplitude, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -80,6 +80,12 @@
 //! A tap never rests, so a recording has no holes in its silences.
 //!
 //! The nodes need the standard library and 64-bit atomics.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
@@ -97,6 +103,17 @@ mod pull;
 pub use audio::{AudioTap, AudioTapReader, MARKS, Span};
 pub use event::{EventTap, EventTapReader, TapEvent};
 pub use pull::Pull;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The `Notifier` with which the audio thread wakes your program, re-exported.
+pub use tutti_rt_notify;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 // An app moves a reader to the thread that drains it.
 const _: () = {

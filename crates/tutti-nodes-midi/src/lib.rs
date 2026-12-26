@@ -13,11 +13,11 @@
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_inlet::EventInlet;
 //! use tutti_nodes_midi::Transpose;
+//! use tutti_nodes_midi::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+//! use tutti_nodes_midi::tutti_ump::midi2::{ChannelVoice, Velocity};
+//! use tutti_nodes_midi::tutti_ump::{Message, Ump};
+//! use tutti_nodes_midi::tutti_units::{Frame, Semitones};
 //! use tutti_nodes_tap::{EventTap, Pull};
-//! use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
-//! use tutti_ump::midi2::{ChannelVoice, Velocity};
-//! use tutti_ump::{Message, Ump};
-//! use tutti_units::{Frame, Semitones};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -112,6 +112,12 @@
 //! frames rendered, plus the graph's output latency.
 //!
 //! The nodes need the standard library and 64-bit atomics.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -166,6 +172,13 @@ pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
 
 /// Changes a setting that is not a number, while the node plays.
 pub use arc_lend::Publisher;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The settings of the MIDI effects these nodes play, re-exported.
+pub use tutti_midi_effects;
 /// Clips and MIDI files, for a [`ClipPlayer`].
 pub use tutti_midi_effects::tutti_midi_file;
 /// The standard messages, with the time code an [`MtcOut`] starts from.
@@ -175,11 +188,21 @@ pub use tutti_midi_effects::{
     ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,
     MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
 };
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// The transport a synced node reads, and why `prepare` refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
 pub use tutti_timeline;
+/// Universal MIDI Packets and the channel and note numbers in them, re-exported.
+pub use tutti_ump;
 /// How [`ToMidi1`] writes the smallest and the largest values.
 pub use tutti_ump::translation::Translation;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

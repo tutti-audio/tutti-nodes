@@ -16,16 +16,13 @@ It makes no sound itself: your instrument does that.
 ```toml
 [dependencies]
 tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
 ```
-
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 A note is pressed, and the allocator says which *voice* (one sound) to start:
 
 ```rust
-use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
-use tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_voice_allocation::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+use tutti_voice_allocation::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_voice_allocation::{Patch, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec};
 
 /// An instrument that sounds one voice for each note.

@@ -20,10 +20,10 @@
 //!
 //! ```
 //! use std::num::NonZeroUsize;
-//! use tutti_buffers::AudioBuf;
+//! use tutti_nodes_stream::tutti_buffers::AudioBuf;
 //! use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+//! use tutti_nodes_stream::tutti_units::{SampleRate, Samples};
 //! use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
-//! use tutti_units::{SampleRate, Samples};
 //!
 //! // Frame `n` of this recording has the value `n`. In a program it is a file, such as a `WavSource`.
 //! let audio: Vec<f32> = (0..480_000).map(|n| n as f32).collect();
@@ -88,6 +88,12 @@
 //!   refused where the decoder reports one
 //!   (`OpenError::LaterParts`).
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `wav`, `aiff`, `flac`, `mp3`, `vorbis` (all off by default): the source for that format.
@@ -143,11 +149,15 @@ pub use wav::WavSource;
 #[cfg(feature = "wav")]
 pub use wav_sink::WavSink;
 
+/// The `Pod` trait a voice type of your own implements, re-exported.
+pub use bytemuck;
 /// The resampler, whose [`Sample`](rubato::Sample) trait a [`Conversion`]'s float implements.
 pub use rubato;
 /// The decoder of AIFF files, whose errors [`AiffSource`] gives.
 #[cfg(feature = "aiff")]
 pub use tutti_aiff;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
 /// The pages, slots and load plan under [`Feeder`] and [`Pages`].
 pub use tutti_dsp_paging;
 /// [`FrameAccess`](tutti_dsp_sample::FrameAccess), which [`Pages::slots`] is read through.
@@ -158,6 +168,8 @@ pub use tutti_flac;
 /// The decoder of MP3 files, whose errors [`Mp3Source`] gives.
 #[cfg(feature = "mp3")]
 pub use tutti_mp3;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 /// The decoder of Ogg Vorbis files, whose errors [`VorbisSource`] gives.
 #[cfg(feature = "vorbis")]
 pub use tutti_vorbis;

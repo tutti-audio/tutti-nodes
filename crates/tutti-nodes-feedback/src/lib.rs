@@ -95,6 +95,12 @@
 //! once on two threads.
 //!
 //! The crate needs the standard library and 64-bit atomics.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -116,6 +122,15 @@ use tutti_units::Samples;
 pub use back::FeedbackReturn;
 pub use ring::{DelayShorterThanBlock, PreviousProcessorAlive};
 pub use send::FeedbackSend;
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 /// Returns the two ends of a loop: a send, and a return that plays what the send got `delay` frames
 /// earlier.

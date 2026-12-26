@@ -13,11 +13,11 @@
 //! while the tone plays:
 //!
 //! ```
-//! use tutti_buffers::{ChannelMap, Planes};
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
+//! use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
 //! use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Hz, SampleRate};
 //!
 //! // A response is built before it reaches the audio thread.
 //! let response = |taps: &[f32]| {
@@ -99,6 +99,12 @@
 //! [`ResponseSlot`], [`ResponseRunner`] and [`Lent`] are the parts these nodes are made of. Use
 //! them to put a convolution inside another node, as the convolution reverb does.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Head`], [`Partitioning`] and
@@ -123,9 +129,20 @@ pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };
 pub use swap::{Lent, RefusedResponse, ResponseHandle, ResponseRunner, ResponseSlot, Swap};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// Why an impulse response is refused, and the float the convolvers need, re-exported.
+pub use tutti_dsp_fir;
 pub use tutti_dsp_fir::{
     ConvolveError, FftFloat, MatrixResponseError, PartitionedResponseError, ResponseRefused,
 };
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 // An app sets a response from a thread of its own.
 const _: () = {

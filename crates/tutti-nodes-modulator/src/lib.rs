@@ -21,9 +21,9 @@
 //!
 //! ```
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_modulator::tutti_units::{Amplitude, Bipolar, Hz};
 //! use tutti_nodes_modulator::{LfoWave, Tremolo};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
-//! use tutti_units::{Amplitude, Bipolar, Hz};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -84,6 +84,12 @@
 //! While its inputs are silent the graph may skip a node. The wave keeps counting all the same, so
 //! the output is what it would have been.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`LfoWave`].
@@ -109,11 +115,24 @@ pub use auto_pan::{AutoPan, AutoPanControls, SyncedAutoPanControls};
 pub use ring::{RingModulator, RingModulatorControls};
 pub use shifter::{FrequencyShifter, FrequencyShifterControls};
 pub use tremolo::{SyncedTremoloControls, Tremolo, TremoloControls};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The wave shapes that move these effects, re-exported.
+pub use tutti_dsp_oscillator;
 pub use tutti_dsp_oscillator::LfoWave;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The control inputs of a node and the transport it follows, re-exported.
+pub use tutti_nodes_control;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
 pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
 /// The crate that says where a song is: playing or stopped, at which beat and tempo.
 pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 /// How often, in frames, the effects read their knobs: every 16th frame.
 ///

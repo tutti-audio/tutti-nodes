@@ -19,8 +19,6 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -28,11 +26,11 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 Record a tenth of a second of a 440 Hz tone into memory:
 
 ```rust
-use tutti_buffers::PlanesBuf;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_nodes_tap::tutti_buffers::PlanesBuf;
+use tutti_nodes_tap::tutti_units::{Amplitude, Hz};
 use tutti_nodes_tap::{AudioTap, Pull};
-use tutti_units::{Amplitude, Hz};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;

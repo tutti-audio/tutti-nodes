@@ -12,11 +12,11 @@
 //! tenth of a second, 4800 frames at 48 kHz:
 //!
 //! ```
-//! use tutti_buffers::ChannelMap;
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_reverb::Freeverb;
-//! use tutti_units::{Amplitude, Hz, Seconds};
+//! use tutti_nodes_reverb::tutti_buffers::ChannelMap;
+//! use tutti_nodes_reverb::tutti_units::{Amplitude, Hz, Seconds};
 //!
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
@@ -100,6 +100,12 @@
 //!
 //! A *frozen* reverb holds its sound forever and is never skipped.
 //!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
+//!
 //! # Crate features
 //!
 //! - `fft` (off by default): `ConvolutionReverb` and `Shimmer`.
@@ -140,8 +146,25 @@ pub use plate::{Plate, PlateControls};
 pub use shimmer::{Shimmer, ShimmerControls};
 pub use spring::{Spring, SpringControls};
 pub use stage::{GRID, MAX_PRE_DELAY, WET_MAX, WET_MIN, WIDTH_MAX};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// The settings and errors of the reverb parts this crate takes, re-exported.
+pub use tutti_dsp_reverb;
+/// The window and hop lengths of the frequency analysis, re-exported.
+#[cfg(feature = "fft")]
+pub use tutti_dsp_stft;
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft::{HopSize, PitchShift, WindowLength};
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The impulse responses a `ConvolutionReverb` takes, re-exported.
+#[cfg(feature = "fft")]
+pub use tutti_nodes_convolution;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

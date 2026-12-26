@@ -12,12 +12,12 @@
 //! ```
 //! use std::sync::Arc;
 //! use std::sync::atomic::{AtomicBool, Ordering};
-//! use tutti_buffers::ChannelMap;
+//! use tutti_nodes_cut::tutti_buffers::ChannelMap;
 //! use tutti_graph_node::{
 //!     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 //! };
 //! use tutti_nodes_cut::CutFade;
-//! use tutti_units::Samples;
+//! use tutti_nodes_cut::tutti_units::Samples;
 //!
 //! /// A steady tone, here just the value 1.0, that can be stopped at once.
 //! struct Steady(Arc<AtomicBool>);
@@ -62,7 +62,7 @@
 //! }
 //! # use tutti_graph_node::testing::NodeRig;
 //! # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-//! # use tutti_units::Frame;
+//! # use tutti_nodes_cut::tutti_units::Frame;
 //!
 //! let stop = Arc::new(AtomicBool::new(false));
 //! let mut rig = NodeRig::prepare(&mut Steady(Arc::clone(&stop)), RenderConfig::default())?;
@@ -79,10 +79,21 @@
 //! ```
 //!
 //! The crate is `no_std` and uses `alloc`. Only [`CutFade::new`] allocates.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 #![no_std]
 
 extern crate alloc;
+
+/// The sample types a [`CutFade`] works on, re-exported.
+pub use tutti_buffers;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 use alloc::vec;
 use alloc::vec::Vec;

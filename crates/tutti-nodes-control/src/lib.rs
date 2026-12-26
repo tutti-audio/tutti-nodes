@@ -15,14 +15,14 @@
 //! input of the first, so their values add:
 //!
 //! ```
-//! use tutti_dsp_interpolation::Offset;
+//! use tutti_nodes_control::tutti_dsp_interpolation::Offset;
 //! use tutti_graph::{
 //!     AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
 //!     PrepareError, Processor, Samples, Wire,
 //! };
+//! use tutti_nodes_control::tutti_param::Param;
+//! use tutti_nodes_control::tutti_units::Gain;
 //! use tutti_nodes_control::{Control, Ports};
-//! use tutti_param::Param;
-//! use tutti_units::Gain;
 //!
 //! /// Puts out the level of its knob, moved by its control input.
 //! struct Level(Param<Gain>);
@@ -138,6 +138,12 @@
 //! decides when a node may sleep.
 //!
 //! The crate needs the standard library and 64-bit atomics.
+//!
+//! # Types from other crates
+//!
+//! The crates whose types this one takes and gives are re-exported at its root, such as
+//! [`tutti_units`]. Use them from there, and you need not add them to your `Cargo.toml` at a
+//! matching version.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -172,6 +178,25 @@ pub use published::{
 pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};
 pub use transport_source::{HostTransportWriter, TransportSource};
+/// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+pub use tutti_buffers;
+/// How a control input changes a knob's value, re-exported.
+pub use tutti_dsp_interpolation;
+/// The node side of the audio graph: the `Node` trait and what a node is prepared with,
+/// re-exported.
+pub use tutti_graph_node;
+/// The parameter values behind the knobs of a node, re-exported.
+pub use tutti_param;
+/// The counters the audio thread writes and your program reads, re-exported.
+pub use tutti_rt_metrics;
+/// The `Generation` that tells whether a change has reached the audio thread, re-exported.
+pub use tutti_rt_seqlock;
+/// The `SlotReceiver` through which a [`Handoff`] lends a value, re-exported.
+pub use tutti_rt_slot;
+/// The crate that describes a song's transport: tempo, meter and play position.
+pub use tutti_timeline;
+/// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
+pub use tutti_units;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

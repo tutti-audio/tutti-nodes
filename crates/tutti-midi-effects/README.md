@@ -17,16 +17,13 @@ For the same effects as nodes of a graph, see [`tutti-nodes-midi`](https://githu
 ```toml
 [dependencies]
 tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
 ```
-
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 A transposer moves a Note On up seven semitones:
 
 ```rust
+use tutti_midi_effects::tutti_ump::Ump;
 use tutti_midi_effects::{Transpose, Transposition};
-use tutti_ump::Ump;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut transpose = Transpose::new(64, Transposition(7));
