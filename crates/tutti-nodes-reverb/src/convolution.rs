@@ -15,82 +15,99 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Frame, Latency, Samples, Seconds, StereoWidth, Tail};
 
-/// The cells an app writes to move a [`ConvolutionReverb`]; clones share the cells.
+/// The knobs of a `ConvolutionReverb`.
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct ConvolutionReverbControls {
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY), before the convolution. A
-    /// control input adds seconds.
+    /// The gap before the room, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
     pub pre_delay: Param<Seconds>,
-    /// The width of the stereo image of the wet signal, `0` (mono) to
-    /// [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the response's own. It is read only when the
-    /// output is stereo. A control input adds to it.
+    /// The width of the echoes' stereo image: 0 is mono, 1 the recording's own.
+    ///
+    /// It goes up to [`WIDTH_MAX`](crate::WIDTH_MAX) and has a say only when the output is stereo.
+    /// A control input adds to it.
     pub width: Param<StereoWidth>,
-    /// The level of the wet signal in decibels, [`WET_MIN`] (silence) to
-    /// [`WET_MAX`], starting at 0 dB. A control input adds decibels.
+    /// The level of the echoes in decibels, starting at 0.
+    ///
+    /// It goes from [`WET_MIN`] to [`WET_MAX`]. A control input adds decibels.
     pub wet: Param<Db>,
-    /// The level of the dry signal in the output, with the range of the wet level, starting at
-    /// [`WET_MIN`]: a reverb on a send has no dry signal. A control input adds
-    /// decibels.
+    /// The level of the original in the output, starting at [`WET_MIN`], which is silence.
+    ///
+    /// It has the range of the wet level. A control input adds decibels.
     pub dry: Param<Db>,
 }
 
-/// A convolution reverb as a node: the signal through a pre-delay and the impulse response of a
-/// room, at a wet level and a width, with the dry signal beside it.
+/// The reverb of a real room, from a recording of how it answers a click.
 ///
-/// The convolution is `tutti-nodes-convolution`'s, so the node takes a new response while it
-/// renders, through the [`ResponseHandle`] it is made with. Over an [`ImpulseResponse`] each channel
-/// keeps to itself (a mono or a stereo reverb, [`new`](Self::new)); over a
-/// [`MatrixImpulseResponse`] every input reaches every output (true stereo, or a mono signal into a
-/// stereo room, [`from_matrix`](Self::from_matrix)).
+/// That recording is the room's *impulse response*. Convolution plays it back for every sample of
+/// the input. You can replace it while the node plays, through the [`ResponseHandle`] you get with
+/// the node.
 ///
-/// The dry signal is not pre-delayed. Output channel `c` takes input channel `c` modulo the input's
-/// width, so a mono input is in both channels of a stereo output.
+/// With an [`ImpulseResponse`] each channel keeps to itself ([`new`](Self::new)). With a
+/// [`MatrixImpulseResponse`] every input reaches every output, for *true stereo* or for a mono
+/// sound in a stereo room ([`from_matrix`](Self::from_matrix)).
 ///
-/// # Ports
+/// The original can be mixed into the output with the `dry` knob. It is not pre-delayed, and a mono
+/// input appears in both channels of a stereo output. Output channel `c` takes input channel `c`,
+/// wrapping round when there are fewer inputs.
 ///
-/// 1. audio input 0: the signal, of the input map;
-/// 2. audio input 1: the pre-delay control input, mono, an offset in seconds;
-/// 3. audio input 2: the width control input, mono, an offset added to the width, when the output
-///    is stereo;
-/// 4. the next two audio inputs: the wet and dry control inputs, mono, offsets in decibels;
-/// 5. audio output 0: the output, of the output map.
+/// # Examples
 ///
-/// # Latency, tail and idle
-///
-/// The node has no latency: a response with a latency, which the dry signal would not share, is
-/// refused. With the signal and every control input silent it reports idle once the response's tail
-/// to the idle floor of 120 dB and the longest the pre-delay can be at present have run, clearing
-/// the convolver and the pre-delay in that call. It does not report during a fade. A write to a
-/// cell and a published response wake it, and it plays as the same reverb called through the
-/// silence does.
-///
-/// A block with a NaN or an infinity in its input is passed on and the state cleared after it.
-///
-/// # Example
+/// A tiny room of two echoes, and one click in:
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_convolution::{ImpulseResponse, Partitioning, Swap};
 /// use tutti_nodes_reverb::ConvolutionReverb;
-/// use tutti_units::{Db, SampleRate, Seconds};
+/// use tutti_units::SampleRate;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let room = [0.0f32, 0.6, 0.0, 0.3];
-/// let response =
-///     ImpulseResponse::new(&Planes::mono(&room), SampleRate::HZ_48000, Partitioning::default())?;
-/// let (mut reverb, controls, _handle) =
-///     ConvolutionReverb::<f32>::new(ChannelMap::STEREO, response, Swap::default())?;
-/// controls.pre_delay.store(Seconds::new(0.02));
-/// controls.dry.store(Db::new(0.0));
-/// controls.wet.store(Db::new(-9.0));
-/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 5);
+/// let response = ImpulseResponse::new(
+///     &Planes::mono(&room),
+///     SampleRate::HZ_48000,
+///     Partitioning::default(),
+/// )?;
+/// let (mut reverb, _knobs, _handle) =
+///     ConvolutionReverb::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+///
+/// let mut rig = NodeRig::prepare(&mut reverb, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0; // the click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert!((heard[1] - 0.6).abs() < 1e-5);
+/// assert!((heard[3] - 0.3).abs() < 1e-5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the input's channels |
+/// | audio input 1 | the pre-delay control input, mono: seconds |
+/// | audio input 2 | the width control input, mono (only when the output is stereo) |
+/// | the next two | the wet and dry control inputs, mono: decibels |
+/// | audio output 0 | the output, with the output's channels |
+///
+/// A mono output has no width input.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency, and refuses a response that would give it one: the dry signal would not
+/// share it. It rests once its input has been silent for the response and the pre-delay, to 120 dB
+/// down, and it does not rest during a change of response. A new response wakes it.
+///
+/// A block with a NaN or an infinity in its input is passed on, and the node then forgets what it
+/// heard.
 #[derive(Debug)]
 pub struct ConvolutionReverb<F: Float + FftFloat, R: Response<Float = F> = ImpulseResponse<F>> {
     input: ChannelMap,
@@ -101,12 +118,15 @@ pub struct ConvolutionReverb<F: Float + FftFloat, R: Response<Float = F> = Impul
 }
 
 impl<F: Float + FftFloat> ConvolutionReverb<F> {
-    /// A reverb over a signal of `map`, each channel convolved with its own path of `response` or
-    /// all with the one, the cells that move it and the handle that publishes new responses.
+    /// Creates a reverb where each channel of `map` goes through the response, and its knobs and
+    /// handle.
+    ///
+    /// A response of one channel serves every channel; otherwise it has one channel for each
+    /// channel of `map`. See [`ConvolutionReverb`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Refused`] for a response of another width than one or `map`'s, or with a
+    /// Returns [`ResponseError::Refused`] if the response has another number of channels, or has a
     /// latency.
     pub fn new(
         map: ChannelMap,
@@ -126,13 +146,43 @@ impl<F: Float + FftFloat> ConvolutionReverb<F> {
 }
 
 impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
-    /// A reverb from a signal of `input` to one of `output`, over the matrix of `response`, the cells
-    /// that move it and the handle that publishes new responses.
+    /// Creates a reverb from `input` channels to `output` channels, and its knobs and handle.
+    ///
+    /// `response` has a path from every input to every output.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Refused`] for a response whose inputs and outputs are not the maps', or with a
-    /// latency.
+    /// Returns [`ResponseError::Refused`] if the response's inputs and outputs are not those of the
+    /// maps, or if it has a latency.
+    ///
+    /// # Examples
+    ///
+    /// A mono source in a stereo room, a different echo on each side:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelCount, ChannelMap, Planes};
+    /// use tutti_nodes_convolution::{MatrixImpulseResponse, Partitioning, Swap};
+    /// use tutti_nodes_reverb::ConvolutionReverb;
+    /// use tutti_units::SampleRate;
+    ///
+    /// // Two paths of two frames: to the left, then to the right.
+    /// let taps = [0.0f32, 0.5, 0.5, 0.0];
+    /// let response = MatrixImpulseResponse::<f32>::new(
+    ///     ChannelCount::MONO,
+    ///     ChannelCount::STEREO,
+    ///     &Planes::new(&taps, ChannelCount::STEREO)?,
+    ///     SampleRate::HZ_48000,
+    ///     Partitioning::default(),
+    /// )?;
+    /// let room = ConvolutionReverb::from_matrix(
+    ///     ChannelMap::MONO,
+    ///     ChannelMap::STEREO,
+    ///     response,
+    ///     Swap::default(),
+    /// );
+    /// assert!(room.is_ok());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn from_matrix(
         input: ChannelMap,
         output: ChannelMap,

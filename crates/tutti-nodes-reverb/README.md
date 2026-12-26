@@ -1,38 +1,80 @@
 # tutti-nodes-reverb
 
-Reverb nodes for the tutti graph: Freeverb, a feedback delay network, a plate, a spring, a shimmer, early reflections and a decorrelator, over `tutti-dsp-reverb`.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-`Freeverb<F>`, `Fdn<F>`, `Plate<F>` and `Spring<F>` are the four reverbs of the dsp crate. Each takes a signal of any width (a `ChannelMap`) and adds the three things the dsp leaves to the caller: a pre-delay (`tutti-dsp-delay-line`'s `Delay`, in front of the reverb), a width (the difference of the two output channels against their sum, behind it; not on the spring, whose channels are springs of their own) and a wet level in decibels. Each control is a cell the app writes through the node's controls struct and a mono control input the node always declares; the value on the input is added to the cell (seconds for a time, linear for a mix, octaves for a frequency, decibels for the level, as `tutti-nodes-control` defines), and an unwired input adds nothing.
+Reverb for an audio graph: put a room, a hall, a plate or a spring around a sound.
 
-The output of each is the wet signal alone: the blend with the dry input is the graph's mix. The ports are, in this order, the signal input, the control inputs in the order the node's documentation gives, and the output (stereo for Freeverb, the network and the plate, the signal's own map for the spring).
+- Ready-made rooms and halls, a studio plate and a guitar amplifier's spring.
+- With the `fft` feature, the recording of a real room, and a tail that climbs in pitch.
+- Move the controls from any thread, or let another signal move them.
+
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
+
+## Example
+
+```toml
+[dependencies]
+tutti-nodes-reverb = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a" }
+```
+
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
+
+A tone goes into a room that answers a tenth of a second later:
 
 ```rust
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
+use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_reverb::Freeverb;
-use tutti_units::{Mix, Seconds};
+use tutti_units::{Amplitude, Hz, Seconds};
 
-let (mut reverb, controls) = Freeverb::<f32>::new(ChannelMap::STEREO);
-// An app moves the room and the pre-delay through the cells, from any thread.
-controls.room.store(Mix::new(0.8).unwrap());
-controls.pre_delay.store(Seconds::new(0.02));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 6);
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+    // A node comes with its knobs. The node goes into the graph, and you keep the knobs.
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let (room, knobs) = Freeverb::new(ChannelMap::MONO);
+    knobs.pre_delay.store(Seconds::new(0.1));
+
+    // Add the two nodes and a stereo speaker pair, each under a key you choose.
+    let (tone_key, room_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(room_key, room)?;
+    let [signal, ..] = ports.audio_inputs().indices::<6>()?; // then five control inputs
+    let [wet] = ports.audio_outputs().indices()?;
+    let speakers = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+
+    // Wire them: tone to reverb, reverb to speakers.
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(room_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(room_key, wet), speakers))?;
+    graph.commit()?;
+
+    // On the audio thread: play, and note the loudest sample of the left speaker.
+    let mut loudest = |frames| {
+        let mut peak = 0.0f32;
+        renderer.render(Samples::new(frames), |_, _, planes| {
+            peak = planes.plane(0).iter().fold(peak, |p, x| p.max(x.abs()));
+        });
+        peak
+    };
+    assert_eq!(loudest(4_800), 0.0); // still in the pre-delay
+    assert!(loudest(4_800) > 0.0); // the room answers
+    Ok(())
+}
 ```
 
-The reverbs report idle once the signal and every control input have been silent for the dsp's tail, which the dsp states to the idle floor, plus the longest the pre-delay can be at present. The modulated feedback delay network, the plate and the spring keep the phase of their modulation and the count of their chunks of 32 frames since they were last cleared; each is cleared in the call that reports and, in the first call after a skip, moved on by the frames skipped (`advance`) before a cell is read, with the ramps of the pre-delay, the width and the wet level, so honouring a report gives the same bits as dropping it and the phase is the one the silence leaves. A write to a cell wakes a skipped reverb, which plays as one called all along.
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-reverb/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-reverb`.
 
-`EarlyReflections<F>` is the dsp's tapped delay line as a node: a list of `Tap`s (a delay in frames, a gain and an output channel each) fixed when it is built, and no control. `Decorrelator<F>` is the dsp's velvet-noise decorrelator: each channel of the signal through a sparse filter of its own, of a density, a length and a seed chosen when it is built, with no control. Both report idle after the exact ring-out of their longest tap, and clear their line after a block that had a NaN or an infinity.
+The optional `fft` feature adds the convolution and shimmer reverbs, and `serde` saves and loads settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later.
 
-With the `fft` feature, `Shimmer<F>` is the dsp's shimmer as a node: the network with part of its feedback moved by an interval fixed when it is built, with the same pre-delay, width and wet level. It reports idle once the dsp says the whole loop is at exact rest, and moves it on over the skipped frames.
+## License
 
-With the `fft` feature, `ConvolutionReverb<F>` is a room's impulse response as a node: the same pre-delay, width and wet level around `tutti-nodes-convolution`, with a dry level (silent by default), over a response for each channel or a matrix (true stereo, or mono into a stereo room). It takes a new response while it renders, through the `ResponseHandle` it is made with.
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
 
-The crate adapts algorithms to the node interface and holds no algorithm of its own.
-
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes: those of `tutti-dsp-reverb` and, with `fft`, of
-`tutti-dsp-stft`.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

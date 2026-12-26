@@ -14,93 +14,100 @@ use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
 /// The lowest tone, 20 Hz.
 const TONE_MIN: Hz = Hz::new(20.0);
 
-/// The cells an app writes to move a [`Spring`]; clones share the cells.
+/// The knobs of a [`Spring`].
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct SpringControls {
-    /// The time the slowest trip of the loop takes to fall 60 dB, from 50 ms to the layout's longest
-    /// decay. The other trips of the chirp are shorter and fall at least as fast. A control input adds
-    /// seconds.
+    /// How long the sound takes to fall by 60 dB, from 50 ms to the layout's longest decay.
+    ///
+    /// It is the time of the slowest trip round the spring; other frequencies die at least as fast.
+    /// A control input adds seconds.
     pub decay: Param<Seconds>,
-    /// The cutoff of the loop's one-pole low-pass, from 20 Hz to Nyquist (where it is no filter). A
-    /// control input moves it in octaves.
+    /// The brightness: the cutoff of a low-pass filter in the spring, from 20 Hz to half the sample
+    /// rate.
+    ///
+    /// At half the sample rate there is no filtering. A control input moves it in octaves.
     pub tone: Param<Hz>,
-    /// How far the chirp is dispersed, `0` (a plain delay) to `1` (the dsp's all-pass coefficients of
-    /// 0.6 for the low cascade and 0.3 for the high). A control input adds to it.
+    /// How much the echoes are smeared into a chirp: 0 gives plain echoes, 1 the most.
+    ///
+    /// A control input adds to it.
     pub dispersion: Param<Mix>,
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
+    /// The gap before the reverb, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
     pub pre_delay: Param<Seconds>,
-    /// The level of the output in decibels, [`WET_MIN`](crate::WET_MIN) to
-    /// [`WET_MAX`](crate::WET_MAX). A control input adds decibels.
+    /// The level of the output in decibels.
+    ///
+    /// It goes from [`WET_MIN`](crate::WET_MIN) to [`WET_MAX`](crate::WET_MAX). A control input
+    /// adds decibels.
     pub wet: Param<Db>,
 }
 
-/// A spring reverb as a node: echoes that arrive as a chirp, the highs before the lows, after a
-/// pre-delay.
+/// A spring reverb: the boingy echo of the spring tank in a guitar amplifier.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `SpringReverb` (Valimaki, Parker and Abel, "Parametric spring
-/// reverberation effect", *JAES* 58(7/8), 2010) with a spring of its own on each channel: channel
-/// `c` of the input feeds spring `c` and leaves as channel `c` of the output, and no channel feeds
-/// another. The signal's width, the stages and the loop's length come from the signal's
-/// [`ChannelMap`] and the [`SpringLayout`] given to [`new`](Self::new). The output is the wet signal
-/// alone: the blend with the dry input is the graph's mix. The springs have no stereo image to
-/// widen, so the node has no width control.
+/// Each echo arrives as a *chirp*, the high frequencies before the low ones. Each channel has its
+/// own spring and none feeds another, so there is no width control. The output is the echoes alone.
 ///
-/// # Ports
-///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the decay control input, mono, an offset in seconds;
-/// 3. audio input 2: the tone control input, mono, an offset in octaves;
-/// 4. audio input 3: the dispersion control input, mono, an offset added to the dispersion;
-/// 5. audio input 4: the pre-delay control input, mono, an offset in seconds;
-/// 6. audio input 5: the wet control input, mono, an offset in decibels;
-/// 7. audio output 0: the wet signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The controls start at the dsp's: a decay of 2 s, a tone of 4 kHz and full dispersion, with the
-/// pre-delay at none and the level at 0 dB. The reverb reads them every 16 frames (counted from
-/// frame 0 of the graph's outputs, so the output does not depend on where the blocks were cut) and
-/// moves them on ramps of its own over 20 ms; the pre-delay moves at no more than the dsp delay's
-/// `DELAY_SLEW`.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the echoes are the effect. With the signal and every control input silent
-/// the node reports idle when the spring's tail has run, clearing the springs and the pre-delay in
-/// that call, or when they are exactly at rest (`SpringReverb::is_at_rest`), clearing nothing,
-/// whichever comes first, so that the calls the renderer then skips and calls that would have run on
-/// silence give the same bits. The tail is the dsp's `SpringReverb::tail` to the idle floor of
-/// 120 dB, and the longest the pre-delay can be at present, and follows the controls.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the spring
-/// (`SpringReverb::advance`: the chunk count and the ramps), the pre-delay and the level on by the
-/// frames skipped, on the controls they had, before it reads a cell, so the output is that of a node
-/// called all along. A node first called past frame 0 of the graph's outputs takes the frames before
-/// it as skipped, so its chunks fall on the graph's multiples of 32, and takes its controls at once.
-///
-/// # Example
+/// # Examples
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::SpringLayout;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Spring;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut spring, controls) = Spring::<f32>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
-/// controls.decay.store(Seconds::new(3.0));
-/// let (declaration, _processor) = prepare_alone(&mut spring, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut spring, knobs) = Spring::<f32>::new(ChannelMap::MONO, SpringLayout::DEFAULT);
+/// knobs.pre_delay.store(Seconds::new(0.02)); // 960 frames
+///
+/// let mut rig = NodeRig::prepare(&mut spring, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<6>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..16 {
+///     let mut input = rig.audio_input_mut(signal);
+///     input.plane_mut(0).fill(0.0);
+///     if block == 0 {
+///         input.plane_mut(0)[0] = 1.0; // the click
+///     }
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(rig.audio_output(out).plane(0));
+/// }
+/// assert!(heard[..960].iter().all(|&y| y == 0.0));
+/// assert!(heard[960..].iter().any(|&y| y != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the decay control input, mono: seconds |
+/// | audio input 2 | the tone control input, mono: octaves |
+/// | audio input 3 | the dispersion control input, mono |
+/// | audio input 4 | the pre-delay control input, mono: seconds |
+/// | audio input 5 | the wet control input, mono: decibels |
+/// | audio output 0 | the echoes, with the signal's channels |
+///
+/// # Starting settings
+///
+/// A decay of 2 s, a tone of 4 kHz and full dispersion, with no pre-delay and a wet level of 0 dB.
+///
+/// # Algorithm
+///
+/// The model is that of Välimäki, Parker and Abel, "Parametric spring reverberation effect", *JAES*
+/// 58(7/8), 2010. The dispersion sets all-pass coefficients up to 0.6 for the low frequencies and
+/// 0.3 for the high.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. Its tail follows the decay and the pre-delay. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Spring<F> {
     map: ChannelMap,
@@ -113,8 +120,21 @@ pub struct Spring<F> {
 }
 
 impl<F: Float> Spring<F> {
-    /// A spring of `layout` on each channel of a signal of `map` (the layout's width is the map's),
-    /// and the cells that move it.
+    /// Creates a spring on each channel of `map`, built from `layout`, and its knobs.
+    ///
+    /// The number of springs is the number of channels of `map`, whatever width `layout` names.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_reverb::SpringLayout;
+    /// use tutti_nodes_reverb::Spring;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, knobs) = Spring::<f32>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
+    /// assert_eq!(knobs.decay.load(), Seconds::new(2.0));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, layout: SpringLayout) -> (Self, SpringControls) {
         let cells = Cells::new(false);

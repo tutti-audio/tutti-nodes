@@ -5,56 +5,63 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_reverb::{EarlyReflections as Dsp, EarlyReflectionsError, Tap};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 
-/// A set of delayed, scaled copies of the signal, each sent to an output channel, as a node.
+/// The first distinct echoes of a room, from a list you give.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `EarlyReflections`: the mean of the input's channels goes
-/// through a tapped delay line, and each [`Tap`] of the list given to [`new`](Self::new) adds the
-/// signal delayed by its frames and scaled by its gain to its output channel. A fraction of a frame
-/// is read between two frames, so an impulse puts `g (1 - f)` at the whole frame and `g f` at the
-/// next, for a delay with the fraction `f`. The output has one channel more than the highest a tap
-/// feeds, and the output is the reflections alone: the direct sound is the graph's mix, unless a tap
-/// is at a delay of 0.
+/// Each [`Tap`] in the list is one echo: how late it comes, how loud, and on which output. The mean
+/// of the input's channels is what they echo. The output has one channel for each up to the highest
+/// a tap names.
 ///
-/// # Ports
+/// The output is the echoes alone, unless a tap has a delay of 0. To make the list for a
+/// rectangular room see `ShoeboxRoom` in `tutti-dsp-reverb`.
 ///
-/// The declaration is, in this order:
+/// # Examples
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio output 0: the reflections, one channel for each channel a tap feeds, counted up to the
-///    highest.
-///
-/// The node has no control: the taps are fixed when it is built, and delays are in frames, so a
-/// room's reflections for another sample rate are another list (`ShoeboxRoom` makes the list for a
-/// rate).
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the reflections are the effect. With the signal silent for the last tap's
-/// delay (and the frame its read spreads over) the node reports idle and clears the line in that
-/// call, so that the calls the renderer then skips and calls that would have delayed silence give
-/// the same bits. The tail is the dsp's `EarlyReflections::tail`, exact because the line has no
-/// feedback.
-///
-/// # Example
+/// One echo, 480 frames (10 ms) late and half as loud:
 ///
 /// ```
 /// use tutti_buffers::{ChannelIndex, ChannelMap};
 /// use tutti_dsp_reverb::Tap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::EarlyReflections;
 /// use tutti_units::{Gain, SampleSpan};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let tap = Tap {
+/// let echo = Tap {
 ///     delay: SampleSpan::new(480.0).unwrap(),
 ///     gain: Gain::new(0.5),
 ///     channel: ChannelIndex::new(0).unwrap(),
 /// };
-/// let mut reflections = EarlyReflections::<f32>::new(ChannelMap::MONO, &[tap])?;
-/// let (declaration, _processor) = prepare_alone(&mut reflections, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 1);
+/// let mut walls = EarlyReflections::<f32>::new(ChannelMap::MONO, &[echo])?;
+///
+/// let mut rig = NodeRig::prepare(&mut walls, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0; // the click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// assert_eq!(rig.audio_output(out).plane(0)[480], 0.5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio output 0 | the echoes, with one channel for each up to the highest a tap names |
+///
+/// # Delays in frames
+///
+/// The taps are fixed when the node is built, and their delays are in frames. Another sample rate
+/// needs another list. A delay between two frames is shared between them: a delay with fraction `f`
+/// and gain `g` puts `g (1 - f)` at the whole frame and `g f` at the next.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. Its tail is exactly its longest tap, after which it rests.
+///
+/// A block with a NaN or an infinity is passed on, and the node then forgets what it heard.
 #[derive(Debug)]
 pub struct EarlyReflections<F: Float> {
     map: ChannelMap,
@@ -62,12 +69,14 @@ pub struct EarlyReflections<F: Float> {
 }
 
 impl<F: Float> EarlyReflections<F> {
-    /// The reflections `taps` of a signal of `map`.
+    /// Creates the echoes `taps` of a signal with the channels of `map`.
+    ///
+    /// See [`EarlyReflections`] for an example.
     ///
     /// # Errors
     ///
-    /// [`EarlyReflectionsError`] for the first tap whose gain is not finite, whose channel is past
-    /// the most channels a stage has or whose delay is past `MAX_TAP_DELAY`.
+    /// Returns [`EarlyReflectionsError`] for the first tap whose gain is not finite, whose channel
+    /// is past the most a stage has, or whose delay is past `MAX_TAP_DELAY`.
     pub fn new(map: ChannelMap, taps: &[Tap]) -> Result<Self, EarlyReflectionsError> {
         Ok(Self {
             map,

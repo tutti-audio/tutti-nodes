@@ -14,20 +14,19 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Db, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
-/// The frames between two reads of the controls: the step of the control grid and the length of
-/// the ramps of the width and the wet level.
+/// The number of frames between two looks at the controls, 16.
 pub const GRID: usize = 16;
 
-/// The longest pre-delay a reverb node takes, 0.5 s: the upper end of the pre-delay control.
+/// The longest pre-delay, half a second.
 pub const MAX_PRE_DELAY: Seconds = Seconds::new(0.5);
 
-/// The least wet level a reverb node takes: [`Db::FLOOR`], which is silence.
+/// The lowest wet level, which is silence.
 pub const WET_MIN: Db = Db::FLOOR;
 
-/// The greatest wet level a reverb node takes, 24 dB.
+/// The highest wet level, +24 dB.
 pub const WET_MAX: Db = Db::new(24.0);
 
-/// The widest image a reverb node takes, twice the reverb's own.
+/// The widest stereo image, twice the reverb's own.
 pub const WIDTH_MAX: StereoWidth = StereoWidth::new(2.0).unwrap();
 
 /// The longest pre-delay as the delay line's own type.

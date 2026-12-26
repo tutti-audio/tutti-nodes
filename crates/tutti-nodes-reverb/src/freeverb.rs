@@ -11,98 +11,119 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Mix, Samples, Seconds, StereoWidth, Tail};
 
-/// The cells an app writes to move a [`Freeverb`]; clones share the cells.
+/// The knobs of a [`Freeverb`].
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
-#[derive(Clone, Debug, Controls)]
-pub struct FreeverbControls {
-    /// The room size, `0` to `1`: the loop gain of each comb is `room * 0.28 + 0.7`. A control input
-    /// adds to it.
-    pub room: Param<Mix>,
-    /// The damping, `0` to `1`: the pole of the one-pole in each comb's loop is `damp * 0.4`. A
-    /// control input adds to it.
-    pub damp: Param<Mix>,
-    /// Whether the reverb is frozen: the loop at gain one and the input muted, so what is in the
-    /// reverb goes round for ever. The change ramps over 20 ms; the controls written while frozen
-    /// apply when it thaws. A frozen reverb never reports idle. No control input moves it.
-    pub frozen: Param<bool>,
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
-    pub pre_delay: Param<Seconds>,
-    /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the
-    /// reverb's own. A control input adds to it.
-    pub width: Param<StereoWidth>,
-    /// The level of the output in decibels, [`WET_MIN`](crate::WET_MIN) to
-    /// [`WET_MAX`](crate::WET_MAX). A control input adds decibels.
-    pub wet: Param<Db>,
-}
-
-/// Freeverb as a node: the signal, of any width, through a pre-delay and Freeverb's eight damped
-/// combs and four all-passes a channel, into a stereo wet output.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `Freeverb`: the mean of the input's channels feeds both of the
-/// output's channels, whose lines differ by 23 frames (at 44.1 kHz) so that the two are
-/// decorrelated. The output is the wet signal alone, at Freeverb's own level (the input is scaled
-/// by 0.015): the blend with the dry input is the graph's mix, and the wet level control moves the
-/// level.
-///
-/// # Ports
-///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the room control input, mono, an offset added to the room;
-/// 3. audio input 2: the damping control input, mono, an offset added to the damping;
-/// 4. audio input 3: the pre-delay control input, mono, an offset in seconds;
-/// 5. audio input 4: the width control input, mono, an offset added to the width;
-/// 6. audio input 5: the wet control input, mono, an offset in decibels;
-/// 7. audio output 0: the stereo wet signal.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The room and the damping start at one half, the pre-delay at none, the width at 1 and the wet
-/// level at 0 dB. The reverb reads the room and the damping every 16 frames (counted from frame 0
-/// of the graph's outputs, so the output does not depend on where the blocks were cut) and moves
-/// them on ramps of its own over 20 ms. The pre-delay is aimed on the same grid and moves at no more
-/// than the dsp delay's `DELAY_SLEW`, an eighth of a frame of delay per frame. The width scales the
-/// difference of the two output channels against their sum: at 0 the two are the same signal, at 1
-/// they are the reverb's, and the level and the width reach their values in 16 frames. The reverb's
-/// freeze mode is the `frozen` setting.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none: the pre-delay and the reverb are the effect. With the signal and every
-/// control input silent the node reports idle when the reverb's tail has run, clearing the reverb
-/// and the pre-delay in that call, or when every comb and all-pass and the pre-delay are exactly at
-/// rest (`Freeverb::is_at_rest`), clearing nothing, whichever comes first, so that the calls the
-/// renderer then skips and calls that would have reverberated silence give the same bits. The tail
-/// is the dsp reverb's to the idle floor of 120 dB (`Freeverb::tail`), and the longest the
-/// pre-delay can be at present, and follows the controls.
-///
-/// A write to a cell wakes a skipped node. The first call after a skip moves the chunk count and the
-/// ramps of the reverb (`Freeverb::advance`), the pre-delay, the width and the level on by the frames
-/// skipped, on the controls they had, before it reads a cell, so the output is that of a node called
-/// all along. A node first called past frame 0 of the graph's outputs takes the frames before it as
-/// skipped, so its chunks fall on the graph's multiples of 32, and takes its controls at once.
-///
-/// # Example
+/// # Examples
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Freeverb;
 /// use tutti_units::Mix;
 ///
-/// let (mut reverb, controls) = Freeverb::<f32>::new(ChannelMap::STEREO);
-/// controls.room.store(Mix::new(0.8).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 6);
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (_node, knobs) = Freeverb::<f32>::new(ChannelMap::STEREO);
+/// knobs.damp.store(Mix::new(0.9).unwrap()); // a dark room
+/// knobs.frozen.store(true); // keep the tail ringing
+/// assert!(knobs.frozen.load());
 /// ```
+#[derive(Clone, Debug, Controls)]
+pub struct FreeverbControls {
+    /// The room size, 0 to 1. A bigger room rings longer. A control input adds to it.
+    ///
+    /// Each comb filter's loop gain is `room * 0.28 + 0.7`.
+    pub room: Param<Mix>,
+    /// The damping, 0 to 1: how fast the high frequencies die away. A control input adds to it.
+    ///
+    /// The pole of each comb's low-pass is `damp * 0.4`.
+    pub damp: Param<Mix>,
+    /// Freezes the reverb: what is in it goes round for ever, and new input is muted.
+    ///
+    /// The change takes 20 ms. Other settings written meanwhile apply when it thaws. It has no
+    /// control input.
+    pub frozen: Param<bool>,
+    /// The gap before the reverb, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
+    pub pre_delay: Param<Seconds>,
+    /// The width of the stereo image: 0 is mono, 1 the reverb's own.
+    ///
+    /// It goes up to [`WIDTH_MAX`](crate::WIDTH_MAX). A control input adds to it.
+    pub width: Param<StereoWidth>,
+    /// The level of the output in decibels.
+    ///
+    /// It goes from [`WET_MIN`](crate::WET_MIN) to [`WET_MAX`](crate::WET_MAX). A control input
+    /// adds decibels.
+    pub wet: Param<Db>,
+}
+
+/// Freeverb: a simple, warm room, set by its size and damping.
+///
+/// It is the reverb to start with. For a reverberation time in seconds use [`Fdn`](crate::Fdn).
+///
+/// Inside are eight damped comb filters and four all-pass filters for each output, whose lengths
+/// differ by 23 frames at 44.1 kHz so that left and right sound apart.
+///
+/// The mean of the input's channels goes into a stereo output. The output is the echoes alone, at
+/// Freeverb's own modest level (it scales its input by 0.015), so raise
+/// [`wet`](FreeverbControls::wet) or mix to taste.
+///
+/// # Examples
+///
+/// One click in, and nothing comes back until the pre-delay and the room have passed. The node runs
+/// alone here:
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_reverb::Freeverb;
+/// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
+///
+/// let (mut room, knobs) = Freeverb::<f32>::new(ChannelMap::MONO);
+/// knobs.pre_delay.store(Seconds::new(0.02)); // 960 frames
+///
+/// let mut rig = NodeRig::prepare(&mut room, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<6>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..8 {
+///     let mut input = rig.audio_input_mut(signal);
+///     input.plane_mut(0).fill(0.0);
+///     if block == 0 {
+///         input.plane_mut(0)[0] = 1.0; // the click
+///     }
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(rig.audio_output(out).plane(0));
+/// }
+/// assert!(heard[..960].iter().all(|&y| y == 0.0));
+/// assert!(heard[960..].iter().any(|&y| y != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the room control input, mono |
+/// | audio input 2 | the damping control input, mono |
+/// | audio input 3 | the pre-delay control input, mono: seconds |
+/// | audio input 4 | the width control input, mono |
+/// | audio input 5 | the wet control input, mono: decibels |
+/// | audio output 0 | the echoes, stereo |
+///
+/// # Starting settings
+///
+/// The room and the damping start at one half, with no pre-delay, a width of 1 and a wet level of
+/// 0 dB. New settings are reached as [Changing a control](crate#changing-a-control) says.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. Its tail follows the room, the damping and the pre-delay. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Freeverb<F> {
     map: ChannelMap,
@@ -114,7 +135,19 @@ pub struct Freeverb<F> {
 }
 
 impl<F: Float> Freeverb<F> {
-    /// A Freeverb over a signal of `map`, and the cells that move it.
+    /// Creates a Freeverb for a signal with the channels of `map`, and its knobs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_reverb::Freeverb;
+    /// use tutti_units::Mix;
+    ///
+    /// let (_node, knobs) = Freeverb::<f32>::new(ChannelMap::STEREO);
+    /// knobs.room.store(Mix::new(0.8).unwrap()); // a large room
+    /// assert_eq!(knobs.room.load(), Mix::new(0.8).unwrap());
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap) -> (Self, FreeverbControls) {
         let cells = Cells::new(true);

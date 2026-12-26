@@ -11,7 +11,7 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
-/// The most lines a network of the node has: the dsp's table of line lengths holds sixteen.
+/// The most delay lines a network can have, 16.
 pub const MAX_FDN_LINES: usize = 16;
 
 /// The slowest rate of the modulation, 0.05 Hz.
@@ -127,118 +127,137 @@ impl Network {
     }
 }
 
-/// The cells an app writes to move an [`Fdn`]; clones share the cells.
+/// The knobs of an [`Fdn`].
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
+///
+/// The three decay times are how long the sound takes to fall by 60 dB, for low, middle and high
+/// frequencies. A higher band is never longer than the one below it.
 #[derive(Clone, Debug, Controls)]
 pub struct FdnControls {
-    /// The time to fall 60 dB at DC and in the low band, from [`MaxDecay::MIN`] (50 ms) to the
-    /// `max_decay` the node was built with. A control input adds seconds.
+    /// The decay time of the low frequencies, from 50 ms to the node's `max_decay`.
+    ///
+    /// A control input adds seconds.
     pub low: Param<Seconds>,
-    /// The time in the mid band, from 50 ms to `max_decay`, and no longer than `low`: a mid above
-    /// the low is read as the low. A control input adds seconds.
+    /// The decay time of the middle frequencies, from 50 ms to `max_decay`.
+    ///
+    /// A value above [`low`](Self::low) is read as `low`. A control input adds seconds.
     pub mid: Param<Seconds>,
-    /// The time at Nyquist and in the high band, from 50 ms to `max_decay`, and no longer than
-    /// `mid`: a high above the mid is read as the mid. A control input adds seconds.
+    /// The decay time of the high frequencies, from 50 ms to `max_decay`.
+    ///
+    /// A value above [`mid`](Self::mid) is read as `mid`. A control input adds seconds.
     pub high: Param<Seconds>,
-    /// The size, `0` to `1`: every line is from half to one and a half times its length at `1/2`.
-    /// A move lands over seconds, by design: a line's length moves half a frame in 32, so that no
-    /// pitch artefact is heard. A control input adds to it.
+    /// The size of the room, 0 to 1. At one half the delay lines have their own lengths.
+    ///
+    /// It moves them from half to one and a half times that. A change takes seconds to arrive, so
+    /// that no change of pitch is heard. A control input adds to it.
     pub size: Param<Mix>,
-    /// How much the lines mix, `0` (parallel combs) to `1` (a Householder matrix). A control input
-    /// adds to it.
+    /// How much the delay lines feed each other: 0 gives separate echoes, 1 a dense wash.
+    ///
+    /// A control input adds to it.
     pub diffusion: Param<Mix>,
-    /// The depth of the modulation of the lines' lengths: at `1` they move 8 frames at 44.1 kHz
-    /// (scaled to the rate) either way, at `0` not at all. A control input adds to it.
+    /// How much the lengths of the delay lines wobble, which smooths the sound. 0 is off.
+    ///
+    /// At 1 they move 8 frames either way at 44.1 kHz. A control input adds to it.
     pub depth: Param<Mix>,
-    /// The rate of the modulation, 0.05 Hz to 5 Hz. A control input moves it in octaves.
+    /// How many times a second the lengths wobble, 0.05 to 5 Hz.
+    ///
+    /// A control input moves it in octaves.
     pub rate: Param<Hz>,
-    /// Whether the reverb is frozen: the loop at gain one and the input muted, so what is in the
-    /// reverb goes round for ever. The change ramps over 20 ms; the controls written while frozen
-    /// apply when it thaws. A frozen reverb never reports idle. No control input moves it.
+    /// Freezes the reverb: what is in it goes round for ever, and new input is muted.
+    ///
+    /// The change takes 20 ms. Other settings written meanwhile apply when it thaws. It has no
+    /// control input.
     pub frozen: Param<bool>,
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
+    /// The gap before the reverb, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
     pub pre_delay: Param<Seconds>,
-    /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the
-    /// network's own. A control input adds to it.
+    /// The width of the stereo image: 0 is mono, 1 the reverb's own.
+    ///
+    /// It goes up to [`WIDTH_MAX`](crate::WIDTH_MAX). A control input adds to it.
     pub width: Param<StereoWidth>,
-    /// The level of the output in decibels, [`WET_MIN`](crate::WET_MIN) to
-    /// [`WET_MAX`](crate::WET_MAX). A control input adds decibels.
+    /// The level of the output in decibels.
+    ///
+    /// It goes from [`WET_MIN`](crate::WET_MIN) to [`WET_MAX`](crate::WET_MAX). A control input
+    /// adds decibels.
     pub wet: Param<Db>,
 }
 
-/// A feedback delay network as a node: the signal, of any width, through a pre-delay and a network
-/// of delay lines mixed by a Householder matrix, with a decay time in three bands, into a stereo wet
-/// output.
+/// A hall you set in seconds: how long the sound takes to die, for low, middle and high
+/// frequencies.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `FdnReverb` over its table of line lengths near primes
-/// (`FdnLayout::tuned`, up to [`MAX_FDN_LINES`] lines): the mean of the input's channels feeds every
-/// line, and line `i` of `N` feeds output channel `i mod 2`. Every line's loop filter is designed
-/// for its length, so the lines fall alike and the network falls 60 dB in the time asked for in each
-/// band. The output is the wet signal alone: the blend with the dry input is the graph's mix.
+/// It is a *feedback delay network*: several delay lines that feed each other. More lines give a
+/// denser sound and cost more. For a quick warm room use [`Freeverb`](crate::Freeverb).
 ///
-/// # Ports
+/// The lengths of the lines are near prime numbers (`FdnLayout::tuned`), and each line is filtered
+/// so that all of them die away together.
 ///
-/// The declaration is, in this order:
+/// The mean of the input's channels feeds every line, and the lines alternate between the left and
+/// right outputs. The output is the echoes alone.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio inputs 1 to 3: the low, mid and high decay control inputs, mono, offsets in seconds;
-/// 3. audio inputs 4 to 6: the size, diffusion and depth control inputs, mono, offsets added to
-///    each;
-/// 4. audio input 7: the rate control input, mono, an offset in octaves;
-/// 5. audio input 8: the pre-delay control input, mono, an offset in seconds;
-/// 6. audio input 9: the width control input, mono, an offset added to the width;
-/// 7. audio input 10: the wet control input, mono, an offset in decibels;
-/// 8. audio output 0: the stereo wet signal.
+/// # Examples
 ///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The decays start at 2.4 s, 2 s and 1.2 s, the size at one half, the diffusion at 1, the
-/// modulation off (a depth of 0, a rate of 0.5 Hz), the pre-delay at none, the width at 1 and the
-/// level at 0 dB. The reverb reads the decays, the size, the diffusion, the depth and the rate every
-/// 16 frames (counted from frame 0 of the graph's outputs, so the output does not depend on where
-/// the blocks were cut) and moves them on ramps of its own over 20 ms; the pre-delay moves at no
-/// more than the dsp delay's `DELAY_SLEW`. The network never decays for a decay of `None`, which the
-/// node does not offer: the decays stop at `max_decay`. The freeze mode is the `frozen` setting.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none. With the signal and every control input silent the node reports idle when the
-/// network's tail has run, clearing the network and the pre-delay in that call, or when every line
-/// and shelf and the pre-delay are exactly at rest (`FdnReverb::is_at_rest`), clearing nothing,
-/// whichever comes first. The tail is the dsp's `FdnReverb::tail` to the idle floor of 120 dB, and
-/// the longest the pre-delay can be at present, and follows the controls; where the dsp proves none
-/// (`Tail::Unknown`, a modulation that costs more per trip than the decay takes away, or a line
-/// that moves) only the exact rest reports. A frozen network that keeps sound is never at rest and
-/// never reports.
-///
-/// A write to a cell wakes a skipped node. The modulation's phase runs with the chunks of 32 frames
-/// since the network was last cleared. The first call after a skip moves the network
-/// (`FdnReverb::advance`), the pre-delay, the width and the level on by the frames skipped, on the
-/// controls they had, before it reads a cell, so the network that was skipped and the network that
-/// rendered the silence are at the same phase and the same point of every ramp, with every line
-/// empty, and give the same bits. A node first called past frame 0 of the graph's outputs takes the
-/// frames before it as skipped, and takes its controls at once.
-///
-/// # Example
+/// Eight lines, a short middle band, and one click in:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Fdn;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut reverb, controls) = Fdn::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
-/// controls.mid.store(Seconds::new(1.5));
-/// let (declaration, _processor) = prepare_alone(&mut reverb, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 11);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut hall, knobs) = Fdn::<f32>::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT);
+/// knobs.mid.store(Seconds::new(1.5));
+/// knobs.pre_delay.store(Seconds::new(0.02)); // 960 frames
+///
+/// let mut rig = NodeRig::prepare(&mut hall, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<11>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..16 {
+///     let mut input = rig.audio_input_mut(signal);
+///     input.plane_mut(0).fill(0.0);
+///     if block == 0 {
+///         input.plane_mut(0)[0] = 1.0; // the click
+///     }
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(rig.audio_output(out).plane(0));
+/// }
+/// assert!(heard[..960].iter().all(|&y| y == 0.0));
+/// assert!(heard[960..].iter().any(|&y| y != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio inputs 1 to 3 | the low, mid and high decay control inputs, mono: seconds |
+/// | audio inputs 4 to 6 | the size, diffusion and depth control inputs, mono |
+/// | audio input 7 | the rate control input, mono: octaves |
+/// | audio input 8 | the pre-delay control input, mono: seconds |
+/// | audio input 9 | the width control input, mono |
+/// | audio input 10 | the wet control input, mono: decibels |
+/// | audio output 0 | the echoes, stereo |
+///
+/// # Starting settings
+///
+/// The decay times start at 2.4, 2 and 1.2 seconds. The size is one half, the diffusion 1 and the
+/// wobble off, at a rate of 0.5 Hz. There is no pre-delay, the width is 1 and the wet level 0 dB.
+///
+/// A decay time never goes past `max_decay`, and the node has no endless decay: use
+/// [`frozen`](FdnControls::frozen) for that.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. Its tail follows the decay times and the pre-delay. Where the wobble or
+/// a moving size makes it impossible to say, the node rests only once it is exactly silent inside.
+/// See [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Fdn<F> {
     map: ChannelMap,
@@ -250,8 +269,24 @@ pub struct Fdn<F> {
 }
 
 impl<F: Float> Fdn<F> {
-    /// A network of `lines` lines (from 1 to [`MAX_FDN_LINES`], clamped to them) over a signal of
-    /// `map`, whose decays stop at `max_decay`, and the cells that move it.
+    /// Creates a network of `lines` delay lines for a signal with the channels of `map`, and its
+    /// knobs.
+    ///
+    /// `lines` is kept from 1 to [`MAX_FDN_LINES`]. `max_decay` is the longest decay time the knobs
+    /// can ask for.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_reverb::MaxDecay;
+    /// use tutti_nodes_reverb::Fdn;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, knobs) = Fdn::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
+    /// assert_eq!(knobs.low.load(), Seconds::new(2.4));
+    /// assert_eq!(knobs.mid.load(), Seconds::new(2.0));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, lines: usize, max_decay: MaxDecay) -> (Self, FdnControls) {
         let cells = Cells::new(true);

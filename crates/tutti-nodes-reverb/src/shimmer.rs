@@ -18,105 +18,124 @@ const WINDOW: WindowLength = WindowLength::new(Samples::new(1_024)).unwrap();
 /// The hop of the shifter's windows, a quarter of the window.
 const HOP: HopSize = HopSize::new(Samples::new(256)).unwrap();
 
-/// The cells an app writes to move a [`Shimmer`]; clones share the cells.
+/// The knobs of a [`Shimmer`].
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct ShimmerControls {
-    /// The time to fall 60 dB at DC and in the low band, from [`MaxDecay::MIN`] (50 ms) to the
-    /// `max_decay` the node was built with. A control input adds seconds.
+    /// The decay time of the low frequencies, from 50 ms to the node's `max_decay`.
+    ///
+    /// A control input adds seconds.
     pub low: Param<Seconds>,
-    /// The time in the mid band, no longer than `low`. A control input adds seconds.
+    /// The decay time of the middle frequencies, no longer than `low`.
+    ///
+    /// A control input adds seconds.
     pub mid: Param<Seconds>,
-    /// The time at Nyquist and in the high band, no longer than `mid`. A control input adds
-    /// seconds.
+    /// The decay time of the high frequencies, no longer than `mid`.
+    ///
+    /// A control input adds seconds.
     pub high: Param<Seconds>,
-    /// The size of the network, `0` to `1`, as [`Fdn`](crate::Fdn)'s. A control input adds to it.
+    /// The size of the room, 0 to 1, as [`Fdn`](crate::Fdn)'s. A control input adds to it.
     pub size: Param<Mix>,
-    /// How much the lines mix, `0` to `1`. A control input adds to it.
+    /// How much the delay lines feed each other, 0 to 1. A control input adds to it.
     pub diffusion: Param<Mix>,
-    /// The depth of the modulation of the lines' lengths, `0` to `1`. A control input adds to it.
+    /// How much the lengths of the delay lines wobble, 0 to 1. A control input adds to it.
     pub depth: Param<Mix>,
-    /// The rate of the modulation, 0.05 Hz to 5 Hz. A control input moves it in octaves.
+    /// How many times a second they wobble, 0.05 to 5 Hz. A control input moves it in octaves.
     pub rate: Param<Hz>,
-    /// The share of the lines' feedback that goes through the shifter: `0` is the network with a
-    /// delay in its feedback, `1` shifts all of it. Starts at one half. A control input adds to
-    /// it.
+    /// How much of the echo goes through the pitch shifter each time round, starting at one half.
+    ///
+    /// At 0 no pitch changes, at 1 all of it climbs. A control input adds to it.
     pub amount: Param<Mix>,
-    /// Whether the reverb is frozen: the loop at gain one and the input muted. The shifted part
-    /// still loses what the dsp's bound takes, so only an `amount` of 0 goes round for ever. No
-    /// control input moves it.
+    /// Freezes the reverb: the loop stops losing level and new input is muted.
+    ///
+    /// The shifted part still dies away, so only an [`amount`](Self::amount) of 0 goes round for
+    /// ever. It has no control input.
     pub frozen: Param<bool>,
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
+    /// The gap before the reverb, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
     pub pre_delay: Param<Seconds>,
-    /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX). A control
-    /// input adds to it.
+    /// The width of the stereo image: 0 is mono, 1 the reverb's own.
+    ///
+    /// It goes up to [`WIDTH_MAX`](crate::WIDTH_MAX). A control input adds to it.
     pub width: Param<StereoWidth>,
-    /// The level of the output in decibels, [`WET_MIN`](crate::WET_MIN) to
-    /// [`WET_MAX`](crate::WET_MAX). A control input adds decibels.
+    /// The level of the output in decibels.
+    ///
+    /// It goes from [`WET_MIN`](crate::WET_MIN) to [`WET_MAX`](crate::WET_MAX). A control input
+    /// adds decibels.
     pub wet: Param<Db>,
 }
 
-/// A shimmer reverb as a node: the signal, of any width, through a pre-delay and a feedback delay
-/// network in whose feedback part of the sound goes through a pitch shifter, so that each trip
-/// round the lines adds the interval again, into a stereo wet output.
+/// A shimmer reverb: a tail that keeps climbing in pitch.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `Shimmer` over its table of line lengths near primes, as
-/// [`Fdn`](crate::Fdn)'s. The interval and the shifter's window are fixed when the node is built,
-/// because the dsp's gain bound and loop delay follow from them; a frame cannot step past its
-/// window, so an interval far down is moved up as the dsp's `PitchShifter` says. The output is the
-/// wet signal alone: the blend with the dry input is the graph's mix.
+/// It is a [`Fdn`](crate::Fdn) with a pitch shifter in its loop, so each trip round adds the
+/// interval once more. An octave up is the usual choice. The output is the echoes alone, in stereo.
 ///
-/// # Ports
+/// # Examples
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio inputs 1 to 3: the low, mid and high decay control inputs, mono, offsets in seconds;
-/// 3. audio inputs 4 to 6: the size, diffusion and depth control inputs, mono, offsets added to
-///    each;
-/// 4. audio input 7: the rate control input, mono, an offset in octaves;
-/// 5. audio input 8: the amount control input, mono, an offset added to the amount;
-/// 6. audio input 9: the pre-delay control input, mono, an offset in seconds;
-/// 7. audio input 10: the width control input, mono, an offset added to the width;
-/// 8. audio input 11: the wet control input, mono, an offset in decibels;
-/// 9. audio output 0: the stereo wet signal.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The network's controls start where [`Fdn`](crate::Fdn)'s do and the amount at one half. They
-/// are read every 16 frames (counted from frame 0 of the graph's outputs, so the output does not
-/// depend on where the blocks were cut) and moved on ramps of the dsp's own over 20 ms.
-///
-/// # Latency and idle
-///
-/// The latency is the dsp's, none: the delay of the shifter is in the loop. After the input stops
-/// the sound rings for the dsp's `Shimmer::tail`. The node reports idle once the dsp says the lines,
-/// the delayed feedback and the shifter are at exact rest (`Shimmer::is_at_rest`) and the pre-delay
-/// is too, which a lossless or frozen loop never is. It moves the dsp on over the skipped frames
-/// (`Shimmer::advance`), so what comes after is what a node called all along gives.
-///
-/// A node first called past frame 0 of the graph's outputs starts its phases there.
-///
-/// # Example
+/// A shimmer an octave up (1200 *cents*, hundredths of a semitone), and one click in:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::{PitchShift, Shimmer};
+/// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
 /// let octave = PitchShift::new(1_200.0).unwrap();
-/// let (mut shimmer, _controls) =
-///     Shimmer::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT, octave);
-/// let (declaration, _processor) = prepare_alone(&mut shimmer, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 12);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut shimmer, knobs) =
+///     Shimmer::<f32>::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT, octave);
+/// knobs.pre_delay.store(Seconds::new(0.02)); // 960 frames
+///
+/// let mut rig = NodeRig::prepare(&mut shimmer, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<12>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..16 {
+///     let mut input = rig.audio_input_mut(signal);
+///     input.plane_mut(0).fill(0.0);
+///     if block == 0 {
+///         input.plane_mut(0)[0] = 1.0; // the click
+///     }
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(rig.audio_output(out).plane(0));
+/// }
+/// assert!(heard[..960].iter().all(|&y| y == 0.0));
+/// assert!(heard[960..].iter().any(|&y| y != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio inputs 1 to 3 | the low, mid and high decay control inputs, mono: seconds |
+/// | audio inputs 4 to 6 | the size, diffusion and depth control inputs, mono |
+/// | audio input 7 | the rate control input, mono: octaves |
+/// | audio input 8 | the amount control input, mono |
+/// | audio input 9 | the pre-delay control input, mono: seconds |
+/// | audio input 10 | the width control input, mono |
+/// | audio input 11 | the wet control input, mono: decibels |
+/// | audio output 0 | the echoes, stereo |
+///
+/// # Choosing the settings
+///
+/// The interval and the shifter's window are fixed when the node is built. An interval far down is
+/// moved up, as `PitchShifter` in `tutti-dsp-stft` explains. The other knobs start where
+/// [`Fdn`](crate::Fdn)'s do, and the amount at one half.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency: the shifter's delay is inside the loop. After the input stops it rests
+/// only once it is exactly silent inside, which can take far longer than its audible tail. A
+/// lossless or frozen loop never rests. See [Resting and skipping](crate#resting-and-skipping).
+///
+/// A node first called after the graph started begins its wobble at that call.
 #[derive(Debug)]
 pub struct Shimmer<F> {
     map: ChannelMap,
@@ -132,10 +151,24 @@ pub struct Shimmer<F> {
 }
 
 impl<F: Float + FftFloat> Shimmer<F> {
-    /// A shimmer of `lines` lines (from 1 to [`MAX_FDN_LINES`](crate::MAX_FDN_LINES), clamped to
-    /// them) over a signal of `map`, whose decays stop at `max_decay` and whose feedback moves by
-    /// `interval` each trip, and the cells that move it. The shifter's window is 1024 frames with
-    /// a hop of 256.
+    /// Creates a shimmer of `lines` delay lines that shifts by `interval` each trip, and its knobs.
+    ///
+    /// `lines` is kept from 1 to [`MAX_FDN_LINES`](crate::MAX_FDN_LINES), and `max_decay` is the
+    /// longest decay time. The shifter's window is 1024 frames with a hop of 256; see
+    /// [`with_window`](Self::with_window).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_reverb::MaxDecay;
+    /// use tutti_nodes_reverb::{PitchShift, Shimmer};
+    /// use tutti_units::Mix;
+    ///
+    /// let fifth = PitchShift::new(700.0).unwrap();
+    /// let (_node, knobs) = Shimmer::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT, fifth);
+    /// assert_eq!(knobs.amount.load(), Mix::new(0.5).unwrap());
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -176,8 +209,27 @@ impl<F: Float + FftFloat> Shimmer<F> {
         (node, controls)
     }
 
-    /// The same shimmer whose shifter runs on windows of `window` frames, `hop` apart. A pair
-    /// whose windows do not add to a constant is refused when the node is prepared.
+    /// Sets the shifter's window to `window` frames, one every `hop` frames.
+    ///
+    /// A longer window is smoother on low notes and blurs sharp sounds. A window and hop whose
+    /// overlaps do not add to a constant are refused when the graph prepares the node.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_reverb::MaxDecay;
+    /// use tutti_nodes_reverb::{HopSize, PitchShift, Shimmer, WindowLength};
+    /// use tutti_units::Samples;
+    ///
+    /// let octave = PitchShift::new(1_200.0).unwrap();
+    /// let (node, _knobs) = Shimmer::<f32>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT, octave);
+    /// let smoother = node.with_window(
+    ///     WindowLength::new(Samples::new(2_048)).unwrap(),
+    ///     HopSize::new(Samples::new(512)).unwrap(),
+    /// );
+    /// # let _ = smoother;
+    /// ```
     #[must_use]
     pub fn with_window(mut self, window: WindowLength, hop: HopSize) -> Self {
         self.window = window;

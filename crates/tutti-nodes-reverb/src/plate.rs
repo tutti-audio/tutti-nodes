@@ -20,114 +20,123 @@ const RATE_MIN: Hz = Hz::new(0.05);
 /// The fastest rate of the modulation, 5 Hz.
 const RATE_MAX: Hz = Hz::new(5.0);
 
-/// The cells an app writes to move a [`Plate`]; clones share the cells.
+/// The knobs of a [`Plate`].
 ///
-/// Each control is kept in its range where the reverb reads it, after the control input has moved
-/// it; a cell keeps what was written.
+/// Clones are the same knobs. A knob keeps what you wrote. The node limits it to its range when it
+/// reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct PlateControls {
-    /// The time the tank's loop of eight delays takes to fall 60 dB, from 50 ms to the `max_decay` the
-    /// node was built with. The lattices make the slowest frequency take up to 1.75 times as long. A
-    /// control input adds seconds.
+    /// How long the sound takes to fall by 60 dB, from 50 ms to the node's `max_decay`.
+    ///
+    /// It is the time of the loop of the plate's eight delays. The slowest frequency can take up to
+    /// 1.75 times as long. A control input adds seconds.
     pub decay: Param<Seconds>,
-    /// The damping, `0` to `1`: the pole of the one-pole low-pass in each half of the tank is
-    /// `damping * 0.999`. A control input adds to it.
+    /// The damping, 0 to 1: how fast the high frequencies die away. A control input adds to it.
+    ///
+    /// The pole of the low-pass in each half of the loop is `damping * 0.999`.
     pub damping: Param<Mix>,
-    /// The input bandwidth: the cutoff of the one-pole low-pass the input goes through, from 10 Hz to
-    /// 0.9 of Nyquist. A control input moves it in octaves.
+    /// The highest frequency let into the plate, from 10 Hz to 0.9 of half the sample rate.
+    ///
+    /// It is the cutoff of a gentle low-pass filter. A control input moves it in octaves.
     pub bandwidth: Param<Hz>,
-    /// How diffuse the lattices are, `0` (plain delays) to `1` (the paper's coefficients). A control
-    /// input adds to it.
+    /// How smeared the echoes are: 0 gives distinct echoes, 1 the paper's full smoothness.
+    ///
+    /// A control input adds to it.
     pub diffusion: Param<Mix>,
-    /// The depth of the modulation of the two decay-diffusion-1 lattices: at `1` their delays move 16
-    /// frames at 29761 Hz (scaled to the rate) either way, at `0` not at all. A control input adds to
-    /// it.
+    /// How much two of the plate's delays wobble, 0 to 1. A control input adds to it.
+    ///
+    /// At 1 they move 16 frames either way at 29761 Hz.
     pub depth: Param<Mix>,
-    /// The rate of that modulation, 0.05 Hz to 5 Hz. A control input moves it in octaves.
+    /// How many times a second they wobble, 0.05 to 5 Hz. A control input moves it in octaves.
     pub rate: Param<Hz>,
-    /// Whether the reverb is frozen: the loop at gain one and the input muted, so what is in the
-    /// reverb goes round for ever. The change ramps over 20 ms; the controls written while frozen
-    /// apply when it thaws. A frozen reverb never reports idle. No control input moves it.
+    /// Freezes the reverb: what is in it goes round for ever, and new input is muted.
+    ///
+    /// The change takes 20 ms. Other settings written meanwhile apply when it thaws. It has no
+    /// control input.
     pub frozen: Param<bool>,
-    /// The pre-delay, `0` to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY). A control input adds seconds.
+    /// The gap before the reverb, 0 to [`MAX_PRE_DELAY`](crate::MAX_PRE_DELAY).
+    ///
+    /// A control input adds seconds.
     pub pre_delay: Param<Seconds>,
-    /// The width of the stereo image, `0` (mono) to [`WIDTH_MAX`](crate::WIDTH_MAX); `1` leaves the
-    /// plate's own. A control input adds to it.
+    /// The width of the stereo image: 0 is mono, 1 the plate's own.
+    ///
+    /// It goes up to [`WIDTH_MAX`](crate::WIDTH_MAX). A control input adds to it.
     pub width: Param<StereoWidth>,
-    /// The level of the output in decibels, [`WET_MIN`](crate::WET_MIN) to
-    /// [`WET_MAX`](crate::WET_MAX). A control input adds decibels.
+    /// The level of the output in decibels.
+    ///
+    /// It goes from [`WET_MIN`](crate::WET_MIN) to [`WET_MAX`](crate::WET_MAX). A control input
+    /// adds decibels.
     pub wet: Param<Db>,
 }
 
-/// A plate reverb as a node: the signal, of any width, through a pre-delay and Dattorro's plate, a
-/// bandwidth filter, four input diffusers and a tank of two halves wired in a figure eight, into a
-/// stereo wet output.
+/// A plate reverb: the bright, dense sound of a studio's ringing sheet of metal.
 ///
-/// The reverb is `tutti-dsp-reverb`'s `PlateReverb` (Jon Dattorro, "Effect Design, Part 1", *JAES*
-/// 45(9), 1997): the mean of the input's channels feeds the plate, and seven taps inside the tank
-/// feed each of the two output channels. The output is the wet signal alone: the blend with the dry
-/// input is the graph's mix.
+/// The mean of the input's channels goes into a stereo output, which holds the echoes alone.
 ///
-/// # Ports
-///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the decay control input, mono, an offset in seconds;
-/// 3. audio input 2: the damping control input, mono, an offset added to the damping;
-/// 4. audio input 3: the bandwidth control input, mono, an offset in octaves;
-/// 5. audio inputs 4 and 5: the diffusion and depth control inputs, mono, offsets added to each;
-/// 6. audio input 6: the rate control input, mono, an offset in octaves;
-/// 7. audio input 7: the pre-delay control input, mono, an offset in seconds;
-/// 8. audio input 8: the width control input, mono, an offset added to the width;
-/// 9. audio input 9: the wet control input, mono, an offset in decibels;
-/// 10. audio output 0: the stereo wet signal.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The controls start at the paper's table: a decay of 1.8 s, a damping of 0.0005, a bandwidth of
-/// 20 kHz, full diffusion and no modulation (a depth of 0, a rate of 1 Hz), and the pre-delay at
-/// none, the width at 1 and the level at 0 dB. The reverb reads the controls every 16 frames
-/// (counted from frame 0 of the graph's outputs, so the output does not depend on where the blocks
-/// were cut) and moves them on ramps of its own over 20 ms; the pre-delay moves at no more than the
-/// dsp delay's `DELAY_SLEW`. The reverb's freeze mode is the `frozen` setting.
-///
-/// # Latency, tail and idle
-///
-/// The latency is none. With the signal and every control input silent the node reports idle when
-/// the plate's tail has run, clearing the plate and the pre-delay in that call, or when the plate
-/// and the pre-delay are exactly at rest (`PlateReverb::is_at_rest`), clearing nothing, whichever
-/// comes first. The tail is the dsp's `PlateReverb::tail` to the idle floor of 120 dB, and the
-/// longest the pre-delay can be at present, and follows the controls; where the dsp proves none
-/// (`Tail::Unknown`, a modulation that costs more per trip than the decay takes away) only the
-/// exact rest reports. A frozen plate that keeps sound is never at rest and never reports.
-///
-/// A write to a cell wakes a skipped node. The modulation's phase runs with the chunks of 32 frames
-/// since the plate was last cleared. The first call after a skip moves the plate
-/// (`PlateReverb::advance`), the pre-delay, the width and the level on by the frames skipped, on the
-/// controls they had, before it reads a cell, so the plate that was skipped and the plate that
-/// rendered the silence are at the same phase and the same point of every ramp, with every line
-/// empty, and give the same bits. A node first called past frame 0 of the graph's outputs takes the
-/// frames before it as skipped, and takes its controls at once.
-///
-/// # Example
+/// # Examples
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
 /// use tutti_dsp_reverb::MaxDecay;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_reverb::Plate;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut plate, controls) = Plate::<f32>::new(ChannelMap::MONO, MaxDecay::DEFAULT);
-/// controls.decay.store(Seconds::new(3.0));
-/// let (declaration, _processor) = prepare_alone(&mut plate, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 10);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut plate, knobs) = Plate::<f32>::new(ChannelMap::MONO, MaxDecay::DEFAULT);
+/// knobs.pre_delay.store(Seconds::new(0.02)); // 960 frames
+///
+/// let mut rig = NodeRig::prepare(&mut plate, RenderConfig::default())?;
+/// let [signal, ..] = rig.declaration().audio_inputs().indices::<10>()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut heard = Vec::new();
+/// for block in 0..16 {
+///     let mut input = rig.audio_input_mut(signal);
+///     input.plane_mut(0).fill(0.0);
+///     if block == 0 {
+///         input.plane_mut(0)[0] = 1.0; // the click
+///     }
+///     # let start = OutputFrame::new(Frame::new(block * 512), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(rig.audio_output(out).plane(0));
+/// }
+/// assert!(heard[..960].iter().all(|&y| y == 0.0));
+/// assert!(heard[960..].iter().any(|&y| y != 0.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the decay control input, mono: seconds |
+/// | audio input 2 | the damping control input, mono |
+/// | audio input 3 | the bandwidth control input, mono: octaves |
+/// | audio inputs 4 and 5 | the diffusion and depth control inputs, mono |
+/// | audio input 6 | the rate control input, mono: octaves |
+/// | audio input 7 | the pre-delay control input, mono: seconds |
+/// | audio input 8 | the width control input, mono |
+/// | audio input 9 | the wet control input, mono: decibels |
+/// | audio output 0 | the echoes, stereo |
+///
+/// # Starting settings
+///
+/// They follow the table of the paper below: a decay of 1.8 s, a damping of 0.0005, a bandwidth of
+/// 20 kHz, full diffusion and no wobble (rate 1 Hz). There is no pre-delay, the width is 1 and the
+/// wet level 0 dB.
+///
+/// # Algorithm
+///
+/// The plate is Jon Dattorro's ("Effect Design, Part 1", *JAES* 45(9), 1997): a bandwidth filter,
+/// four diffusers and a loop of two halves in a figure of eight. Seven taps inside the loop feed
+/// each output.
+///
+/// # Latency, tail and idle
+///
+/// The node has no latency. Its tail follows the decay, the damping and the pre-delay. Where the
+/// wobble makes it impossible to say, the node rests only once it is exactly silent inside. See
+/// [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug)]
 pub struct Plate<F> {
     map: ChannelMap,
@@ -144,7 +153,21 @@ pub struct Plate<F> {
 }
 
 impl<F: Float> Plate<F> {
-    /// A plate over a signal of `map`, whose decay stops at `max_decay`, and the cells that move it.
+    /// Creates a plate for a signal with the channels of `map`, and its knobs.
+    ///
+    /// `max_decay` is the longest decay time the knob can ask for.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_dsp_reverb::MaxDecay;
+    /// use tutti_nodes_reverb::Plate;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, knobs) = Plate::<f32>::new(ChannelMap::MONO, MaxDecay::DEFAULT);
+    /// assert_eq!(knobs.decay.load(), Seconds::new(1.8));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, max_decay: MaxDecay) -> (Self, PlateControls) {
         let cells = Cells::new(true);
@@ -178,8 +201,8 @@ impl<F: Float> Plate<F> {
     }
 }
 
-/// The dsp controls for the decay in seconds, the damping, the bandwidth in hertz, the diffusion, the
-/// depth and the rate, in that order.
+/// The dsp controls for the decay in seconds, the damping, the bandwidth in hertz, the diffusion,
+/// the depth and the rate, in that order.
 fn aim(values: [f64; 6]) -> Aim {
     Aim {
         decay: Some(Seconds::new(values[0])),

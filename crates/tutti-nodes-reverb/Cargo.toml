@@ -3,7 +3,7 @@ name = "tutti-nodes-reverb"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Reverb nodes for the tutti graph: Freeverb, a feedback delay network, a shimmer, a plate, a spring, early reflections and a decorrelator over tutti-dsp-reverb, with a pre-delay, a width and a wet level, each control a cell and a control input"
+description = "Reverb for an audio graph: rooms, halls, a plate, a spring, convolution and shimmer"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -65,6 +65,9 @@ tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
+# The examples play a tone through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "reverb"
