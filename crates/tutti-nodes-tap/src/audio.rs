@@ -3,6 +3,7 @@
 use crate::Pull;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
+use std::sync::atomic::{Ordering, fence};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -54,8 +55,8 @@ struct Mark {
 /// are lost. The loss is counted in [`AudioTapReader::losses`]. The [`Span`] that comes after
 /// them says how many they were.
 ///
-/// A jump of the output frame, as after a seek, starts a new span too. The span counts it in its
-/// [`gap`](Span::gap), and not in [`lost`](Span::lost).
+/// A jump of the output frame, as after a seek, starts a new span too. Skipped frames are not
+/// counted as [`lost`](Span::lost), only in the [`gap`](Span::gap).
 ///
 /// # Latency, tail and idle
 ///
@@ -244,6 +245,8 @@ impl<F: Float> Processor<F> for Tap<F> {
         if take < frames {
             let lost = (frames - take) as u64;
             w.lost_count += lost;
+            // Whoever reads this count finds the frames accepted before the loss in the queue.
+            fence(Ordering::Release);
             w.lost.add(Losses::lost(lost));
         }
     }
@@ -259,7 +262,7 @@ pub struct Span {
     /// How much further on this span starts than the previous one ended.
     ///
     /// Frames in between were [lost](Self::lost), or skipped by a jump ahead. It is zero for the
-    /// first span, for a span that carries straight on, and after a jump back.
+    /// first span, and for one that starts where the previous one ended, or before that.
     pub gap: Samples,
     /// How many frames were lost to a full queue between the previous span and this one.
     ///

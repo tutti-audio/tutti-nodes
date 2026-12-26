@@ -261,6 +261,51 @@ fn a_span_counts_the_lost_frames_apart_from_a_jump() {
 }
 
 #[test]
+fn a_loss_is_with_the_span_after_it_when_several_are_waiting() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut block = |start, frames| {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    };
+    // 0..10 fit, 10..17 are lost, and 17..20 fit into the room that one read makes.
+    block(0, 8);
+    block(8, 5);
+    block(13, 4);
+    let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(4));
+    let first = reader.pull(buffer.as_planes_mut()).ready().unwrap();
+    block(17, 3);
+    // A read into no frames takes nothing, the count neither.
+    let mut empty = PlanesBuf::<f32>::zero(reader.channels(), Samples::ZERO);
+    let mut spans = vec![first];
+    for _ in 0..3 {
+        assert_eq!(reader.pull(empty.as_planes_mut()), Pull::Starved);
+        spans.push(reader.pull(buffer.as_planes_mut()).ready().unwrap());
+    }
+    let counts: Vec<_> = spans
+        .iter()
+        .map(|span| (span.start.get(), span.frames.get(), span.lost.get()))
+        .collect();
+    assert_eq!(counts, [(0, 4, 0), (4, 4, 0), (8, 2, 0), (17, 3, 7)]);
+}
+
+#[test]
+fn a_tap_prepared_again_goes_on_counting_what_is_lost() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut spans = Vec::new();
+    for start in [0, 100, 200] {
+        let mut rig = rig(&mut tap);
+        let port = audio_input(&rig);
+        fill(&mut rig, port, 16, start);
+        run(&mut rig, 16, start);
+        spans.extend(drain(&mut reader, 16).into_iter().map(|(span, _)| span));
+    }
+    let lost: Vec<_> = spans.iter().map(|span| span.lost.get()).collect();
+    assert_eq!(lost, [0, 6, 6]);
+}
+
+#[test]
 fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
     let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
     let mut rig = rig(&mut tap);
