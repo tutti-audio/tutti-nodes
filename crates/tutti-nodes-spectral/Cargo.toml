@@ -3,7 +3,7 @@ name = "tutti-nodes-spectral"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spectral nodes for the tutti graph: a pitch shifter, a denoiser, a harmonic/percussive separation and a vocoder over the short-time Fourier transform of tutti-dsp"
+description = "Nodes for an audio graph that change a sound frequency by frequency: pitch shift, noise removal, separation and vocoder"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -74,6 +74,9 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The dsp processors, the oracles of the nodes' output, latency and tail.
 tutti-dsp-stft = { workspace = true, features = ["fft"] }
 tutti-dsp-spectral-mask = { workspace = true, features = ["stft"] }
+# The examples play a tone through a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "spectral"

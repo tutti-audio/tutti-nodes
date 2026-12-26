@@ -1,4 +1,4 @@
-//! The gain rules of a denoiser with their settings as controls.
+//! The rules of a denoiser, with their settings as knobs.
 
 use core::ops::RangeInclusive;
 use tutti_buffers::Float;
@@ -12,48 +12,71 @@ use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param, ParamValue};
 use tutti_units::Quantity;
 
-/// The cells an app writes to move a [`SpectralSubtraction`]; clones share the cells.
+/// The knobs of [`SpectralSubtraction`]. Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SubtractionControls {
-    /// The over-subtraction factor. A control input adds to it, and the sum stops at
-    /// [`OverSubtraction::MIN`] and [`OverSubtraction::MAX`].
+    /// How many times the noise is taken off, from 1 to 20: more removes more noise and more of the
+    /// signal. Its control input is added, and the sum kept in that range.
     pub over_subtraction: Param<OverSubtraction>,
-    /// The spectral floor, the least gain a bin gets. A control input adds to it.
+    /// The least gain a frequency gets, from 0 to 1. A little above 0 leaves some noise, which
+    /// hides odd leftovers. Its control input is added to it.
     pub floor: Param<SpectralFloor>,
 }
 
-/// The cells an app writes to move a [`Wiener`] or a [`LogSpectralAmplitude`]; clones share the
-/// cells.
+/// The knobs of [`Wiener`] and [`LogSpectralAmplitude`]. Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct SmoothedControls {
-    /// The weight of the decision-directed estimate. A control input adds to it, and the sum
-    /// stops at [`Smoothing::MIN`] and [`Smoothing::MAX`].
+    /// How much the last piece counts in the estimate of the noise against the signal, from 0 to
+    /// 0.999. More sounds calmer and blurs the starts of notes. Its control input is added, and the
+    /// sum kept in that range.
     pub smoothing: Param<Smoothing>,
-    /// The spectral floor, the least gain a bin gets. A control input adds to it.
+    /// The least gain a frequency gets, from 0 to 1. Its control input is added to it.
     pub floor: Param<SpectralFloor>,
 }
 
-/// A [`GainRule`] a [`Denoiser`](crate::Denoiser) takes, with its settings as controls: the three
-/// of `tutti-dsp-spectral-mask`, or a rule of the app's own.
+/// A [`GainRule`] that a [`Denoiser`](crate::Denoiser) can use, with its settings as knobs.
+///
+/// The three rules of `tutti-dsp-spectral-mask` implement it:
+/// [`SpectralSubtraction`], [`Wiener`] and
+/// [`LogSpectralAmplitude`]. Implement it for a rule of your own.
+///
+/// # Examples
+///
+/// What the node does with a rule when it is added to a graph:
+///
+/// ```
+/// use tutti_nodes_spectral::{Ports, SpectralSubtraction, TunedRule};
+///
+/// let rule = SpectralSubtraction::default();
+/// let knobs = rule.cells();
+/// let mut ports = Ports::new();
+/// let _wired = SpectralSubtraction::wire(&knobs, &mut ports);
+/// // One control input for each of its two settings.
+/// assert_eq!(ports.audio_inputs().len(), 2);
+/// ```
 pub trait TunedRule: GainRule + Clone + Send + 'static {
-    /// The cells an app writes.
+    /// The knobs of the rule.
     type Cells: Controls + Clone + Send + core::fmt::Debug + 'static;
 
-    /// The controls of a prepared node, which read the cells and the control inputs.
+    /// What the running node reads the knobs and control inputs with.
     type Wired: Send + 'static;
 
-    /// New cells at the rule's settings.
+    /// Returns new knobs set to the rule's settings.
     fn cells(&self) -> Self::Cells;
 
-    /// Adds a control input to `ports` for each control of `cells`.
+    /// Adds a control input to `ports` for each knob of `cells`. See [`TunedRule`] for an example.
     fn wire(cells: &Self::Cells, ports: &mut Ports) -> Self::Wired;
 
-    /// Whether every control input is silent in this block.
+    /// Returns whether every control input is silent in this block.
+    ///
+    /// See [`TunedRule`] for how `wired` is made.
     fn is_silent<F: Float>(wired: &Self::Wired, inputs: &AudioInputs<'_, '_, F>) -> bool;
 
-    /// Reads the controls, at `at` (the inputs and a frame of the block) or, with `None`, from the
-    /// cells alone, and gives the rule the settings that moved. It neither allocates nor resets
-    /// what the rule keeps of earlier frames.
+    /// Reads the settings and gives the rule those that changed.
+    ///
+    /// `at` is the inputs and a frame of the block, or `None` to read the knobs alone. It runs on
+    /// the audio thread, so it must not allocate, and it must keep what the rule remembers of
+    /// earlier pieces. See [`TunedRule`] for how `wired` is made.
     fn aim<F: Float>(
         &mut self,
         wired: &mut Self::Wired,
@@ -61,7 +84,7 @@ pub trait TunedRule: GainRule + Clone + Send + 'static {
     );
 }
 
-/// Two controls of a rule, the second its spectral floor.
+/// The two control inputs of a built-in rule: its own setting and the floor.
 #[derive(Debug)]
 pub struct RuleWiring<U: ParamValue> {
     first: Control<U>,

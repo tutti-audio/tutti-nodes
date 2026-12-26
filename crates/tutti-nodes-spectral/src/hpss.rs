@@ -1,4 +1,4 @@
-//! The harmonic/percussive separation node and its controls.
+//! The node that splits tones from drum hits, and its knobs.
 
 use crate::geometry::cola;
 use crate::stream::{Engine, Streamed, ring};
@@ -14,78 +14,103 @@ use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::SampleRate;
 
-/// The cells an app writes to move an [`Hpss`]; clones share the cells.
+/// The knobs of an [`Hpss`]. Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct HpssControls {
-    /// The kind of mask rule.
+    /// Whether each frequency goes whole to one side (binary) or is shared between them (soft).
     pub mask: Param<MaskKind>,
-    /// The margin of a binary mask, a factor. A control input adds to it, and the sum stops at
-    /// [`Margin::MIN`] and [`Margin::MAX`].
+    /// How much stronger one side must be to take a frequency, for a binary mask. Its control input
+    /// is added, and the sum kept from [`Margin::MIN`] to [`Margin::MAX`].
     pub margin: Param<Margin>,
-    /// The power of a soft mask, an exponent. A control input adds to it, and the sum stops at
-    /// [`Power::MIN`] and [`Power::MAX`].
+    /// How sharply a soft mask decides. Its control input is added, and the sum kept from
+    /// [`Power::MIN`] to [`Power::MAX`].
     pub power: Param<Power>,
-    /// The window of the median along frequency, in bins.
+    /// How many neighbouring frequencies are compared to find what is spread out: an odd number.
     pub frequency: Param<KernelLength>,
-    /// The window of the median along time, in analysis frames, up to the longest the node was
-    /// built with ([`Hpss::with_longest_time`]): a longer one reads as that. It moves no latency.
+    /// How many pieces over time are compared to find what is steady: an odd number.
+    ///
+    /// One longer than the node was built for reads as the longest. It does not change the latency.
     pub time: Param<KernelLength>,
 }
 
-/// The harmonic/percussive separation of a signal over `tutti_dsp_spectral_mask::Hpss`: what is
-/// steady along time on the harmonic output, what is broad along frequency on the percussive one,
-/// both from one analysis and one pass of the medians.
+/// Splits a signal into its steady tones and its sudden hits.
 ///
-/// The node starts at the settings of the dsp's [`HpssConfig`]. The mask rule and the windows of
-/// both medians are [controls](HpssControls). The longest window along time sets the latency, so it
-/// is fixed when the node is built: the config's, or a longer one given to
-/// [`with_longest_time`](Self::with_longest_time). Under a soft rule, and under a binary
-/// one with no margin, the two outputs sum to the input late by the latency. Under a binary rule
-/// with a margin above 1, what neither mask takes is on neither output. One mask serves every
-/// channel, so a stereo image stays.
+/// The name is short for *harmonic/percussive source separation*. A sustained note stays at the
+/// same frequencies over time: that is the harmonic part. A drum hit is spread over many
+/// frequencies at once: that is the percussive part. Each comes out on its own output.
+///
+/// With a soft mask, the default, the two outputs add up to the input, delayed by the latency. So
+/// do they with a binary mask and a margin of 1. With a larger margin, what neither side claims is
+/// on neither output. One mask serves every channel, so a stereo image stays put.
 ///
 /// # Ports
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the margin control input, mono, added to the margin;
-/// 3. audio input 2: the power control input, mono, added to the power;
-/// 4. audio output 0: the harmonic part, of the signal's map;
-/// 5. audio output 1: the percussive part, of the signal's map.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | margin control input, mono: added to the margin |
+/// | audio input 2 | power control input, mono: added to the power |
+/// | audio output 0 | the harmonic part, with the signal's channels |
+/// | audio output 1 | the percussive part, with the signal's channels |
 ///
-/// # Controls
-///
-/// The controls are read at every frame that is a multiple of 16 counted from frame 0 of the
-/// graph's outputs, and apply from the next analysis frame.
+/// The [knobs](HpssControls) are read as [Changing a control](crate#changing-a-control) says.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp's: the window and the lookahead of the longest median along time,
-/// `longest.half()` hops, whatever window along time is in force. After the last nonzero input both outputs end within the latency and the
-/// dsp's tail (a window less one frame). The node then writes zeros and reports idle. The next
-/// nonzero input starts the stream again from silence at its frame. A sample of the input that is
-/// not finite reads as 0.
+/// To know whether a sound is steady, the node must look ahead. The latency is the window plus
+/// half the longest time comparison, in hops. It stays the same whatever that knob reads. The
+/// longest is fixed when the node is built, by
+/// [`with_longest_time`](Self::with_longest_time).
 ///
-/// # Example
+/// After the input falls silent both outputs end within the latency and one more window, and the
+/// node rests. A NaN or infinity in the input reads as 0.
+///
+/// # Examples
+///
+/// A steady tone comes out of the harmonic output, and next to nothing out of the percussive one.
+/// The node runs alone here, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spectral::{HopSize, Hpss, HpssConfig, MaskKind, WindowLength};
+/// use tutti_nodes_spectral::{HopSize, Hpss, HpssConfig, WindowLength};
 /// use tutti_units::Samples;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::Frame;
 ///
-/// let (mut hpss, controls) = Hpss::<f32>::new(
-///     ChannelMap::MONO,
-///     WindowLength::new(Samples::new(1_024)).unwrap(),
-///     HopSize::new(Samples::new(256)).unwrap(),
-///     HpssConfig::default(),
-/// )?;
-/// controls.mask.store(MaskKind::Binary);
-/// let (declaration, _processor) = prepare_alone(&mut hpss, &RenderConfig::default()).unwrap();
-/// assert_eq!(declaration.audio_outputs().len(), 2);
-/// // The window and 8 hops of lookahead.
-/// assert_eq!(declaration.latency().get(), Samples::new(1_024 + 8 * 256));
-/// # Ok::<(), tutti_nodes_spectral::StftError>(())
+/// let window = WindowLength::new(Samples::new(1_024)).ok_or("window")?;
+/// let hop = HopSize::new(Samples::new(256)).ok_or("hop")?;
+/// let (mut hpss, _knobs) =
+///     Hpss::<f32>::new(ChannelMap::MONO, window, hop, HpssConfig::default())?;
+///
+/// let mut rig = NodeRig::prepare(&mut hpss, RenderConfig::default()).map_err(|e| e.to_string())?;
+/// // The window, and 8 hops to look ahead.
+/// let latency = 1_024 + 8 * 256;
+/// assert_eq!(rig.declaration().latency().get(), Samples::new(latency));
+/// let [signal, _margin, _power] = rig.declaration().audio_inputs().indices()?;
+/// let [harmonic, percussive] = rig.declaration().audio_outputs().indices()?;
+/// let tone = |hz: f32, n: usize| (std::f32::consts::TAU * hz * n as f32 / 48_000.0).sin();
+/// let (mut steady, mut hits) = (Vec::new(), Vec::new());
+/// for block in 0..64usize {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0)[..512].iter_mut().enumerate() {
+///         *x = tone(1_500.0, block * 512 + i);
+///     }
+/// #     let start = OutputFrame::new(
+/// #         Frame::new(block as u64 * 512),
+/// #         Alignment::ZERO,
+/// #         Arrival::ZERO,
+/// #     );
+///     rig.run(Samples::new(512), start)?;
+///     steady.extend_from_slice(&rig.audio_output(harmonic).plane(0)[..512]);
+///     hits.extend_from_slice(&rig.audio_output(percussive).plane(0)[..512]);
+/// }
+///
+/// for n in 16_384..32_768 {
+///     // Together they are the input, late by the latency.
+///     assert!((steady[n] + hits[n] - tone(1_500.0, n - latency)).abs() < 0.001);
+///     // And nearly all of it is on the harmonic side.
+///     assert!(hits[n].abs() < 0.05);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Hpss<F> {
@@ -98,13 +123,30 @@ pub struct Hpss<F> {
 }
 
 impl<F: Float + FftFloat> Hpss<F> {
-    /// A separation of `map` with a Hann window of `window` frames advanced by `hop`, under
-    /// `config`, and the cells that move it. A margin or a power `config`'s rule does not state
-    /// starts at [`Margin::NONE`] or [`Power::WIENER`].
+    /// Creates a separation for the channels of `map`, starting at `config`, and its knobs.
+    ///
+    /// A margin or power that `config` does not give starts at [`Margin::NONE`] or
+    /// [`Power::WIENER`].
     ///
     /// # Errors
     ///
-    /// A [`StftError`] when the squared window does not overlap-add to a constant at that hop.
+    /// Returns a [`StftError`] if the hop is not a quarter of the window or that divided by a whole
+    /// number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spectral::{HopSize, Hpss, HpssConfig, MaskKind, Margin, WindowLength};
+    /// use tutti_units::Samples;
+    ///
+    /// let window = WindowLength::new(Samples::new(2_048)).ok_or("window")?;
+    /// let hop = HopSize::new(Samples::new(512)).ok_or("hop")?;
+    /// let (_node, knobs) = Hpss::<f32>::new(ChannelMap::STEREO, window, hop, HpssConfig::default())?;
+    /// assert_eq!(knobs.mask.load(), MaskKind::Soft);
+    /// assert_eq!(knobs.margin.load(), Margin::NONE);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         map: ChannelMap,
         window: WindowLength,
@@ -134,8 +176,26 @@ impl<F: Float + FftFloat> Hpss<F> {
         Ok((node, controls))
     }
 
-    /// The same separation whose window along time can be moved up to `longest`, with the latency
-    /// of `longest`. A `longest` shorter than the config's window along time is that window.
+    /// Lets the time comparison be raised up to `longest` while playing, at the cost of its
+    /// latency.
+    ///
+    /// A `longest` shorter than the one in the starting settings changes nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spectral::{HopSize, Hpss, HpssConfig, KernelLength, WindowLength};
+    /// use tutti_units::Samples;
+    ///
+    /// let window = WindowLength::new(Samples::new(2_048)).ok_or("window")?;
+    /// let hop = HopSize::new(Samples::new(512)).ok_or("hop")?;
+    /// let (node, knobs) = Hpss::<f32>::new(ChannelMap::MONO, window, hop, HpssConfig::default())?;
+    /// let longer = KernelLength::new(31).ok_or("odd")?;
+    /// let node = node.with_longest_time(longer);
+    /// knobs.time.store(longer);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_longest_time(mut self, longest: KernelLength) -> Self {
         self.longest = longest.max(self.longest);

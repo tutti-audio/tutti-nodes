@@ -1,4 +1,4 @@
-//! The cross-synthesis (vocoder) node and its controls.
+//! The vocoder node and its knobs.
 
 use crate::geometry::cola;
 use crate::stream::{Engine, Streamed, ring};
@@ -12,31 +12,33 @@ use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate};
 
-/// What an app reads of a [`CrossSynthesizer`]. A clone reads the same count.
+/// What a [`CrossSynthesizer`] reports. Clones read the same count.
 #[derive(Clone, Debug)]
 pub struct CrossSynthesizerReadings {
-    /// The cutoffs refused ([`Losses::refused`]), since the node was built.
+    /// The settings of the [`lifter`](CrossSynthesizerControls::lifter) that were refused since the
+    /// node was built, in the [`refused`](Losses::refused) field.
     pub losses: Counter<Losses>,
 }
 
-/// The cells an app writes to move a [`CrossSynthesizer`], and what it reads of it; clones share
-/// both.
+/// The knob of a [`CrossSynthesizer`] and what it reports. Clones are the same.
 #[derive(Clone, Debug, Controls)]
 pub struct CrossSynthesizerControls {
-    /// The envelope's cepstral cutoff. It has to be under half the window: a cutoff that is not is
-    /// refused, the node keeps the one it has, and [`losses`](CrossSynthesizerReadings::losses)
-    /// counts it.
+    /// How fine the outline of the modulator's sound is that the carrier takes on: a small value
+    /// follows only its broad shape, a large one more detail.
+    ///
+    /// It must be under half the window. A larger one is refused: the node keeps the one it has and
+    /// counts it in [`losses`](CrossSynthesizerReadings::losses).
     pub lifter: Param<Lifter>,
-    /// What the app reads of the node.
+    /// What the node reports.
     #[controls(skip)]
     pub readings: CrossSynthesizerReadings,
 }
 
-/// Why a [`CrossSynthesizer`] was not built.
+/// Why a [`CrossSynthesizer`] could not be created.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CrossSynthesizerError {
-    /// The window and hop give no transform.
+    /// The hop does not fit the window.
     #[error(transparent)]
     Geometry(#[from] StftError),
     /// The window is odd, or the lifter does not fit it.
@@ -49,49 +51,77 @@ pub enum CrossSynthesizerError {
 #[error("the node's count of refused cutoffs is already a processor's")]
 struct AlreadyPrepared;
 
-/// A spectral cross-synthesizer, or vocoder, over `tutti_dsp_spectral_mask::CrossSynthesizer`: the
-/// spectral envelope of the carrier replaced, frame by frame, by the modulator's.
+/// A *vocoder*: makes one sound speak with the shape of another.
 ///
-/// Each channel of the carrier takes the envelope of the same channel of the modulator. The
-/// envelope is smoothed by the [`Lifter`], its cepstral cutoff, a
-/// [control](CrossSynthesizerControls) read at every frame that is a multiple of 16 counted from
-/// frame 0 of the graph's outputs, which applies from the next analysis frame. The level follows
-/// the modulator: a silent modulator gives silence.
+/// It takes two signals. The **carrier** gives the pitch and texture, often a synthesizer chord.
+/// The **modulator** gives the changing shape, often a voice. The output is the carrier with the
+/// modulator's outline of loud and quiet frequencies, so the chord seems to talk.
+///
+/// Each channel of the carrier takes the shape of the same channel of the modulator. The level
+/// follows the modulator too: when it is silent, so is the output.
+///
+/// For how the sound is cut into pieces, see [Choosing the window and
+/// hop](crate::PitchShifter#choosing-the-window-and-hop).
 ///
 /// # Ports
 ///
-/// 1. audio input 0: the carrier, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the modulator, the key, of the carrier's map;
-/// 3. audio output 0: the carrier under the modulator's envelope, of the same map.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the carrier, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the modulator, with the same channels |
+/// | audio output 0 | the result, with the same channels |
+///
+/// It has no control input. The [lifter](CrossSynthesizerControls::lifter) is read every 16
+/// frames and applies from the next piece.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the window. After the last frame at which either input is nonzero the output ends
-/// within the latency and the transform's tail (a window less one frame). The node then writes
-/// zeros and reports idle. The next nonzero input starts the stream again from silence at its
-/// frame. A sample of an input that is not finite reads as 0.
+/// The latency is the window. After both inputs fall silent the output ends within two windows,
+/// and the node rests. A NaN or infinity in an input reads as 0.
 ///
-/// # Example
+/// # Examples
+///
+/// A sound given its own shape is unchanged, only late by the window. The node runs alone here,
+/// without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_spectral::{
-///     CrossSynthesizer, HopSize, Lifter, WindowLength,
-/// };
+/// use tutti_nodes_spectral::{CrossSynthesizer, HopSize, Lifter, WindowLength};
 /// use tutti_units::Samples;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::Frame;
 ///
-/// let (mut vocoder, controls) = CrossSynthesizer::<f32>::new(
-///     ChannelMap::MONO,
-///     WindowLength::new(Samples::new(1_024)).unwrap(),
-///     HopSize::new(Samples::new(256)).unwrap(),
-///     Lifter::new(30).unwrap(),
-/// )?;
-/// controls.lifter.store(Lifter::new(60).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut vocoder, &RenderConfig::default()).unwrap();
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_nodes_spectral::CrossSynthesizerError>(())
+/// let window = WindowLength::new(Samples::new(1_024)).ok_or("window")?;
+/// let hop = HopSize::new(Samples::new(256)).ok_or("hop")?;
+/// let lifter = Lifter::new(30).ok_or("lifter")?;
+/// let (mut vocoder, _knobs) =
+///     CrossSynthesizer::<f32>::new(ChannelMap::MONO, window, hop, lifter)?;
+///
+/// let mut rig = NodeRig::prepare(&mut vocoder, RenderConfig::default()).map_err(|e| e.to_string())?;
+/// let [carrier, modulator] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let tone = |hz: f32, n: usize| (std::f32::consts::TAU * hz * n as f32 / 48_000.0).sin();
+/// let mut heard = Vec::new();
+/// for block in 0..8usize {
+///     for (i, x) in rig.audio_input_mut(carrier).plane_mut(0)[..512].iter_mut().enumerate() {
+///         *x = tone(1_500.0, block * 512 + i);
+///     }
+///     for (i, x) in rig.audio_input_mut(modulator).plane_mut(0)[..512].iter_mut().enumerate() {
+///         *x = tone(1_500.0, block * 512 + i);
+///     }
+/// #     let start = OutputFrame::new(
+/// #         Frame::new(block as u64 * 512),
+/// #         Alignment::ZERO,
+/// #         Arrival::ZERO,
+/// #     );
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(&rig.audio_output(out).plane(0)[..512]);
+/// }
+///
+/// for n in 2_048..4_096 {
+///     assert!((heard[n] - tone(1_500.0, n - 1_024)).abs() < 0.001);
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct CrossSynthesizer<F> {
@@ -104,14 +134,31 @@ pub struct CrossSynthesizer<F> {
 }
 
 impl<F: Float + FftFloat> CrossSynthesizer<F> {
-    /// A cross-synthesizer of `map` with a Hann window of `window` frames advanced by `hop` and the
-    /// envelope cutoff `lifter`, and the cells that move it.
+    /// Creates a vocoder for the channels of `map`, and its knob.
+    ///
+    /// `window` and `hop` set the pieces the sound is processed in, and `lifter` is where the knob
+    /// starts.
     ///
     /// # Errors
     ///
-    /// [`CrossSynthesizerError::Geometry`] when the squared window does not overlap-add to a
-    /// constant at that hop, and [`CrossSynthesizerError::Envelope`] for an odd window or a lifter
-    /// that is not under half of it.
+    /// Returns [`CrossSynthesizerError::Geometry`] if the hop is not a quarter of the window or
+    /// that divided by a whole number. Returns [`CrossSynthesizerError::Envelope`] if the window is
+    /// odd or the lifter is not under half of it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spectral::{CrossSynthesizer, HopSize, Lifter, WindowLength};
+    /// use tutti_units::Samples;
+    ///
+    /// let window = WindowLength::new(Samples::new(1_024)).ok_or("window")?;
+    /// let hop = HopSize::new(Samples::new(256)).ok_or("hop")?;
+    /// let new = |lifter| CrossSynthesizer::<f32>::new(ChannelMap::MONO, window, hop, lifter);
+    /// assert!(new(Lifter::new(30).ok_or("lifter")?).is_ok());
+    /// assert!(new(Lifter::new(600).ok_or("lifter")?).is_err()); // not under 512
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         map: ChannelMap,
         window: WindowLength,

@@ -18,68 +18,99 @@ use tutti_units::{Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 /// a multiple of it, counted from frame 0 of the graph's outputs, and the mix ramps over it.
 const GRID: usize = 16;
 
-/// The cells an app writes to move a [`PitchShifter`]; clones share the cells.
+/// The knobs of a [`PitchShifter`].
+///
+/// Keep them when the node goes into the graph. Clones are the same knobs.
 #[derive(Clone, Debug, Controls)]
 pub struct PitchShifterControls {
-    /// The shift, in semitones, from -24 to 24. A control input adds to it, in semitones.
+    /// The shift in semitones, from -24 to 24: 12 is an octave up, -12 an octave down.
     pub semitones: Param<Semitones>,
-    /// The blend of the input (0) and the shifted signal (1). A control input adds to it.
+    /// How much of the shifted signal is heard: 0 is the input alone, 1 the shifted signal alone.
     pub mix: Param<Mix>,
 }
 
-/// A pitch shifter over `tutti_dsp_stft::PitchShifter`: every channel moved in pitch by the same
-/// shift at the same duration, blended with the input delayed to match.
+/// Raises or lowers the pitch of a signal without changing its speed.
 ///
-/// The output at a frame is `dry * (1 - mix) + wet * mix`, with `wet` the dsp's shifter and `dry`
-/// the input [latency](#latency-tail-and-idle) frames late. A sample of the input that is not
-/// finite reads as 0 to the shifter and passes through the dry side.
+/// Use it to tune a voice up or down, or with a mix around one half to add a harmony a fixed
+/// interval away. Every channel is shifted alike.
+///
+/// The output is `input × (1 - mix) + shifted × mix`. The input is delayed by the node's latency,
+/// so the two stay in time.
+///
+/// # Choosing the window and hop
+///
+/// The sound is processed in overlapping pieces. The *window* is the length of a piece and the
+/// *hop* how far apart two pieces start. A window of 2048 frames with a hop of 512 is a good
+/// start at 48 kHz. A longer window keeps low notes cleaner and adds latency. Each piece is faded
+/// in and out by a *Hann window*.
+///
+/// The hop must be a quarter of the window, or that divided by a whole number.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the semitones control input, mono: semitones to add |
+/// | audio input 2 | the mix control input, mono: what to add to the mix |
+/// | audio output 0 | the result, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the semitones control input, mono, an offset in semitones;
-/// 3. audio input 2: the mix control input, mono, an offset added to the mix;
-/// 4. audio output 0: the blend, of the signal's map.
+/// # Changing the settings
 ///
-/// # Controls
+/// See [Changing a control](crate#changing-a-control). A new mix is reached in a straight line over
+/// 16 frames, and its control input is added at every frame. A new shift applies from the next
+/// piece the shifter reads.
 ///
-/// The shift is taken at every frame that is a multiple of 16 counted from frame 0 of the graph's
-/// outputs, and applies from the next frame the shifter reads. A frame step cannot pass the window,
-/// so a shift whose frequency ratio is under `hop / window` reads as that ratio (at a hop of a
-/// quarter of the window that is two octaves down, the end of the range). The mix is taken on the same grid and reaches a new
-/// value in a line over 16 frames; its control input is added at every frame.
+/// A shift down cannot go below the ratio `hop / window`. With a hop of a quarter of the window,
+/// that is two octaves down, the end of the range anyway.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is the dsp shifter's: the window and its lead. After the last nonzero input the
-/// output ends within the latency plus the dsp's tail for the shift (the longest of the shifts in
-/// force since that sample). The node then writes zeros and reports idle. The stream starts at the
-/// first sound, and from a rest after it the dsp's stream
-/// is moved on without its transforms (`PitchShifter::advance`), over the frames the node is called
-/// for and those it is skipped for, so what follows is what running the silence gives, the same bits
-/// whatever the renderer's blocks and whether or not it skipped.
+/// The latency is a little more than the window, and the graph is told it. After the input falls
+/// silent the output rings on for that long plus a tail that depends on the shift. The node then
+/// rests.
 ///
-/// # Example
+/// Resting changes nothing that is heard: the output is the same as if it had kept processing
+/// silence. A NaN or infinity in the input reaches the dry side only.
+///
+/// # Examples
+///
+/// A 440 Hz tone, raised an octave to 880 Hz. The node runs alone here, without a graph:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
 /// use tutti_units::{Mix, Samples, Semitones};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::Frame;
 ///
-/// let (mut shifter, _controls) = PitchShifter::<f32>::new(
-///     ChannelMap::MONO,
-///     WindowLength::new(Samples::new(2_048)).unwrap(),
-///     HopSize::new(Samples::new(512)).unwrap(),
-///     Semitones::new(-12.0),
-///     Mix::WET,
-/// )?;
-/// let (declaration, _processor) = prepare_alone(&mut shifter, &RenderConfig::default()).unwrap();
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_nodes_spectral::StftError>(())
+/// let window = WindowLength::new(Samples::new(2_048)).ok_or("window")?;
+/// let hop = HopSize::new(Samples::new(512)).ok_or("hop")?;
+/// let (mut shifter, _knobs) =
+///     PitchShifter::<f32>::new(ChannelMap::MONO, window, hop, Semitones::new(12.0), Mix::WET)?;
+///
+/// let mut rig = NodeRig::prepare(&mut shifter, RenderConfig::default()).map_err(|e| e.to_string())?;
+/// let [signal, _semitones, _mix] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let tone = |hz: f32, n: usize| (std::f32::consts::TAU * hz * n as f32 / 48_000.0).sin();
+/// let mut heard = Vec::new();
+/// for block in 0..94usize {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0)[..512].iter_mut().enumerate() {
+///         *x = tone(440.0, block * 512 + i);
+///     }
+/// #     let start = OutputFrame::new(
+/// #         Frame::new(block as u64 * 512),
+/// #         Alignment::ZERO,
+/// #         Arrival::ZERO,
+/// #     );
+///     rig.run(Samples::new(512), start)?;
+///     heard.extend_from_slice(&rig.audio_output(out).plane(0)[..512]);
+/// }
+///
+/// // Count the upward zero crossings in half a second: the frequency is twice that.
+/// let crossings = heard[24_000..48_000].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+/// assert!((crossings as i32 - 440).abs() <= 3, "{crossings}");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct PitchShifter<F> {
@@ -92,13 +123,33 @@ pub struct PitchShifter<F> {
 }
 
 impl<F: Float + FftFloat> PitchShifter<F> {
-    /// A shifter of `map` with a Hann window of `window` frames advanced by `hop`, at `semitones`
-    /// and `mix`, and the cells that move them.
+    /// Creates a shifter for the channels of `map`, and its knobs.
+    ///
+    /// `window` and `hop` set the pieces the sound is processed in, and `semitones` and `mix` are
+    /// where the knobs start.
     ///
     /// # Errors
     ///
-    /// A [`StftError`] when the squared window does not overlap-add to a constant at that hop: a
-    /// Hann window takes a hop of a quarter of its length or an integer part of that.
+    /// Returns a [`StftError`] if the hop is not a quarter of the window or that divided by a whole
+    /// number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+    /// use tutti_units::{Mix, Samples, Semitones};
+    ///
+    /// let window = WindowLength::new(Samples::new(2_048)).ok_or("window")?;
+    /// let half = HopSize::new(Samples::new(1_024)).ok_or("hop")?;
+    /// let quarter = HopSize::new(Samples::new(512)).ok_or("hop")?;
+    /// let fifth = Semitones::new(7.0);
+    ///
+    /// assert!(PitchShifter::<f32>::new(ChannelMap::STEREO, window, quarter, fifth, Mix::WET).is_ok());
+    /// // Half a window is too large a hop.
+    /// assert!(PitchShifter::<f32>::new(ChannelMap::STEREO, window, half, fifth, Mix::WET).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         map: ChannelMap,
         window: WindowLength,

@@ -1,42 +1,77 @@
 # tutti-nodes-spectral
 
-Spectral nodes for the tutti graph, over the short-time Fourier transform of `tutti-dsp-stft`. They need the feature `fft` (off by default).
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-`PitchShifter<F>` (`fft`) moves the pitch of every channel by up to two octaves either way without changing its duration, and blends the shifted signal with the input, which it delays by the same latency. It takes its width, a `ChannelMap`, and its window and hop when it is built. The shift in semitones and the mix are cells (`PitchShifterControls`), each with a control input. The declared latency is the dsp shifter's.
+Nodes for an audio graph that change a sound frequency by frequency.
 
-```rust
-# #[cfg(feature = "fft")]
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-use tutti_buffers::ChannelMap;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
-use tutti_units::{Mix, Samples, Semitones};
+- Shift the pitch up or down by up to two octaves, at the same speed.
+- Remove hiss and other steady noise.
+- Split sustained tones from drum hits.
+- Make one sound talk with the shape of another (a vocoder).
 
-let (mut shifter, controls) = PitchShifter::<f32>::new(
-    ChannelMap::STEREO,
-    WindowLength::new(Samples::new(1_024)).ok_or("a window")?,
-    HopSize::new(Samples::new(256)).ok_or("a hop")?,
-    Semitones::new(7.0),
-    Mix::WET,
-)?;
-controls.semitones.store(Semitones::new(12.0));
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let (declaration, _processor) = prepare_alone(&mut shifter, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 3);
-assert!(declaration.latency().get().get() > 1_024);
-# Ok(())
-# }
-# #[cfg(not(feature = "fft"))]
-# fn main() {}
+## Example
+
+```toml
+[dependencies]
+tutti-nodes-spectral = { git = "https://github.com/tutti-audio/tutti-nodes", features = ["fft"] }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-`Denoiser<F, R>` (`fft`) scales each bin of a frame by the gain a rule of `tutti-dsp-spectral-mask` (`SpectralSubtraction`, `Wiener` or `LogSpectralAmplitude`) gives against the noise: a `NoiseProfile` the app captures and can replace while the node plays (`ProfileCell`), or, built with `Denoiser::tracking`, a tracker that follows the noise of the input. The rule's settings (over-subtraction or smoothing, and the floor) are controls, with control inputs (`SubtractionControls`, `SmoothedControls`). The declared latency is the window.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-`Hpss<F>` (`fft`) separates the harmonic part of a signal from the percussive part by the median filtering of `tutti-dsp-spectral-mask`, on two outputs, from one analysis. It starts at an `HpssConfig`; the mask rule (`MaskKind`, margin and power) and the windows of both medians are controls (`HpssControls`), the one along time up to a longest window fixed at construction, since that sets latency. The declared latency is the window and the lookahead of the longest median along time.
+A 440 Hz tone comes out an octave higher:
 
-`CrossSynthesizer<F>` (`fft`) is a vocoder over the cross-synthesis of `tutti-dsp-spectral-mask`: it gives a carrier the spectral envelope of a modulator, on a second input of the same map, smoothed by a `Lifter`, a control (`CrossSynthesizerControls`): a cutoff that does not fit the window is refused and counted. The declared latency is the window.
+```rust
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
+use tutti_units::{Amplitude, Hz, Mix, Semitones};
 
-The crate adapts algorithms to the node interface and holds no algorithm of its own.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes, with `fft`.
+    // Pieces of 2048 samples, one every 512. Shift 12 semitones up, and hear only the result.
+    let window = WindowLength::new(Samples::new(2_048)).ok_or("window")?;
+    let hop = HopSize::new(Samples::new(512)).ok_or("hop")?;
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let (shifter, _knobs) =
+        PitchShifter::new(ChannelMap::MONO, window, hop, Semitones::new(12.0), Mix::WET)?;
+
+    let (tone_key, shifter_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(shifter_key, shifter)?;
+    let [signal, _semitones, _mix] = ports.audio_inputs().indices()?;
+    let [out] = ports.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(shifter_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(shifter_key, out), speaker))?;
+    graph.commit()?;
+
+    // On the audio thread: play one second.
+    let mut heard = Vec::new();
+    renderer.render(Samples::new(48_000), |_, _, planes| {
+        heard.extend_from_slice(planes.plane(0));
+    });
+
+    // Count the upward zero crossings of the second half: 880 Hz is 440 of them.
+    let crossings = heard[24_000..].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    assert!((crossings as i32 - 440).abs() <= 3, "{crossings}");
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-spectral/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-spectral --features fft`.
+
+The nodes are behind the feature `fft`, and the optional `serde` feature saves and loads their settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
