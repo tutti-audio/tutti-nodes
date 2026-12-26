@@ -5,12 +5,9 @@ use core::ops::ControlFlow;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-#[cfg(streams)]
 use tutti_sfz::StreamSettings;
-#[cfg(streams)]
 use tutti_sfz::io::{Read, Seek};
 use tutti_sfz::{BandLimitError, Bank, BankError, BankLoader, SampleSource, SincTables};
-#[cfg(streams)]
 use tutti_sfz_file::RegionIndex;
 use tutti_sfz_file::Sfz;
 
@@ -59,7 +56,6 @@ struct Parsed {
     bank: Bank,
     effects: EffectPlan,
     /// Each region's number, at its place.
-    #[cfg(streams)]
     regions: Box<[RegionIndex]>,
 }
 
@@ -104,7 +100,6 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
     ///
     /// Samples too short to be worth it, and those that cannot be read in pages, are loaded
     /// whole ([`Bank::whole`]).
-    #[cfg(streams)]
     pub fn streamed<R>(mut self, settings: StreamSettings) -> Self
     where
         S: Clone + Send + Sync + 'static,
@@ -147,7 +142,6 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                 self.parsed = bank.map(|bank| Parsed {
                     bank,
                     effects: EffectPlan::of(&sfz),
-                    #[cfg(streams)]
                     regions: sfz.indexed_regions().map(|(index, _)| index).collect(),
                 });
             }
@@ -160,7 +154,6 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                     bank: parsed.bank,
                     sinc,
                     effects: parsed.effects,
-                    #[cfg(streams)]
                     regions: parsed.regions,
                 })
             });
@@ -192,7 +185,6 @@ pub struct LoadedSfz<F> {
     pub(crate) sinc: SincTables<F>,
     effects: EffectPlan,
     /// Each region's number, at its place.
-    #[cfg(streams)]
     pub(crate) regions: Box<[RegionIndex]>,
 }
 

@@ -23,7 +23,6 @@ use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
 use crate::bus::SENDS;
-#[cfg(streams)]
 use crate::feeder::SfzFeeder;
 use crate::load::LoadedSfz;
 use crate::pool::pool_size;
@@ -429,7 +428,6 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// An offline render needs none: a node prepared
     /// [`Offline`](tutti_graph_node::RenderMode::Offline) reads for itself as it renders.
-    #[cfg(streams)]
     pub fn feeder(&mut self) -> Option<SfzFeeder> {
         self.stream.feeder.take()
     }

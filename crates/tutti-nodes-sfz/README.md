@@ -27,10 +27,9 @@ The `serde` feature adds `Serialize` and `Deserialize` to `SfzConfig` and its `O
 
 A load asked to stream (`LoadSfz::streamed`) keeps in memory the start of every sample and what its loops and offsets
 need to sound at once; the rest a node reads from the files while the notes play. The app runs the node's feeder
-(`SfzHandle::feeder`) off the audio thread. Streaming is there with any `decode-*` feature:
+(`SfzHandle::feeder`) off the audio thread:
 
 ```
-# #[cfg(any(feature = "decode-wav", feature = "decode-aiff", feature = "decode-flac", feature = "decode-vorbis", feature = "decode-mp3"))]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings, VoiceFilled};
 use tutti_sfz::SampleSource;
@@ -59,8 +58,6 @@ let mut feeder = handle.feeder().expect("the first call");
 while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
 # Ok(())
 # }
-# #[cfg(not(any(feature = "decode-wav", feature = "decode-aiff", feature = "decode-flac", feature = "decode-vorbis", feature = "decode-mp3")))]
-# fn main() {}
 ```
 
 - With no late page the output is bit for bit that of the instrument loaded whole.
