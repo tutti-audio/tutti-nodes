@@ -1,0 +1,434 @@
+//! The voice feeder over a source of its own: the order the voices are read in, the pages that
+//! arrive, the bound on open files and what one failed file leaves of the rest. The frame `i` of
+//! every file is `i as i16`.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use bytemuck::{Pod, Zeroable};
+use tutti_buffers::{ChannelCount, SampleFormat};
+use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
+use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+use tutti_nodes_stream::{
+    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource,
+};
+use tutti_units::{Amplitude, Frame, Samples, Seconds};
+
+/// The length of every file.
+const LENGTH: usize = 1 << 20;
+/// The frames of every file that are in memory: the first ones.
+const RESIDENT: usize = 50_000;
+/// The frames a voice reads in one lead.
+const LEAD: usize = 40_000;
+/// The frames of a page of mono `i16`.
+const PAGE: usize = 32_768;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Voice {
+    /// One more than the sample read, so that zero is no voice.
+    sample: u32,
+    /// The frame it is at.
+    at: u32,
+    level: f32,
+}
+
+fn voice(sample: u32, at: usize) -> Voice {
+    Voice {
+        sample: sample + 1,
+        at: at as u32,
+        level: 1.0,
+    }
+}
+
+/// What a test tells the source and hears from it.
+#[derive(Default)]
+struct Files {
+    opens: Vec<u32>,
+    reads: Vec<(u32, usize)>,
+    /// The samples that do not open.
+    broken: Vec<u32>,
+    /// The samples whose open panics.
+    panicking: Vec<u32>,
+    /// The frames the file of a sample really has.
+    ends: BTreeMap<u32, usize>,
+    gone: Vec<u32>,
+    changed: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("sample {0} is broken")]
+struct Broken(u32);
+
+struct Source {
+    files: Arc<Mutex<Files>>,
+    open_files: NonZeroUsize,
+    resident: Vec<Range<Samples>>,
+}
+
+struct File {
+    sample: u32,
+    ends: usize,
+    files: Arc<Mutex<Files>>,
+}
+
+fn lock(files: &Mutex<Files>) -> MutexGuard<'_, Files> {
+    files
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn id(sample: u32) -> SampleId {
+    SampleId {
+        instrument: 1,
+        sample,
+    }
+}
+
+impl VoiceSource for Source {
+    type Voice = Voice;
+    type File = File;
+    type Name = u32;
+    type Error = Broken;
+
+    fn refresh(&mut self) -> bool {
+        std::mem::take(&mut lock(&self.files).changed)
+    }
+
+    fn lead(&self) -> Seconds {
+        Seconds::new(1.0)
+    }
+
+    fn open_files(&self) -> NonZeroUsize {
+        self.open_files
+    }
+
+    fn sample(&self, voice: &Voice) -> Option<SampleId> {
+        voice.sample.checked_sub(1).map(id)
+    }
+
+    fn level(&self, voice: &Voice) -> Amplitude {
+        Amplitude::new(f64::from(voice.level)).unwrap_or(Amplitude::UNITY)
+    }
+
+    fn upcoming(&self, voice: &Voice, leads: f64, spans: &mut Vec<Range<Samples>>) {
+        let from = voice.at as usize;
+        let to = from + (leads * LEAD as f64) as usize;
+        spans.push(Samples::new(from)..Samples::new(to));
+    }
+
+    fn paged(&self, sample: SampleId) -> Option<PagedSample<'_>> {
+        if lock(&self.files).gone.contains(&sample.sample) {
+            return None;
+        }
+        let shape = AnyPage::shape(SampleFormat::I16, Samples::new(LENGTH), ChannelCount::MONO)
+            .expect("a shape");
+        Some(PagedSample {
+            sample,
+            shape,
+            resident: &self.resident,
+        })
+    }
+
+    fn name(&self, sample: SampleId) -> Option<u32> {
+        (!lock(&self.files).gone.contains(&sample.sample)).then_some(sample.sample)
+    }
+
+    fn open(&self, sample: SampleId) -> Result<(File, SampleFormat), Broken> {
+        let sample = sample.sample;
+        let mut files = lock(&self.files);
+        files.opens.push(sample);
+        if files.broken.contains(&sample) {
+            return Err(Broken(sample));
+        }
+        let panics = files.panicking.contains(&sample);
+        let ends = files.ends.get(&sample).copied().unwrap_or(LENGTH);
+        drop(files);
+        assert!(!panics, "sample {sample} panics");
+        let file = File {
+            sample,
+            ends,
+            files: Arc::clone(&self.files),
+        };
+        Ok((file, SampleFormat::I16))
+    }
+
+    fn read(
+        file: &mut File,
+        from: Samples,
+        page: &mut WindowFilling<'_>,
+    ) -> Result<Samples, Broken> {
+        let from = from.get();
+        lock(&file.files).reads.push((file.sample, from));
+        let plane = page.plane_mut::<i16>(0).ok_or(Broken(file.sample))?;
+        let count = plane.len().min(file.ends.saturating_sub(from));
+        for (i, sample) in plane.iter_mut().take(count).enumerate() {
+            *sample = (from + i) as i16;
+        }
+        Ok(Samples::new(count))
+    }
+}
+
+/// A sample none of which is in memory: what a window's view reads is its pages'.
+struct Nothing;
+
+impl FrameAccess for Nothing {
+    type Sample = i16;
+
+    fn frames(&self) -> Samples {
+        Samples::new(LENGTH)
+    }
+
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::MONO
+    }
+
+    fn get(&self, _: usize, _: usize) -> Option<i16> {
+        None
+    }
+}
+
+struct Rig {
+    feeder: VoiceFeeder<Source>,
+    pages: VoicePages<Voice>,
+    files: Arc<Mutex<Files>>,
+}
+
+impl Rig {
+    fn new(voices: usize) -> Self {
+        Self::with(voices, 128)
+    }
+
+    fn with(voices: usize, open_files: usize) -> Self {
+        let files = Arc::new(Mutex::new(Files::default()));
+        let source = Source {
+            files: Arc::clone(&files),
+            open_files: NonZeroUsize::new(open_files).expect("some"),
+            resident: vec![Samples::ZERO..Samples::new(RESIDENT)],
+        };
+        let (feeder, pages) = VoiceFeeder::new(source, voices);
+        Self {
+            feeder,
+            pages,
+            files,
+        }
+    }
+
+    /// Fills and installs until the feeder has nothing more to read.
+    fn run_dry(&mut self) {
+        for _ in 0..256 {
+            let filled = self.feeder.fill().expect("pages that live");
+            self.pages.install();
+            if matches!(filled, VoiceFilled::Ready { .. }) {
+                return;
+            }
+        }
+        panic!("the feeder did not run out of pages to read");
+    }
+
+    /// One step, with no install: the sample it read, if it read.
+    fn read(&mut self) -> Option<u32> {
+        let before = lock(&self.files).reads.len();
+        self.feeder.fill().expect("pages that live");
+        lock(&self.files)
+            .reads
+            .get(before)
+            .map(|&(sample, _)| sample)
+    }
+
+    /// Whether the window of the voice at `at` has every frame of `frames` of `sample`.
+    fn has(&self, at: usize, sample: u32, frames: Range<usize>) -> bool {
+        let view = self.pages.window(at).view(id(sample), &Nothing);
+        frames.into_iter().all(|f| view.get(0, f) == Some(f as i16))
+    }
+}
+
+/// The voices run out at different times: within a quarter of a lead, within one, within two.
+/// Each is read once the ones before it read nothing.
+#[test]
+fn the_voice_that_goes_short_first_is_read_first() {
+    let mut rig = Rig::new(3);
+    rig.pages.state(0, Some(voice(0, 0)));
+    rig.pages.state(1, Some(voice(1, 30_000)));
+    rig.pages.state(2, Some(voice(2, 45_000)));
+    assert_eq!(rig.read(), Some(2));
+    rig.pages.state(2, None);
+    assert_eq!(rig.read(), Some(1));
+    rig.pages.state(1, None);
+    assert_eq!(rig.read(), Some(0));
+}
+
+#[test]
+fn of_two_as_urgent_the_louder_is_read_first() {
+    let mut rig = Rig::new(2);
+    let mut quiet = voice(0, 45_000);
+    quiet.level = 0.25;
+    rig.pages.state(0, Some(quiet));
+    rig.pages.state(1, Some(voice(1, 45_000)));
+    assert_eq!(rig.read(), Some(1));
+}
+
+/// What a voice reads in two leads from where it is arrives in its window, and `Ready` says so.
+/// When it reads elsewhere, those frames arrive too; when it reads nothing, its pages come back
+/// and are freed.
+#[test]
+fn a_voice_has_two_leads_of_frames_and_gives_its_pages_back() {
+    let mut rig = Rig::new(1);
+    let at = 45_000;
+    rig.pages.state(0, Some(voice(0, at)));
+    rig.run_dry();
+    assert!(rig.has(0, 0, RESIDENT..at + 2 * LEAD));
+    let wanted = (at + 2 * LEAD).div_ceil(PAGE) - RESIDENT / PAGE;
+    assert_eq!(rig.feeder.page_bytes(), wanted * AnyPage::BYTES);
+
+    rig.pages.state(0, Some(voice(0, 600_000)));
+    rig.run_dry();
+    assert!(rig.has(0, 0, 600_000..600_000 + 2 * LEAD));
+
+    rig.pages.state(0, None);
+    for _ in 0..8 {
+        rig.run_dry();
+    }
+    assert!(!rig.has(0, 0, 600_000..600_001));
+    assert_eq!(rig.feeder.page_bytes(), 0);
+}
+
+/// A page on its way when its voice ends is taken back once the node has answered for it.
+#[test]
+fn a_page_that_arrives_after_its_voice_ended_is_taken_back() {
+    let mut rig = Rig::new(1);
+    rig.pages.state(0, Some(voice(0, 45_000)));
+    assert_eq!(rig.read(), Some(0));
+    rig.pages.state(0, None);
+    rig.feeder.fill().expect("pages that live");
+    for _ in 0..4 {
+        rig.pages.install();
+        rig.feeder.fill().expect("pages that live");
+    }
+    assert_eq!(rig.feeder.page_bytes(), 0);
+}
+
+#[test]
+fn no_more_files_are_open_than_asked_and_every_voice_is_read() {
+    let mut rig = Rig::with(5, 2);
+    for v in 0..5 {
+        rig.pages.state(v, Some(voice(v as u32, 45_000)));
+    }
+    for _ in 0..64 {
+        let filled = rig.feeder.fill().expect("pages that live");
+        rig.pages.install();
+        assert!(rig.feeder.open_count() <= 2);
+        if matches!(filled, VoiceFilled::Ready { .. }) {
+            break;
+        }
+    }
+    for v in 0..5 {
+        assert!(rig.has(v, v as u32, RESIDENT..45_000 + 2 * LEAD), "{v}");
+    }
+}
+
+/// A file that does not open is named once and left, and the others arrive. `retry` opens it
+/// again.
+#[test]
+fn a_file_that_does_not_open_faults_alone() {
+    let mut rig = Rig::new(3);
+    lock(&rig.files).broken.push(1);
+    for v in 0..3 {
+        rig.pages.state(v, Some(voice(v as u32, 45_000)));
+    }
+    rig.run_dry();
+    rig.run_dry();
+    let faults: Vec<_> = rig.feeder.faults().collect();
+    assert!(
+        matches!(faults[..], [(&1, Fault::Source(Broken(1)))]),
+        "{faults:?}"
+    );
+    assert_eq!(
+        lock(&rig.files).opens.iter().filter(|&&s| s == 1).count(),
+        1
+    );
+    for v in [0, 2] {
+        assert!(rig.has(v, v as u32, RESIDENT..45_000 + 2 * LEAD), "{v}");
+    }
+    assert!(!rig.has(1, 1, RESIDENT..RESIDENT + 1));
+
+    lock(&rig.files).broken.clear();
+    assert_eq!(rig.feeder.retry(), Ok(()));
+    rig.run_dry();
+    assert_eq!(rig.feeder.faults().count(), 0);
+    assert!(rig.has(1, 1, RESIDENT..45_000 + 2 * LEAD));
+}
+
+/// The frames a short file has are sent, and the fault says where it ended.
+#[test]
+fn a_file_that_ends_early_gives_what_it_has() {
+    let mut rig = Rig::new(1);
+    let end = 60_000;
+    lock(&rig.files).ends.insert(0, end);
+    rig.pages.state(0, Some(voice(0, 45_000)));
+    rig.run_dry();
+    assert!(rig.has(0, 0, RESIDENT..end));
+    let past = rig.pages.window(0).view(id(0), &Nothing).get(0, end);
+    assert_eq!(past, None);
+    let faults: Vec<_> = rig.feeder.faults().collect();
+    assert!(
+        matches!(faults[..], [(&0, Fault::EndedEarly { frame })] if *frame == Frame::new(end as u64)),
+        "{faults:?}"
+    );
+}
+
+#[test]
+fn a_file_that_panics_is_not_opened_again() {
+    let mut rig = Rig::new(2);
+    lock(&rig.files).panicking.push(0);
+    rig.pages.state(0, Some(voice(0, 45_000)));
+    rig.pages.state(1, Some(voice(1, 45_000)));
+    rig.run_dry();
+    assert_eq!(rig.feeder.retry(), Err(SourcePanicked));
+    rig.run_dry();
+    let faults: Vec<_> = rig.feeder.faults().collect();
+    assert!(
+        matches!(faults[..], [(&0, Fault::Panicked(message))] if &**message == "sample 0 panics"),
+        "{faults:?}"
+    );
+    assert_eq!(
+        lock(&rig.files).opens.iter().filter(|&&s| s == 0).count(),
+        1
+    );
+    assert!(rig.has(1, 1, RESIDENT..45_000 + 2 * LEAD));
+}
+
+/// A sample that is gone leaves no open file and no fault.
+#[test]
+fn a_sample_that_is_gone_is_closed() {
+    let mut rig = Rig::new(2);
+    lock(&rig.files).broken.push(1);
+    rig.pages.state(0, Some(voice(0, 45_000)));
+    rig.pages.state(1, Some(voice(1, 45_000)));
+    rig.run_dry();
+    assert_eq!(
+        (rig.feeder.open_count(), rig.feeder.faults().count()),
+        (1, 1)
+    );
+    {
+        let mut files = lock(&rig.files);
+        files.gone = vec![0, 1];
+        files.changed = true;
+    }
+    rig.run_dry();
+    assert_eq!(
+        (rig.feeder.open_count(), rig.feeder.faults().count()),
+        (0, 0)
+    );
+}
+
+#[test]
+fn a_feeder_whose_pages_were_dropped_says_so() {
+    let Rig {
+        mut feeder, pages, ..
+    } = Rig::new(1);
+    drop(pages);
+    assert_eq!(feeder.fill(), Err(FeedError::Detached));
+}

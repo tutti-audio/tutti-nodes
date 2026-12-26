@@ -35,6 +35,10 @@ tutti-dsp-sample.workspace = true
 rtrb.workspace = true
 # `Fuse`, which a source is read under.
 tutti-rt-panic.workspace = true
+# The latest-per-voice cells a voice states what it reads through.
+tutti-rt-seqlock.workspace = true
+# `Zeroable`, the state of a voice that reads nothing.
+bytemuck.workspace = true
 
 # The decoders the adapters wrap, each behind the feature of its format.
 tutti-aiff = { workspace = true, optional = true }

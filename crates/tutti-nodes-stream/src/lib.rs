@@ -17,6 +17,7 @@ mod open;
 mod pcm;
 mod sink;
 mod source;
+mod voice;
 #[cfg(feature = "vorbis")]
 mod vorbis;
 #[cfg(feature = "wav")]
@@ -37,6 +38,7 @@ pub use mp3::Mp3Source;
 pub use open::OpenError;
 pub use sink::ClipSink;
 pub use source::ClipSource;
+pub use voice::{VoiceFeeder, VoiceFilled, VoicePages, VoiceSource};
 #[cfg(feature = "vorbis")]
 pub use vorbis::VorbisSource;
 #[cfg(feature = "wav")]

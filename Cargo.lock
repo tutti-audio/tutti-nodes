@@ -3037,6 +3037,7 @@ name = "tutti-nodes-stream"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "bytemuck",
  "rtrb",
  "rubato",
  "serde",
@@ -3049,6 +3050,7 @@ dependencies = [
  "tutti-flac",
  "tutti-mp3",
  "tutti-rt-panic",
+ "tutti-rt-seqlock",
  "tutti-units",
  "tutti-vorbis",
  "tutti-wav",

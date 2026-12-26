@@ -10,6 +10,7 @@ Recorded audio for the players of the tutti graph. It holds no node.
 | `Conversion<F, S, K>` | One source written to one sink at the sink's sample rate, once, by the app. |
 | `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source`, `VorbisSource` | A `ClipSource` over a file in any seekable reader, each behind the feature of its format (`wav`, `aiff`, `flac`, `mp3`, `vorbis`; none by default). |
 | `Feeder<F, T>`, `Pages<F>` | A source too long to keep in memory: the side that reads it a page at a time, and the slots an audio thread reads. |
+| `VoiceFeeder<S>`, `VoicePages<V>`, `VoiceSource` | The samples of an instrument's voices, too long to keep in memory: the side that reads them a page at a time, and the window each voice reads. |
 
 ## Files
 
@@ -41,6 +42,19 @@ swap and its answer cross threads on.
 - At most one page buffer a slot and two more are alive, and none once nothing is wanted and the answers are in.
 - A read that fails, ends before the stated length or panics faults the feeder. The frames before it are sent, and
   every later `fill` says so until `retry`. After a panic the source's state is unknown, so `retry` is refused.
+
+## Voices
+
+`VoiceFeeder::new(source, voices)` makes the two sides of an instrument whose samples are read while its notes play. The
+instrument is a `VoiceSource`: what a voice states as plain data, the frames it reads in its next few leads, and the
+files. A lead is the time a voice's first page may take.
+
+- At the end of each block the audio side states what each voice reads (`VoicePages::state`), and before it renders it
+  takes what has arrived (`VoicePages::install`). Neither allocates, frees, locks or waits.
+- The app runs `VoiceFeeder::fill` off the audio thread: at most one page read, for the voice that would go short
+  first, the louder of two that are as urgent. Each voice has two leads of frames in its own window of 32 pages.
+- At most `open_files` files are open. A file that does not open, does not read, ends early or panics is faulted: no
+  more of it is read until `retry`, a panicked one never, and the others go on. `faults` names each.
 
 A clip plays audio at the session's sample rate. A source at another rate is converted before it plays, so that playing reads
 it frame for frame:
