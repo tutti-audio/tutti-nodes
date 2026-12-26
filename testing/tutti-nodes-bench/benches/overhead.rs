@@ -1,5 +1,5 @@
-//! One block through each node beside the bare dsp call for the same block: stereo `f32` at 48 kHz,
-//! 512 and 64 frames. See the crate docs for the rows.
+//! One block through each node beside the bare DSP call for the same block: stereo `f32` at 48 kHz,
+//! in blocks of 512 and 64 frames. The crate page says what each row is.
 
 use std::hint::black_box;
 use std::num::NonZeroUsize;
