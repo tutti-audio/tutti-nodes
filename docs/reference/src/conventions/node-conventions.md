@@ -43,21 +43,21 @@ A node shall add its signal ports first, then its control inputs, in the order i
 A node with no signal input adds the control inputs first.
 
 A choice or a switch of a node (a `bool`, or an enum with `#[derive(Stepped)]`) shall be a
-`tutti_nodes_control::Setting` over a `Param` of that type, made by `Ports::setting`. It has no control
+`tutti_nodes_control::Choice` over a `Param` of that type, made by `Ports::choice`. It has no control
 input, because an offset to a choice means nothing. The node:
 
 - reads it where it reads its controls, at the points of its grid,
-- records `Setting::step` in the `DesignedValues` of its design, so a write is taken at the next grid
+- records `Choice::step` in the `DesignedValues` of its design, so a write is taken at the next grid
   point,
 - and is woken by a write to it, as by a write to a control's cell (N8).
 
-The settings are the multiband's bypass and solo of each band, the freeze of Freeverb, the feedback
+The choices are the multiband's bypass and solo of each band, the freeze of Freeverb, the feedback
 delay network, the plate and the shimmer, the state-variable filter's response, the lifter of the
 cross-synthesizer, and the mask and the two median windows of the harmonic/percussive separation. A kind
-that cannot be a setting is a construction-time choice, because the dsp's runner has a different state
+that cannot be a choice is a construction-time choice, because the dsp's runner has a different state
 for each one (a cut filter's order is a number of sections).
 
-*Test* (`tutti-nodes-control`): `a_setting_reads_the_value_and_the_step_of_its_cell`; `a_write_to_a_setting_moves_an_aimed_once`;
+*Test* (`tutti-nodes-control`): `a_choice_reads_the_value_and_the_step_of_its_cell`; `a_write_to_a_choice_moves_an_aimed_once`;
 (`tutti-nodes-dynamics`): `a_bypass_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
 `a_solo_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
 (`tutti-nodes-reverb`): `a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_the_sound`;
@@ -400,7 +400,7 @@ nothing while the last call reported, and a call with sound ends that.
 
 **Waking.** The renderer asks a node it is about to skip whether it wakes (`Processor::wakes`), and calls
 it in that block if it does. A node shall be woken by a write to any of its cells, and shall not list
-them. It builds its declaration on `tutti_nodes_control::Ports`, which every `Control` and `Setting` is
+them. It builds its declaration on `tutti_nodes_control::Ports`, which every `Control` and `Choice` is
 made on, and finishes it with `Ports::finish`. That compares each of those cells with the value the
 processor last read of it. A node shall read every cell, in every state it can report idle in, or a write
 to the cell it does not read wakes it forever.
@@ -437,7 +437,7 @@ taps and the other ends of a ring, N49) is never skipped.
 `a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;
 `a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`;
 `a_cell_with_no_write_is_refused`;
-(`tutti-nodes-control`): `a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read`;
+(`tutti-nodes-control`): `a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read`;
 `a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`;
 (`tutti-nodes-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
 `a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;

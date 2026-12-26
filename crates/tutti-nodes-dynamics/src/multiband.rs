@@ -13,9 +13,7 @@ use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{
-    Control, ControlInputs, DesignedValues, Grid, Ports, Setting, run_range,
-};
+use tutti_nodes_control::{Choice, Control, ControlInputs, DesignedValues, Grid, Ports, run_range};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, Samples, Seconds, Tail};
@@ -228,8 +226,8 @@ struct BandPorts {
     attack: Control<Seconds>,
     release: Control<Seconds>,
     makeup: Control<Db>,
-    bypass: Setting<bool>,
-    solo: Setting<bool>,
+    bypass: Choice<bool>,
+    solo: Choice<bool>,
 }
 
 impl BandPorts {
@@ -261,8 +259,8 @@ impl BandPorts {
                 Offset::Linear,
                 -MAX_MAKEUP..=MAX_MAKEUP,
             ),
-            bypass: ports.setting(cells.bypass.clone()),
-            solo: ports.setting(cells.solo.clone()),
+            bypass: ports.choice(cells.bypass.clone()),
+            solo: ports.choice(cells.solo.clone()),
         }
     }
 

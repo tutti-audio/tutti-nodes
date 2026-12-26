@@ -8,7 +8,7 @@ use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_graph_node::{
     AudioInput, AudioOutput, EventOutput, EventWriter, Io, MAX_PORTS_PER_KIND, Processor,
 };
-use tutti_nodes_control::{Grid, Published, Setting, SyncedTransport};
+use tutti_nodes_control::{Choice, Grid, Published, SyncedTransport};
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, Transport as PluginTransport};
 use tutti_rt_metrics::SharedCounter;
@@ -39,7 +39,7 @@ pub(crate) struct PluginBlock<P> {
     /// What the plugin was last told of the transport.
     pub(crate) told: PluginTransport,
     /// Whether the host records.
-    pub(crate) recording: Setting<bool>,
+    pub(crate) recording: Choice<bool>,
     pub(crate) notices: Published<Tail>,
     /// Where the next block starts at the earliest. The graph's own frame goes back when its
     /// latency falls, and a plugin's steady time never does.

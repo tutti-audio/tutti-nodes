@@ -10,7 +10,7 @@ use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, Ports, Setting};
+use tutti_nodes_control::{Choice, Control, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
@@ -165,7 +165,7 @@ impl<F: Float> Node<F> for Svf<F> {
         );
         let out = ports.audio_output(self.map);
         let aim = SvfAim {
-            response: ports.setting(self.response.clone()),
+            response: ports.choice(self.response.clone()),
             cutoff,
             resonance,
             rate,
@@ -177,7 +177,7 @@ impl<F: Float> Node<F> for Svf<F> {
 }
 
 struct SvfAim {
-    response: Setting<Response>,
+    response: Choice<Response>,
     cutoff: Control<Hz>,
     resonance: Control<Q>,
     rate: SampleRate,

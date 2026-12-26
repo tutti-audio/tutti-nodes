@@ -463,7 +463,7 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
         }
         ports.set_latency(self.activation.latency());
 
-        let recording = ports.setting(self.recording.clone());
+        let recording = ports.choice(self.recording.clone());
         let has_audio_input = !audio_inputs.is_empty();
         let has_event_output = !event_outputs.is_empty();
         let block = PluginBlock {

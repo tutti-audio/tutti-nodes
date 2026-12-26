@@ -9,12 +9,12 @@ use tutti_graph_node::{Declaration, EventOutput, EventWriter, Io, Processor};
 use tutti_param::{Param, ParamValue, Stepped};
 use tutti_units::{Frame, Samples};
 
-use crate::Setting;
+use crate::Choice;
 
 /// A node's declaration that also remembers its knobs, so that changing one wakes the node.
 ///
 /// Build a node's ports on this in place of a `Declaration`, which it dereferences to. Make each
-/// knob with [`Control::declare`](crate::Control::declare) or [`setting`](Self::setting), then end
+/// knob with [`Control::declare`](crate::Control::declare) or [`choice`](Self::choice), then end
 /// `prepare` with [`finish`](Self::finish).
 ///
 /// # Examples
@@ -28,7 +28,7 @@ use crate::Setting;
 /// let mut ports = Ports::new();
 /// let range = Hz::new(20.0)..=Hz::new(20_000.0);
 /// let cutoff = Control::declare(&mut ports, Param::new(Hz::new(1_000.0)), Offset::Octaves, range);
-/// let bypass = ports.setting(Param::new(false));
+/// let bypass = ports.choice(Param::new(false));
 ///
 /// // The control has an input. The switch has none.
 /// assert_eq!(ports.audio_inputs().len(), 1);
@@ -47,13 +47,13 @@ impl Ports {
         Self::default()
     }
 
-    /// Returns a [`Setting`] that reads the knob `cell`, a switch or a choice.
+    /// Returns a [`Choice`] that reads the knob `cell`, a switch or a choice.
     ///
     /// It adds no port.
     ///
-    /// See [`Setting`] for an example.
-    pub fn setting<S: Stepped + Send + Sync + 'static>(&mut self, cell: Param<S>) -> Setting<S> {
-        Setting::new(self.read(cell, |value| u64::from(value.to_step())))
+    /// See [`Choice`] for an example.
+    pub fn choice<S: Stepped + Send + Sync + 'static>(&mut self, cell: Param<S>) -> Choice<S> {
+        Choice::new(self.read(cell, |value| u64::from(value.to_step())))
     }
 
     /// The reading of `cell`, told apart by `bits`, added to the cells of the node.

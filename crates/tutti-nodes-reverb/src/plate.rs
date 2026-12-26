@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
+use tutti_nodes_control::{Choice, Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -267,7 +267,7 @@ impl<F: Float> Node<F> for Plate<F> {
             config,
         );
         let mut reverb = Dsp::new(&PlateLayout::new(self.max_decay), config.sample_rate());
-        let frozen = ports.setting(self.frozen.clone());
+        let frozen = ports.choice(self.frozen.clone());
         let designed = [
             decay.value(),
             damping.value(),
@@ -304,7 +304,7 @@ struct PlateEngine<F: Float> {
     diffusion: Control<Mix>,
     depth: Control<Mix>,
     rate: Control<Hz>,
-    frozen: Setting<bool>,
+    frozen: Choice<bool>,
 }
 
 impl<F: Float> Engine<F> for PlateEngine<F> {

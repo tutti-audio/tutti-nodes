@@ -10,7 +10,7 @@ use tutti_dsp_spectral_mask::{
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
+use tutti_nodes_control::{Choice, Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::SampleRate;
 
@@ -207,11 +207,11 @@ impl<F: Float + FftFloat> Hpss<F> {
 /// percussive part's.
 struct HpssEngine<F: Float + FftFloat> {
     hpss: dsp::Hpss<F>,
-    mask: Setting<MaskKind>,
+    mask: Choice<MaskKind>,
     margin: Control<Margin>,
     power: Control<Power>,
-    frequency: Setting<KernelLength>,
-    time: Setting<KernelLength>,
+    frequency: Choice<KernelLength>,
+    time: Choice<KernelLength>,
     designed: DesignedValues<5>,
 }
 
@@ -282,9 +282,9 @@ impl<F: Float + FftFloat> Node<F> for Hpss<F> {
             Offset::Linear,
             Power::MIN..=Power::MAX,
         );
-        let mask = ports.setting(self.cells.mask.clone());
-        let frequency = ports.setting(self.cells.frequency.clone());
-        let time = ports.setting(self.cells.time.clone());
+        let mask = ports.choice(self.cells.mask.clone());
+        let frequency = ports.choice(self.cells.frequency.clone());
+        let time = ports.choice(self.cells.time.clone());
         let harmonic = ports.audio_output(self.map);
         let percussive = ports.audio_output(self.map);
         let settings = HpssConfig::new(

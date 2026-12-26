@@ -77,20 +77,20 @@ wire, and a modulator that output 0 would read as 0 Hz.
 `Control::declare(&mut ports, cell, offset, range)` adds the control input to the graph's `Declaration` and keeps the
 port it returns, so a port is named once and there is no second pass to bind a table of ports.
 
-`Control::declare` and `Ports::setting` are the only ways to a cell that a processor reads, and both take a `Ports`.
+`Control::declare` and `Ports::choice` are the only ways to a cell that a processor reads, and both take a `Ports`.
 So `Ports::finish` covers every cell for waking without a node listing them.
 
-### A choice or a switch is a `Setting`, with no input (*owner*)
+### A choice or a switch is a `Choice`, with no input (*owner*)
 
 `tutti_param::Param` takes a `Stepped` value (a `bool`, an enum) stored as its step, but an offset to a choice means
-nothing. `Setting` is the cell without the port. It is used where the dsp can change the choice while running without
+nothing. `Choice` is the cell without the port. It is used where the dsp can change the choice while running without
 a different state: the multiband's bypass and solo, the reverbs' freeze, the state-variable filter's response (every
-response is the same section, so the coefficients ramp from one to the other with the state kept) and the settings of
+response is the same section, so the coefficients ramp from one to the other with the state kept) and the choices of
 the spectral nodes.
 
 The other kinds are construction-time choices. A cut filter's order and family are a number of sections of a series of
 fixed length, and the crossover's and graphic equalizer's layouts are a count of bands. The ladder, the Sallen-Key,
-the equalizer band's shape and the comb's form have no setting of their own yet.
+the equalizer band's shape and the comb's form have no `Choice` of their own yet.
 
 ### The grid is anchored to the output frame
 
@@ -123,7 +123,7 @@ return a `Result`, and it gives them one silent fallback.
 ### Converting a time to frames goes through the units (*owner*)
 
 A time becomes frames through `Seconds::to_samples` or `to_samples_ceil`, not a float cast. The one other cast of a
-float is the step of a `Setting`, a whole number below the count of steps, which `Stepped::from_step` reads exactly.
+float is the step of a `Choice`, a whole number below the count of steps, which `Stepped::from_step` reads exactly.
 
 ## Idle and waking
 

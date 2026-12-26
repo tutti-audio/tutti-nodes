@@ -9,7 +9,7 @@ use crate::ports::Read;
 ///
 /// The knob is a [`Param`](tutti_param::Param) of a [`Stepped`] value: a `bool`, or an enum with
 /// `#[derive(Stepped)]`. There is no control input, since adding a signal to a choice means
-/// nothing. Make one with [`Ports::setting`](crate::Ports::setting).
+/// nothing. Make one with [`Ports::choice`](crate::Ports::choice).
 ///
 /// Read it where the node reads its [`Control`](crate::Control)s. Pass [`step`](Self::step) to the
 /// same [`DesignedValues`](crate::DesignedValues), so that a change redoes the work that depends on
@@ -22,20 +22,20 @@ use crate::ports::Read;
 /// use tutti_param::Param;
 ///
 /// let bypass = Param::new(false);
-/// let setting = Ports::new().setting(bypass.clone());
-/// assert!(!setting.value());
-/// assert_eq!(setting.step(), 0.0);
+/// let choice = Ports::new().choice(bypass.clone());
+/// assert!(!choice.value());
+/// assert_eq!(choice.step(), 0.0);
 ///
 /// bypass.store(true);
-/// assert!(setting.value());
-/// assert_eq!(setting.step(), 1.0);
+/// assert!(choice.value());
+/// assert_eq!(choice.step(), 1.0);
 /// ```
 #[derive(Clone, Debug)]
-pub struct Setting<S: Stepped> {
+pub struct Choice<S: Stepped> {
     cell: Arc<Read<S>>,
 }
 
-impl<S: Stepped> Setting<S> {
+impl<S: Stepped> Choice<S> {
     pub(crate) const fn new(cell: Arc<Read<S>>) -> Self {
         Self { cell }
     }

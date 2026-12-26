@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{self as dsp, CrossSynthesisError, Lifter};
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Ports, Setting};
+use tutti_nodes_control::{Choice, Ports};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Losses, SampleRate};
@@ -191,7 +191,7 @@ struct CrossEngine<F: Float + FftFloat> {
     pair: Vec<F>,
     /// The synthesizer's two output planes.
     out: Vec<F>,
-    lifter: Setting<Lifter>,
+    lifter: Choice<Lifter>,
     /// The cutoff last given to the synthesizers, taken or refused.
     designed: Lifter,
     losses: CounterWriter<Losses>,
@@ -257,7 +257,7 @@ impl<F: Float + FftFloat> Node<F> for CrossSynthesizer<F> {
         let mut ports = Ports::new();
         let carrier = ports.audio_input(self.map);
         let modulator = ports.audio_input(self.map);
-        let lifter = ports.setting(self.cells.lifter.clone());
+        let lifter = ports.choice(self.cells.lifter.clone());
         let out = ports.audio_output(self.map);
         let width = self.map.channels().count();
         let block = config.max_block().get();

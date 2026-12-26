@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FormantControls, Formants};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports, Setting};
+use tutti_nodes_control::{Choice, Control, DesignedValues, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Mix, Samples, Tail};
@@ -178,9 +178,9 @@ impl<F: Float> Node<F> for FormantFilter<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let voice = ports.setting(self.cells.voice.clone());
-        let vowel = ports.setting(self.cells.vowel.clone());
-        let toward = ports.setting(self.cells.toward.clone());
+        let voice = ports.choice(self.cells.voice.clone());
+        let vowel = ports.choice(self.cells.vowel.clone());
+        let toward = ports.choice(self.cells.toward.clone());
         let mix = Control::declare(
             &mut ports,
             self.cells.mix.clone(),
@@ -212,9 +212,9 @@ impl<F: Float> Node<F> for FormantFilter<F> {
 }
 
 struct Cells {
-    voice: Setting<Voice>,
-    vowel: Setting<Vowel>,
-    toward: Setting<Vowel>,
+    voice: Choice<Voice>,
+    vowel: Choice<Vowel>,
+    toward: Choice<Vowel>,
     mix: Control<Mix>,
 }
 

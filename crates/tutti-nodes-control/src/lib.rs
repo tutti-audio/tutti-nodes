@@ -95,7 +95,7 @@
 //!
 //! - [`Ports`]: build the node's declaration on it, then call [`Ports::finish`].
 //! - [`Control`]: a number with a knob and a control input.
-//! - [`Setting`]: a switch or a choice, which has a knob only.
+//! - [`Choice`]: a switch or a choice, which has a knob only.
 //! - [`Grid`]: read the controls every few frames, when using a new value is costly.
 //! - [`DesignedValues`]: redo that costly work only when a value moved.
 //!
@@ -153,6 +153,7 @@ compile_error!(
      without the graph is in the tutti-dsp crates."
 );
 
+mod choice;
 mod control;
 mod designed_values;
 mod grid;
@@ -160,11 +161,11 @@ mod handoff;
 mod places;
 mod ports;
 mod published;
-mod setting;
 mod song_lock;
 pub mod sync;
 mod transport_source;
 
+pub use choice::Choice;
 pub use control::{Control, control_label};
 pub use designed_values::DesignedValues;
 pub use grid::{ControlInputs, Grid, GridCell, run_range};
@@ -175,7 +176,6 @@ pub use published::{
     Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
     transport_grid_position,
 };
-pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};
 pub use transport_source::{HostTransportWriter, TransportSource};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

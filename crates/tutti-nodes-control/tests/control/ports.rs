@@ -68,11 +68,11 @@ fn cutoff(ports: &mut Ports, cell: &Param<Hz>) -> Control<Hz> {
 }
 
 #[test]
-fn a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read() {
+fn a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read() {
     let (frequency, bypass) = (Param::new(Hz::new(1_000.0)), Param::new(false));
     let mut ports = Ports::new();
     let control = cutoff(&mut ports, &frequency);
-    let setting = ports.setting(bypass.clone());
+    let choice = ports.choice(bypass.clone());
     let (declaration, mut processor): (Declaration, _) = ports.finish::<f64>(Idle);
     assert_eq!(declaration.audio_inputs().len(), 1);
     assert!(
@@ -91,7 +91,7 @@ fn a_write_to_a_control_or_a_setting_wakes_until_the_cell_is_read() {
 
     bypass.store(true);
     assert!(processor.wakes(Frame::ZERO, Samples::new(1)));
-    let _ = setting.value();
+    let _ = choice.value();
     assert!(!processor.wakes(Frame::ZERO, Samples::new(1)));
 
     // Written and written back between two asks is no change.
