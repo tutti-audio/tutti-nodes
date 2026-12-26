@@ -63,6 +63,7 @@ tutti-timeline.workspace = true
 arc-lend.workspace = true
 # The messages an instrument reads.
 tutti-ump.workspace = true
+tutti-midi-set.workspace = true
 tutti-midi1.workspace = true
 tutti-mpe = { workspace = true, features = ["receiver"] }
 tutti-universal-sysex = { workspace = true, features = ["receiver"] }

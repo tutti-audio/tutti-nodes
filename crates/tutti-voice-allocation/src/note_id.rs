@@ -20,8 +20,7 @@ use tutti_midi1::channel_voice::NoteNumber;
 /// let channel = MidiChannel::new(2).unwrap();
 /// let middle_c = NoteNumber::new(60).unwrap();
 ///
-/// let id = NoteId::from_channel_note(channel, middle_c);
-/// assert_eq!(id, NoteId::from(2 * 128 + 60));
+/// let id = NoteId::from(2 * 128 + 60);
 /// assert_eq!(id.channel_note(), Some((channel, middle_c)));
 ///
 /// // An id of its own names no channel and note.
@@ -37,15 +36,6 @@ impl NoteId {
 
     /// The first id that names no channel and note.
     pub const FIRST_MINTED: Self = Self(Self::MAX_CHANNEL_NOTE.0 + 1);
-
-    /// Returns the id of `note` on `channel`: `channel * 128 + note`.
-    ///
-    /// See [`NoteId`] for an example.
-    #[inline]
-    #[must_use]
-    pub fn from_channel_note(channel: MidiChannel, note: NoteNumber) -> Self {
-        Self(u32::from(channel.get()) * 128 + u32::from(note.get()))
-    }
 
     /// Returns the channel and note of this id, or `None` if it names none.
     ///

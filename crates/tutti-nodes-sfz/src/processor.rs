@@ -7,6 +7,7 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::master;
 use tutti_graph_node::{AudioOutput, EventInput, Io, Processor};
+use tutti_midi_set::Set;
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
@@ -68,17 +69,6 @@ const PEDALS: [u8; 3] = [64, 66, 69];
 
 /// The third dimension of an MPE note (M1-100 section 2.2.8).
 const TIMBRE: ControllerNumber = ControllerNumber::SOUND_CONTROLLER_5;
-
-/// A set of channels, a bit each.
-type Channels = u16;
-
-fn only(channel: MidiChannel) -> Channels {
-    1 << channel.index()
-}
-
-fn each(channels: Channels) -> impl Iterator<Item = MidiChannel> + Clone {
-    MidiChannel::all().filter(move |&channel| channels & only(channel) != 0)
-}
 
 /// `channel` as `note` reads it, where it is a note of a zone: the pressure and third dimension
 /// of its two channels together. Until a message of the channel sets the third dimension, and
@@ -146,8 +136,8 @@ fn seven(value: U7) -> Normalized {
 fn said1(message: channel_voice::Message) -> Said {
     use channel_voice::Message;
     match message {
-        // MIDI 1.0: a Note On at velocity 0 is a Note Off at 64.
-        Message::NoteOn { note, velocity } if velocity == U7::MIN => {
+        // A Note On that ends its note brings no release velocity.
+        Message::NoteOn { note, .. } if message.ended_note().is_some() => {
             Said::NoteOff(note, NO_VELOCITY)
         }
         Message::NoteOn { note, velocity } => Said::NoteOn(note, velocity),
@@ -763,18 +753,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     /// Every key down on `channels` comes up, in one message.
-    fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channels: Channels) {
-        let mut down = 0;
-        for channel in each(channels) {
+    fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channels: Set<MidiChannel>) {
+        let mut down = Set::EMPTY;
+        for channel in channels {
             if core::mem::take(&mut self.down[channel.index()]) != 0 {
-                down |= only(channel);
+                down.insert(channel);
             }
         }
-        if down == 0 {
+        if down.is_empty() {
             return;
         }
         self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.all_notes_off(&loaded.bank, each(down), NO_VELOCITY, world, carry);
+            selector.all_notes_off(&loaded.bank, down.iter(), NO_VELOCITY, world, carry);
         });
     }
 
@@ -789,11 +779,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        reached: Channels,
+        reached: Set<MidiChannel>,
         numbers: &[SourceNumber],
     ) {
         self.tell(files, frame, |selector, loaded, world, carry| {
-            selector.controller(&loaded.bank, channel, each(reached), numbers, world, carry);
+            selector.controller(&loaded.bank, channel, reached.iter(), numbers, world, carry);
         });
     }
 
@@ -802,11 +792,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        reached: Channels,
+        reached: Set<MidiChannel>,
         number: ControllerNumber,
         value: Normalized,
     ) {
-        for reached in each(reached) {
+        for reached in reached {
             self.write_controller(reached, number, value);
         }
         let number = SourceNumber::new(u16::from(number.get()));
@@ -831,7 +821,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        reached: Channels,
+        reached: Set<MidiChannel>,
         keep_pedals: bool,
     ) {
         // One message: every value is written, then each selector is told of them all. The
@@ -842,13 +832,13 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 continue;
             }
             if let Some(value) = reset_all_controllers::controller_value(number) {
-                for reached in each(reached) {
+                for reached in reached {
                     self.write_controller(reached, number, seven(value));
                 }
                 moved.push(SourceNumber::new(u16::from(number.get())));
             }
         }
-        for reached in each(reached) {
+        for reached in reached {
             self.write(reached, |c| {
                 c.wheel = Bipolar::NEUTRAL;
                 c.pressure = U7::MIN;
@@ -856,7 +846,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         moved.extend([WHEEL, PRESSURE]);
         self.moved(files, frame, channel, reached, &moved);
-        for reached in each(reached) {
+        for reached in reached {
             for key in (0..128).filter_map(NoteNumber::new) {
                 self.poly_pressure(files, reached, key, U7::MIN);
             }
@@ -899,7 +889,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         let reached = self.reached(channel, said);
         if let Some(message) = tuned {
-            for reached in each(reached) {
+            for reached in reached {
                 self.tune(reached, message);
             }
         }
@@ -912,7 +902,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// The channels a message of `channel` is read on: itself, or from a Manager Channel its
     /// whole zone (M1-100 section 2.3), but for what each note combines of its two channels
     /// and what names one channel's next note.
-    fn reached(&self, channel: MidiChannel, said: Option<Said>) -> Channels {
+    fn reached(&self, channel: MidiChannel, said: Option<Said>) -> Set<MidiChannel> {
         let own = match said {
             Some(
                 Said::NoteOn(..)
@@ -929,11 +919,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             Some(Said::Program(_)) | None => false,
         };
         if own || self.tuner.manager_of(channel) != Some(channel) {
-            return only(channel);
+            return Set::from([channel]);
         }
         MidiChannel::all()
             .filter(|&each| self.tuner.manager_of(each) == Some(channel))
-            .fold(0, |set, each| set | only(each))
+            .collect()
     }
 
     /// Stops the voices of each channel that entered or left MPE control, or moved to another
@@ -941,18 +931,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// Member Channel that joins takes what its Manager Channel was told of the rest.
     fn rezone(&mut self, files: &mut Files<'_, F>, frame: u64, before: Option<Zones>) {
         let was = |channel| manager_in(before.as_ref(), channel);
-        let changed = MidiChannel::all()
+        let changed: Set<MidiChannel> = MidiChannel::all()
             .filter(|&channel| was(channel) != self.tuner.manager_of(channel))
-            .fold(0, |set, channel| set | only(channel));
-        if changed == 0 {
+            .collect();
+        if changed.is_empty() {
             return;
         }
         self.release_keys(files, frame, changed);
-        for channel in each(changed) {
+        for channel in changed {
             self.cut_voices(files, frame, Some(channel));
         }
         let initial = Channel::initial(&files.current.loaded.bank);
-        for channel in each(changed) {
+        for channel in changed {
             let manager = self.tuner.manager_of(channel);
             if let Some(manager) = manager.filter(|&manager| manager != channel) {
                 let index = channel.index();
@@ -975,10 +965,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             if self.tuner.manager_of(manager) != Some(manager) {
                 continue;
             }
-            let joined = each(changed)
+            let joined: Set<MidiChannel> = changed
+                .iter()
                 .filter(|&c| self.tuner.manager_of(c) == Some(manager))
-                .fold(0, |set, c| set | only(c));
-            if joined != 0 {
+                .collect();
+            if !joined.is_empty() {
                 self.moved(files, frame, manager, joined, &pedals);
             }
         }
@@ -1003,7 +994,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        reached: Channels,
+        reached: Set<MidiChannel>,
         said: Said,
     ) {
         let index = channel.index();
@@ -1041,7 +1032,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             Said::PolyPressure(key, value) => self.poly_pressure(files, channel, key, value),
             Said::Control(number, _) if number.is_channel_mode() => match number.stop() {
                 Some(Stop::Cut) => {
-                    for reached in each(reached) {
+                    for reached in reached {
                         self.cut_voices(files, frame, Some(reached));
                     }
                 }
@@ -1058,7 +1049,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 self.set_controller(files, frame, channel, reached, number, value);
             }
             Said::Program(program) => {
-                for reached in each(reached) {
+                for reached in reached {
                     self.write(reached, |c| c.program = program);
                 }
             }
@@ -1111,14 +1102,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     fn silent_input(&mut self, files: &mut Files<'_, F>, frame: u64) {
         self.tuner.turn_voices_off();
         for channel in MidiChannel::all() {
-            self.release_keys(files, frame, only(channel));
+            self.release_keys(files, frame, Set::from([channel]));
             for number in PEDALS.into_iter().filter_map(ControllerNumber::new) {
                 if self.channels[channel.index()].controller(number) != Normalized::MIN {
                     self.set_controller(
                         files,
                         frame,
                         channel,
-                        only(channel),
+                        Set::from([channel]),
                         number,
                         Normalized::MIN,
                     );

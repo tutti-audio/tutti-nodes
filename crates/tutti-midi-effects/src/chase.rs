@@ -190,16 +190,16 @@ fn address(position: usize) -> Option<Address> {
     })
 }
 
-fn controller(controller: ControllerNumber, value: u8) -> Option<Change> {
+fn controller(controller: ControllerNumber, value: U7) -> Option<Change> {
     if controller == ControllerNumber::RESET_ALL_CONTROLLERS {
         return Some(Change::Reset);
     }
     let place = TRACKED.iter().position(|t| t.0 == controller.get())?;
     let bit = 1 << place;
     let off_initial = if bit & SWITCHES != 0 {
-        value >= 64
+        value.is_on()
     } else {
-        value != TRACKED[place].1
+        value.get() != TRACKED[place].1
     };
     Some(Change::Set(bit, off_initial))
 }
@@ -209,7 +209,7 @@ fn change1(voice: channel_voice::Message) -> Option<Change> {
         channel_voice::Message::ControlChange {
             controller: number,
             value,
-        } => controller(number, value.get()),
+        } => controller(number, value),
         channel_voice::Message::PitchBend(bend) => Some(Change::Set(BEND, bend != CENTER_BEND)),
         channel_voice::Message::ChannelPressure(value) => {
             Some(Change::Set(PRESSURE, value != U7::MIN))
@@ -223,7 +223,7 @@ fn change2(voice: &ChannelVoice) -> Option<Change> {
         ChannelVoice::ControlChange {
             controller: number,
             value,
-        } => controller(number, (value.get() >> 25) as u8),
+        } => controller(number, value.to_u7()),
         ChannelVoice::PitchBend(value) => Some(Change::Set(BEND, value != BendValue::CENTER)),
         ChannelVoice::ChannelPressure(value) => {
             Some(Change::Set(PRESSURE, value != ControlValue::MIN))

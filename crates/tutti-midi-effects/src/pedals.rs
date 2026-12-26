@@ -50,11 +50,11 @@ impl Pedals {
             Message::Midi1ChannelVoice(
                 address,
                 channel_voice::Message::ControlChange { controller, value },
-            ) => (address, controller, value.get() >= 64, false),
+            ) => (address, controller, value.is_on(), false),
             Message::Midi2ChannelVoice(
                 address,
                 ChannelVoice::ControlChange { controller, value },
-            ) => (address, controller, value.get() >= 1 << 31, true),
+            ) => (address, controller, value.is_on(), true),
             Message::System(group, system::Message::RealTime(system::RealTime::Reset)) => {
                 let first = usize::from(group.get()) * CHANNELS;
                 if let Some(channels) = self.down.get_mut(first..first + CHANNELS) {

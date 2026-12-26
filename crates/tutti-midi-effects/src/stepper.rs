@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_midi1::{U7, channel_voice, system};
+use tutti_midi1::{channel_voice, system};
 use tutti_timeline::{Run, RunCursor, Runs};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
@@ -241,7 +241,7 @@ impl Stepper {
             ) => Some((controller, value)),
             Message::Midi2ChannelVoice(_, ChannelVoice::ControlChange { controller, value }) => {
                 // The top seven bits, as MIDI 1.0 reads a pedal.
-                U7::new((value.get() >> 25) as u8).map(|value| (controller, value))
+                Some((controller, value.to_u7()))
             }
             _ => None,
         };

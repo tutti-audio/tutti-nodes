@@ -736,8 +736,7 @@ fn portamento_source(message: &Message) -> Option<NoteNumber> {
         Message::Midi2ChannelVoice(_, ChannelVoice::ControlChange { controller, value })
             if controller == ControllerNumber::PORTAMENTO_CONTROL =>
         {
-            // Seven bits are left, so the cast keeps them.
-            NoteNumber::new((value.get() >> 25) as u8)
+            Some(value.to_u7().into())
         }
         _ => None,
     }
@@ -753,7 +752,7 @@ pub(crate) fn ends_all_notes(message: &Message) -> bool {
         }
         _ => return false,
     };
-    matches!(controller.get(), 120 | 123..=127)
+    controller.ends_notes()
 }
 
 /// The Note Off of `on`'s protocol for `note` of `address`, for a note that is ended with none of
