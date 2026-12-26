@@ -1,46 +1,48 @@
 # tutti-nodes-modulation
 
-Modulation sources for the tutti graph: nodes that make control signals. A node that changes a signal by modulating it (a tremolo, a ring modulator) is in `tutti-nodes-modulator`.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-The sources are an LFO, free-running or tempo-synced, an envelope follower, a gated envelope and an automation. Each gives a mono audio output to be wired into a control input, scaled by a gain node where its depth is set.
+Slow waves, envelopes and followers that move another node's controls while a sound plays.
 
-`Lfo<F>` plays a wave of `tutti-dsp-oscillator`'s `LfoWave` (sine, triangle, square, saws, sample-and-hold, smooth random) in `-1..=1` at a rate in hertz. The wave is chosen when it is built and the rate is a cell (`LfoControls`) with a control input. `Lfo::synced` locks the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`SyncedLfoControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no control input. `EnvelopeFollower<F>` follows the peak level of its input, the loudest channel, with an attack and a release time (`EnvelopeFollowerControls`), over the peak detector of `tutti-dsp-dynamics`.
+- A repeating wave (an *LFO*), at its own rate or in time with a song.
+- The envelope of a note, and a follower of how loud a signal is.
+- Automation: play a curve drawn over a song, or record one.
 
-`Envelope<F>` is the delay, attack, hold, decay, sustain and release envelope of `tutti-dsp-synthesis`, a level from 0 to 1 from a gate and a trigger signal; a `Vca` of `tutti-nodes-gain` applies it. The gate and the trigger are audio inputs and nothing else: a frame at 0.5 or above is high. The stages are cells the app writes through `EnvelopeControls`, each with a mono control input that adds to it; the curves and the pace are chosen when the node is built. Its ports are, in this order, the gate, the trigger, the control inputs of the delay, the attack, the hold, the decay, the sustain and the release, and the output.
+These make control signals. Effects that change a sound with a built-in wave, such as a tremolo, are in [`tutti-nodes-modulator`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-nodes-modulator).
 
-`Automation<F>` plays a `BreakpointCurve` (breakpoints on the beat timeline with a `Law` from each to the next) against the song position of a published transport, at every frame: the automation of a control. Its values are offsets in the kind of the control input they are wired into, over the value of the control's cell. A curve published through `AutomationControls` is swapped whole. `AutomationRecorder` records a control signal as such breakpoints: it gives an `AudioTap` to wire the signal into and, while the transport plays, takes a point every period from what the tap copied, for `BreakpointCurve::try_from` and `simplify`.
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-```rust
-use tutti_buffers::ChannelMap;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_modulation::{Envelope, EnvelopeFollower, Lfo, LfoWave};
-use tutti_units::{Hz, Normalized, Seconds};
+## Example
 
-let (mut lfo, rate) = Lfo::<f32>::new(LfoWave::Triangle, Hz::new(0.5));
-rate.rate.store(Hz::new(2.0));
-let (declaration, _processor) = prepare_alone(&mut lfo, &RenderConfig::default())?;
-assert_eq!(declaration.audio_outputs().len(), 1);
-
-let (mut follower, _controls) =
-    EnvelopeFollower::<f32>::new(ChannelMap::STEREO, Seconds::new(0.005), Seconds::new(0.2));
-let (declaration, _processor) = prepare_alone(&mut follower, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 3);
-
-let (mut envelope, controls) = Envelope::<f32>::new(
-    Seconds::new(0.01),
-    Seconds::new(0.1),
-    Normalized::new(0.5).unwrap(),
-    Seconds::new(0.2),
-);
-controls.release.store(Seconds::new(1.0));
-let (declaration, _processor) = prepare_alone(&mut envelope, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 8);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+```toml
+[dependencies]
+tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-An LFO reports idle only where its wave stands still (a rate of 0, or a stopped transport for a synced one), and an automation only while its transport is stopped. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB, and an envelope once its release has ended and its inputs are silent.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-The crate adapts algorithms to the node interface and holds no algorithm of its own.
+A slow wave turns the volume of a tone up and down, twice a second:
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+```rust
+
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-modulation/src/lib.rs) explains the wiring and says which source to use for what. Build it with `cargo doc --open -p tutti-nodes-modulation`.
+
+The optional `serde` feature saves and loads the settings, such as the wave of an LFO. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

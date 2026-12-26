@@ -3,7 +3,7 @@ name = "tutti-nodes-modulation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modulation sources for the tutti graph: an LFO, free-running or tempo-synced, an envelope follower, a delay, attack, hold, decay, sustain and release envelope and the automation of a curve over beats, each a control signal"
+description = "Slow waves, envelopes, followers and automation that move the controls of an audio graph"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -65,6 +65,10 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The examples move the volume of a tone in a graph.
+tutti-graph.workspace = true
+tutti-nodes-gain = { path = "../tutti-nodes-gain" }
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "modulation"

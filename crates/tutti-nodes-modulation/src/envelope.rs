@@ -18,91 +18,112 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, SampleRate, Seconds, Tail};
 
-/// The longest time a stage cell reads as, 60 s.
+/// The longest time a stage of an [`Envelope`] can have: 60 seconds.
 pub const MAX_STAGE_TIME: Seconds = Seconds::new(60.0);
 
-/// The cells an app writes to move an [`Envelope`]; clones share the cells.
+/// The knobs of an [`Envelope`]: the times of its stages and its sustain level.
 ///
-/// A time is clamped to 0 up to [`MAX_STAGE_TIME`] and the sustain level to 0 up to 1, where the
-/// node reads them; a cell keeps what was written. A time of 0 is a stage that takes no frame.
+/// Clones are the same knobs, so any thread can have one.
+///
+/// The node limits a time to 0 up to [`MAX_STAGE_TIME`] and the level to 0 up to 1 when it reads
+/// them; a knob keeps what you wrote. A time of 0 skips the stage.
 #[derive(Clone, Debug, Controls)]
 pub struct EnvelopeControls {
     /// Silence before the attack. A control input adds seconds to it.
     pub delay: Param<Seconds>,
-    /// The time of a rise from silence to 1. A control input adds seconds to it.
+    /// How long the rise from 0 to 1 takes. A control input adds seconds to it.
     pub attack: Param<Seconds>,
-    /// The time at 1 between the attack and the decay. A control input adds seconds to it.
+    /// How long it stays at 1 after the attack. A control input adds seconds to it.
     pub hold: Param<Seconds>,
-    /// The decay's time (see [`EnvelopePace`]). A control input adds seconds to it.
+    /// How long the fall to the sustain level takes. A control input adds seconds to it.
+    ///
+    /// [`EnvelopePace`] says what the time measures.
     pub decay: Param<Seconds>,
-    /// The level kept while the gate stays high. A control input adds to it.
+    /// The level it stays at while the gate is high. A control input adds to it.
     pub sustain: Param<Normalized>,
-    /// The release's time (see [`EnvelopePace`]). A control input adds seconds to it.
+    /// How long the fall to silence takes. A control input adds seconds to it.
+    ///
+    /// [`EnvelopePace`] says what the time measures.
     pub release: Param<Seconds>,
 }
 
-/// The envelope of a synthesizer voice over tutti-dsp-synthesis' `Envelope`: a gate and a trigger
-/// signal in, the level out.
+/// The shape of a note: a level that rises when a key goes down and falls when it comes up.
 ///
-/// # Ports
+/// It is the *delay, attack, hold, decay, sustain, release* envelope of a synthesizer. You wire in
+/// a *gate*, a signal that is 1 while the key is down, and take out a level from 0 to 1. Wire that
+/// level into the `Vca` node of `tutti-nodes-gain` to shape a sound, or into a control input.
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the gate, mono;
-/// 2. audio input 1: the trigger, mono;
-/// 3. audio inputs 2 to 7: the control inputs of the delay, the attack, the hold, the decay, the
-///    sustain and the release, mono, each an offset added to its cell (seconds, and a level);
-/// 4. audio output 0: the level, mono, 0 to 1.
-///
-/// A control input left unwired reads silence, which moves nothing.
+/// The stages and their curves are those of `tutti_dsp_synthesis::Envelope`.
 ///
 /// # Gate and trigger
 ///
-/// The gate and the trigger have no cell: a frame at 0.5 or above is high, one below it is low and
-/// a NaN keeps the state of the frame before. Both are low before the first frame. At the frame the
-/// gate rises an idle envelope starts at its delay and a sounding one attacks from its level; at
-/// the first low frame it releases. A rising trigger while the gate is high attacks again from the
-/// level, so two notes with no gap between them can be told apart. Both act on their own frame:
-/// with an attack of `A` frames and a gate that rises at frame `k`, the level at frame `k + i` is
-/// `i / A`.
+/// A gate or trigger sample of 0.5 or more is *high*, one below is *low*, and a NaN keeps the state
+/// of the sample before. Both start low.
 ///
-/// # Stages
+/// - The gate going high starts the envelope, after the delay. If it is still sounding, it attacks
+///   again from its level.
+/// - The gate going low releases it.
+/// - The *trigger* going high while the gate is high attacks again from the level. It tells two
+///   notes apart when there is no gap between them.
 ///
-/// The stages, their curves and what a change to a running stage does are those of the dsp
-/// envelope (`tutti_dsp_synthesis::Envelope`). The attack, decay, sustain and release control
-/// inputs are read at every frame. The cells, and the delay and hold control inputs, are read at
-/// every frame that is a multiple of [`GRID`] counted from frame 0 of the graph's outputs, so the
-/// output does not depend on where the blocks were cut.
+/// Each acts on its own frame.
+///
+/// # Choosing the settings
+///
+/// [`new`](Self::new) takes attack, decay, sustain and release, all as straight lines, with no
+/// delay and no hold. The `with_` methods change the curves and what the times measure. Delay and
+/// hold are set through [`EnvelopeControls`].
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the gate, mono |
+/// | audio input 1 | the trigger, mono |
+/// | audio inputs 2 to 7 | control inputs for delay, attack, hold, decay, sustain, release, mono |
+/// | audio output 0 | the level, mono, 0 to 1 |
+///
+/// Each control input is added to its knob, in seconds, or as a level for the sustain.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The node reports idle once the release has ended, its last block is all
-/// zeros and the gate, the trigger and every control input are silent: the envelope is idle then
-/// and stays at 0, with nothing to clear. A block of zeros is marked silent. A write to a cell
-/// wakes a skipped node (`Processor::wakes`); it is heard from the next rise of the gate.
+/// There is no latency. The node rests once the release has ended, its output is all zeros and
+/// every input is silent. A block of zeros is marked silent. Writing a knob wakes it, and the new
+/// value is heard from the next note.
 ///
-/// # Example
+/// # When changes take effect
+///
+/// The control inputs of attack, decay, sustain and release are read at every frame. The knobs, and
+/// the inputs of delay and hold, are read every [`GRID`] frames (16), so the output
+/// does not depend on the block length.
+///
+/// # Examples
+///
+/// A key down for 10 ms, with a 5 ms attack:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_modulation::{Envelope, EnvelopeCurve, EnvelopePace, Law};
-/// use tutti_units::{Db, Normalized, Seconds};
+/// use tutti_nodes_modulation::Envelope;
+/// use tutti_units::{Normalized, Seconds};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (envelope, controls) = Envelope::<f32>::new(
-///     Seconds::new(0.005),
-///     Seconds::new(0.3),
-///     Normalized::new(0.4).unwrap(),
-///     Seconds::new(0.5),
-/// );
-/// let mut envelope = envelope
-///     .with_attack_curve(Law::Linear)
-///     .with_release_curve(EnvelopeCurve::db_linear(Db::new(60.0)).unwrap())
-///     .with_pace(EnvelopePace::Stage);
-/// controls.delay.store(Seconds::new(0.01));
-/// let (declaration, _processor) = prepare_alone(&mut envelope, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let half = Normalized::new(0.5).unwrap();
+/// // Attack 5 ms, decay 10 ms (over the whole scale), sustain at one half, release 20 ms.
+/// let (mut envelope, _controls) =
+///     Envelope::<f32>::new(Seconds::new(0.005), Seconds::new(0.01), half, Seconds::new(0.02));
+///
+/// let mut rig = NodeRig::prepare(&mut envelope, RenderConfig::default())?;
+/// let gate = rig.declaration().audio_inputs().iter().next().unwrap().0;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(gate).plane_mut(0).fill(1.0); // the key is down
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(512), start)?;
+///
+/// let level = rig.audio_output(out);
+/// assert!((level.plane(0)[120] - 0.5).abs() < 1e-3); // halfway up the attack
+/// assert!((level.plane(0)[240] - 1.0).abs() < 1e-3); // 5 ms: the top
+/// assert!((level.plane(0)[511] - 0.5).abs() < 1e-3); // the sustain level
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Envelope<F> {
@@ -121,9 +142,27 @@ struct Curves {
 }
 
 impl<F: Float> Envelope<F> {
-    /// An envelope of straight lines with these times and this sustain level, no delay and no
-    /// hold, and the cells that move it. A decay or release time is what a fall over the whole
-    /// scale takes ([`EnvelopePace::FullScale`]).
+    /// Creates an envelope with these times and sustain level, and the knobs that move them.
+    ///
+    /// All stages are straight lines, and there is no delay and no hold. The decay and release
+    /// times are those a fall over the whole scale takes ([`EnvelopePace::FullScale`]), so a
+    /// shorter fall takes less time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_modulation::Envelope;
+    /// use tutti_units::{Normalized, Seconds};
+    ///
+    /// let (_node, controls) = Envelope::<f32>::new(
+    ///     Seconds::new(0.01),
+    ///     Seconds::new(0.1),
+    ///     Normalized::new(0.5).unwrap(),
+    ///     Seconds::new(0.2),
+    /// );
+    /// controls.release.store(Seconds::new(1.0)); // ring longer
+    /// assert_eq!(controls.delay.load(), Seconds::ZERO);
+    /// ```
     #[must_use]
     pub fn new(
         attack: Seconds,
@@ -152,28 +191,57 @@ impl<F: Float> Envelope<F> {
         (node, controls)
     }
 
-    /// The attack along `law` in place of a straight line.
+    /// Makes the attack rise along `law` instead of a straight line.
+    ///
+    /// # Examples
+    ///
+    /// The other `with_` methods are shown beside it:
+    ///
+    /// ```
+    /// use tutti_nodes_modulation::{Envelope, EnvelopeCurve, EnvelopePace, Law};
+    /// use tutti_units::{Db, Normalized, Seconds};
+    ///
+    /// let (envelope, _controls) = Envelope::<f32>::new(
+    ///     Seconds::new(0.005),
+    ///     Seconds::new(0.3),
+    ///     Normalized::new(0.4).unwrap(),
+    ///     Seconds::new(0.5),
+    /// );
+    /// // A fall of 60 dB sounds even to the ear.
+    /// let falling = EnvelopeCurve::db_linear(Db::new(60.0)).unwrap();
+    /// let _envelope = envelope
+    ///     .with_attack_curve(Law::Linear)
+    ///     .with_decay_curve(falling)
+    ///     .with_release_curve(falling)
+    ///     .with_pace(EnvelopePace::Stage); // each time is that of the whole stage
+    /// ```
     #[must_use]
     pub const fn with_attack_curve(mut self, law: Law) -> Self {
         self.shape.attack = law;
         self
     }
 
-    /// The decay along `curve`.
+    /// Makes the decay fall along `curve`.
+    ///
+    /// See [`with_attack_curve`](Self::with_attack_curve) for an example.
     #[must_use]
     pub const fn with_decay_curve(mut self, curve: EnvelopeCurve) -> Self {
         self.shape.decay = curve;
         self
     }
 
-    /// The release along `curve`.
+    /// Makes the release fall along `curve`.
+    ///
+    /// See [`with_attack_curve`](Self::with_attack_curve) for an example.
     #[must_use]
     pub const fn with_release_curve(mut self, curve: EnvelopeCurve) -> Self {
         self.shape.release = curve;
         self
     }
 
-    /// What the decay and release times measure.
+    /// Sets what the decay and release times measure.
+    ///
+    /// See [`with_attack_curve`](Self::with_attack_curve) for an example.
     #[must_use]
     pub const fn with_pace(mut self, pace: EnvelopePace) -> Self {
         self.shape.pace = pace;

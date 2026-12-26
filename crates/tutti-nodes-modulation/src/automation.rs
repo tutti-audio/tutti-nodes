@@ -13,80 +13,101 @@ use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Playback;
 use tutti_units::{Frame, Losses, Samples};
 
-/// The cell an app publishes through to change what an [`Automation`] plays; clones share it.
+/// The handle of an [`Automation`]: publishes a new curve while the song plays.
+///
+/// Clones are the same handle.
 #[derive(Clone, Debug, Controls)]
 pub struct AutomationControls {
-    /// The curve played. One published in place of it is swapped whole at the start of the next
-    /// call. A publish allocates and frees: not for the audio thread.
+    /// The curve played. One you publish replaces it whole, from the next block.
+    ///
+    /// Publishing allocates and frees memory, so do not call it on the audio thread.
     #[controls(skip)]
     pub curve: Publisher<BreakpointCurve>,
-    /// What the app reads of the node.
+    /// What the node counts, to read from your program.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// Plays a `tutti_dsp_interpolation::BreakpointCurve` against the song position of a published
-/// transport: the automation of a control, as a mono control signal.
+/// Plays a curve drawn over the beats of a song, as a control signal.
 ///
-/// Every frame has the curve's value at the beat the transport reads at the frame the sample comes
-/// out at ([`Io::output_frame`]), so it follows a change of tempo, a loop wrap and a seek on their
-/// frames. A stopped transport gives the value at the beat it stands on.
+/// This is what a DAW calls *automation*: a filter that opens over eight bars, a volume that dips
+/// in the chorus. A [`BreakpointCurve`] holds the points, and the node reads it at the beat of the
+/// song, frame by frame. To make a curve from a moving signal, use
+/// [`AutomationRecorder`](crate::AutomationRecorder).
 ///
-/// # The values
+/// # What the values mean
 ///
-/// The node writes the curve's values as they are: they are offsets for the control input they are
-/// wired into, in that control's own kind (`tutti_dsp_interpolation::Offset`): added to the
-/// control for a linear one, octaves for a frequency, decibels for a gain. The control's cell is
-/// the base the curve moves, so an app that means the curve as the whole value stores the base
-/// there (0 for a linear control, 1 kHz for a cutoff whose curve counts octaves from 1 kHz). A
-/// value past the range of the graph's float is written as its largest finite number.
+/// The node puts out the curve's values as they are. A control input *adds* them to the control's
+/// own value, in that control's unit: the number itself for a level, octaves for a frequency,
+/// decibels for a gain.
+///
+/// So set the knob of the control you automate to the value the curve counts from: 0 for a level,
+/// or 1 kHz for a cutoff whose curve counts octaves from 1 kHz.
+///
+/// A value too large for the sample type becomes its largest finite number.
+///
+/// # Following the song
+///
+/// The curve is read at the beat of the frame each sample is heard ([`Io::output_frame`]), so a
+/// change of tempo, a loop wrap and a seek take effect on their frames. A stopped song gives the
+/// value at the beat it stands on.
 ///
 /// # Ports
 ///
-/// The declaration is one audio output, mono: the signal. There is no input and no latency.
+/// | Port | Carries |
+/// |---|---|
+/// | audio output 0 | the curve's value, mono |
 ///
-/// # Idle
+/// # Latency, tail and idle
 ///
-/// The node reports idle while the transport is stopped: where the curve reads 0 there its output
-/// is marked silent, and elsewhere it names the value it reads
-/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)). A publication of a transport or of a
-/// curve wakes it, and so does a queued change of the transport. While the transport plays it never reports, whatever the curve reads: the song
-/// reaches the next point with nothing published, and nothing else would wake the node.
+/// There is no latency and no input. The node rests while the song is stopped, putting out the
+/// value there. A new transport, a new curve or a queued change of the transport wakes it. While
+/// the song plays it never rests.
 ///
-/// # The transport's rate
+/// # The transport's sample rate
 ///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the node holds the last value it
-/// wrote, as it does at a stop: a control stays where it is and does not jump.
+/// The transport must count frames at the graph's sample rate. Adding the node fails with
+/// [`TransportRateError`](crate::TransportRateError) otherwise. One published later at another rate
+/// is counted in [`transport_losses`](TransportReadings::transport_losses) and ignored, and the
+/// node holds its last value.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// A change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) takes effect on its frame.
+/// If it arrives after the node has passed that frame, it takes effect from the next frame and is
+/// counted as lost. So give [`Machine::command`](tutti_timeline::Machine::command) a frame that no
+/// node has rendered yet: the frames rendered plus the graph's output latency.
 ///
-/// # Example
+/// # Examples
+///
+/// A rise from 0 to 1 over four beats, heard two beats into the song:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
-/// use tutti_nodes_modulation::tutti_timeline::Transport;
+/// use tutti_nodes_modulation::tutti_timeline::{Playback, Transport};
 /// use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Law, Publisher};
 /// use tutti_tempo::TempoMap;
-/// use tutti_units::{Beat, Bpm, SampleRate, Samples};
+/// use tutti_units::{Beat, Bpm, SampleRate};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let transport = Publisher::new(Transport::new(
+/// let song = Transport::new(
 ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
 ///     Default::default(),
 ///     SampleRate::HZ_48000,
 ///     Samples::new(512),
-/// ));
+/// )
+/// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+/// let transport = Publisher::new(song);
+///
 /// let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
 /// let rise = BreakpointCurve::try_from(vec![point(0.0, 0.0), point(4.0, 1.0)])?;
-/// let (mut automation, controls) = Automation::<f32>::new(&transport, rise);
-/// let (declaration, _processor) = prepare_alone(&mut automation, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_outputs().len(), 1);
-/// controls.curve.publish(BreakpointCurve::default());
+/// let (mut automation, _controls) = Automation::<f32>::new(&transport, rise);
+///
+/// let mut rig = NodeRig::prepare(&mut automation, RenderConfig::default())?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// // At 120 beats a minute, two beats are 48 000 frames.
+/// # let two_beats = OutputFrame::new(Frame::new(48_000), Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), two_beats)?;
+/// assert!((rig.audio_output(out).plane(0)[0] - 0.5).abs() < 1e-6);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -98,7 +119,27 @@ pub struct Automation<F> {
 }
 
 impl<F: Float> Automation<F> {
-    /// A node that plays `curve` under what `transport` publishes, and its handle.
+    /// Creates a node that plays `curve` in time with `transport`, and its handle.
+    ///
+    /// # Examples
+    ///
+    /// A curve can be replaced while the node plays:
+    ///
+    /// ```
+    /// use tutti_nodes_modulation::tutti_timeline::Transport;
+    /// use tutti_nodes_modulation::{Automation, BreakpointCurve, Publisher};
+    /// use tutti_tempo::TempoMap;
+    /// use tutti_units::{Bpm, SampleRate, Samples};
+    ///
+    /// let transport = Publisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let (_node, controls) = Automation::<f32>::new(&transport, BreakpointCurve::default());
+    /// controls.curve.publish(BreakpointCurve::default());
+    /// ```
     #[must_use]
     pub fn new(
         transport: impl Into<TransportSource>,

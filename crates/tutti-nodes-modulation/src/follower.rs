@@ -13,62 +13,77 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 
-/// The cells an app writes to move an [`EnvelopeFollower`]; clones share the cells.
+/// The knobs of an [`EnvelopeFollower`]: how fast it rises and falls.
 ///
-/// A time is a time constant: the frames in which the level covers `1 - 1/e` of the way to a
-/// constant input. A negative time reads as 0, which jumps to the input.
+/// Clones are the same knobs, so any thread can have one.
+///
+/// Each time is a *time constant*: how long the level takes to cover about 63 % of the way to a
+/// steady input. A negative time reads as 0, which jumps to the input.
 #[derive(Clone, Debug, Controls)]
 pub struct EnvelopeFollowerControls {
-    /// The time constant of a rise. A control input adds to it, in seconds.
+    /// The time constant of a rise. A control input adds seconds to it.
     pub attack: Param<Seconds>,
-    /// The time constant of a fall. A control input adds to it, in seconds.
+    /// The time constant of a fall. A control input adds seconds to it.
     pub release: Param<Seconds>,
 }
 
-/// A peak envelope follower over `tutti_dsp_dynamics::PeakDetector`: the magnitude of the loudest
-/// channel of the input, smoothed with an attack time when it rises and a release time when it
-/// falls, as a mono control signal that is 0 or more.
+/// Follows how loud a signal is, as a control signal.
 ///
-/// A sample that is not finite reads as quiet.
+/// It takes the size of the loudest channel, sample by sample, and smooths it: fast or slowly on
+/// the way up (*attack*), and on the way down (*release*). Use it to let one sound move a control
+/// of another, for instance to duck music under a voice.
+///
+/// The output is mono and never below 0. A sample that is not finite counts as silence. The
+/// smoothing is that of `tutti_dsp_dynamics::PeakDetector`.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the attack control input, mono, an offset in seconds;
-/// 3. audio input 2: the release control input, mono, an offset in seconds;
-/// 4. audio output 0: the envelope, mono.
-///
-/// # Controls
-///
-/// The times are taken at every frame that is a multiple of [`GRID`], counted from frame 0 of the
-/// graph's outputs, at the value each control has at that frame; the level is kept when a time
-/// moves.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the attack control input, mono: seconds to add |
+/// | audio input 2 | the release control input, mono: seconds to add |
+/// | audio output 0 | the level, mono |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none. The tail is the frames the release takes to bring the level down to
-/// -120 dB of where it was, and one more; the node reports idle once its inputs have been silent for
-/// that long, or once the level is exactly 0, and then writes zeros. A release so long that its step
-/// is 0 leaves the level where the sound left it: the node reports idle with that value named
-/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and a write of a time wakes it.
+/// There is no latency. After the input goes silent the level takes a while to fall: the *tail* is
+/// the time the release needs to fall 120 dB, and one frame more. The node then rests and puts out
+/// zeros. It also rests as soon as a silent input has left the level at exactly 0.
 ///
-/// # Example
+/// A release so long that each step rounds to nothing keeps the level where it was. The node then
+/// rests putting out that level, and writing a time wakes it.
+///
+/// # Changing the times
+///
+/// The times are read every [`GRID`] frames (16). The level carries on from where it
+/// is.
+///
+/// # Examples
+///
+/// A steady input, with an attack of 1 ms (48 frames):
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulation::EnvelopeFollower;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut follower, controls) =
-///     EnvelopeFollower::<f32>::new(ChannelMap::MONO, Seconds::new(0.01), Seconds::new(0.1));
-/// controls.release.store(Seconds::new(0.5));
-/// let (declaration, _processor) = prepare_alone(&mut follower, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut follower, _controls) =
+///     EnvelopeFollower::<f32>::new(ChannelMap::MONO, Seconds::new(0.001), Seconds::new(0.1));
+///
+/// let mut rig = NodeRig::prepare(&mut follower, RenderConfig::default())?;
+/// let signal = rig.declaration().audio_inputs().iter().next().unwrap().0;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(-1.0); // the size is what counts
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let level = rig.audio_output(out);
+/// assert!((level.plane(0)[47] - 0.632).abs() < 0.001); // one time constant: 1 - 1/e
+/// assert!((level.plane(0)[479] - 1.0).abs() < 0.001);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct EnvelopeFollower<F> {
@@ -79,8 +94,20 @@ pub struct EnvelopeFollower<F> {
 }
 
 impl<F: Float> EnvelopeFollower<F> {
-    /// A follower of a signal of `map` with the time constants `attack` and `release`, and the
-    /// cells that move them.
+    /// Creates a follower of a signal with the channels of `map`, and the knobs of its two times.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_modulation::EnvelopeFollower;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (_node, controls) =
+    ///     EnvelopeFollower::<f32>::new(ChannelMap::STEREO, Seconds::new(0.005), Seconds::new(0.2));
+    /// controls.release.store(Seconds::new(0.5)); // let go more slowly
+    /// assert_eq!(controls.attack.load(), Seconds::new(0.005));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
