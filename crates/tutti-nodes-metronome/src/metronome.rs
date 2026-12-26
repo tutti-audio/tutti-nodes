@@ -12,6 +12,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{
     Control, DesignedValues, Grid, Ports, Published, SyncedTransport, TransportReadings,
+    TransportSource,
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -107,7 +108,7 @@ impl MetronomeControls {
 /// ```
 #[derive(Debug)]
 pub struct Metronome<F> {
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     clicks: ClickControls,
     level: Param<Db>,
     count_in: Publisher<Option<CountIn>>,
@@ -119,14 +120,14 @@ impl<F: Float> Metronome<F> {
     /// A metronome on the beats of `transport`, with the dsp's clicks
     /// (`ClickControls::DEFAULT`) at 0 dB, and the cells that move it.
     #[must_use]
-    pub fn new(transport: &Publisher<Transport>) -> (Self, MetronomeControls) {
+    pub fn new(transport: impl Into<TransportSource>) -> (Self, MetronomeControls) {
         let controls = MetronomeControls {
             level: Param::new(Db::new(0.0)),
             count_in: Publisher::new(None),
             readings: TransportReadings::default(),
         };
         let node = Self {
-            transport: transport.clone(),
+            transport: transport.into(),
             clicks: ClickControls::DEFAULT,
             level: controls.level.clone(),
             count_in: controls.count_in.clone(),

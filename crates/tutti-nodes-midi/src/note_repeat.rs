@@ -2,13 +2,12 @@
 
 use core::ops::Range;
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
+use tutti_nodes_control::TransportSource;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
@@ -39,7 +38,7 @@ use crate::stepped::{self, Stepped};
 /// stop: the repeat that sounds ends, the keys stay down and no step is given, so no note is left sounding or put off
 /// the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](NoteRepeatReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -86,12 +85,12 @@ impl NoteRepeat {
     /// A node that steps every `division` beats of the transport `transport` publishes.
     #[must_use]
     pub fn synced(
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, NoteRepeatControls) {
         let division = Param::new(division);
         Self::new(
-            Source::Synced(transport.clone(), division.clone()),
+            Source::Synced(transport.into(), division.clone()),
             StepControl::Division(division),
         )
     }

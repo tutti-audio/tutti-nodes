@@ -1,15 +1,14 @@
 //! [`MidiDelay`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
 use tutti_midi_effects::{Counts, DelaySettings, MAX_REPEATS};
+use tutti_nodes_control::TransportSource;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Losses, Normalized, Samples, Seconds};
 
 use crate::NOTES;
@@ -49,7 +48,7 @@ pub const ECHO_EVENTS: usize = 512;
 /// [`transport_losses`](MidiDelayReadings::transport_losses) and not followed. While it is, a synced delay does what it does at a
 /// stop: it drops the echoes to come and ends those that sound, so none is left sounding or put off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](MidiDelayReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -101,12 +100,12 @@ impl MidiDelay {
     /// A node that spaces echoes by `division` beats of the transport `transport` publishes.
     #[must_use]
     pub fn synced(
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, MidiDelayControls) {
         let division = Param::new(division);
         Self::new(
-            Source::Synced(transport.clone(), division.clone()),
+            Source::Synced(transport.into(), division.clone()),
             IntervalControl::Division(division),
         )
     }

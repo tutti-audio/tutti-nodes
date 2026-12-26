@@ -65,7 +65,7 @@ pub use tutti_midi_effects::{
     MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
 };
 /// Why `prepare` refuses a synced node's transport.
-pub use tutti_nodes_control::TransportRateError;
+pub use tutti_nodes_control::{TransportRateError, TransportSource};
 pub use tutti_timeline;
 /// How [`ToMidi1`] writes the smallest and the largest values.
 pub use tutti_ump::translation::Translation;

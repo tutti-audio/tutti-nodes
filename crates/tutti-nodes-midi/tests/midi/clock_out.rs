@@ -20,7 +20,7 @@ use crate::support::Chain;
 use crate::time::{playing, session, stopped};
 
 fn played<F: Float>() -> Instance<F> {
-    Instance::new(ClockOut::new(&session()).0)
+    Instance::new(ClockOut::new(session()).0)
 }
 
 fn system(message: System) -> Ump {
@@ -93,7 +93,7 @@ fn a_published_transport_starts_and_stops_the_clocks_in_a_graph() {
 
 #[test]
 fn a_clock_out_reads_the_transport_at_its_output_frame() {
-    let (mut node, _) = ClockOut::new(&session());
+    let (mut node, _) = ClockOut::new(session());
     let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
     let [output] = rig.declaration().event_outputs().indices().unwrap();
     // The block starts at frame 2 000, and what the node writes comes out 1 000 frames on.
@@ -127,7 +127,7 @@ fn a_latency_that_grows_under_a_clock_out_sends_the_place_again() {
             from: Beat::ZERO,
         })
         .unwrap();
-    let (mut node, _) = ClockOut::new(&Publisher::new(playing));
+    let (mut node, _) = ClockOut::new(Publisher::new(playing));
     let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
     let [output] = rig.declaration().event_outputs().indices().unwrap();
     let mut run = |start: u64| {

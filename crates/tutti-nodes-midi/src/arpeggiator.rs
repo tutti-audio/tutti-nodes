@@ -8,7 +8,6 @@ use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processo
 use tutti_midi_effects::{ArpSettings, Counts, Pattern, StepTiming};
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_ump::{Group, Ump};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized};
 
@@ -16,7 +15,7 @@ use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
 use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
-use tutti_nodes_control::Published;
+use tutti_nodes_control::{Published, TransportSource};
 
 /// Plays the keys of its event input that are down, one at a time: [`tutti_midi_effects::Arpeggiator`].
 ///
@@ -47,7 +46,7 @@ use tutti_nodes_control::Published;
 /// does at a stop: the note it sounds ends, the keys stay in the set and no step is given, so no note is left sounding
 /// or put off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](ArpeggiatorReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -104,13 +103,13 @@ impl Arpeggiator {
     /// A node that steps every `division` beats of the transport `transport` publishes.
     #[must_use]
     pub fn synced(
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: BeatDuration,
         seed: u64,
     ) -> (Self, ArpeggiatorControls) {
         let division = Param::new(division);
         Self::new(
-            Source::Synced(transport.clone(), division.clone()),
+            Source::Synced(transport.into(), division.clone()),
             StepControl::Division(division),
             seed,
         )

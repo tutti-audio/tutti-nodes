@@ -10,14 +10,13 @@ use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
 };
-use tutti_nodes_control::{Control, Ports, Published, SyncedTransport};
+use tutti_nodes_control::{Control, Ports, Published, SyncedTransport, TransportSource};
 use tutti_param::Param;
 use tutti_plugin::param::ParamId;
 use tutti_plugin::{
     Accepts, Activation, Format, Output, ProcessMode, PushErrorKind, Setup, in_process, server,
 };
 use tutti_rt_slot::{SlotReceiver, slot};
-use tutti_timeline::Transport;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{Frame, Normalized, Semitones};
 
@@ -60,7 +59,7 @@ use crate::song::transport_at;
 /// [`transport_losses`](PluginReadings::transport_losses) and not followed. While it is, the plugin is told that the song is
 /// stopped at the place and tempo it was last told: its sound goes on and its synced parts keep their time.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](PluginReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -74,7 +73,7 @@ pub struct PluginNode<P> {
     accepts: Accepts,
     activation: Activation,
     setup: Setup,
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     recording: Param<bool>,
     notices: Publisher<tutti_units::Tail>,
     readings: PluginReadings,
@@ -128,7 +127,7 @@ impl<F: Float> PluginNode<in_process::Processor<F>> {
         processor: in_process::Processor<F>,
         controller: &in_process::Controller,
         setup: &Setup,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
     ) -> (Self, PluginControls<in_process::Processor<F>>) {
         let accepts = processor.accepts().clone();
         let format = controller.plugin_id().format();
@@ -159,7 +158,7 @@ impl<F: Float> PluginNode<server::Processor<F>> {
         processor: server::Processor<F>,
         controller: &server::Controller,
         setup: &Setup,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         limit: Duration,
     ) -> (Self, PluginControls<server::Processor<F>>) {
         let accepts = processor.accepts().clone();
@@ -178,7 +177,7 @@ impl<P: Send> PluginNode<P> {
         format: Format,
         activation: Activation,
         setup: &Setup,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         limit: Duration,
     ) -> (Self, PluginControls<P>) {
         let (mut sender, receiver) = slot();
@@ -195,7 +194,7 @@ impl<P: Send> PluginNode<P> {
             accepts,
             activation,
             setup: setup.clone(),
-            transport: transport.clone(),
+            transport: transport.into(),
             recording: Param::new(false),
             notices,
             readings,

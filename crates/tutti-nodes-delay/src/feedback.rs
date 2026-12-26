@@ -1,6 +1,5 @@
 //! The feedback delay node.
 
-use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{
@@ -13,7 +12,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_control::{
     Control, ControlInputs, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings,
-    run_range,
+    TransportSource, run_range,
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
@@ -232,7 +231,7 @@ impl<F: Float> FeedbackDelay<F> {
     pub fn synced(
         map: ChannelMap,
         max_delay: DelayTime,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         notes: NoteTimes,
         feedback: Feedback,
     ) -> Result<(Self, SyncedFeedbackDelayControls), DelayLayoutError> {
@@ -246,7 +245,7 @@ impl<F: Float> FeedbackDelay<F> {
             max_delay,
             time: Time::Notes(
                 Box::new(notes),
-                transport.clone(),
+                transport.into(),
                 controls.readings.transport_losses.clone(),
             ),
             feedback: controls.feedback.clone(),
@@ -261,7 +260,7 @@ impl<F: Float> FeedbackDelay<F> {
 enum Time {
     Seconds(Param<Seconds>),
     /// The notes are boxed: they hold one for every channel there can be.
-    Notes(Box<NoteTimes>, Publisher<Transport>, SharedCounter<Losses>),
+    Notes(Box<NoteTimes>, TransportSource, SharedCounter<Losses>),
 }
 
 /// What the time of a processor is read from.

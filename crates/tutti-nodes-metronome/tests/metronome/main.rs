@@ -106,7 +106,7 @@ fn render_from(
 }
 
 fn metronome(transport: Transport) -> Metronome<f64> {
-    Metronome::new(&Publisher::new(transport)).0
+    Metronome::new(Publisher::new(transport)).0
 }
 
 /// The dsp's click voice over `frames` frames, triggered on each frame of `clicks`.
@@ -258,7 +258,7 @@ fn the_level_scales_the_clicks_and_the_floor_is_silence() {
     let song = play(constant(MeterMap::default()), 0, 0.0);
     let unity = render(metronome(song.clone()), BEAT, |_| {});
     for (level, gain) in [(-6.0, 10f64.powf(-0.3)), (Db::FLOOR.get(), 0.0)] {
-        let (node, controls) = Metronome::<f64>::new(&Publisher::new(song.clone()));
+        let (node, controls) = Metronome::<f64>::new(Publisher::new(song.clone()));
         controls.level.store(Db::new(level));
         let out = render(node, BEAT, |_| {});
         // Past the 16 frames the level takes to get there.
@@ -274,7 +274,7 @@ fn the_level_scales_the_clicks_and_the_floor_is_silence() {
 fn fast<F: Float>() -> Instance<F> {
     let tempo = TempoMap::constant(bpm(3_840.0));
     let song = play(transport(tempo, MeterMap::default()), 0, 0.0);
-    Instance::new(Metronome::new(&Publisher::new(song)).0)
+    Instance::new(Metronome::new(Publisher::new(song)).0)
 }
 
 #[test]
@@ -444,7 +444,7 @@ fn a_metronome_added_part_way_through_a_click_gives_the_rest_of_it() {
 #[test]
 fn a_skipped_metronome_wakes_for_a_count_in() {
     let make = || {
-        let (node, controls) = Metronome::<f64>::new(&Publisher::new(stopped_at(0.0)));
+        let (node, controls) = Metronome::<f64>::new(Publisher::new(stopped_at(0.0)));
         Instance::new(node).with_tweak_at(10_000, move || {
             controls.count_in.publish(Some(CountIn {
                 play_at: Frame::new(10_000 + 4 * BEAT),

@@ -7,9 +7,9 @@ use tutti_dsp_interpolation::BreakpointCurve;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Ports, Published, SyncedTransport, TransportReadings};
+use tutti_nodes_control::{Ports, Published, SyncedTransport, TransportReadings, TransportSource};
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::Playback;
 use tutti_units::{Frame, Losses, Samples};
 
 /// The cell an app publishes through to change what an [`Automation`] plays; clones share it.
@@ -57,7 +57,7 @@ pub struct AutomationControls {
 /// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the node holds the last value it
 /// wrote, as it does at a stop: a control stays where it is and does not jump.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -88,7 +88,7 @@ pub struct AutomationControls {
 /// ```
 #[derive(Debug)]
 pub struct Automation<F> {
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     curve: Publisher<BreakpointCurve>,
     transport_losses: SharedCounter<Losses>,
     float: PhantomData<fn() -> F>,
@@ -98,7 +98,7 @@ impl<F: Float> Automation<F> {
     /// A node that plays `curve` under what `transport` publishes, and its handle.
     #[must_use]
     pub fn new(
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         curve: BreakpointCurve,
     ) -> (Self, AutomationControls) {
         let controls = AutomationControls {
@@ -106,7 +106,7 @@ impl<F: Float> Automation<F> {
             readings: TransportReadings::default(),
         };
         let node = Self {
-            transport: transport.clone(),
+            transport: transport.into(),
             curve: controls.curve.clone(),
             transport_losses: controls.readings.transport_losses.clone(),
             float: PhantomData,

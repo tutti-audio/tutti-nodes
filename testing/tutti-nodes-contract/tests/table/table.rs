@@ -242,7 +242,7 @@ fn delays() {
             STEREO,
             Seconds::new(0.005),
             Cents::new(50.0),
-            &Publisher::new(Song::Lines.transport()),
+            Publisher::new(Song::Lines.transport()),
             BeatDuration::new(0.25),
         )
         .0,
@@ -503,7 +503,7 @@ fn modulators() {
     row! {
         node: AutoPan<F>,
         spec: onset("auto pan, synced", 1, 0),
-        make: AutoPan::synced(LfoWave::Sine, &Publisher::new(Song::Lines.transport()), BeatDuration::new(0.125), half()).0,
+        make: AutoPan::synced(LfoWave::Sine, Publisher::new(Song::Lines.transport()), BeatDuration::new(0.125), half()).0,
     }
     row! {
         node: FrequencyShifter<F>,
@@ -741,7 +741,7 @@ fn modulation() {
             let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
             let fall = BreakpointCurve::try_from(vec![point(0.0, 0.5), point(2.0, 0.0)])
                 .expect("points in order");
-            Automation::new(&Publisher::new(Song::Lines.transport()), fall).0
+            Automation::new(Publisher::new(Song::Lines.transport()), fall).0
         },
     }
     row! {
@@ -752,7 +752,7 @@ fn modulation() {
     row! {
         node: Metronome<F>,
         spec: no_impulse("metronome", 0, 0, "a generator"),
-        make: Metronome::new(&Publisher::new(Song::Lines.transport())).0,
+        make: Metronome::new(Publisher::new(Song::Lines.transport())).0,
     }
     row! {
         node: Clip<F>,
@@ -1365,7 +1365,7 @@ fn midi_effects() {
     row! {
         node: ClipPlayer,
         spec: no_impulse("clip player", 0, 0, "a generator of events"),
-        make: ClipPlayer::new(&Publisher::new(Song::Lines.transport()), clip()).0,
+        make: ClipPlayer::new(Publisher::new(Song::Lines.transport()), clip()).0,
         release: Release::Notes(|| {
             let transport = Publisher::new(Song::Lines.transport());
             Box::new(ClipPlayer::new(&transport, long_notes()).0)
@@ -1374,15 +1374,15 @@ fn midi_effects() {
     row! {
         node: ClockOut,
         spec: no_impulse("clock out", 0, 0, "a generator of events"),
-        make: ClockOut::new(&Publisher::new(Song::Lines.transport())).0,
-        release: Release::Stop(|| Box::new(ClockOut::new(&Publisher::new(Song::Lines.transport())).0)),
+        make: ClockOut::new(Publisher::new(Song::Lines.transport())).0,
+        release: Release::Stop(|| Box::new(ClockOut::new(Publisher::new(Song::Lines.transport())).0)),
     }
     row! {
         node: MtcOut,
         spec: no_impulse("mtc out", 0, 0, "a generator of events"),
-        make: MtcOut::new(&Publisher::new(Song::Lines.transport()), time_code()).0,
+        make: MtcOut::new(Publisher::new(Song::Lines.transport()), time_code()).0,
         release: Release::Nak(|| {
-            Box::new(MtcOut::new(&Publisher::new(Song::Lines.transport()), time_code()).0)
+            Box::new(MtcOut::new(Publisher::new(Song::Lines.transport()), time_code()).0)
         }),
     }
 }

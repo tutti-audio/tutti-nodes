@@ -18,6 +18,7 @@ mod published;
 mod setting;
 mod song_lock;
 pub mod sync;
+mod transport_source;
 
 pub use control::Control;
 pub use designed_values::DesignedValues;
@@ -31,3 +32,4 @@ pub use published::{
 };
 pub use setting::Setting;
 pub use song_lock::{SongLock, transport_runs_evenly};
+pub use transport_source::{HostTransportWriter, TransportSource};

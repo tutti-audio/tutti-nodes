@@ -1,19 +1,17 @@
 //! What the speed of a wave or a sweep is given by: a cell in hertz, or the song position of a
-//! published transport.
+//! transport.
 //!
 //! A node holds a [`Rate`] as it was built, and a processor of a synced one reads the [`Song`] for
 //! the [`Place`] of its wave or sweep on each frame.
 
 use crate::{
-    GridCell, SongLock, SyncedTransport, TransportRateError, transport_grid_cycles,
-    transport_grid_position, transport_runs_evenly,
+    GridCell, SongLock, SyncedTransport, TransportRateError, TransportSource,
+    transport_grid_cycles, transport_grid_position, transport_runs_evenly,
 };
-use arc_lend::Publisher;
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// What the rate of a wave or a sweep is given by.
@@ -21,13 +19,9 @@ use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 pub enum Rate {
     /// The cell of a speed in hertz.
     Hertz(Param<Hz>),
-    /// The beats of a cycle on a published transport: the transport, the cell of the beats, and
+    /// The beats of a cycle on a transport: the transport's source, the cell of the beats, and
     /// the count of what of the transport the node did not follow, which [`Song::new`] takes.
-    Beats(
-        Publisher<Transport>,
-        Param<BeatDuration>,
-        SharedCounter<Losses>,
-    ),
+    Beats(TransportSource, Param<BeatDuration>, SharedCounter<Losses>),
 }
 
 /// The song position a synced node reads the place of its wave or sweep from.
@@ -66,10 +60,10 @@ impl Song {
     ///
     /// # Errors
     ///
-    /// [`TransportRateError`] when the transport published now counts frames at another rate than
+    /// [`TransportRateError`] when the transport in force now counts frames at another rate than
     /// the graph's.
     pub fn new(
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: Param<BeatDuration>,
         transport_losses: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,

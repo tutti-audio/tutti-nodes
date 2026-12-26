@@ -46,7 +46,7 @@ fn on(key: u8) -> Ump {
 }
 
 fn played<F: Float>() -> Instance<F> {
-    Instance::new(ClipPlayer::new(&session(), clip()).0)
+    Instance::new(ClipPlayer::new(session(), clip()).0)
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later() {
 #[test]
 fn a_clip_player_reads_the_transport_at_its_output_frame() {
     let clip = at_beats([(0.125, on(60))]);
-    let (mut node, _) = ClipPlayer::new(&session(), clip);
+    let (mut node, _) = ClipPlayer::new(session(), clip);
     let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
     let [output] = rig.declaration().event_outputs().indices().unwrap();
     // The block starts at frame 2 000, and what the node writes comes out 900 frames on.

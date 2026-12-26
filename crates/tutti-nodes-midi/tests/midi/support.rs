@@ -156,7 +156,17 @@ impl Chain {
 
     /// Renders `blocks` blocks and returns what came out of the last node.
     pub(crate) fn render(&mut self, blocks: usize) -> Vec<(u64, Ump)> {
+        self.render_with(blocks, |_| {})
+    }
+
+    /// [`render`](Self::render), calling `before` ahead of each block with its first frame.
+    pub(crate) fn render_with(
+        &mut self,
+        blocks: usize,
+        mut before: impl FnMut(Frame),
+    ) -> Vec<(u64, Ump)> {
         for _ in 0..blocks {
+            before(Frame::new(self.frames));
             self.renderer.render(Samples::new(BLOCK), |_, _, _| {});
             self.frames += BLOCK as u64;
         }

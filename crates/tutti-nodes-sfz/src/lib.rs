@@ -23,4 +23,5 @@ pub use effects::{EffectBus, EffectPlan};
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode, SfzReadings};
 pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
+pub use tutti_nodes_control::TransportSource;
 pub use tutti_sfz::ControllerError;

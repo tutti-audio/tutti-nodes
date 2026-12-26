@@ -4,19 +4,19 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 
-use arc_lend::Publisher;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_mpe::Zones;
-use tutti_nodes_control::{Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport};
+use tutti_nodes_control::{
+    Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
+};
 use tutti_param::Param;
 use tutti_rt_metrics::{Gauge, GaugeWriter, SharedCounter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
-use tutti_timeline::Transport;
 use tutti_ump::Group;
 use tutti_units::{Amplitude, Losses, Normalized};
 use tutti_universal_sysex::DeviceId;
@@ -226,7 +226,7 @@ pub struct SfzNode<F> {
     level: Param<Amplitude>,
     /// Moves when the app sets a controller.
     set: Gauge<u64>,
-    transport: Option<Publisher<Transport>>,
+    transport: Option<TransportSource>,
     readings: SfzReadings,
 }
 
@@ -338,8 +338,8 @@ impl<F: Float> SfzNode<F> {
 
     /// The node reading the tempo and the song position of `transport`.
     #[must_use]
-    pub fn with_transport(mut self, transport: &Publisher<Transport>) -> Self {
-        self.transport = Some(transport.clone());
+    pub fn with_transport(mut self, transport: impl Into<TransportSource>) -> Self {
+        self.transport = Some(transport.into());
         self
     }
 }

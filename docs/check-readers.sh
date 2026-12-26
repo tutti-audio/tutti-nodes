@@ -20,6 +20,8 @@ allowed=(
   'tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
   # The reader of an inlet's own seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-inlet/src/position.rs: cell: cell.reader(),'
+  # The reader of a host's transport, a seqlock cell, which is no `arc_lend` publisher.
+  'tutti-nodes-control/src/transport_source.rs: snapshots: self.snapshots.reader(),'
 )
 # `Published` is what builds a node's readers: it may name the call.
 exempt='tutti-nodes-control/src/published.rs'

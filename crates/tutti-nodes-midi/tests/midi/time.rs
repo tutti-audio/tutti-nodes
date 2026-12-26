@@ -3,7 +3,8 @@
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_midi::tutti_timeline::{LoopRegion, Playback, Transport};
+use tutti_nodes_control::HostTransportWriter;
+use tutti_nodes_midi::tutti_timeline::{HostPosition, LoopRegion, Playback, Transport};
 use tutti_nodes_midi::{Arpeggiator, MidiDelay, NoteRepeat, Publisher};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, SampleRate, Samples, Seconds};
@@ -52,7 +53,7 @@ fn frames(heard: &[(u64, tutti_ump::Ump)], started: bool) -> Vec<u64> {
 
 #[test]
 fn a_synced_arpeggiator_in_a_graph_steps_on_the_transports_grid() {
-    let (node, _) = Arpeggiator::synced(&session(), BeatDuration::new(0.125), 1);
+    let (node, _) = Arpeggiator::synced(session(), BeatDuration::new(0.125), 1);
     let mut chain = Chain::new(vec![Box::new(node)], 16);
     chain.send(10, on(60, 100));
     let heard = chain.render(40);
@@ -83,7 +84,7 @@ fn a_published_transport_wakes_and_stops_a_synced_node() {
 
 #[test]
 fn a_synced_node_reads_the_transport_at_its_output_frame() {
-    let (mut node, _) = Arpeggiator::synced(&session(), BeatDuration::new(0.125), 1);
+    let (mut node, _) = Arpeggiator::synced(session(), BeatDuration::new(0.125), 1);
     let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
     let [input] = rig.declaration().event_inputs().indices().unwrap();
     let [output] = rig.declaration().event_outputs().indices().unwrap();
@@ -119,4 +120,34 @@ fn free_nodes_play_at_their_rate_and_delay_in_a_graph() {
         [0, 2_400, 4_800, 4_800, 7_200, 7_200, 9_600, 12_000]
     );
     assert_eq!(frames(&heard, false).len(), 8);
+}
+
+/// A graph in a plugin: the host says where it is before each block, and the steps are on its lines, across
+/// its seek too.
+#[test]
+fn a_synced_arpeggiator_steps_on_the_grid_of_a_host() {
+    let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(BLOCK));
+    let (node, _) = Arpeggiator::synced(host.source(), BeatDuration::new(0.125), 1);
+    let mut chain = Chain::new(vec![Box::new(node)], 16);
+    chain.send(10, on(60, 100));
+    // At 120 BPM a line is every 3 000 frames. From block 20, frame 10 240, the host is 1 000 frames
+    // ahead of where it was, so the lines are 1 000 frames sooner.
+    let heard = chain.render_with(36, |frame| {
+        let seek = if frame.get() >= 20 * BLOCK as u64 {
+            1_000
+        } else {
+            0
+        };
+        let position = HostPosition {
+            playing: true,
+            beat: Some(Beat::new((frame.get() + seek) as f64 / 24_000.0)),
+            tempo: Bpm::new(120.0),
+            ..HostPosition::default()
+        };
+        host.update(frame, position);
+    });
+    assert_eq!(
+        frames(&heard, true),
+        [3_000, 6_000, 9_000, 11_000, 14_000, 17_000]
+    );
 }

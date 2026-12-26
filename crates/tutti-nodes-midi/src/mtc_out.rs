@@ -1,6 +1,5 @@
 //! [`MtcOut`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
@@ -9,13 +8,13 @@ use tutti_graph_node::{
 use tutti_midi_effects::tutti_universal_sysex::mtc::TimeCode;
 use tutti_midi_effects::{MIN_STEP, MtcCounts};
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
-use tutti_nodes_control::SyncedTransport;
+use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_timeline::Transport;
 
 /// The Full Messages and the NAK of a block, beside its Quarter Frames.
 const BESIDE: u64 = 8;
@@ -80,7 +79,7 @@ const FINAL: usize = 2;
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MtcOut {
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     origin: TimeCode,
     group: Group,
     readings: MtcOutReadings,
@@ -102,13 +101,13 @@ impl MtcOut {
     /// A node that sends the time code of what `transport` publishes, `origin` at beat 0, on the
     /// first Group, and its counts.
     #[must_use]
-    pub fn new(transport: &Publisher<Transport>, origin: TimeCode) -> (Self, MtcOutReadings) {
+    pub fn new(transport: impl Into<TransportSource>, origin: TimeCode) -> (Self, MtcOutReadings) {
         let readings = MtcOutReadings {
             losses: SharedCounter::new(),
             transport_losses: SharedCounter::new(),
         };
         let node = Self {
-            transport: transport.clone(),
+            transport: transport.into(),
             origin,
             group: Group::MIN,
             readings: readings.clone(),

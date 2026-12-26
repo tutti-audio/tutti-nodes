@@ -136,17 +136,17 @@ fn node<F: Float>(which: Which, events: Vec<Timed<Ump>>) -> Made<F> {
         }
         // A two-hundredth of a beat is 120 frames, and the loop of half a beat 12 000.
         Which::SyncedArpeggiator => {
-            let (node, controls) = Arpeggiator::synced(&session(), BeatDuration::new(0.005), 7);
+            let (node, controls) = Arpeggiator::synced(session(), BeatDuration::new(0.005), 7);
             let write = move || controls.gate.store(Normalized::clamped(0.25));
             Made::written(with(node, events), write)
         }
         Which::SyncedNoteRepeat => {
-            let (node, controls) = NoteRepeat::synced(&session(), BeatDuration::new(0.005));
+            let (node, controls) = NoteRepeat::synced(session(), BeatDuration::new(0.005));
             let write = move || controls.gate.store(Normalized::clamped(0.25));
             Made::written(with(node, events), write)
         }
         Which::SyncedMidiDelay => {
-            let (node, controls) = MidiDelay::synced(&session(), BeatDuration::new(0.004));
+            let (node, controls) = MidiDelay::synced(session(), BeatDuration::new(0.004));
             assert!(matches!(controls.interval, IntervalControl::Division(_)));
             let write = move || controls.repeats.store(1);
             Made::written(with(node, events), write)

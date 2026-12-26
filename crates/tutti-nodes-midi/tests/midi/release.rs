@@ -188,7 +188,7 @@ fn a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
                 .map(|packet| (Beat::ZERO, packet))
                 .collect();
             let clip = ClipTimeline::try_from(&timeline).unwrap();
-            Box::new(ClipPlayer::new(&playing(), clip).0)
+            Box::new(ClipPlayer::new(playing(), clip).0)
         },
         &[],
         2,
@@ -212,14 +212,14 @@ fn a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted() {
 fn a_removed_mtc_out_sends_its_receivers_a_nak() {
     let make = || -> Box<dyn Node<f32>> {
         let origin = TimeCode::from_frame_count(0, Rate::Fps25);
-        Box::new(MtcOut::new(&playing(), origin).0)
+        Box::new(MtcOut::new(playing(), origin).0)
     };
     naks_the_time_it_sent(make, 2);
 }
 
 #[test]
 fn a_removed_clock_out_stops_its_receivers() {
-    stops_what_it_started(|| Box::new(ClockOut::new(&playing()).0), 2);
+    stops_what_it_started(|| Box::new(ClockOut::new(playing()).0), 2);
 }
 
 /// The damper, Sostenuto and Hold 2 down on two channels, and a note.

@@ -1,11 +1,10 @@
 //! The clock of a node that plays in time: a free setting, or a beat division under a published
 //! transport.
 
-use arc_lend::Publisher;
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_midi_effects::{DelayTiming, StepTiming};
-use tutti_nodes_control::{SyncedTransport, TransportRateError};
+use tutti_nodes_control::{SyncedTransport, TransportRateError, TransportSource};
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
@@ -46,7 +45,7 @@ pub(crate) fn stopped_transport(cx: &PrepareContext<'_>) -> Transport {
 #[derive(Debug)]
 pub(crate) enum Source<T: FreeSetting> {
     Free(Param<T>),
-    Synced(Publisher<Transport>, Param<BeatDuration>),
+    Synced(TransportSource, Param<BeatDuration>),
 }
 
 impl<T: FreeSetting> Source<T> {}

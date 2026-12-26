@@ -1,7 +1,6 @@
 //! The phaser: a chain of all-pass sections whose break frequency an oscillator sweeps.
 
 use crate::GRID;
-use arc_lend::Publisher;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
@@ -13,10 +12,11 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::sync::{Rate, Song};
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, TransportReadings, run_range};
+use tutti_nodes_control::{
+    Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
+};
 use tutti_nodes_idle::Idle;
 use tutti_param::Param;
-use tutti_timeline::Transport;
 use tutti_units::{BeatDuration, Feedback, Frame, Hz, Normalized, Phase, Samples, Tail};
 
 /// The fastest sweep the rate control allows.
@@ -115,7 +115,7 @@ pub struct SyncedPhaserControls {
 /// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
 /// published: the tone goes on with no step or stop.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -216,7 +216,7 @@ impl<F: Float> Phaser<F> {
         map: ChannelMap,
         stages: NonZeroUsize,
         range: SweepRange,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedPhaserControls) {
         let start = DesignControls::DEFAULT;
@@ -232,7 +232,7 @@ impl<F: Float> Phaser<F> {
             range,
             spread: Phase::START,
             rate: Rate::Beats(
-                transport.clone(),
+                transport.into(),
                 controls.division.clone(),
                 controls.readings.transport_losses.clone(),
             ),

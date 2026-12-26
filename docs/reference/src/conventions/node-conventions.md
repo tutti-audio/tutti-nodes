@@ -2072,4 +2072,16 @@ frame. A change published after the node rendered its frame shall be followed fr
 `a_queued_tempo_is_followed_or_primed_for`; `a_queued_seek_inside_a_block_is_primed_for`;
 `a_queued_stop_fades_and_the_start_after_it_is_primed_for`; `a_block_takes_a_full_queue`.
 
+<a id="n130"></a>**N130.** A synced node shall take its transport as an `impl Into<TransportSource>` and follow either kind: one an app
+publishes, or one the host of the graph dictates block by block (`HostTransportWriter`), as a plugin's does. What the host says of a
+block shall be followed in that block, without allocating. A host that plays on shall not wake a skipped node; a seek, a start, a stop,
+a tempo, a meter and a loop shall. A node that latency compensation has run ahead of the block follows the last tempo and loop there,
+and a change it has rendered past is followed from its next frame and counted once as lost, as N129 has it for a late publication.
+The clip nodes take a `Publisher` alone: a feeder reads their transport off the audio thread.
+
+*Test* (`tutti-nodes-control`): `a_node_reads_what_the_host_says_in_the_same_block`; `a_host_that_plays_on_does_not_wake_a_node`;
+`a_node_ahead_of_the_block_takes_a_seek_late_and_counts_it`; `a_reader_that_missed_blocks_catches_up`;
+`a_host_transport_of_another_rate_is_refused`; `following_a_host_allocates_nothing`; (`tutti-nodes-midi`):
+`a_synced_arpeggiator_steps_on_the_grid_of_a_host`.
+
 [R13 and R17 of the graph reference]: https://github.com/tutti-audio/tutti-graph/blob/main/docs/reference/src/requirements/nodes-wires.md

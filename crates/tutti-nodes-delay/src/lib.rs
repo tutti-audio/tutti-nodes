@@ -19,7 +19,7 @@ pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDel
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
 /// Why `prepare` refuses a synced node's transport.
-pub use tutti_nodes_control::{TransportRateError, TransportReadings};
+pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
 /// The playback state a synced node reads.
 pub use tutti_timeline;
 pub use vibrato::{SyncedVibratoControls, Vibrato, VibratoControls};

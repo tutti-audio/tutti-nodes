@@ -1,10 +1,12 @@
 //! [`Published`], [`SyncedTransport`], [`TransportReadings`], [`transport_grid_position`] and [`transport_grid_cycles`].
 
+use crate::transport_source::{Source, TransportSource};
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
 use tutti_graph_node::PrepareContext;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::{GridPosition, Playback, Transport};
+use tutti_rt_seqlock::{Attempt, SeqLockReader};
+use tutti_timeline::{GridPosition, HostSnapshot, HostTransport, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// What an app reads of a node that follows a transport and counts nothing else. A clone reads the
@@ -141,7 +143,7 @@ pub struct TransportRateError {
 /// ```
 #[derive(Debug)]
 pub struct SyncedTransport {
-    published: Published<Transport>,
+    reading: Reading,
     /// The graph's.
     rate: SampleRate,
     losses: SharedCounter<Losses>,
@@ -152,23 +154,91 @@ pub struct SyncedTransport {
     changes: u64,
 }
 
+/// The transport of a [`TransportSource`] as one processor reads it, and what it read last.
+#[derive(Debug)]
+enum Reading {
+    Published(Published<Transport>),
+    Host {
+        snapshots: SeqLockReader<HostSnapshot>,
+        /// The write of the snapshot `host` was restored from.
+        seen: u64,
+        /// This reader's own, so that nothing changes it while the node reads.
+        host: Box<HostTransport>,
+    },
+}
+
+impl Reading {
+    /// Calls `with` with the transport in force, and whether it is another one than in the last call.
+    fn read<R>(&mut self, with: impl FnOnce(&Transport, bool) -> R) -> R {
+        match self {
+            Self::Published(published) => {
+                let loan = published.reader.lend();
+                let new = loan.seq() != published.seen;
+                published.seen = loan.seq();
+                with(&loan, new)
+            }
+            Self::Host {
+                snapshots,
+                seen,
+                host,
+            } => {
+                // The host's transport is written before the graph renders, so no write overlaps the
+                // copy. One that did would leave this one in force until the next call.
+                let new = match snapshots.read_once() {
+                    Attempt::Stable(seq, snapshot) if seq != *seen => {
+                        host.restore(&snapshot);
+                        *seen = seq;
+                        true
+                    }
+                    _ => false,
+                };
+                with(host.transport(), new)
+            }
+        }
+    }
+
+    /// Calls `with` with the transport read last, or with `None` when there is another one since.
+    fn unchanged<R>(&mut self, with: impl FnOnce(Option<&Transport>) -> R) -> R {
+        match self {
+            Self::Published(published) => {
+                let loan = published.reader.lend();
+                with((loan.seq() == published.seen).then_some(&*loan))
+            }
+            Self::Host {
+                snapshots,
+                seen,
+                host,
+            } => {
+                let same = matches!(snapshots.read_once(), Attempt::Stable(seq, _) if seq == *seen);
+                with(same.then_some(host.transport()))
+            }
+        }
+    }
+}
+
 impl SyncedTransport {
-    /// Reads the transport of `publisher`, as [`Published::new`] does, for a node of the graph `cx`
-    /// prepares, and counts in `losses` what the node does not follow, or not in time. It is called
-    /// from `prepare`.
+    /// Reads `transport` for a node of the graph `cx` prepares, and counts in `losses` what the node
+    /// does not follow, or not in time. It is called from `prepare`.
     ///
     /// # Errors
     ///
-    /// [`TransportRateError`] when the transport published now counts frames at another rate than
+    /// [`TransportRateError`] when the transport in force now counts frames at another rate than
     /// the graph's.
     pub fn new(
-        publisher: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         losses: SharedCounter<Losses>,
         cx: &mut PrepareContext<'_>,
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
-        let mut published = Published::new(publisher, cx);
-        let transport = published.read(Transport::sample_rate);
+        let mut reading = match transport.into().0 {
+            Source::Published(publisher) => Reading::Published(Published::new(&publisher, cx)),
+            Source::Host(host) => Reading::Host {
+                snapshots: host.snapshots,
+                seen: 0,
+                host: Box::new(HostTransport::new(host.rate, host.max_block)),
+            },
+        };
+        let transport = reading.read(|transport, _| transport.sample_rate());
         if transport != rate {
             return Err(TransportRateError {
                 transport,
@@ -176,7 +246,7 @@ impl SyncedTransport {
             });
         }
         Ok(Self {
-            published,
+            reading,
             rate,
             losses,
             rendered: Frame::ZERO,
@@ -184,7 +254,7 @@ impl SyncedTransport {
         })
     }
 
-    /// Calls `with` with the transport published last, to render the frames of `block` by, or with
+    /// Calls `with` with the transport published last, or the host's last, to render the frames of `block` by, or with
     /// `None` when it counts frames at another rate than the graph's. An empty `block` renders
     /// nothing: a node reads what it starts with from `prepare` by one.
     ///
@@ -195,45 +265,58 @@ impl SyncedTransport {
         block: Range<Frame>,
         with: impl FnOnce(Option<&Transport>) -> R,
     ) -> R {
-        let loan = self.published.reader.lend();
-        let new = loan.seq() != self.published.seen;
-        self.published.seen = loan.seq();
-        if loan.sample_rate() != self.rate {
-            if new {
-                self.losses.add(Losses::refused(1));
+        let Self {
+            reading,
+            rate,
+            losses,
+            rendered,
+            changes,
+        } = self;
+        reading.read(|transport, new| {
+            if transport.sample_rate() != *rate {
+                if new {
+                    losses.add(Losses::refused(1));
+                }
+                *rendered = Frame::ZERO;
+                return with(None);
             }
-            self.rendered = Frame::ZERO;
-            return with(None);
-        }
-        if new && self.rendered > Frame::ZERO {
-            let changes = loan.changes_before(self.rendered);
-            self.losses
-                .add(Losses::lost(changes.saturating_sub(self.changes)));
-        }
-        if block.start < block.end {
-            self.rendered = block.end;
-        }
-        self.changes = loan.changes_before(self.rendered);
-        with(Some(&loan))
+            if new && *rendered > Frame::ZERO {
+                let late = transport.changes_before(*rendered);
+                losses.add(Losses::lost(late.saturating_sub(*changes)));
+            }
+            if block.start < block.end {
+                *rendered = block.end;
+            }
+            *changes = transport.changes_before(*rendered);
+            with(Some(transport))
+        })
     }
 
     /// Whether a skipped node has to be called for the block of `frames` frames at `first`, as
-    /// [`Processor::wakes`](tutti_graph_node::Processor::wakes) is asked: a transport was published
-    /// since the last [`read`](Self::read), or a queued change comes before the block ends.
+    /// [`Processor::wakes`](tutti_graph_node::Processor::wakes) is asked: a transport was published,
+    /// or the host changed its own, since the last [`read`](Self::read), or a queued change comes before the block ends.
     pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        let loan = self.published.reader.lend();
-        if loan.seq() != self.published.seen {
-            return true;
-        }
-        if loan.sample_rate() != self.rate {
-            return false;
-        }
-        let end = first + frames;
-        if loan.changes_before(end) != self.changes {
-            return true;
-        }
-        self.rendered = end;
-        false
+        let Self {
+            reading,
+            rate,
+            rendered,
+            changes,
+            ..
+        } = self;
+        reading.unchanged(|transport| {
+            let Some(transport) = transport else {
+                return true;
+            };
+            if transport.sample_rate() != *rate {
+                return false;
+            }
+            let end = first + frames;
+            if transport.changes_before(end) != *changes {
+                return true;
+            }
+            *rendered = end;
+            false
+        })
     }
 }
 

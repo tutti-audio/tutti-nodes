@@ -1,7 +1,6 @@
 //! The LFO node, free-running or locked to a transport.
 
 use crate::GRID;
-use arc_lend::Publisher;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
@@ -10,11 +9,12 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings, transport_grid_cycles,
+    Control, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings, TransportSource,
+    transport_grid_cycles,
 };
 use tutti_param::Param;
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::Playback;
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
 /// The cell an app writes to move an [`Lfo`]; clones share it.
@@ -88,7 +88,7 @@ pub struct SyncedLfoControls {
 /// as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is published:
 /// the tone goes on with no step or stop.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
+/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
 /// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
 /// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
@@ -156,7 +156,7 @@ impl<F: Float> Lfo<F> {
     #[must_use]
     pub fn synced(
         wave: LfoWave,
-        transport: &Publisher<Transport>,
+        transport: impl Into<TransportSource>,
         division: BeatDuration,
     ) -> (Self, SyncedLfoControls) {
         let controls = SyncedLfoControls {
@@ -166,7 +166,7 @@ impl<F: Float> Lfo<F> {
         let node = Self {
             wave,
             rate: Rate::Beats(
-                transport.clone(),
+                transport.into(),
                 controls.division.clone(),
                 controls.readings.transport_losses.clone(),
             ),
@@ -180,11 +180,7 @@ impl<F: Float> Lfo<F> {
 #[derive(Debug)]
 enum Rate {
     Hertz(Param<Hz>),
-    Beats(
-        Publisher<Transport>,
-        Param<BeatDuration>,
-        SharedCounter<Losses>,
-    ),
+    Beats(TransportSource, Param<BeatDuration>, SharedCounter<Losses>),
 }
 
 impl<F: Float> Node<F> for Lfo<F> {

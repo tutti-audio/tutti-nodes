@@ -1,6 +1,5 @@
 //! [`ClockOut`].
 
-use arc_lend::Publisher;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
@@ -8,13 +7,13 @@ use tutti_graph_node::{
 };
 use tutti_midi_effects::{ClockCounts, MIN_STEP};
 use tutti_rt_metrics::SharedCounter;
-use tutti_timeline::Transport;
 use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
 use crate::stepped::{releases, write};
-use tutti_nodes_control::SyncedTransport;
+use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_timeline::Transport;
 
 /// The messages of a jump and of a start, beside the Clocks of a block.
 const BESIDE: u64 = 8;
@@ -68,7 +67,7 @@ const BESIDE: u64 = 8;
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClockOut {
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     group: Group,
     readings: ClockOutReadings,
 }
@@ -90,14 +89,14 @@ pub struct ClockOutReadings {
 impl ClockOut {
     /// A node that sends what `transport` publishes, on the first Group, and its counts.
     #[must_use]
-    pub fn new(transport: &Publisher<Transport>) -> (Self, ClockOutReadings) {
+    pub fn new(transport: impl Into<TransportSource>) -> (Self, ClockOutReadings) {
         let readings = ClockOutReadings {
             losses: SharedCounter::new(),
             unplaced: SharedCounter::new(),
             transport_losses: SharedCounter::new(),
         };
         let node = Self {
-            transport: transport.clone(),
+            transport: transport.into(),
             group: Group::MIN,
             readings: readings.clone(),
         };

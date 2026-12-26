@@ -7,15 +7,15 @@ use tutti_graph_node::{
     Processor, RelativeRate,
 };
 use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
-use tutti_timeline::Transport;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
 use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 use crate::{CLIP_EVENTS, NOTES};
-use tutti_nodes_control::{Published, SyncedTransport};
+use tutti_nodes_control::{Published, SyncedTransport, TransportSource};
 use tutti_rt_metrics::SharedCounter;
+use tutti_timeline::Transport;
 
 /// Plays a clip of events placed in beats under the published transport:
 /// [`tutti_midi_effects::ClipPlayer`], whose documentation states what an event, a seek, a loop
@@ -67,7 +67,7 @@ use tutti_rt_metrics::SharedCounter;
 /// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClipPlayer {
-    transport: Publisher<Transport>,
+    transport: TransportSource,
     clip: Publisher<ClipTimeline>,
     tuning: Capacity,
     notes: usize,
@@ -99,9 +99,12 @@ pub struct ClipPlayerControls {
 impl ClipPlayer {
     /// A node that plays `clip` under what `transport` publishes, and its handle.
     #[must_use]
-    pub fn new(transport: &Publisher<Transport>, clip: ClipTimeline) -> (Self, ClipPlayerControls) {
+    pub fn new(
+        transport: impl Into<TransportSource>,
+        clip: ClipTimeline,
+    ) -> (Self, ClipPlayerControls) {
         let node = Self {
-            transport: transport.clone(),
+            transport: transport.into(),
             clip: Publisher::new(clip),
             tuning: Capacity::DEFAULT,
             notes: NOTES,

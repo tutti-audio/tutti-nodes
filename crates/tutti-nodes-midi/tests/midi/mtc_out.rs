@@ -22,7 +22,7 @@ fn origin() -> TimeCode {
 }
 
 fn played<F: Float>() -> Instance<F> {
-    Instance::new(MtcOut::new(&session(), origin()).0)
+    Instance::new(MtcOut::new(session(), origin()).0)
 }
 
 #[test]

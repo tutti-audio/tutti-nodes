@@ -108,7 +108,7 @@ fn render(node: Automation<f64>, frames: u64) -> Vec<f64> {
 }
 
 fn node(transport: Transport, curve: BreakpointCurve) -> Automation<f64> {
-    Automation::new(&Publisher::new(transport), curve).0
+    Automation::new(Publisher::new(transport), curve).0
 }
 
 /// Under a ramp linear in beats from 90 to 200 BPM over eight beats, the beat `t` seconds in is
@@ -272,7 +272,7 @@ fn a_negative_zero_is_written_as_the_zero_a_skip_reads() {
 #[test]
 fn a_value_past_an_f32_stays_finite_in_an_f32_graph() {
     let mut node = Automation::<f32>::new(
-        &Publisher::new(stopped_at(0.0)),
+        Publisher::new(stopped_at(0.0)),
         curve(&[(0.0, 1e300, Law::Linear)]),
     )
     .0;
@@ -295,7 +295,7 @@ fn instance<F: Float>() -> Instance<F> {
         (0.02, -1.0, Law::Linear),
         (0.05, 0.0, Law::Linear),
     ]);
-    Instance::new(Automation::<F>::new(&Publisher::new(song), points).0)
+    Instance::new(Automation::<F>::new(Publisher::new(song), points).0)
 }
 
 #[test]
