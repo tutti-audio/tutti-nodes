@@ -74,8 +74,7 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 | Playing SFZ instruments | [`tutti-nodes-sfz`](crates/tutti-nodes-sfz) |
 | An instrument from your own synthesizer voice, and a subtractive synth | [`tutti-nodes-instrument`](crates/tutti-nodes-instrument) |
 | CLAP, VST 3 and Audio Unit plugins | [`tutti-nodes-plugin`](crates/tutti-nodes-plugin) |
-| Recorded clips placed on a timeline | [`tutti-nodes-clip`](crates/tutti-nodes-clip) |
-| Long recordings read from disk while they play | [`tutti-nodes-stream`](crates/tutti-nodes-stream) |
+| Recordings placed on a timeline, from memory or streamed from disk | [`tutti-nodes-clip`](crates/tutti-nodes-clip) |
 | Tones, noise and chaos | [`tutti-nodes-oscillator`](crates/tutti-nodes-oscillator) |
 | FM, additive, vowel and grain synthesis | [`tutti-nodes-synthesis`](crates/tutti-nodes-synthesis) |
 | A metronome click | [`tutti-nodes-metronome`](crates/tutti-nodes-metronome) |
@@ -117,6 +116,7 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 
 | Looking for | Use |
 |---|---|
+| Reading files a piece at a time, and converting their sample rate | [`tutti-nodes-stream`](crates/tutti-nodes-stream) |
 | Controls that a program and a signal can both move | [`tutti-nodes-control`](crates/tutti-nodes-control) |
 | Resting while there is nothing to play | [`tutti-nodes-idle`](crates/tutti-nodes-idle) |
 | Stopping a voice at once without a click | [`tutti-nodes-cut`](crates/tutti-nodes-cut) |

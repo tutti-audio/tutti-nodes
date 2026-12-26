@@ -15,10 +15,10 @@
 //! input of the first, so their values add:
 //!
 //! ```
-//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_dsp_interpolation::Offset;
 //! use tutti_graph::{
-//!     AudioOutput, ChannelMap, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+//!     AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
+//!     PrepareError, Processor, Samples, Wire,
 //! };
 //! use tutti_nodes_control::{Control, Ports};
 //! use tutti_param::Param;
