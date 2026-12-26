@@ -121,6 +121,10 @@ pub struct DynamicEqControls {
 /// it has stopped moving, and keeps its lift. A node with a signal on a control input does not
 /// rest.
 ///
+/// # Sample rate
+///
+/// The graph must run at 2 kHz or more. Below that, preparing the node fails.
+///
 /// # How the level is found
 ///
 /// The key is measured through a band-pass at the band's centre and quality. For each dB over (or

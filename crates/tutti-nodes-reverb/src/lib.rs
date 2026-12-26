@@ -98,7 +98,7 @@
 //! Skipping does not change the output. A woken node first moves on by the frames it missed: its
 //! glides, and the slow modulation some reverbs have. Storing a knob wakes it.
 //!
-//! A *frozen* reverb holds its sound for ever and is never skipped.
+//! A *frozen* reverb holds its sound forever and is never skipped.
 //!
 //! # Crate features
 //!

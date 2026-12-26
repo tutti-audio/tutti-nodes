@@ -17,7 +17,8 @@ use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
 use tutti_nodes_control::{Published, TransportSource};
 
-/// Plays the keys of its event input that are down, one at a time: [`tutti_midi_effects::Arpeggiator`].
+/// Plays the keys of its event input that are down, one at a time:
+/// [`tutti_midi_effects::Arpeggiator`].
 ///
 /// The ports are one event input and one event output. A node made [`free`](Self::free) steps at
 /// a rate in Hz; one made [`synced`](Self::synced) steps on the grid of the published transport,
@@ -42,14 +43,16 @@ use tutti_nodes_control::{Published, TransportSource};
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ArpeggiatorReadings::transport_losses) and not followed. While it is, a synced arpeggiator does what it
-/// does at a stop: the note it sounds ends, the keys stay in the set and no step is given, so no note is left sounding
-/// or put off the beat.
+/// [`transport_losses`](ArpeggiatorReadings::transport_losses) and not followed. While it is, a
+/// synced arpeggiator does what it does at a stop: the note it sounds ends, the keys stay in the
+/// set and no step is given, so no note is left sounding or put off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](ArpeggiatorReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
+/// One published after the node rendered that frame is followed from the next one, a beat between
+/// them not given, and is counted in [`transport_losses`](ArpeggiatorReadings::transport_losses) as
+/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
+/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct Arpeggiator {
     source: Source<Hz>,
@@ -63,7 +66,8 @@ pub struct Arpeggiator {
     readings: ArpeggiatorReadings,
 }
 
-/// What an app reads of an [`Arpeggiator`]. A clone reads the same counts, each from when the node was made.
+/// What an app reads of an [`Arpeggiator`]. A clone reads the same counts, each from when the node
+/// was made.
 #[derive(Clone, Debug)]
 pub struct ArpeggiatorReadings {
     /// What the node refused and sent late.

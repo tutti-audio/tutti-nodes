@@ -37,33 +37,32 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///   [`soundfont_nrpn::control_changes`](tutti_ump::soundfont_nrpn::control_changes), and the
 ///   parameter the clip has selected for Data Entry is selected again. A setting an
 ///   instrument keeps and a General MIDI 2 receiver does not is not chased.
-/// - **What is returned** is what any clip played has set, so another clip's settings go back
-///   too, and what a chase set on the way: a Rhythm Channel is a Melody Channel while its
-///   controllers are set, and returns to what it was if a jump drops the rest of the chase. A tuning program a clip has stored into goes back to equal temperament: a table an app
-///   put there is lost.
+/// - **What is returned** is what any clip played has set, so another clip's settings go back too,
+///   and what a chase set on the way: a Rhythm Channel is a Melody Channel while its controllers
+///   are set, and returns to what it was if a jump drops the rest of the chase. A tuning program a
+///   clip has stored into goes back to equal temperament: a table an app put there is lost.
 /// - **What waits.** Nothing of the clip plays until the settings of every Group are sent, but
 ///   for the tuning programs that no Channel has selected (other than program 0 of bank 0).
 ///   Those follow, after each call's events. A System Exclusive message of the clip, a tuning
 ///   selection, and in the MIDI 1.0 Protocol a Data Entry, may depend on them: it waits until
 ///   they are sent, and what comes after it in the clip waits with it.
-/// - **A long chase** takes more than one call. Each reads
-///   [`CHASE_STEPS`](ClipPlayer::CHASE_STEPS) steps at the most, one for a message or event and
-///   64 for one that completes a System Exclusive message; a note takes none. It writes 4 096
-///   packets and the rest of the piece that reaches them, a Group's chase being written in the
-///   pieces of
-///   [`chase_pieces`](tutti_general_midi::receiver::Receiver::chase_pieces): the System
-///   message, each tuning program by itself, 68 packets at the most, and every other setting in
-///   one, which is not split and is 11 437 packets at the most. A Group's chase
-///   reads the status at the checkpoint before the position, then the clip's events since, which
-///   are at most 1 024 steps or one for each message of that status over all Groups, whichever
-///   is more. So **the chase is done in the call of the jump**, and the notes of the new
-///   position are on their frames, when that status takes at most 2 000 messages, what is sent
-///   before the notes is at most 4 096 packets and the output takes it. A clip with no tunings is well within that, unless it sets most of what
-///   there is on most of 256 Channels. What the output refuses of a chase is not lost: it is
+/// - **A long chase** takes more than one call. Each reads [`CHASE_STEPS`](ClipPlayer::CHASE_STEPS)
+///   steps at the most, one for a message or event and 64 for one that completes a System Exclusive
+///   message; a note takes none. It writes 4 096 packets and the rest of the piece that reaches
+///   them, a Group's chase being written in the pieces of
+///   [`chase_pieces`](tutti_general_midi::receiver::Receiver::chase_pieces): the System message,
+///   each tuning program by itself, 68 packets at the most, and every other setting in one, which
+///   is not split and is 11 437 packets at the most. A Group's chase reads the status at the
+///   checkpoint before the position, then the clip's events since, which are at most 1 024 steps or
+///   one for each message of that status over all Groups, whichever is more. So **the chase is done
+///   in the call of the jump**, and the notes of the new position are on their frames, when that
+///   status takes at most 2 000 messages, what is sent before the notes is at most 4 096 packets
+///   and the output takes it. A clip with no tunings is well within that, unless it sets most of
+///   what there is on most of 256 Channels. What the output refuses of a chase is not lost: it is
 ///   sent in a later call. The notes end and the pedals lift on the frame of the jump; what the
-///   clip has from the new position on waits, and goes out late on the frame the chase is done.
-///   A jump elsewhere before then drops what is yet to be sent and starts over, returning
-///   what was, and a loop that wraps to the same position goes on where it was.
+///   clip has from the new position on waits, and goes out late on the frame the chase is done. A
+///   jump elsewhere before then drops what is yet to be sent and starts over, returning what was,
+///   and a loop that wraps to the same position goes on where it was.
 /// - **Stop** drops what is yet to be sent of a chase, ends every sounding note, and returns the
 ///   pedals, the bend, the pressure and every controller the clip moved (MIDI 1.0 Detailed
 ///   Specification, "Stop Message"). What a cut chase had changed only on its way goes back

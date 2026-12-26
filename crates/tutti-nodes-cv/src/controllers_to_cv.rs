@@ -66,8 +66,8 @@ pub enum SignalError {
 /// stands.
 ///
 /// The node reports idle while no value moves, naming each output that is not zero
-/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and, with such an output, while no time of
-/// Active Sensing runs.
+/// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)), and, with such an output, while no time
+/// of Active Sensing runs.
 ///
 /// # System messages
 ///

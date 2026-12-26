@@ -134,9 +134,9 @@ struct Sounding {
 ///   they pass at the tempo of that position: a note played while stopped is echoed at it. A
 ///   seek or wrap between two tempos takes the one of the frame before it for that one frame.
 /// - **An echo** of a Note On is scheduled when it arrives, with the interval, the count and the
-///   decay of that frame (in seconds or in beats); a MIDI 1.0 echo never becomes velocity 0. Its Note Off follows when
-///   the input's arrives, as long after the echo's Note On as the input's was after its own, so
-///   every echo has the note's gate. Other messages are not echoed.
+///   decay of that frame (in seconds or in beats); a MIDI 1.0 echo never becomes velocity 0. Its
+///   Note Off follows when the input's arrives, as long after the echo's Note On as the input's was
+///   after its own, so every echo has the note's gate. Other messages are not echoed.
 /// - **Echoes of one key that overlap** end together, with one Note Off for each
 ///   ([`NoteLedger`]'s rule).
 /// - **The queue has a fixed capacity.** An echo is taken only with room for its Note Off too;

@@ -49,7 +49,7 @@ pub struct PlateControls {
     pub depth: Param<Mix>,
     /// How many times a second they wobble, 0.05 to 5 Hz. A control input moves it in octaves.
     pub rate: Param<Hz>,
-    /// Freezes the reverb: what is in it goes round for ever, and new input is muted.
+    /// Freezes the reverb: what is in it goes round forever, and new input is muted.
     ///
     /// The change takes 20 ms. Other settings written meanwhile apply when it thaws. It has no
     /// control input.

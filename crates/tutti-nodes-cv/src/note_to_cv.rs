@@ -14,8 +14,8 @@ use tutti_voice_allocation::{DeviceId, Mode};
 
 use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 
-/// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s `VoiceAllocator` with
-/// one voice.
+/// Plays the notes of an event input as control signals: `tutti-voice-allocation`'s
+/// `VoiceAllocator` with one voice.
 ///
 /// The ports are one event input and four mono outputs, in this order:
 ///
@@ -32,8 +32,8 @@ use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 /// the frequency the reference note has in the app's tuning (440 Hz for Note Number 69).
 ///
 /// Glide is MIDI's alone: Portamento Time (CC 5 and 37), Portamento On (CC 65) and Portamento
-/// Control (CC 84), as the allocator reads them. The pitch leaves the source key at the note's frame and
-/// reaches the note's own after the glide's time, linearly in octaves.
+/// Control (CC 84), as the allocator reads them. The pitch leaves the source key at the note's
+/// frame and reaches the note's own after the glide's time, linearly in octaves.
 ///
 /// The node reports idle while no glide runs, naming each output that is not zero
 /// ([`Io::rest_audio`](tutti_graph_node::Io::rest_audio)): after a note the velocity stays. With

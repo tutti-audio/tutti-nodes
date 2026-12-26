@@ -175,11 +175,10 @@ pub enum VoiceCommand {
     /// A voice's per-note controllers return to their defaults (Per-Note
     /// Management Reset, section 7.4.5), whatever it keeps sounding.
     ResetControls(VoiceId),
-    /// A sounding voice's tuning changed: its key now sounds `tune` from its
-    /// equal-tempered pitch (see [`VoiceCommand::Start`]'s `tune`), moving with no
-    /// new attack. Sent when a real-time tuning message or a Tuning Program or
-    /// Bank Select reaches a note that sounds (MTS: the note is re-tuned instantly while it continues to sound), never
-    /// for a non-real-time one.
+    /// A sounding voice's tuning changed: its key now sounds `tune` from its equal-tempered pitch
+    /// (see [`VoiceCommand::Start`]'s `tune`), moving with no new attack. Sent when a real-time
+    /// tuning message or a Tuning Program or Bank Select reaches a note that sounds (MTS: the note
+    /// is re-tuned instantly while it continues to sound), never for a non-real-time one.
     Tune {
         /// The voice.
         id: VoiceId,

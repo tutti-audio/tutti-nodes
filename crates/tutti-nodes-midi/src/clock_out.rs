@@ -57,14 +57,15 @@ const BESIDE: u64 = 8;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ClockOutReadings::transport_losses) and not followed. While it is, the node does what it does at a stop: it
-/// sends Stop, so no receiver runs on a wrong clock, and tells them the position and to go on when a transport at the
-/// graph's rate plays.
+/// [`transport_losses`](ClockOutReadings::transport_losses) and not followed. While it is, the node
+/// does what it does at a stop: it sends Stop, so no receiver runs on a wrong clock, and tells them
+/// the position and to go on when a transport at the graph's rate plays.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](ClockOutReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One
+/// published after the node rendered that frame is followed from the next one, a beat between them
+/// not given, and is counted in [`transport_losses`](ClockOutReadings::transport_losses) as lost.
+/// So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no node
+/// has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClockOut {
     transport: TransportSource,

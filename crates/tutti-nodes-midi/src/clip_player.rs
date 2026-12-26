@@ -59,13 +59,15 @@ use tutti_timeline::Transport;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ClipPlayerReadings::transport_losses) and not followed. While it is, the node does what it does at a stop:
-/// it ends what it sounds, and it finds its place in the clip again when a transport at the graph's rate plays.
+/// [`transport_losses`](ClipPlayerReadings::transport_losses) and not followed. While it is, the
+/// node does what it does at a stop: it ends what it sounds, and it finds its place in the clip
+/// again when a transport at the graph's rate plays.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](ClipPlayerReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One
+/// published after the node rendered that frame is followed from the next one, a beat between them
+/// not given, and is counted in [`transport_losses`](ClipPlayerReadings::transport_losses) as lost.
+/// So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no node
+/// has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClipPlayer {
     transport: TransportSource,
@@ -76,7 +78,8 @@ pub struct ClipPlayer {
     readings: ClipPlayerReadings,
 }
 
-/// What an app reads of a [`ClipPlayer`]. A clone reads the same counts, each from when the node was made.
+/// What an app reads of a [`ClipPlayer`]. A clone reads the same counts, each from when the node
+/// was made.
 #[derive(Clone, Debug)]
 pub struct ClipPlayerReadings {
     /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap

@@ -38,7 +38,7 @@ pub struct FreeverbControls {
     ///
     /// The pole of each comb's low-pass is `damp * 0.4`.
     pub damp: Param<Mix>,
-    /// Freezes the reverb: what is in it goes round for ever, and new input is muted.
+    /// Freezes the reverb: what is in it goes round forever, and new input is muted.
     ///
     /// The change takes 20 ms. Other settings written meanwhile apply when it thaws. It has no
     /// control input.

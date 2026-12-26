@@ -116,7 +116,7 @@ None stops a node from working. Each is a change to the crate named. Take an ent
 - **`NestedAllPass::tail` is rendered and measured.** The figure is read off a render of the structure and a
   measured bound, not proven.
 - **A Thiran all-pass of order 16 never reaches exact rest.** It can sustain rounding noise near 1e-17, so
-  `ThiranAllPass::is_at_rest` can stay `false` for ever and a node over it reports by its tail alone.
+  `ThiranAllPass::is_at_rest` can stay `false` forever and a node over it reports by its tail alone.
 
 ## The stream sources
 

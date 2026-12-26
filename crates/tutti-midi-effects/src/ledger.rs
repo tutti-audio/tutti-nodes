@@ -579,9 +579,9 @@ pub(crate) fn ends_all_notes(message: &Message) -> bool {
     matches!(controller.get(), 120 | 123..=127)
 }
 
-/// The Note Off of `on`'s protocol for `note` of `address`, for a note that is ended with none of its input's:
-/// velocity 64, the figure MIDI 1.0 gives a sender that senses none, or its MIDI 2.0 centre. It
-/// carries no attribute.
+/// The Note Off of `on`'s protocol for `note` of `address`, for a note that is ended with none of
+/// its input's: velocity 64, the figure MIDI 1.0 gives a sender that senses none, or its MIDI 2.0
+/// centre. It carries no attribute.
 pub(crate) fn note_off_for(on: &Message, address: Address, note: NoteNumber) -> Ump {
     Ump::from(match on {
         Message::Midi1ChannelVoice(..) => Message::midi1(

@@ -45,13 +45,16 @@ pub const ECHO_EVENTS: usize = 512;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](MidiDelayReadings::transport_losses) and not followed. While it is, a synced delay does what it does at a
-/// stop: it drops the echoes to come and ends those that sound, so none is left sounding or put off the beat.
+/// [`transport_losses`](MidiDelayReadings::transport_losses) and not followed. While it is, a
+/// synced delay does what it does at a stop: it drops the echoes to come and ends those that sound,
+/// so none is left sounding or put off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](MidiDelayReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
+/// One published after the node rendered that frame is followed from the next one, a beat between
+/// them not given, and is counted in [`transport_losses`](MidiDelayReadings::transport_losses) as
+/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
+/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MidiDelay {
     source: Source<Seconds>,
@@ -61,7 +64,8 @@ pub struct MidiDelay {
     readings: MidiDelayReadings,
 }
 
-/// What an app reads of a [`MidiDelay`]. A clone reads the same counts, each from when the node was made.
+/// What an app reads of a [`MidiDelay`]. A clone reads the same counts, each from when the node was
+/// made.
 #[derive(Clone, Debug)]
 pub struct MidiDelayReadings {
     /// What the node refused (an echo past its capacity is a refused note) and sent late.

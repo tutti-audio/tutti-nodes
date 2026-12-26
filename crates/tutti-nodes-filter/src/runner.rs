@@ -29,7 +29,7 @@ pub(crate) trait Engine<F: Float>: Send {
     fn tail(&self) -> Tail;
 
     /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
-    /// for ever. Every engine asks its dsp filter: it is what ends the ring of one with no tail
+    /// forever. Every engine asks its dsp filter: it is what ends the ring of one with no tail
     /// (`Tail::Unknown`), as a diode ladder that saturates.
     fn is_at_rest(&self) -> bool;
 

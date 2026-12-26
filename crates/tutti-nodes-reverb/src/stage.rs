@@ -92,7 +92,7 @@ pub(crate) trait Engine<F: Float>: Send {
     /// The ring-out to `Idle::FLOOR`.
     fn tail(&self) -> Tail;
     /// Whether every state the next frame reads is exactly 0, so silent input gives exactly 0 out
-    /// for ever.
+    /// forever.
     fn is_at_rest(&self) -> bool;
     /// Moves the runner on by `frames` frames of silent input without running them, from a state
     /// that is cleared (`reset`) or at rest (`is_at_rest`): what a runner keeps besides its signal

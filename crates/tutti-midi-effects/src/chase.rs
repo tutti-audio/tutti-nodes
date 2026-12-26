@@ -102,8 +102,9 @@ impl Moved {
         }
     }
 
-    /// Sends what returns the moved controllers to their initial values, but those `keep`
-    /// names; a pedal or a switch is lifted whatever it says. Each one `emit` takes is moved no longer. Returns how many it refused.
+    /// Sends what returns the moved controllers to their initial values, but those `keep` names; a
+    /// pedal or a switch is lifted whatever it says. Each one `emit` takes is moved no longer.
+    /// Returns how many it refused.
     pub(crate) fn give_back(
         &mut self,
         midi1: bool,

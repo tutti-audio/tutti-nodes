@@ -40,7 +40,7 @@ pub(crate) trait Resonator<F: Float>: Send + 'static {
     /// How long the resonator rings after its input stops, to [`Idle::FLOOR`].
     fn tail(&self) -> Tail;
 
-    /// Whether silent input gives exactly 0 out for ever.
+    /// Whether silent input gives exactly 0 out forever.
     fn is_at_rest(&self) -> bool {
         false
     }

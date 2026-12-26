@@ -14,8 +14,9 @@
 //! - [`Counts`]: what an effect refused, dropped or had to send late.
 //! - [`SentNotes`]: the notes a stream passed on as it is has sounding, to end them by.
 //! - [`Scheduler`]: events to come, by frame, for an effect that sends them later.
-//! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at the
-//!   steps of a [`StepClock`], free or on the grid of a [`Transport`](tutti_timeline::Transport).
+//! - [`Arpeggiator`] and [`NoteRepeat`]: the keys that are down played one by one, or all again, at
+//!   the steps of a [`StepClock`], free or on the grid of a
+//!   [`Transport`](tutti_timeline::Transport).
 //! - [`MidiDelay`]: each note again at an interval, weaker each time.
 //! - [`ClockOut`]: MIDI Beat Clock, Start, Stop, Continue and Song Position Pointer of a transport.
 //! - [`MtcOut`]: MIDI Time Code of a transport.

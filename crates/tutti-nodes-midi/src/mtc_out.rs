@@ -70,13 +70,15 @@ const FINAL: usize = 2;
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](MtcOutReadings::transport_losses) and not followed. While it is, the node does what it
-/// does at a stop, and says where the transport is anew when one at the graph's rate plays.
+/// [`transport_losses`](MtcOutReadings::transport_losses) and not followed. While it is, the node
+/// does what it does at a stop, and says where the transport is anew when one at the graph's rate
+/// plays.
 ///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](MtcOutReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One
+/// published after the node rendered that frame is followed from the next one, a beat between them
+/// not given, and is counted in [`transport_losses`](MtcOutReadings::transport_losses) as lost. So
+/// an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no node has
+/// rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MtcOut {
     transport: TransportSource,

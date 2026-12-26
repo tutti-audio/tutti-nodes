@@ -108,8 +108,8 @@ pub(crate) enum Expression {
     Set(NoteControl),
 }
 
-/// Walks a block from frame `start`: gives `each` the packets at that frame and returns the frame of
-/// the next one, or the end of the block.
+/// Walks a block from frame `start`: gives `each` the packets at that frame and returns the frame
+/// of the next one, or the end of the block.
 pub(crate) fn events_at<F: Float>(
     io: &Io<'_, '_, F>,
     port: EventInput,

@@ -34,14 +34,16 @@ use crate::stepped::{self, Stepped};
 ///
 /// `prepare` refuses a transport that counts frames at another rate than the graph's
 /// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](NoteRepeatReadings::transport_losses) and not followed. While it is, a synced node does what it does at a
-/// stop: the repeat that sounds ends, the keys stay down and no step is given, so no note is left sounding or put off
-/// the beat.
+/// [`transport_losses`](NoteRepeatReadings::transport_losses) and not followed. While it is, a
+/// synced node does what it does at a stop: the repeat that sounds ends, the keys stay down and no
+/// step is given, so no note is left sounding or put off the beat.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](NoteRepeatReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// Each change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
+/// One published after the node rendered that frame is followed from the next one, a beat between
+/// them not given, and is counted in [`transport_losses`](NoteRepeatReadings::transport_losses) as
+/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
+/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct NoteRepeat {
     source: Source<Hz>,
@@ -51,7 +53,8 @@ pub struct NoteRepeat {
     readings: NoteRepeatReadings,
 }
 
-/// What an app reads of a [`NoteRepeat`]. A clone reads the same counts, each from when the node was made.
+/// What an app reads of a [`NoteRepeat`]. A clone reads the same counts, each from when the node
+/// was made.
 #[derive(Clone, Debug)]
 pub struct NoteRepeatReadings {
     /// What the node refused and sent late.

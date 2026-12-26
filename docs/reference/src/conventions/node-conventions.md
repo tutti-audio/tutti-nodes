@@ -403,7 +403,7 @@ it in that block if it does. A node shall be woken by a write to any of its cell
 them. It builds its declaration on `tutti_nodes_control::Ports`, which every `Control` and `Setting` is
 made on, and finishes it with `Ports::finish`. That compares each of those cells with the value the
 processor last read of it. A node shall read every cell, in every state it can report idle in, or a write
-to the cell it does not read wakes it for ever.
+to the cell it does not read wakes it forever.
 
 A woken node shall give, from the write's block on, the bits of a node called all along. So each call
 shall, in this order:
@@ -491,7 +491,7 @@ taps and the other ends of a ring, N49) is never skipped.
   for bit.
 - The runner is not asked again while the report stands.
 
-A node whose tail is not finite (a frozen reverb keeps its sound for ever) shall not count the silence it
+A node whose tail is not finite (a frozen reverb keeps its sound forever) shall not count the silence it
 is given towards a tail it may have later, so that a thaw is not reported idle at once over the sound it
 keeps.
 
@@ -1220,7 +1220,7 @@ first figure stated after a sound (N7).
 state exactly 0), and states no tail while it ramps or after a call with an offset on an input. A runner of
 a feedback line answers the same question: `Delay`, `ModulatedDelay`, `Phaser`, `Comb`, `FdnReverb`,
 `PlateReverb`, `SpringReverb` and `Freeverb` are at rest when every state the next frame reads is exactly 0,
-so silent input gives exactly 0 out for ever. A node over one asks `Idle::rest_runner` with it:
+so silent input gives exactly 0 out forever. A node over one asks `Idle::rest_runner` with it:
 
 - A quiet call reports when the tail has run, clearing the runner, or when the runner is at rest, clearing
   nothing, whichever comes first.
