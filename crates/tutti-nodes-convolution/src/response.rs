@@ -10,28 +10,53 @@ use tutti_dsp_fir::{
 };
 use tutti_units::{Db, Latency, SampleRate, Samples, Tail};
 
-/// How the first partition of a response is run.
+/// How the first piece of a response is computed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Head {
-    /// As a direct filter, so the convolution has no latency; it costs a partition of multiply-adds
-    /// a frame for each path.
+    /// Sample by sample, so the convolution adds no delay.
+    ///
+    /// It costs one piece's worth of multiplications for every frame, on each path.
     #[default]
     Direct,
-    /// Through the transforms like the rest: a latency of one partition.
+    /// Through the fast transform like the rest, which delays the sound by one piece.
     Latent,
 }
 
-/// How a response is cut: the frames of a partition and how the first one is run.
+/// How a response is cut into pieces for the fast convolution.
 ///
-/// The default is partitions of 512 frames with a direct [`Head`], so no latency.
+/// The default is pieces of 512 frames with a [`Head::Direct`], so no delay. Smaller pieces respond
+/// sooner with [`Head::Latent`].
+///
+/// # Examples
+///
+/// The same response with no delay, and with a delay of one piece:
+///
+/// ```
+/// use tutti_buffers::Planes;
+/// use tutti_nodes_convolution::{Head, ImpulseResponse, Partitioning};
+/// use tutti_units::{SampleRate, Samples};
+///
+/// let taps = [1.0f32];
+/// let planes = Planes::mono(&taps);
+/// let rate = SampleRate::HZ_48000;
+///
+/// let direct = ImpulseResponse::<f32>::new(&planes, rate, Partitioning::default())?;
+/// assert_eq!(direct.latency().get(), Samples::ZERO);
+///
+/// let mut cut = Partitioning::default();
+/// cut.head = Head::Latent;
+/// let latent = ImpulseResponse::<f32>::new(&planes, rate, cut)?;
+/// assert_eq!(latent.latency().get(), Samples::new(512));
+/// # Ok::<(), tutti_nodes_convolution::ResponseError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct Partitioning {
-    /// The frames of a partition.
+    /// The number of frames of one piece.
     pub partition: Samples,
-    /// How the first partition is run.
+    /// How the first piece is computed.
     pub head: Head,
 }
 
@@ -44,47 +69,39 @@ impl Default for Partitioning {
     }
 }
 
-/// A response that cannot be built, or that a node cannot be made for.
+/// Why a response could not be built, or a node could not be made for it.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ResponseError {
-    /// Taps of no channel.
+    /// The taps have no channel.
     #[error("the impulse response has no channel")]
     NoChannels,
-    /// Taps the dsp cannot transform: no frames, a tap that is not finite, a partition out of range.
+    /// The taps cannot be transformed: no frames, a tap that is not finite, or a piece size out of
+    /// range.
     #[error(transparent)]
     Partitioned(#[from] PartitionedResponseError),
-    /// Planes that are not a matrix of responses.
+    /// The channels of taps do not form a matrix of the given inputs and outputs.
     #[error(transparent)]
     Matrix(#[from] MatrixResponseError),
-    /// A response that is not of the node's widths.
+    /// The response does not fit the node: its width, or its latency.
     #[error(transparent)]
     Refused(#[from] ResponseRefused),
-    /// A latency past [`Latency::MAX`].
+    /// The latency is larger than [`Latency::MAX`].
     #[error("the latency is past the largest a node can declare")]
     Latency,
 }
 
-/// The impulse response of a [`Convolver`](crate::Convolver): one channel of taps that every channel
-/// of the node is convolved with, or one for each channel.
+/// An impulse response ready to convolve with: one for every channel of a node, or one each.
 ///
-/// It is built on the control side, where the transforms of its partitions are computed, from the
-/// taps and the sample rate they were made at. A node at another rate refuses it: nothing is
-/// resampled, and no gain is applied to the taps.
-///
-/// # Latency
-///
-/// The latency of a node is the convolver's (none with [`Head::Direct`], a partition with
-/// [`Head::Latent`]) and the [`with_delay`](Self::with_delay) frames of the taps, which are the
-/// processing latency a design has built into them: the centre of a linear-phase filter. A delay that is
-/// musical (the pre-delay of a reverb) is not declared.
+/// It is built from taps and the sample rate they were made at. A node in a graph at another rate
+/// refuses it.
 ///
 /// # Examples
 ///
-/// A cabinet: the taps of the microphone's response, one channel for every channel of the node.
+/// A guitar cabinet's response, one channel shared by all:
 ///
 /// ```
-/// use tutti_buffers::Planes;
+/// use tutti_buffers::{ChannelCount, Planes};
 /// use tutti_nodes_convolution::{ImpulseResponse, Partitioning};
 /// use tutti_units::{SampleRate, Samples};
 ///
@@ -95,28 +112,16 @@ pub enum ResponseError {
 ///     Partitioning::default(),
 /// )?;
 /// assert_eq!(cabinet.len(), Samples::new(3));
+/// assert_eq!(cabinet.channels(), ChannelCount::MONO);
 /// # Ok::<(), tutti_nodes_convolution::ResponseError>(())
 /// ```
 ///
-/// An equalizer of linear phase: the taps of the design, whose centre is latency.
+/// # Latency
 ///
-/// ```
-/// use tutti_buffers::Planes;
-/// use tutti_dsp_fir::{FirDesign, FirResponse};
-/// use tutti_nodes_convolution::{ImpulseResponse, Partitioning};
-/// use tutti_units::{Hz, SampleRate};
-///
-/// let fir = FirDesign::new(FirResponse::LowPass { cutoff: Hz::new(4_000.0) }, Hz::new(1_000.0))
-///     .design(SampleRate::HZ_48000)?;
-/// let eq = ImpulseResponse::<f32>::new(
-///     &Planes::mono(fir.taps()),
-///     SampleRate::HZ_48000,
-///     Partitioning::default(),
-/// )?
-/// .with_delay(fir.delay())?;
-/// assert_eq!(eq.latency().get(), fir.delay());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
+/// A node's latency is the delay of the convolution, plus the frames of the taps that you declare
+/// with [`with_delay`](Self::with_delay). Declare the delay a filter design builds in, such as the
+/// centre of a linear-phase filter. Do not declare a delay you want to hear, such as a reverb's
+/// pre-delay.
 #[derive(Debug)]
 pub struct ImpulseResponse<F: Float + FftFloat> {
     /// One path that every channel reads, or one per channel.
@@ -125,14 +130,17 @@ pub struct ImpulseResponse<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> ImpulseResponse<F> {
-    /// The response of the planes of `taps`, made at `rate`: one plane is shared by every channel,
-    /// more are one per channel. This allocates and transforms; build it off the audio thread.
+    /// Creates the response of `taps`, made at `rate` and cut as `cut` says.
+    ///
+    /// One channel of taps is shared by every channel of a node; more are one for each. This
+    /// allocates and transforms, so call it off the audio thread. See [`ImpulseResponse`] for an
+    /// example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::NoChannels`] for taps of no channel, and
-    /// [`ResponseError::Partitioned`] for no frames, a tap that is NaN or infinite, or a partition
-    /// of none or more than the dsp takes.
+    /// Returns [`ResponseError::NoChannels`] if `taps` has no channel. Returns
+    /// [`ResponseError::Partitioned`] if there are no frames, a tap is NaN or infinite, or the
+    /// piece size is zero or too large.
     pub fn new<S: Sample>(
         taps: &Planes<'_, S>,
         rate: SampleRate,
@@ -147,12 +155,38 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
         })
     }
 
-    /// Declares the first `delay` frames of the taps as processing latency, which the node adds to
-    /// its own. It changes nothing in the sound.
+    /// Declares the first `delay` frames of the taps as latency, without changing the sound.
+    ///
+    /// The graph then lines other signals up with this one.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Latency`] past [`Latency::MAX`].
+    /// Returns [`ResponseError::Latency`] if the total would be larger than [`Latency::MAX`].
+    ///
+    /// # Examples
+    ///
+    /// An equalizer of linear phase, whose centre is latency:
+    ///
+    /// ```
+    /// use tutti_buffers::Planes;
+    /// use tutti_dsp_fir::{FirDesign, FirResponse};
+    /// use tutti_nodes_convolution::{ImpulseResponse, Partitioning};
+    /// use tutti_units::{Hz, SampleRate};
+    ///
+    /// let design = FirDesign::new(
+    ///     FirResponse::LowPass { cutoff: Hz::new(4_000.0) },
+    ///     Hz::new(1_000.0), // the width of the transition
+    /// );
+    /// let fir = design.design(SampleRate::HZ_48000)?;
+    /// let eq = ImpulseResponse::<f32>::new(
+    ///     &Planes::mono(fir.taps()),
+    ///     SampleRate::HZ_48000,
+    ///     Partitioning::default(),
+    /// )?
+    /// .with_delay(fir.delay())?;
+    /// assert_eq!(eq.latency().get(), fir.delay());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn with_delay(mut self, delay: Samples) -> Result<Self, ResponseError> {
         self.delay = delay;
         declared_latency(self.paths[0].latency(), delay)
@@ -160,19 +194,19 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
             .map(|_| self)
     }
 
-    /// The channels of taps: one for every channel of a node, or one each.
+    /// Returns the number of channels of taps.
     #[must_use]
     pub fn channels(&self) -> ChannelCount {
         ChannelCount::clamped(self.paths.len())
     }
 
-    /// The sample rate the taps were made at.
+    /// Returns the sample rate the taps were made at.
     #[must_use]
     pub fn sample_rate(&self) -> SampleRate {
         self.paths[0].sample_rate()
     }
 
-    /// The frames of the longest path.
+    /// Returns the length of the longest channel.
     #[must_use]
     pub fn len(&self) -> Samples {
         self.paths
@@ -180,20 +214,40 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
             .fold(Samples::ZERO, |len, path| len.max(path.len()))
     }
 
-    /// Whether there are no frames: never.
+    /// Returns `false`: a response always has frames.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         false
     }
 
-    /// The latency of a node over this response (see "Latency").
+    /// Returns the latency of a node with this response (see [Latency](Self#latency)).
     #[must_use]
     pub fn latency(&self) -> Latency {
         declared_latency(self.paths[0].latency(), self.delay).unwrap_or(Latency::MAX)
     }
 
-    /// The ring-out to `floor` of the input's peak, the convolver's latency included: the longest
-    /// of the paths'.
+    /// Returns how long the response rings, until it is `floor` below the input's peak.
+    ///
+    /// The convolution's delay is included.
+    ///
+    /// # Examples
+    ///
+    /// A response of three taps rings for two frames after the input stops:
+    ///
+    /// ```
+    /// use tutti_buffers::Planes;
+    /// use tutti_nodes_convolution::{ImpulseResponse, Partitioning};
+    /// use tutti_units::{Db, SampleRate, Samples, Tail};
+    ///
+    /// let taps = [1.0f32, 0.0, 0.5];
+    /// let response = ImpulseResponse::<f32>::new(
+    ///     &Planes::mono(&taps),
+    ///     SampleRate::HZ_48000,
+    ///     Partitioning::default(),
+    /// )?;
+    /// assert_eq!(response.tail(Db::new(-120.0)), Tail::Finite(Samples::new(2)));
+    /// # Ok::<(), tutti_nodes_convolution::ResponseError>(())
+    /// ```
     #[must_use]
     pub fn tail(&self, floor: Db) -> Tail {
         self.paths
@@ -206,19 +260,16 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
     }
 }
 
-/// The impulse response of a [`MatrixConvolver`](crate::MatrixConvolver): one for each path from an
-/// input channel to an output channel. A 2 by 2 matrix is true stereo; an `(order + 1)²` by 2 matrix
-/// is the responses that decode an ambisonic signal to the ears.
+/// An impulse response for every path from an input channel to an output channel.
 ///
-/// The planes are input-major: the path from input `i` to output `o` is plane `i * outputs + o`, so
-/// true stereo is `[LL, LR, RL, RR]`. It is built on the control side from the taps and the rate they
-/// were made at, as an [`ImpulseResponse`] is, and its latency is declared the same way.
+/// Two inputs by two outputs is *true stereo*. The channels of the taps go input by input: the path
+/// from input `i` to output `o` is channel `i * outputs + o`, so true stereo is left-to-left,
+/// left-to-right, right-to-left, right-to-right. Latency works as for [`ImpulseResponse`].
 ///
 /// # Examples
 ///
-/// A crosstalk canceller of regularised FIR filters: its `taps(i, o)` are the paths, and its
-/// modelling delay is latency. The plant here is a head's shadow, the far ear hearing each
-/// loudspeaker 3 frames late at 0.7.
+/// Filters that cancel the crosstalk of two loudspeakers. Here each ear also hears the far speaker
+/// 3 frames late, at 0.7:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, Planes};
@@ -230,14 +281,17 @@ impl<F: Float + FftFloat> ImpulseResponse<F> {
 /// let (mut near, mut far) = ([0.0f64; 8], [0.0f64; 8]);
 /// near[0] = 1.0;
 /// far[3] = 0.7;
-/// let left = HrtfMeasurement { direction: direction(30.0), left: &near[..], right: &far[..] };
-/// let right = HrtfMeasurement { direction: direction(-30.0), left: &far[..], right: &near[..] };
+/// let left =
+///     HrtfMeasurement { direction: direction(30.0), left: &near[..], right: &far[..] };
+/// let right =
+///     HrtfMeasurement { direction: direction(-30.0), left: &far[..], right: &near[..] };
 /// let rate = SampleRate::HZ_48000;
 /// let design = CrosstalkDesign::new(Samples::new(256));
 /// let filters = CrosstalkFilters::design(&left, &right, rate, rate, &design)?;
+///
 /// let mut planes = Vec::new();
 /// for (input, output) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-///     planes.extend_from_slice(filters.taps(input, output).ok_or("a path of the two by two")?);
+///     planes.extend_from_slice(filters.taps(input, output).ok_or("a missing path")?);
 /// }
 /// let canceller = MatrixImpulseResponse::<f32>::new(
 ///     ChannelCount::STEREO,
@@ -257,13 +311,17 @@ pub struct MatrixImpulseResponse<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
-    /// The matrix of the planes of `taps`, `inputs * outputs` of them in input-major order, made at
-    /// `rate`. This allocates and transforms; build it off the audio thread.
+    /// Creates the matrix of `taps`, `inputs * outputs` channels made at `rate` and cut as `cut`
+    /// says.
+    ///
+    /// This allocates and transforms, so call it off the audio thread. See
+    /// [`MatrixImpulseResponse`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Matrix`] for no input, no output or another number of planes, and
-    /// [`ResponseError::Partitioned`] as [`ImpulseResponse::new`].
+    /// Returns [`ResponseError::Matrix`] if there is no input or output, or the number of channels
+    /// of `taps` is not `inputs * outputs`. Returns [`ResponseError::Partitioned`] as
+    /// [`ImpulseResponse::new`] does.
     pub fn new<S: Sample>(
         inputs: ChannelCount,
         outputs: ChannelCount,
@@ -278,12 +336,13 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
         })
     }
 
-    /// Declares the first `delay` frames of the taps as processing latency, as
-    /// [`ImpulseResponse::with_delay`] does.
+    /// Declares the first `delay` frames of the taps as latency.
+    ///
+    /// It is used as [`ImpulseResponse::with_delay`] is, and has its example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Latency`] past [`Latency::MAX`].
+    /// Returns [`ResponseError::Latency`] if the total would be larger than [`Latency::MAX`].
     pub fn with_delay(mut self, delay: Samples) -> Result<Self, ResponseError> {
         self.delay = delay;
         declared_latency(self.matrix.latency(), delay)
@@ -291,44 +350,45 @@ impl<F: Float + FftFloat> MatrixImpulseResponse<F> {
             .map(|_| self)
     }
 
-    /// The input channels.
+    /// Returns the number of input channels.
     #[must_use]
     pub fn inputs(&self) -> ChannelCount {
         self.matrix.inputs()
     }
 
-    /// The output channels.
+    /// Returns the number of output channels.
     #[must_use]
     pub fn outputs(&self) -> ChannelCount {
         self.matrix.outputs()
     }
 
-    /// The sample rate the taps were made at.
+    /// Returns the sample rate the taps were made at.
     #[must_use]
     pub fn sample_rate(&self) -> SampleRate {
         self.matrix.sample_rate()
     }
 
-    /// The frames of the longest path.
+    /// Returns the length of the longest path.
     #[must_use]
     pub fn len(&self) -> Samples {
         self.matrix.len()
     }
 
-    /// Whether there are no frames: never.
+    /// Returns `false`: a response always has frames.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         false
     }
 
-    /// The latency of a node over this response.
+    /// Returns the latency of a node with this response.
     #[must_use]
     pub fn latency(&self) -> Latency {
         declared_latency(self.matrix.latency(), self.delay).unwrap_or(Latency::MAX)
     }
 
-    /// The ring-out to `floor` of the input's peak, the convolver's latency included: the longest
-    /// of the outputs'.
+    /// Returns how long the longest output rings, until it is `floor` below the input's peak.
+    ///
+    /// See [`ImpulseResponse::tail`] for an example.
     #[must_use]
     pub fn tail(&self, floor: Db) -> Tail {
         self.matrix.tail(floor)
@@ -358,8 +418,9 @@ fn paths<F: Float + FftFloat, S: Sample>(
         .collect()
 }
 
-/// A response a convolution node takes and a [`ResponseHandle`](crate::ResponseHandle) sets:
-/// an [`ImpulseResponse`] or a [`MatrixImpulseResponse`].
+/// A response a convolution node can play: [`ImpulseResponse`] or [`MatrixImpulseResponse`].
+///
+/// The trait is sealed, so no other type can implement it.
 pub trait Response:
     sealed::Convolves<Self::Float> + Send + Sync + std::fmt::Debug + 'static
 {

@@ -19,18 +19,33 @@ use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Db, Latency, Samples, Seconds, Tail};
 
-/// How a node takes a new response: fixed when the node is made.
+/// How a node takes new responses. It is fixed when the node is made.
 ///
-/// The default takes responses no longer than the first and fades over 50 ms.
+/// The default takes responses no longer than the first one, and crossfades over 50 ms.
+///
+/// # Examples
+///
+/// Leaving room for a response of two seconds, and changing over half a second:
+///
+/// ```
+/// use tutti_nodes_convolution::Swap;
+/// use tutti_units::{Samples, Seconds};
+///
+/// let mut swap = Swap::default();
+/// assert_eq!(swap.fade, Seconds::new(0.05));
+/// swap.longest = Samples::new(96_000);
+/// swap.fade = Seconds::new(0.5);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct Swap {
-    /// The frames of the longest response a set may bring: the input's history is kept this far
-    /// back. Under the first response's own length it is that length.
+    /// The length of the longest response that can be set later.
+    ///
+    /// The node keeps that much of its past input, rounded up to whole pieces. A value under the
+    /// first response's length means that length.
     pub longest: Samples,
-    /// The length of the linear crossfade from the outgoing response to the new one; zero moves at
-    /// once.
+    /// The length of the linear crossfade to a new response. Zero switches at once.
     pub fade: Seconds,
 }
 
@@ -135,36 +150,68 @@ impl<R> Published<R> {
     }
 }
 
-/// A response a node cannot take, given back: another rate, width, partition, head or latency than
-/// the node's convolver has, or longer than [`Swap::longest`].
+/// A response the node cannot take, given back to you.
+///
+/// Its sample rate, width, piece size, head or latency differs from the node's, or it needs more
+/// pieces than the node has room for (see [`Swap::longest`]).
 #[derive(Debug, thiserror::Error)]
 #[error("the node does not take the response: {reason}")]
 pub struct RefusedResponse<R: fmt::Debug> {
-    /// The response.
+    /// The response you passed in.
     pub response: R,
     /// What differs.
     pub reason: ResponseRefused,
 }
 
-/// The app's side of a node's response: sets a new one while the node renders, and says when it has
-/// been applied.
+/// Replaces a node's response while the node plays. It is yours to keep, on any thread.
 ///
-/// The processor lends the response once per block. A new one is faded to over [`Swap::fade`] and is
-/// *applied* when the fade has ended. A set wakes a node that reported idle.
+/// The node takes a new response at its next block and crossfades to it over [`Swap::fade`]. It
+/// counts as *applied* when the fade has ended.
 ///
-/// The newest response wins: one set while a fade is under way waits for the first block after it, and takes
-/// the place of one that was waiting, which the node then never plays. So a control may set a
-/// response for each of its moves, and the node follows as fast as its fades allow.
+/// # Examples
 ///
-/// Once the response in force has rung out (its input silent for its tail to the idle floor, and
-/// before the node's first sound) the new one is taken at once, with no fade and with no sound from
-/// before: that is what a node that reported idle, and cleared its state, does.
+/// A response the node can take, and one it cannot:
 ///
-/// The handle drops old responses, never the audio thread: at the next [`set`](Self::set), and at
-/// the first [`applied`](Self::applied) that sees the last one applied, after which the handle
-/// keeps that one alone. In between it keeps at most three: the two of a fade and the one waiting. A block that runs
-/// meanwhile may keep one more until the next of these calls, or `Graph::reclaim` of
-/// `tutti-graph`.
+/// ```
+/// use tutti_buffers::{ChannelMap, Planes};
+/// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+/// use tutti_units::SampleRate;
+///
+/// let response = |taps: &[f32]| {
+///     ImpulseResponse::new(&Planes::mono(taps), SampleRate::HZ_48000, Partitioning::default())
+/// };
+/// let (_node, mut handle) =
+///     Convolver::<f32>::new(ChannelMap::MONO, response(&[1.0, 0.5])?, Swap::default())?;
+///
+/// let set = handle.set(response(&[0.5])?)?;
+/// assert!(!handle.applied().has_reached(set)); // no node has played it yet
+///
+/// // Taps made at another sample rate are refused, and given back.
+/// let other = ImpulseResponse::new(
+///     &Planes::mono(&[1.0f32]),
+///     SampleRate::HZ_44100,
+///     Partitioning::default(),
+/// )?;
+/// let refused = handle.set(other);
+/// assert!(refused.is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # The newest response wins
+///
+/// A response set during a fade waits for the fade to end. Another set meanwhile replaces it, and
+/// the node never plays the first. So a slider may set a response at each step, and the node
+/// follows as fast as its fades allow.
+///
+/// Once the old response has rung out, the new one is taken at once, with no fade.
+///
+/// # Freeing old responses
+///
+/// The handle frees old responses, never the audio thread. It does so at the next
+/// [`set`](Self::set), and at the first [`applied`](Self::applied) that finds the last one applied.
+///
+/// Between those it keeps at most three: the two of a fade and the one waiting. A block running at
+/// the same time may keep one more, until the next such call or `Graph::reclaim` of `tutti-graph`.
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
@@ -182,14 +229,16 @@ impl<R: Response> fmt::Debug for ResponseHandle<R> {
 }
 
 impl<R: Response> ResponseHandle<R> {
-    /// Sets the response the node is to move to, and answers the generation to compare
-    /// [`applied`](Self::applied) with. A response set before that still waits for the end of a
-    /// fade is dropped in favour of this one. This allocates; call it off the audio thread.
+    /// Sets the response the node is to move to, and returns its [`Generation`].
+    ///
+    /// A *generation* is a number for one `set`, to compare with [`applied`](Self::applied). It
+    /// wakes a resting node. This allocates, so call it off the audio thread. See
+    /// [`ResponseHandle`] for an example.
     ///
     /// # Errors
     ///
-    /// [`RefusedResponse`] for a response the node cannot take, which it gives back; the node keeps
-    /// what it has.
+    /// Returns [`RefusedResponse`], which holds your response, if the node cannot take it. The node
+    /// keeps what it has.
     pub fn set(&mut self, response: R) -> Result<Generation, RefusedResponse<R>> {
         if let Err(reason) = response.check(&self.limits) {
             return Err(RefusedResponse { response, reason });
@@ -215,14 +264,14 @@ impl<R: Response> ResponseHandle<R> {
         Ok(generation)
     }
 
-    /// The generation of the last response the node has applied: a response is applied once this
-    /// [has reached](Generation::has_reached) the generation its [`set`](Self::set) answered. One
-    /// that a newer set replaced counts as applied with the newer one. A node that is not prepared
-    /// has applied none since its handle was made.
+    /// Returns the generation of the last response the node has applied.
     ///
-    /// Once the response set last is applied, this drops the ones before it, which may allocate and
-    /// free; call it off the audio thread. A block running meanwhile may still borrow them, and
-    /// they then stay until `Graph::reclaim` of `tutti-graph` or the next set.
+    /// A response is applied once this [has reached](Generation::has_reached) what its
+    /// [`set`](Self::set) returned. One replaced by a newer set counts as applied with the newer
+    /// one.
+    ///
+    /// This may free old responses, so call it off the audio thread. The
+    /// [crate page](crate#examples) has an example with a node that plays.
     #[must_use]
     pub fn applied(&self) -> Generation {
         let applied = self.applied.get();
@@ -247,14 +296,110 @@ impl<R: Response> ResponseHandle<R> {
         });
     }
 
-    /// The response set last, applied or not.
+    /// Returns the response set last, applied or not.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, Planes};
+    /// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let taps = [1.0f32, 0.5];
+    /// let response = ImpulseResponse::new(
+    ///     &Planes::mono(&taps),
+    ///     SampleRate::HZ_48000,
+    ///     Partitioning::default(),
+    /// )?;
+    /// let (_node, handle) = Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+    /// assert_eq!(handle.current().len(), Samples::new(2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn current(&self) -> Arc<R> {
         Arc::clone(&self.publisher.current().newest().response)
     }
 }
 
-/// The node's side of a response: what a processor's [`ResponseRunner`] is made from.
+/// The place in a node of your own where its response comes in.
+///
+/// [`Convolver`](crate::Convolver) is built on it. A node keeps the slot, and each time the graph
+/// prepares it, [`prepare`](Self::prepare) makes the [`ResponseRunner`] its audio thread uses.
+///
+/// # Examples
+///
+/// A whole node that convolves a mono signal, run on one click:
+///
+/// ```
+/// use tutti_buffers::{Block, ChannelCount, ChannelMap, Planes};
+/// use tutti_graph_node::{
+///     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+/// };
+/// use tutti_nodes_convolution::{
+///     ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, Swap,
+/// };
+/// use tutti_units::{Frame, SampleRate, Samples};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+///
+/// struct Cabinet(ResponseSlot<ImpulseResponse<f32>>);
+///
+/// impl Node<f32> for Cabinet {
+///     fn prepare(
+///         &mut self,
+///         cx: &mut PrepareContext<'_>,
+///     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+///         let runner = self.0.prepare(cx)?;
+///         let mut ports = Declaration::new();
+///         let signal = ports.audio_input(ChannelMap::MONO);
+///         let out = ports.audio_output(ChannelMap::MONO);
+///         Ok((ports, Box::new(Playing { runner, signal, out })))
+///     }
+/// }
+///
+/// struct Playing {
+///     runner: ResponseRunner<ImpulseResponse<f32>>,
+///     signal: AudioInput,
+///     out: AudioOutput,
+/// }
+///
+/// impl Processor<f32> for Playing {
+///     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+///         let (inputs, mut outputs) = io.audio();
+///         let input = inputs.get(self.signal);
+///         let mut output = outputs.get_mut(self.out);
+///         // Once a block. This node is never skipped, so no frames were missed.
+///         self.runner.process_block(Samples::ZERO, |lent| {
+///             if let Ok(mut block) = Block::new(input, output.reborrow()) {
+///                 // The widths match the response, so this cannot be refused here.
+///                 let _ = lent.process(&mut block);
+///             }
+///         });
+///     }
+///
+///     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+///         self.runner.wakes()
+///     }
+/// }
+///
+/// let taps = [1.0f32, 0.5];
+/// let response = ImpulseResponse::new(
+///     &Planes::mono(&taps),
+///     SampleRate::HZ_48000,
+///     Partitioning::default(),
+/// )?;
+/// let (slot, _handle) = ResponseSlot::new(ChannelCount::MONO, response, Swap::default())?;
+/// assert!(slot.latency().is_zero());
+///
+/// let mut node = Cabinet(slot);
+/// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0;
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+/// assert!((rig.audio_output(out).plane(0)[1] - 0.5).abs() < 1e-5);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct ResponseSlot<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
@@ -271,12 +416,14 @@ impl<R: Response> fmt::Debug for ResponseSlot<R> {
 }
 
 impl<R: Response> ResponseSlot<R> {
-    /// The slot of a node `width` wide at its input, on `response`, and the handle that sets the
-    /// next ones. This allocates.
+    /// Creates the slot of a node with `width` input channels, playing `response`, and the handle
+    /// that replaces it.
+    ///
+    /// This allocates. See [`ResponseSlot`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Refused`] for a response that is not of the node's width.
+    /// Returns [`ResponseError::Refused`] if the response does not fit a node of that width.
     pub fn new(
         width: ChannelCount,
         response: R,
@@ -315,20 +462,22 @@ impl<R: Response> ResponseSlot<R> {
         Ok((slot, handle))
     }
 
-    /// The latency of every response the node takes.
+    /// Returns the latency of every response the node takes.
     #[must_use]
     pub fn latency(&self) -> Latency {
         self.limits.latency
     }
 
-    /// A runner on the response set last, for a processor. Its reader is built through `cx`,
-    /// which names the response's cell, so that `Graph::reclaim` of `tutti-graph` frees its old
-    /// values. This allocates.
+    /// Creates a runner for the response set last, for a new processor.
+    ///
+    /// Call it from [`Node::prepare`](tutti_graph_node::Node::prepare). The runner is registered
+    /// with `cx`, so that `Graph::reclaim` of `tutti-graph` frees old responses. This allocates.
+    /// See [`ResponseSlot`] for an example.
     ///
     /// # Errors
     ///
-    /// [`PrepareError`] for a graph at another rate than the response's
-    /// ([`ResponseRefused::Rate`]), and while the processor of an earlier prepare is alive.
+    /// Returns [`PrepareError`] if the graph runs at another rate than the response
+    /// ([`ResponseRefused::Rate`]), or if the runner of an earlier prepare is still alive.
     pub fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -363,10 +512,11 @@ impl<R: Response> ResponseSlot<R> {
     }
 }
 
-/// The processor's side of a response: the dsp's runner and the reader that lends it the response.
+/// The audio thread's side of a response: it plays the response and takes new ones.
 ///
 /// Call [`process_block`](Self::process_block) once for each block, and [`wakes`](Self::wakes) from
-/// [`Processor::wakes`](tutti_graph_node::Processor::wakes). Neither allocates, locks or frees.
+/// [`Processor::wakes`](tutti_graph_node::Processor::wakes). Neither allocates, locks or frees. See
+/// [`ResponseSlot`] for an example.
 pub struct ResponseRunner<R: Response> {
     reader: Reader<Published<R>>,
     applied: GaugeWriter<Generation>,
@@ -389,9 +539,11 @@ impl<R: Response> fmt::Debug for ResponseRunner<R> {
 }
 
 impl<R: Response> ResponseRunner<R> {
-    /// Lends the response for one block: moves the runner on over `skipped` frames of silence, on
-    /// the response it was on, then starts the fade to a new one unless one is under way, calls
-    /// `block`, and says the response applied if no fade is left.
+    /// Borrows the response for one block, calls `block` with it, and returns what `block` returns.
+    ///
+    /// First it moves on by `skipped` frames of silence, for the blocks the node was not called.
+    /// Then it starts a fade to a newer response, unless a fade is under way. See [`ResponseSlot`]
+    /// for an example.
     pub fn process_block<T>(
         &mut self,
         skipped: Samples,
@@ -445,12 +597,16 @@ impl<R: Response> ResponseRunner<R> {
         out
     }
 
-    /// Whether a response was set that the runner has not moved to.
+    /// Returns `true` if a response was set that the runner has not yet moved to.
+    ///
+    /// See [`ResponseSlot`] for an example.
     pub fn wakes(&mut self) -> bool {
         self.reader.lend().newest().generation != self.on
     }
 
-    /// Silences the runner, ending a fade on the new response.
+    /// Forgets all past input, and ends any fade on the new response.
+    ///
+    /// See [`ResponseSlot`] for where a runner lives.
     pub fn reset(&mut self) {
         R::reset(&mut self.state);
         self.quiet = usize::MAX;
@@ -468,7 +624,9 @@ fn ring_out<R: Response>(state: &R::Runner, current: &R, outgoing: &R, floor: Db
     }
 }
 
-/// The response lent for one block, and the runner over it.
+/// The response borrowed for one block, inside [`ResponseRunner::process_block`].
+///
+/// See [`ResponseSlot`] for an example.
 pub struct Lent<'a, R: Response> {
     current: &'a R,
     outgoing: &'a R,
@@ -483,11 +641,13 @@ impl<R: Response> fmt::Debug for Lent<'_, R> {
 }
 
 impl<R: Response> Lent<'_, R> {
-    /// Convolves the next frames, as many calls a block as it is cut into.
+    /// Convolves the next frames. It may be called several times for one block.
+    ///
+    /// See [`ResponseSlot`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ConvolveError`] for a block of another width than the response's.
+    /// Returns [`ConvolveError`] if the block's channels are not those of the response.
     pub fn process(&mut self, block: &mut Block<'_, R::Float>) -> Result<(), ConvolveError> {
         let (input, _) = block.split();
         // The last frame with sound on any channel.
@@ -506,19 +666,21 @@ impl<R: Response> Lent<'_, R> {
         self.current.process(self.state, self.outgoing, block)
     }
 
-    /// The ring-out to `floor` of the response, the longer of the two while a fade is under way.
+    /// Returns how long the response rings, to `floor`; during a fade, the longer of the two.
+    ///
+    /// See [`ImpulseResponse::tail`](crate::ImpulseResponse::tail) for an example of a tail.
     #[must_use]
     pub fn tail(&self, floor: Db) -> Tail {
         ring_out(self.state, self.current, self.outgoing, floor)
     }
 
-    /// Whether a fade is under way.
+    /// Returns `true` while a crossfade is under way.
     #[must_use]
     pub fn is_fading(&self) -> bool {
         R::is_fading(self.state)
     }
 
-    /// Silences the runner, as [`ResponseRunner::reset`] does.
+    /// Forgets all past input, as [`ResponseRunner::reset`] does.
     pub fn reset(&mut self) {
         R::reset(self.state);
         *self.quiet = usize::MAX;

@@ -3,7 +3,7 @@ name = "tutti-nodes-convolution"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Convolution nodes for the tutti graph: a convolver with one impulse response per channel or one shared, and a matrix convolver, over tutti-dsp-fir, each taking a new response while it renders"
+description = "Convolution for an audio graph: play a sound through a recorded room, cabinet or filter"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -62,9 +62,11 @@ tutti-dsp-spatial = { workspace = true, features = ["fft"] }
 # The linear-phase design of an equalizer.
 tutti-dsp-fir = { workspace = true, features = ["fft"] }
 
-# The graph whose `reclaim` frees the old response a block still borrowed. No loom model runs it.
+# The graph whose `reclaim` frees the old response a block still borrowed, and that the examples
+# play a tone through. No loom model runs it.
 [target.'cfg(not(loom))'.dev-dependencies]
 tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "convolution"

@@ -12,57 +12,63 @@ use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
 use tutti_units::{Frame, Samples, Tail};
 
-/// A convolver as a node: each channel of the signal convolved with an impulse response, its own or
-/// one shared by all, over `tutti-dsp-fir`'s partitioned convolution. A cabinet, a filter or an
-/// equalizer of any taps, and the channels of a room that do not cross.
+/// Plays each channel of a signal through an impulse response: a cabinet, a filter, an equalizer.
 ///
-/// The output is the convolution alone: a level is a gain node after it and the blend with the dry
-/// signal is the graph's mix.
+/// Every channel can share one response or have its own, and no channel reaches another. For paths
+/// between channels use [`MatrixConvolver`].
 ///
-/// # Ports
+/// The output is the convolution alone. Set its level with a gain node after it, and mix in the
+/// original in the graph.
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio output 0: the convolution, of the same map.
+/// # Examples
 ///
-/// # The response
-///
-/// The node is made on an [`ImpulseResponse`] and moves to the ones its [`ResponseHandle`]
-/// sets. The graph must run at the response's rate: `prepare` refuses another, and nothing is
-/// resampled.
-///
-/// # Latency, tail and idle
-///
-/// The latency is the response's ([`ImpulseResponse::latency`]), the same for every response the
-/// node takes. With silent input the node reports idle once the response's tail to the idle floor of
-/// 120 dB has run, the longer of the two while it fades, and clears its state in that call. It does
-/// not report during a fade.
-///
-/// A set wakes a node that reported idle. A response taken once the one in force has rung out
-/// starts from silence, with no fade (see [`ResponseHandle`]). The first call after a skip moves the convolver on
-/// by the frames skipped, so its partitions stay where those of a convolver that ran the silence
-/// are. A block with a NaN or an infinity in its input is passed on and the state cleared after it.
-///
-/// # Example
+/// One click in, and the taps come out:
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
 /// use tutti_units::SampleRate;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let response = |taps: &[f32]| {
-///     ImpulseResponse::new(&Planes::mono(taps), SampleRate::HZ_48000, Partitioning::default())
-/// };
-/// let (mut node, mut handle) =
-///     Convolver::<f32>::new(ChannelMap::STEREO, response(&[1.0, 0.5])?, Swap::default())?;
-/// let (declaration, _processor) = prepare_alone(&mut node, &RenderConfig::default())?;
-/// assert!(declaration.latency().is_zero());
-/// let set = handle.set(response(&[0.5])?)?;
-/// // Applied once the node has been called and the fade has ended.
-/// assert!(!handle.applied().has_reached(set));
+/// let taps = [1.0f32, 0.5];
+/// let response = ImpulseResponse::new(
+///     &Planes::mono(&taps),
+///     SampleRate::HZ_48000,
+///     Partitioning::default(),
+/// )?;
+/// let (mut node, _handle) =
+///     Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+///
+/// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0; // the click
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(out).plane(0);
+/// assert!((heard[0] - 1.0).abs() < 1e-5);
+/// assert!((heard[1] - 0.5).abs() < 1e-5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// The [crate page](crate#examples) has one in a graph, given a new response while it plays.
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio output 0 | the convolution, with the same channels |
+///
+/// # Latency, tail and idle
+///
+/// The node's latency is the response's ([`ImpulseResponse::latency`]), and every response it takes
+/// must have the same. It rests once its input has been silent for the response's tail. See
+/// [Resting and skipping](crate#resting-and-skipping).
+///
+/// A new response given after the old one has rung out starts at once, with no fade.
 #[derive(Debug)]
 pub struct Convolver<F: Float + FftFloat> {
     map: ChannelMap,
@@ -70,12 +76,15 @@ pub struct Convolver<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Convolver<F> {
-    /// A convolver over a signal of `map`, on `response`, and the handle that sets new ones.
+    /// Creates a matrix convolver from `input` channels to `output` channels, and the handle that
+    /// replaces its response.
+    ///
+    /// See [`MatrixConvolver`] for an example.
     ///
     /// # Errors
     ///
-    /// [`ResponseError::Refused`] for a response of more than one channel that is not one per
-    /// channel of `map`.
+    /// Returns [`ResponseError::Refused`] if the response's inputs and outputs are not those of the
+    /// maps.
     pub fn new(
         map: ChannelMap,
         response: ImpulseResponse<F>,
@@ -95,25 +104,24 @@ impl<F: Float + FftFloat> Node<F> for Convolver<F> {
     }
 }
 
-/// A matrix convolver as a node: output channel `o` is the sum over the input channels `i` of input
-/// `i` convolved with the response of the path `(i, o)`. A true stereo reverb or cabinet, the
-/// decoding of an ambisonic signal to the ears, a crosstalk canceller.
+/// A convolver where every input reaches every output, each path with its own response.
 ///
-/// # Ports
+/// Output `o` is the sum over the inputs `i` of input `i` through the response of the path
+/// `(i, o)`. Use it for true stereo, for turning ambisonics into headphone sound, or to cancel the
+/// crosstalk of two loudspeakers.
 ///
-/// 1. audio input 0: the signal, of the input map given to [`new`](Self::new);
-/// 2. audio output 0: the convolution, of the output map.
+/// # Examples
 ///
-/// The response, the latency, the tail, idle and waking are those of [`Convolver`].
-///
-/// # Example
+/// A click on the left of a true stereo response comes out of both sides:
 ///
 /// ```
 /// use tutti_buffers::{ChannelCount, ChannelMap, Planes};
 /// use tutti_nodes_convolution::{MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap};
 /// use tutti_units::SampleRate;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// // True stereo, two frames a path: [LL, LR, RL, RR].
+/// // Four paths of two frames: left to left, left to right, right to left, right to right.
 /// let taps = [1.0f32, 0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0];
 /// let response = MatrixImpulseResponse::<f32>::new(
 ///     ChannelCount::STEREO,
@@ -122,15 +130,34 @@ impl<F: Float + FftFloat> Node<F> for Convolver<F> {
 ///     SampleRate::HZ_48000,
 ///     Partitioning::default(),
 /// )?;
-/// let (node, _handle) = MatrixConvolver::new(
+/// let (mut node, _handle) = MatrixConvolver::new(
 ///     ChannelMap::STEREO,
 ///     ChannelMap::STEREO,
 ///     response,
 ///     Swap::default(),
 /// )?;
-/// # let _ = node;
+///
+/// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
+/// let [signal] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0)[0] = 1.0; // left only
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(64), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!((heard.plane(0)[0] - 1.0).abs() < 1e-5); // straight to the left
+/// assert!((heard.plane(1)[1] - 0.3).abs() < 1e-5); // and, later, to the right
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the input channels given to [`new`](Self::new) |
+/// | audio output 0 | the convolution, with the output channels |
+///
+/// The response, latency, tail and resting work as for [`Convolver`].
 #[derive(Debug)]
 pub struct MatrixConvolver<F: Float + FftFloat> {
     input: ChannelMap,
@@ -139,8 +166,8 @@ pub struct MatrixConvolver<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> MatrixConvolver<F> {
-    /// A matrix convolver from a signal of `input` to one of `output`, on `response`, and the handle
-    /// that sets new ones.
+    /// A matrix convolver from a signal of `input` to one of `output`, on `response`, and the
+    /// handle that sets new ones.
     ///
     /// # Errors
     ///

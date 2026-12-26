@@ -1,4 +1,110 @@
-#![doc = include_str!("../README.md")]
+//! Convolution for an audio graph: play a sound through a recorded room, cabinet or filter.
+//!
+//! An *impulse response* is what something plays back when you feed it a single click: a room's
+//! echoes, a guitar cabinet's colour. *Convolution* does the same to any sound. Each value of the
+//! response is called a *tap*.
+//!
+//! An audio graph, from the crate `tutti-graph`, is made of *nodes* joined by wires. The nodes here
+//! convolve their input with a response, and take a new one while they play.
+//!
+//! # Examples
+//!
+//! A 440 Hz tone goes through a response of one tap, which halves it. Then the response is replaced
+//! while the tone plays:
+//!
+//! ```
+//! use tutti_buffers::{ChannelMap, Planes};
+//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+//! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+//! use tutti_units::{Amplitude, Hz, SampleRate};
+//!
+//! // A response is built before it reaches the audio thread.
+//! let response = |taps: &[f32]| {
+//!     ImpulseResponse::new(&Planes::mono(taps), SampleRate::HZ_48000, Partitioning::default())
+//! };
+//!
+//! let parts = Graph::<f32>::builder().build()?;
+//! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+//!
+//! // The node goes into the graph, and you keep the handle.
+//! let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+//! let (convolver, mut handle) =
+//!     Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
+//!
+//! let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
+//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+//! let ports = graph.add(conv_key, convolver)?;
+//! let [signal] = ports.audio_inputs().indices()?;
+//! let [conv_out] = ports.audio_outputs().indices()?;
+//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(conv_key, signal)))?;
+//! graph.connect(Wire::audio(Port::new(conv_key, conv_out), speaker))?;
+//! graph.commit()?;
+//!
+//! // On the audio thread.
+//! let mut loudest = |frames| {
+//!     let mut peak = 0.0f32;
+//!     renderer.render(Samples::new(frames), |_, _, planes| {
+//!         peak = planes.plane(0).iter().fold(peak, |p, x| p.max(x.abs()));
+//!     });
+//!     peak
+//! };
+//! assert!((loudest(480) - 0.5).abs() < 0.01);
+//!
+//! // From any thread: a new response. The node crossfades to it over 50 ms, 2400 frames.
+//! let set = handle.set(response(&[0.25])?)?;
+//! loudest(2_880);
+//! assert!((loudest(480) - 0.25).abs() < 0.01);
+//! assert!(handle.applied().has_reached(set));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which node?
+//!
+//! - [`Convolver`]: each channel keeps to itself. For cabinets, filters and equalizers.
+//! - [`MatrixConvolver`]: every input reaches every output. For true stereo, or headphones.
+//! - For a room with a pre-delay and wet and dry levels, use `ConvolutionReverb` in
+//!   `tutti-nodes-reverb`.
+//!
+//! # Building a response
+//!
+//! A response is built from the taps, the sample rate they were made at and a [`Partitioning`],
+//! which says how the work is split. This computes transforms and allocates, so do it off the audio
+//! thread.
+//!
+//! The graph must run at the response's rate. Nothing is resampled, and no gain is applied.
+//!
+//! By default the response is cut in pieces of 512 frames and the first is filtered directly, so
+//! the node adds no delay. [`Head::Latent`] costs less and delays the sound by one piece.
+//!
+//! # Replacing a response
+//!
+//! A node's [`ResponseHandle`] sets a new response while the node plays. The node crossfades to it,
+//! and the audio thread neither allocates nor frees anything. See [`ResponseHandle`] for when a
+//! response counts as applied and when old ones are freed.
+//!
+//! # Resting and skipping
+//!
+//! The *tail* is how long a node keeps sounding after its input stops, until it is 120 dB down.
+//! Once the input has been silent that long the node reports idle and the graph may skip it. It
+//! does not while it crossfades.
+//!
+//! A new response wakes it. A woken node moves on by the frames it missed, so skipping does not
+//! change the output. A block with a NaN or an infinity in its input is passed on, and the node
+//! then forgets what it heard.
+//!
+//! # Writing a node of your own
+//!
+//! [`ResponseSlot`], [`ResponseRunner`] and [`Lent`] are the parts these nodes are made of. Use
+//! them to put a convolution inside another node, as the convolution reverb does.
+//!
+//! # Crate features
+//!
+//! - `serde` (off by default): `Serialize` and `Deserialize` for [`Head`], [`Partitioning`] and
+//!   [`Swap`].
+//!
+//! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -27,3 +133,7 @@ const _: () = {
     crosses_threads::<ResponseHandle<ImpulseResponse<f32>>>();
     crosses_threads::<ResponseHandle<MatrixImpulseResponse<f64>>>();
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
