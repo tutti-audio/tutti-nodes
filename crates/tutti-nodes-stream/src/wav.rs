@@ -10,10 +10,35 @@ use tutti_wav::{ReadError, Reader, WavSample};
 use crate::pcm::{CHUNK, converted, scratch};
 use crate::{ClipSource, OpenError};
 
-/// A [`ClipSource`] of `F` over a WAV file in any seekable reader, such as a file.
+/// A [`ClipSource`] of `F` over a WAV file.
 ///
-/// Integer samples are read by full scale, `F` floats as they are. A file of the other float
-/// width is refused when it is opened, as is one that states no length (a truncated file).
+/// It reads from any seekable reader, such as a file. Integer samples are read by full scale, and
+/// `F` floats as they are.
+///
+/// A file of the other float width is refused when it is opened. So is one that states no length,
+/// such as a truncated file.
+///
+/// For an example that writes a WAV file and reads it back, see
+/// [`WavSink`](crate::WavSink#examples).
+///
+/// # Examples
+///
+/// Open a file, and a second reader of the same file for a bounce (an export to a file):
+///
+/// ```no_run
+/// use std::fs::File;
+/// use std::io::BufReader;
+/// use tutti_nodes_stream::{ClipSource, WavSource};
+///
+/// fn open(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+///     let source = WavSource::<f32, _>::new(BufReader::new(File::open(path)?))?;
+///     println!("{:?} frames", source.frames());
+///     // Reads the same file without reading its header again.
+///     let second = source.with_reader(BufReader::new(File::open(path)?))?;
+///     assert_eq!(second.frames(), source.frames());
+///     Ok(())
+/// }
+/// ```
 pub struct WavSource<F, R> {
     reader: Reader<R>,
     frames: Samples,
@@ -45,8 +70,13 @@ impl<F: Float + WavSample, R: Read + Seek> WavSource<F, R> {
     ///
     /// # Errors
     ///
-    /// [`OpenError`]: the decoder's refusal of the file, a file that states no length, or one of
-    /// samples that are not read as `F`.
+    /// Returns [`OpenError::Decoder`] if the decoder refuses or cannot read the file,
+    /// [`OpenError::NoLength`] if it states no length, and [`OpenError::Format`] if its samples
+    /// cannot be read as `F`.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](WavSource#examples).
     pub fn new(reader: R) -> Result<Self, OpenError<ReadError>> {
         let reader = Reader::new(reader).map_err(OpenError::Decoder)?;
         let frames = reader.frames().ok_or(OpenError::NoLength)?;
@@ -68,12 +98,17 @@ impl<F: Float + WavSample, R: Read + Seek> WavSource<F, R> {
         })
     }
 
-    /// Another source of the same file, which reads from `reader` and starts at the first frame,
-    /// without reading the header again.
+    /// Creates another source of the same file, which reads from `reader`, at the first frame.
+    ///
+    /// The header is not read again.
     ///
     /// # Errors
     ///
-    /// The decoder's, where `reader` holds another file or cannot be read.
+    /// Returns the decoder's error if `reader` holds another file or cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](WavSource#examples).
     pub fn with_reader<T: Read + Seek>(&self, reader: T) -> Result<WavSource<F, T>, ReadError> {
         let reader = self.reader.with_reader(reader)?;
         let length = CHUNK * reader.spec().channels.channels().count();

@@ -9,8 +9,8 @@ use tutti_units::{Frame, SampleRate, Samples};
 
 use crate::{Cause, ClipSink, ClipSource, ConversionError, ConversionFailure, RunError};
 
-/// The source frames one [`Conversion::step`] reads at most, unless
-/// [`Conversion::with_chunk`] says otherwise.
+/// The most source frames that one [`Conversion::step`] reads, unless [`Conversion::with_chunk`]
+/// says otherwise.
 pub const DEFAULT_CHUNK: NonZeroUsize = NonZeroUsize::new(16_384).unwrap();
 
 /// The frames the resampler's FFT block has at the lower of the two rates, at least. Its length
@@ -23,31 +23,14 @@ const LONGEST_BLOCK: usize = 1 << 22;
 /// The frames read at a time where nothing is resampled.
 const COPY_BLOCK: usize = 4_096;
 
-/// One source written to one sink at the sink's sample rate: a value that does nothing until
-/// the app runs it.
+/// The conversion of one source to a sink's sample rate.
 ///
-/// It reads the whole source from its first frame and writes [`length`](Self::length) frames:
-/// the source's length times the sink's rate over the source's, rounded up, with the
-/// resampler's delay taken out, so that the frame at time `t` of the source is at time `t` of
-/// what is written. A source at the sink's rate is written as it is, sample for sample. The
-/// samples written do not depend on the chunk or on how the source divides its reads.
+/// Making a `Conversion` does nothing yet. [`run`](Self::run) converts the whole source, and
+/// [`step`](Self::step) converts one part of it at a time.
 ///
-/// The resampler is `rubato`'s synchronous [`Fft`] with its `BlackmanHarris2` anti-aliasing
-/// window and a block of at least 4096 frames at the lower rate. Measured: a sine up to 0.99
-/// of the lower Nyquist frequency comes out within 7e-10 of itself at the new rate in `f64`
-/// (amplitude 0.5) and within 1.9e-6 in `f32`, and a sine above the new Nyquist frequency is
-/// left under -150 dB in `f64` and -130 dB in `f32`. Between 0.99 and Nyquist the filter falls
-/// off. Within half a block of either end of the source, the filter also reaches the silence
-/// around it.
+/// # Examples
 ///
-/// [`run`](Self::run) does all of it. To show progress, or to give up, call
-/// [`step`](Self::step) instead, read [`written`](Self::written) against `length`, and drop the
-/// conversion to stop: the sink then has a first part of the converted audio. Lend the sink
-/// (`&mut audio`) to keep it through a drop.
-///
-/// It starts no thread and blocks only in the source and the sink. It allocates, so it does not
-/// belong on the audio thread. A source with a NaN or an infinity spreads it over the
-/// resampler's block around it.
+/// A hundredth of a second at 44.1 kHz becomes a hundredth of a second at 48 kHz:
 ///
 /// ```
 /// use tutti_buffers::{AudioBuf, ChannelCount};
@@ -62,6 +45,36 @@ const COPY_BLOCK: usize = 4_096;
 /// assert_eq!(converted.frames(), Samples::new(480));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # What is written
+///
+/// The whole source is read from its first frame. [`length`](Self::length) frames are written: the
+/// source's length times the sink's rate over the source's, rounded up.
+///
+/// The resampler's delay is taken out, so the frame at time `t` of the source is at time `t` of the
+/// output. A source already at the sink's rate is copied sample for sample. The output does not
+/// depend on the chunk size or on how the source divides its reads.
+///
+/// # Progress and stopping
+///
+/// To show progress or let a user give up, call [`step`](Self::step) and compare
+/// [`written`](Self::written) with `length`. Dropping the conversion stops it, and the sink keeps a
+/// first part of the audio. Lend the sink (`&mut audio`) to keep it through a drop.
+///
+/// It starts no thread and blocks only in the source and the sink. It allocates, so do not run it
+/// on the audio thread. A NaN or an infinity in the source spreads over the resampler's block
+/// around it.
+///
+/// # Algorithm
+///
+/// The resampler is `rubato`'s synchronous [`Fft`], with its `BlackmanHarris2` anti-aliasing window
+/// and a block of at least 4096 frames at the lower rate.
+///
+/// Measured: a sine up to 0.99 of the lower Nyquist frequency (half the lower sample rate) comes
+/// out within 7e-10 of itself in `f64` (amplitude 0.5) and within 1.9e-6 in `f32`. A sine above the
+/// new Nyquist frequency is left under -150 dB in `f64` and -130 dB in `f32`. Between 0.99 and
+/// Nyquist the filter falls off. Within half a block of either end of the source, the filter also
+/// reaches the silence around it.
 pub struct Conversion<F: Float + rubato::Sample, S, K> {
     source: S,
     sink: K,
@@ -149,13 +162,19 @@ where
     S: ClipSource<F>,
     K: ClipSink<F>,
 {
-    /// A conversion of `source` to the rate of `sink`. Nothing is read or written yet.
+    /// Creates a conversion of `source` to the sample rate of `sink`.
+    ///
+    /// Nothing is read or written yet.
     ///
     /// # Errors
     ///
-    /// [`ConversionError`] if the source has no channels, the sink's channels are not the
-    /// source's, the resampler cannot convert between the two rates or the result is too long
-    /// to count.
+    /// Returns [`ConversionError`] if the source has no channels, if the sink's channels are not
+    /// the source's, if the resampler cannot convert between the two rates, or if the result is too
+    /// long to count.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Conversion#examples).
     pub fn new(source: S, sink: K) -> Result<Self, ConversionError> {
         let from = source.spec();
         let to = sink.spec();
@@ -230,38 +249,83 @@ where
         })
     }
 
-    /// The same conversion with a step reading at most `chunk` frames of the source. A smaller
-    /// chunk gives more places to show progress or stop; the samples written are the same.
+    /// Sets the most source frames one [`step`](Self::step) reads.
+    ///
+    /// A smaller chunk gives more places to show progress or to stop. The output is the same.
+    ///
+    /// # Examples
+    ///
+    /// With a chunk of 100 frames, a source of 441 frames takes five steps:
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use std::ops::ControlFlow;
+    /// use tutti_buffers::{AudioBuf, ChannelCount};
+    /// use tutti_nodes_stream::{Conversion, MemorySource};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let file = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &vec![0.0; 441]);
+    /// let out = AudioBuf::<f32>::new(ChannelCount::MONO, SampleRate::HZ_48000);
+    /// let mut conversion = Conversion::<f32, _, _>::new(MemorySource::new(file), out)?
+    ///     .with_chunk(NonZeroUsize::new(100).unwrap());
+    ///
+    /// let mut steps = 1;
+    /// while conversion.step()? == ControlFlow::Continue(()) {
+    ///     steps += 1;
+    /// }
+    /// assert_eq!(steps, 5);
+    /// assert_eq!(conversion.written(), conversion.length());
+    /// let (_source, converted) = conversion.into_parts();
+    /// assert_eq!(converted.frames().get(), 480);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_chunk(mut self, chunk: NonZeroUsize) -> Self {
         self.chunk = chunk;
         self
     }
 
-    /// The frames the sink has when the conversion finishes.
+    /// Returns the frames the sink has when the conversion finishes.
     #[must_use]
     pub const fn length(&self) -> Samples {
         Samples::new(self.length)
     }
 
-    /// The frames the sink has taken so far.
+    /// Returns the frames the sink has taken so far.
     #[must_use]
     pub const fn written(&self) -> Samples {
         Samples::new(self.written)
     }
 
-    /// The source and the sink.
+    /// Returns the source and the sink.
+    ///
+    /// See [`with_chunk`](Self::with_chunk) for an example.
     #[must_use]
     pub fn into_parts(self) -> (S, K) {
         (self.source, self.sink)
     }
 
-    /// Converts the whole source and gives the sink back.
+    /// Converts the whole source and returns the sink.
     ///
     /// # Errors
     ///
-    /// [`RunError`], with the sink and what was written to it, where the source or the sink
-    /// failed.
+    /// Returns [`RunError`] if the source or the sink fails. It carries the sink with what was
+    /// written to it.
+    ///
+    /// # Examples
+    ///
+    /// A source and a sink of different channel counts are refused before anything is read:
+    ///
+    /// ```
+    /// use tutti_buffers::{AudioBuf, ChannelCount};
+    /// use tutti_nodes_stream::{Conversion, ConversionError, MemorySource};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let mono = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &[0.0; 4]);
+    /// let stereo = AudioBuf::<f32>::new(ChannelCount::STEREO, SampleRate::HZ_48000);
+    /// let refused = Conversion::<f32, _, _>::new(MemorySource::new(mono), stereo);
+    /// assert!(matches!(refused, Err(ConversionError::Channels { .. })));
+    /// ```
     pub fn run(mut self) -> Result<K, RunError<K, S::Error, K::Error>> {
         loop {
             match self.step() {
@@ -277,15 +341,18 @@ where
         }
     }
 
-    /// One bounded step: reads at most a chunk of the source and writes what that completes.
-    /// [`ControlFlow::Break`] says the whole conversion is written, and every later call says
-    /// the same.
+    /// Reads at most one chunk of the source, and writes what that completes.
     ///
-    /// The step that reads the source's last frame also writes the resampler's tail.
+    /// [`ControlFlow::Break`] says the whole conversion is written, and every later call says the
+    /// same. The step that reads the source's last frame also writes the resampler's tail.
     ///
     /// # Errors
     ///
-    /// [`ConversionFailure`], once; every later call gives [`Cause::AlreadyFailed`].
+    /// Returns [`ConversionFailure`] once. Every later call gives [`Cause::AlreadyFailed`].
+    ///
+    /// # Examples
+    ///
+    /// See [`with_chunk`](Self::with_chunk).
     pub fn step(&mut self) -> Result<ControlFlow<()>, ConversionFailure<S::Error, K::Error>> {
         match self.state {
             State::Done => return Ok(ControlFlow::Break(())),

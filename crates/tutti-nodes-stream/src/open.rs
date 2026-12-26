@@ -6,7 +6,9 @@ use tutti_buffers::SampleFormat;
 #[cfg(any(feature = "flac", feature = "mp3", feature = "vorbis"))]
 use tutti_units::Frame;
 
-/// Why a file was not opened as a [`ClipSource`](crate::ClipSource). `E` is its decoder's error.
+/// The reason a file is not opened as a [`ClipSource`](crate::ClipSource).
+///
+/// `E` is the error type of the file's decoder.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OpenError<E: std::error::Error + 'static> {

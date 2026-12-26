@@ -9,11 +9,31 @@ use tutti_vorbis::{DecodeError, Decoder};
 use crate::open::refuse_later_parts;
 use crate::{ClipSource, OpenError};
 
-/// A [`ClipSource`] of `f32` over an Ogg Vorbis file in any seekable reader, such as a file. The
-/// decoder computes in `f32`, so it is no source of `f64`.
+/// A [`ClipSource`] of `f32` over an Ogg Vorbis file.
 ///
-/// Opening it reads through the file to index it. A truncated or damaged file, which states no
+/// It reads from any seekable reader, such as a file. The decoder computes in `f32`, so there is no
+/// `f64` source.
+///
+/// Opening a file reads through it to build an index. A truncated or damaged file, which states no
 /// length, is refused.
+///
+/// # Examples
+///
+/// Open a file, and a second reader of the same file:
+///
+/// ```no_run
+/// use std::fs::File;
+/// use std::io::BufReader;
+/// use tutti_nodes_stream::{ClipSource, VorbisSource};
+///
+/// fn open(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+///     let source = VorbisSource::new(BufReader::new(File::open(path)?))?;
+///     // Reads the same file and shares its index.
+///     let second = source.with_reader(BufReader::new(File::open(path)?))?;
+///     assert_eq!(second.frames(), source.frames());
+///     Ok(())
+/// }
+/// ```
 pub struct VorbisSource<R> {
     decoder: Decoder<R>,
     frames: Samples,
@@ -31,14 +51,19 @@ impl<R> std::fmt::Debug for VorbisSource<R> {
 impl<R: Read + Seek> VorbisSource<R> {
     /// Opens the Ogg Vorbis file in `reader`, at its first frame.
     ///
-    /// A file with a later part is refused, which takes a seek past the stated length and a read of
-    /// one frame there. For ten minutes of stereo at 44.1 kHz from the page cache that is about
-    /// 0.5 ms of the 3 ms an open takes.
+    /// A file with a later part is refused. Finding one takes a seek past the stated length and a
+    /// read of one frame there. For ten minutes of stereo at 44.1 kHz from the page cache that is
+    /// about 0.5 ms of the 3 ms an open takes.
     ///
     /// # Errors
     ///
-    /// [`OpenError`]: the decoder's refusal of the file, a file that states no length, or
-    /// [`OpenError::LaterParts`] where another part follows the first.
+    /// Returns [`OpenError::Decoder`] if the decoder refuses or cannot read the file,
+    /// [`OpenError::NoLength`] if it states no length, and [`OpenError::LaterParts`] if another
+    /// part follows the first.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](VorbisSource#examples).
     pub fn new(reader: R) -> Result<Self, OpenError<DecodeError>> {
         let mut source = Self::over(Decoder::new(reader).map_err(OpenError::Decoder)?)?;
         refuse_later_parts(&mut source, |error| matches!(error, DecodeError::PartEnd))?;
@@ -53,12 +78,17 @@ impl<R: Read + Seek> VorbisSource<R> {
         })
     }
 
-    /// Another source of the same file, which reads from `reader` and starts at the first frame,
-    /// without indexing the file again.
+    /// Creates another source of the same file, which reads from `reader`, at the first frame.
+    ///
+    /// The file is not indexed again.
     ///
     /// # Errors
     ///
-    /// [`OpenError::Decoder`] where `reader` holds another file or cannot be read.
+    /// Returns [`OpenError::Decoder`] if `reader` holds another file or cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](VorbisSource#examples).
     pub fn with_reader<T: Read + Seek>(
         &self,
         reader: T,

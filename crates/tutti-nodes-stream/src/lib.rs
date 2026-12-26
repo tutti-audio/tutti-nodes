@@ -1,4 +1,101 @@
-#![doc = include_str!("../README.md")]
+//! Recorded audio for an audio graph: long files read a page at a time, and sample-rate conversion.
+//!
+//! Use this crate to play a recording that is too long to keep in memory, or to convert a file to
+//! your program's sample rate. A *frame* is one sample for each channel, and the *sample rate* is
+//! how many frames make one second.
+//!
+//! # It has no node
+//!
+//! A *node* is a part of an audio graph that makes or changes sound. This crate has none. It is
+//! what the players are built on:
+//!
+//! - `tutti-nodes-clip` plays a long recording placed on a timeline (`StreamedClip`).
+//! - `tutti-nodes-sfz` and `tutti-nodes-soundfont` play the samples of an instrument's notes.
+//!
+//! # Examples
+//!
+//! Ten seconds of audio are read a *page* (a fixed number of frames) at a time, only where they are
+//! needed. One side loads pages and may wait for the disk. The other is the audio thread, which
+//! only takes in what has arrived:
+//!
+//! ```
+//! use std::num::NonZeroUsize;
+//! use tutti_buffers::AudioBuf;
+//! use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+//! use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+//! use tutti_units::{SampleRate, Samples};
+//!
+//! // Frame `n` of this recording has the value `n`. In a program it is a file, such as a `WavSource`.
+//! let audio: Vec<f32> = (0..480_000).map(|n| n as f32).collect();
+//! let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &audio));
+//!
+//! // Pages of 4096 frames, and four slots to keep them in.
+//! let page = NonZeroUsize::new(4096).unwrap();
+//! let slots = NonZeroUsize::new(4).unwrap();
+//! let (mut feeder, mut pages) = Feeder::<f32, _>::new(source, page, slots, 0)?;
+//!
+//! // Loading side: ask for the frames about to be played. Each call reads one page at most.
+//! let soon = [Samples::new(0)..Samples::new(8192)];
+//! while feeder.fill(&mut Wanted::new(&soon), &mut [])? == Filled::More {}
+//!
+//! // Audio side: take in what has arrived, then read channel 0.
+//! pages.drain();
+//! assert_eq!(pages.slots().get(0, 5000), Some(5000.0));
+//! assert_eq!(pages.slots().get(0, 100_000), None); // never asked for, so not loaded
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! A player needs the audio at its own sample rate. Convert a file at another rate once, before it
+//! is played:
+//!
+//! ```
+//! use tutti_buffers::{AudioBuf, Origin, SignalSpec};
+//! use tutti_nodes_stream::{Conversion, MemorySource};
+//! use tutti_units::SampleRate;
+//!
+//! // A tenth of a second at 44.1 kHz becomes a tenth of a second at 48 kHz.
+//! let file = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &[0.0; 4_410]);
+//! let spec = SignalSpec::new(file.spec().channels, SampleRate::HZ_48000);
+//! let converted = Conversion::<f32, _, _>::new(
+//!     MemorySource::new(file),
+//!     AudioBuf::with_spec(spec, Origin::Guessed),
+//! )?
+//! .run()?;
+//! assert_eq!(converted.frames().get(), 4_800);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which type?
+//!
+//! - To describe recorded audio that is read by position, implement [`ClipSource`].
+//! - To use audio already in memory as a source, use [`MemorySource`].
+//! - To open a file, use `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source` or `VorbisSource`.
+//! - To play a source too long for memory, use [`Feeder`] and [`Pages`].
+//! - To load the samples of an instrument's notes, use [`VoiceFeeder`] and [`VoicePages`].
+//! - To convert a source to another sample rate, use [`Conversion`], which writes to a
+//!   [`ClipSink`].
+//!
+//! # Files
+//!
+//! Your program opens the file and names its format. Nothing here opens a path or guesses a format.
+//!
+//! - Integer samples are read by *full scale*: the largest integer reads as about 1.0, as `f32` or
+//!   `f64`.
+//! - Float samples are not converted between widths. A 64-bit float file cannot be read as `f32`.
+//! - 32-bit float files, and all MP3 and Ogg Vorbis files, cannot be read as `f64`.
+//! - A file that does not state its length is refused ([`OpenError::NoLength`]).
+//! - A file with a second part (another stream of a chain, or a change of rate or channels) is
+//!   refused where the decoder reports one
+//!   (`OpenError::LaterParts`).
+//!
+//! # Crate features
+//!
+//! - `wav`, `aiff`, `flac`, `mp3`, `vorbis` (all off by default): the source for that format.
+//!   `wav` also gives `WavSink`, which writes converted audio to a file.
+//! - `serde` (off by default): `Serialize` and `Deserialize` for the settings of the crates below
+//!   that this one uses.
+//!
+//! The crate needs the standard library.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
@@ -46,7 +143,7 @@ pub use wav::WavSource;
 #[cfg(feature = "wav")]
 pub use wav_sink::WavSink;
 
-/// [`Sample`](rubato::Sample), the second bound of a [`Conversion`]'s float.
+/// The resampler, whose [`Sample`](rubato::Sample) trait a [`Conversion`]'s float implements.
 pub use rubato;
 /// The decoder of AIFF files, whose errors [`AiffSource`] gives.
 #[cfg(feature = "aiff")]
@@ -67,3 +164,7 @@ pub use tutti_vorbis;
 /// The decoder of WAV files, whose errors [`WavSource`] gives.
 #[cfg(feature = "wav")]
 pub use tutti_wav;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

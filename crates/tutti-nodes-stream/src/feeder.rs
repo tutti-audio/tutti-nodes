@@ -22,18 +22,22 @@ use crate::ClipSource;
 /// one it replaces is still in its slot.
 const SPARE: usize = 2;
 
-/// Stored frames of a source that are wanted, in the order they are needed, and whether there
-/// were slots for them.
+/// The frames of a source you want loaded, the most urgent first.
+///
+/// The frames are counted in the source, from its start. See the
+/// [crate page](crate#examples) for an example.
 #[derive(Clone, Debug, Default)]
 pub struct Wanted<'a> {
-    /// The spans, the most urgent first.
+    /// The spans of frames, the most urgent first.
     pub spans: &'a [Range<Samples>],
-    /// Set by [`Feeder::fill`]: the first frame left out for want of a slot.
+    /// Set by [`Feeder::fill`]: the first frame left out because no slot was free.
     pub refused: Option<Refused>,
 }
 
 impl<'a> Wanted<'a> {
-    /// `spans`, not yet refused.
+    /// Creates a `Wanted` of `spans`, with nothing refused.
+    ///
+    /// See the [crate page](crate#examples) for an example.
     #[must_use]
     pub fn new(spans: &'a [Range<Samples>]) -> Self {
         Self {
@@ -54,7 +58,7 @@ pub enum Filled {
     Ready,
 }
 
-/// Why [`Feeder::fill`] did nothing more.
+/// The reason [`Feeder::fill`] did nothing more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FeedError {
     /// The [`Pages`] were dropped: nothing reads what would be sent.
@@ -65,7 +69,9 @@ pub enum FeedError {
     Faulted,
 }
 
-/// How a source failed. It stands until [`Feeder::retry`].
+/// How a source failed.
+///
+/// A [`Feeder`] keeps it until [`Feeder::retry`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Fault<E: std::error::Error + 'static> {
@@ -83,18 +89,33 @@ pub enum Fault<E: std::error::Error + 'static> {
     Panicked(Box<str>),
 }
 
-/// The refusal of a [`Feeder::retry`] after a panic, which leaves the source's state unknown.
+/// The error of a retry after a panic.
+///
+/// A panic leaves the source's state unknown, so it is not read again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the source panicked, so it is not read again")]
 pub struct SourcePanicked;
 
-/// The loading side of a paged source, off the audio thread: it reads the pages that are wanted
-/// and sends them to its [`Pages`].
+/// The loading side of a long source: it reads the pages you want and sends them to its [`Pages`].
 ///
-/// It starts no thread and never waits: [`fill`](Self::fill) is one bounded step, at most one
-/// page read, and it blocks only in the source. A read that fails or panics faults the feeder:
-/// the frames before the failure are sent, and every later step reports it until
-/// [`retry`](Self::retry).
+/// A *page* is a fixed number of frames. A *slot* is a place for one loaded page on the reading
+/// side. Run `Feeder` off the audio thread. It starts no thread, and [`fill`](Self::fill) is one
+/// bounded step, at most one page read. It never waits for the reading side and blocks only in the
+/// source.
+///
+/// # Examples
+///
+/// See the [crate page](crate#examples) for a source loaded and read.
+///
+/// # Failures
+///
+/// A read that fails or panics, or a source that ends early, faults the feeder. The frames before
+/// the failure are sent, and every later step reports the fault until [`retry`](Self::retry).
+///
+/// # Memory
+///
+/// At most one page buffer for each slot, plus two, is alive. Once nothing is wanted and the
+/// reading side has answered, none is.
 pub struct Feeder<F: Float, T: ClipSource<F>> {
     source: T,
     spec: SignalSpec,
@@ -125,17 +146,36 @@ impl<F: Float, T: ClipSource<F>> fmt::Debug for Feeder<F, T> {
 }
 
 impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
-    /// The two sides of `source` paged: pages of `page` frames, a power of two, with `ahead`
-    /// slots for what is about to sound and `pinned` for what is to stay loaded.
+    /// Creates the two sides of `source`: a `Feeder` to load it and [`Pages`] to read it.
     ///
-    /// It allocates the rings and the slots. The page [`fill`](Self::fill) reads the source into is
-    /// made at the first load and kept, and page buffers are made as pages are first wanted, so
-    /// a feeder that has had nothing to load keeps no audio.
+    /// - `page` is the frames in a page. It must be a power of two.
+    /// - `ahead` is the number of slots for what is about to be played.
+    /// - `pinned` is the number of slots for what is to stay loaded.
+    ///
+    /// It allocates the two queues and the slots. The buffer that [`fill`](Self::fill) reads into
+    /// is made at the first load, and page buffers as pages are first wanted. A feeder with nothing
+    /// to load keeps no audio.
     ///
     /// # Errors
     ///
-    /// [`ShapeError`]: a page that is not a power of two, a source of no channels, or one too
-    /// long for pages of this size.
+    /// Returns [`ShapeError`] if `page` is not a power of two, if the source has no channels, or if
+    /// the source is too long for pages of this size.
+    ///
+    /// # Examples
+    ///
+    /// A page of 3000 frames is not a power of two:
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_nodes_stream::{Feeder, MemorySource};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 8]));
+    /// let page = NonZeroUsize::new(3000).unwrap();
+    /// let slots = NonZeroUsize::new(2).unwrap();
+    /// assert!(Feeder::<f32, _>::new(source, page, slots, 0).is_err());
+    /// ```
     pub fn new(
         source: T,
         page: NonZeroUsize,
@@ -173,35 +213,57 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         Ok((feeder, pages))
     }
 
-    /// The source's channels and rate.
+    /// Returns the source's channels and sample rate.
     #[must_use]
     pub fn spec(&self) -> SignalSpec {
         self.spec
     }
 
-    /// The source's length.
+    /// Returns the source's length.
     #[must_use]
     pub fn frames(&self) -> Samples {
         self.shape.frames()
     }
 
-    /// The page buffers alive now, here and on the reading side: at most one a slot and two
-    /// more, and none once nothing is wanted and the reading side has answered.
+    /// Returns the number of page buffers alive now, on both sides.
+    ///
+    /// It is at most one for each slot plus two.
     #[must_use]
     pub fn buffers(&self) -> usize {
         self.buffers
     }
 
-    /// Whether every page with a frame of `frames` has been sent to the [`Pages`], which have it
-    /// once they have [drained](Pages::drain) it: [`Planner::sent`]. A page on its way out is not
-    /// sent, nor is one the source gave only part of. An empty range is sent, and frames past the
+    /// Returns `true` if every page with a frame of `frames` has been sent to the [`Pages`].
+    ///
+    /// They have it once they have [drained](Pages::drain). A page on its way out is not sent, nor
+    /// is one the source gave only part of. An empty range counts as sent, and frames past the
     /// source's end do not count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::num::NonZeroUsize;
+    /// # use tutti_buffers::AudioBuf;
+    /// # use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+    /// # use tutti_units::{SampleRate, Samples};
+    /// # let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 10_000]));
+    /// # let page = NonZeroUsize::new(1024).unwrap();
+    /// # let slots = NonZeroUsize::new(4).unwrap();
+    /// let (mut feeder, _pages) = Feeder::<f32, _>::new(source, page, slots, 0)?;
+    /// let start = Samples::new(0)..Samples::new(1000);
+    /// assert!(!feeder.sent(start.clone()));
+    ///
+    /// let wanted = [start.clone()];
+    /// while feeder.fill(&mut Wanted::new(&wanted), &mut [])? == Filled::More {}
+    /// assert!(feeder.sent(start));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn sent(&self, frames: Range<Samples>) -> bool {
         self.planner.sent(frames)
     }
 
-    /// How the source failed, while it stands.
+    /// Returns how the source failed, if it did and [`retry`](Self::retry) has not cleared it.
     #[must_use]
     pub fn fault(&self) -> Option<&Fault<T::Error>> {
         self.fault.as_ref()
@@ -211,7 +273,7 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     ///
     /// # Errors
     ///
-    /// [`SourcePanicked`] after a panic, which stands for good.
+    /// Returns [`SourcePanicked`] after a panic. That fault is kept for good.
     pub fn retry(&mut self) -> Result<(), SourcePanicked> {
         if matches!(self.fault, Some(Fault::Panicked(_))) {
             return Err(SourcePanicked);
@@ -220,17 +282,22 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         Ok(())
     }
 
-    /// Takes one step towards having what is wanted in the slots: `ahead` out of the slots for
-    /// what is about to sound, then each of `targets`, all of it or none, out of the pinned
-    /// ones. Each is marked where the slots ran out.
+    /// Loads one step of what you want: at most one page read and sent.
     ///
-    /// The frames are the source's stored frames, and what lies past its end is left out. With
-    /// nothing wanted, the slots are emptied.
+    /// `ahead` fills the slots for what is about to be played. Each of `targets` then fills the
+    /// pinned slots, all of it or none. A [`Wanted`] is marked where the slots ran out.
+    ///
+    /// Frames are counted in the source, and what lies past its end is left out. With nothing
+    /// wanted, the slots are emptied.
     ///
     /// # Errors
     ///
-    /// [`FeedError::Detached`] once the [`Pages`] are dropped, and [`FeedError::Faulted`] on the
-    /// step that meets a fault and on every one after it.
+    /// Returns [`FeedError::Detached`] once the [`Pages`] are dropped. Returns
+    /// [`FeedError::Faulted`] on the step that meets a fault and on every one after it.
+    ///
+    /// # Examples
+    ///
+    /// See the [crate page](crate#examples).
     pub fn fill(
         &mut self,
         ahead: &mut Wanted<'_>,
@@ -408,11 +475,14 @@ fn send<F: Float>(
     Ok(filling.send())
 }
 
-/// The reading side of a paged source: the slots an audio thread reads, and its ends of the
-/// rings.
+/// The reading side of a long source: the loaded pages, for the audio thread.
 ///
-/// Nothing here allocates, frees, locks or waits, and no call takes more than a swap for each
-/// slot. The page buffers are freed when this is dropped, which is off the audio thread.
+/// Nothing here allocates, frees, locks or waits, and no call swaps more than one page for each
+/// slot. The page buffers are freed when this is dropped, which must be off the audio thread.
+///
+/// # Examples
+///
+/// See the [crate page](crate#examples).
 #[derive(Debug)]
 pub struct Pages<F: Float> {
     slots: Slots<F>,
@@ -423,8 +493,10 @@ pub struct Pages<F: Float> {
 }
 
 impl<F: Float> Pages<F> {
-    /// Installs the swaps that have arrived and answers them. Call it before reading what the
-    /// loader was told of, so that no swap takes a page an older reading still needs.
+    /// Takes in the pages that have arrived, and answers for them.
+    ///
+    /// Call it before you read what you told the loader you need, so that a new page does not
+    /// replace one that an older read still needs.
     pub fn drain(&mut self) {
         if let Some(answer) = self.kept.take()
             && let Err(PushError::Full(answer)) = self.answers.push(answer)
@@ -444,14 +516,17 @@ impl<F: Float> Pages<F> {
         }
     }
 
-    /// Whether a swap waits to be drained: a node that reported idle wakes for it.
+    /// Returns `true` if pages wait to be [drained](Self::drain).
+    ///
+    /// A node that was resting wakes for them.
     #[must_use]
     pub fn has_swaps(&self) -> bool {
         !self.swaps.is_empty()
     }
 
-    /// The slots, read through [`FrameAccess`](tutti_dsp_sample::FrameAccess):
-    /// a frame whose page is in none is absent.
+    /// Returns the loaded pages, read through [`FrameAccess`](tutti_dsp_sample::FrameAccess).
+    ///
+    /// A frame whose page is not loaded is absent.
     #[must_use]
     pub fn slots(&self) -> &Slots<F> {
         &self.slots

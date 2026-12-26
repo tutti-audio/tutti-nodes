@@ -32,64 +32,184 @@ const HORIZONS: [f64; 4] = [0.25, 0.5, 1.0, AHEAD];
 /// The page buffers kept for the next loads.
 const SPARES: usize = 8;
 
-/// What a [`VoiceFeeder`] reads: what a voice states, the frames it reads next, and the files.
+/// What a [`VoiceFeeder`] loads for: what each voice reads, and the files.
+///
+/// A *voice* is one note sounding. Implement this for an instrument whose samples (recordings of
+/// notes) are read from files while the notes play.
 ///
 /// The feeder calls every method off the audio thread. [`open`](Self::open) and
-/// [`read`](Self::read) may fail or panic: the sample is then recorded as
-/// [faulted](VoiceFeeder::faults) and the others go on.
+/// [`read`](Self::read) may fail or panic, or a file may end early. The sample is then recorded in
+/// [faults](VoiceFeeder::faults), and the others go on.
+///
+/// # Examples
+///
+/// A bank of one long sample, and one voice that plays it from the start. The sample's frame `n`
+/// has the value `n`:
+///
+/// ```
+/// use std::convert::Infallible;
+/// use std::num::NonZeroUsize;
+/// use std::ops::Range;
+/// use tutti_buffers::{ChannelCount, SampleFormat};
+/// use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
+/// use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+/// use tutti_nodes_stream::{VoiceFeeder, VoiceFilled, VoiceSource};
+/// use tutti_units::{Amplitude, Samples, Seconds};
+///
+/// const LENGTH: usize = 100_000;
+/// const SAMPLE: SampleId = SampleId { instrument: 0, sample: 0 };
+///
+/// struct Bank;
+///
+/// impl VoiceSource for Bank {
+///     type Voice = u32; // 0 is no voice, 1 plays the sample
+///     type File = ();
+///     type Name = &'static str;
+///     type Error = Infallible;
+///
+///     fn lead(&self) -> Seconds {
+///         Seconds::new(0.1)
+///     }
+///     fn open_files(&self) -> NonZeroUsize {
+///         NonZeroUsize::MIN
+///     }
+///     fn sample(&self, voice: &u32) -> Option<SampleId> {
+///         (*voice != 0).then_some(SAMPLE)
+///     }
+///     fn level(&self, _: &u32) -> Amplitude {
+///         Amplitude::UNITY
+///     }
+///     fn upcoming(&self, _: &u32, leads: f64, spans: &mut Vec<Range<Samples>>) {
+///         // The voice reads 1000 frames in each lead.
+///         spans.push(Samples::new(0)..Samples::new((leads * 1000.0) as usize));
+///     }
+///     fn paged(&self, sample: SampleId) -> Option<PagedSample<'_>> {
+///         let length = Samples::new(LENGTH);
+///         let shape = AnyPage::shape(SampleFormat::I16, length, ChannelCount::MONO).ok()?;
+///         Some(PagedSample { sample, shape, resident: &[] })
+///     }
+///     fn name(&self, _: SampleId) -> Option<&'static str> {
+///         Some("ramp")
+///     }
+///     fn open(&self, _: SampleId) -> Result<((), SampleFormat), Infallible> {
+///         Ok(((), SampleFormat::I16))
+///     }
+///     fn read(_: &mut (), from: Samples, page: &mut WindowFilling<'_>) -> Result<Samples, Infallible> {
+///         let Some(out) = page.plane_mut::<i16>(0) else {
+///             return Ok(Samples::ZERO);
+///         };
+///         for (n, sample) in out.iter_mut().enumerate() {
+///             *sample = (from.get() + n) as i16;
+///         }
+///         Ok(Samples::new(out.len()))
+///     }
+/// }
+///
+/// // None of the sample is kept in memory beside the loaded pages.
+/// struct Nothing;
+///
+/// impl FrameAccess for Nothing {
+///     type Sample = i16;
+///     fn frames(&self) -> Samples {
+///         Samples::new(LENGTH)
+///     }
+///     fn channels(&self) -> ChannelCount {
+///         ChannelCount::MONO
+///     }
+///     fn get(&self, _: usize, _: usize) -> Option<i16> {
+///         None
+///     }
+/// }
+///
+/// let (mut feeder, mut pages) = VoiceFeeder::new(Bank, 1);
+/// // Audio side, at the end of a block: voice 0 is playing.
+/// pages.state(0, Some(1));
+/// // Loading side: one page at a time, until there is nothing more to read.
+/// while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
+/// // Audio side, before the next block.
+/// pages.install();
+/// assert_eq!(pages.window(0).view(SAMPLE, &Nothing).get(0, 500), Some(500));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Leads
+///
+/// A *lead* is the time a voice's first page may take to load. Each voice has two leads of frames
+/// in its own *window*, the 32 pages loaded for it.
 pub trait VoiceSource {
-    /// What a voice states at the end of a block, as plain data. The all-zero value states no
-    /// voice.
+    /// What a voice states at the end of a block, as plain data.
+    ///
+    /// The all-zero value states no voice.
     type Voice: Pod;
     /// An open file of a sample.
     type File;
-    /// What a fault names its file by.
+    /// The name a fault gives its file.
     type Name: Clone + fmt::Debug;
     /// Why a file did not open or read.
     type Error: std::error::Error + 'static;
 
-    /// Takes in what changed about which samples there are, and returns whether anything did.
+    /// Takes in a change to which samples exist, and returns `true` if anything changed.
     fn refresh(&mut self) -> bool {
         false
     }
 
-    /// The time a voice's first page may take, the shortest of the samples there are.
+    /// Returns the time a voice's first page may take, the shortest of all the samples.
     fn lead(&self) -> Seconds;
 
-    /// The most files kept open.
+    /// Returns the most files to keep open.
     fn open_files(&self) -> NonZeroUsize;
 
-    /// The sample `voice` reads; `None` for no voice.
+    /// Returns the sample `voice` reads, or `None` for no voice.
+    ///
+    /// See the [trait's example](VoiceSource#examples).
     fn sample(&self, voice: &Self::Voice) -> Option<SampleId>;
 
-    /// How loud `voice` is: of two voices that are as urgent, the louder is read first.
+    /// Returns how loud `voice` is.
+    ///
+    /// Of two voices that are as urgent, the louder is read first. See the
+    /// [trait's example](VoiceSource#examples).
     fn level(&self, voice: &Self::Voice) -> Amplitude;
 
-    /// Adds to `spans` the frames of its sample that `voice` reads in its next `leads` leads, the
-    /// ones it reads first before the ones it reads later.
+    /// Adds to `spans` the frames of its sample that `voice` reads in its next `leads` leads.
+    ///
+    /// Put the frames it reads first before the ones it reads later. See the
+    /// [trait's example](VoiceSource#examples).
     fn upcoming(&self, voice: &Self::Voice, leads: f64, spans: &mut Vec<Range<Samples>>);
 
-    /// The pages of `sample`; `None` where nothing of it is read from its file, and for a
-    /// sample there no longer is.
+    /// Returns how `sample` is cut into pages.
+    ///
+    /// `None` for a sample that is not read from its file, and for one that no longer exists. See
+    /// the [trait's example](VoiceSource#examples).
     fn paged(&self, sample: SampleId) -> Option<PagedSample<'_>>;
 
-    /// What a fault of `sample` names its file by; `None` for a sample there no longer is.
+    /// Returns the name a fault gives the file of `sample`, or `None` for one that no longer
+    /// exists.
+    ///
+    /// See the [trait's example](VoiceSource#examples).
     fn name(&self, sample: SampleId) -> Option<Self::Name>;
 
     /// Opens the file of `sample`, and returns it with the format of its pages.
     ///
     /// # Errors
     ///
-    /// [`Self::Error`], after which no page of the sample is read until
-    /// [`VoiceFeeder::retry`].
+    /// Returns [`Self::Error`]. No page of the sample is then read until [`VoiceFeeder::retry`].
+    ///
+    /// # Examples
+    ///
+    /// See the [trait's example](VoiceSource#examples).
     fn open(&self, sample: SampleId) -> Result<(Self::File, SampleFormat), Self::Error>;
 
-    /// Writes the frames from `from` into `page`, as many as it has room for, and returns how
-    /// many. Fewer than that is a file that ended early.
+    /// Writes the frames from `from` into `page`, and returns how many.
+    ///
+    /// Write as many as the page has room for. Fewer than that means the file ended early.
     ///
     /// # Errors
     ///
     /// As [`open`](Self::open).
+    ///
+    /// # Examples
+    ///
+    /// See the [trait's example](VoiceSource#examples).
     fn read(
         file: &mut Self::File,
         from: Samples,
@@ -99,9 +219,9 @@ pub trait VoiceSource {
 
 /// What one [`VoiceFeeder::fill`] did.
 ///
-/// `within` is about how long it is before some voice reaches a frame that is not loaded, one
-/// [lead](VoiceSource::lead) where none lacks a page: what a caller that runs many feeders orders
-/// them by.
+/// `within` is about how long it is before some voice reaches a frame that is not loaded. If no
+/// voice lacks a page it is one [lead](VoiceSource::lead). A program that runs many feeders orders
+/// them by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VoiceFilled {
     /// A page was read. Call again.
@@ -178,15 +298,23 @@ enum Lacks {
     Slot,
 }
 
-/// Loads the pages of an instrument's voices, off the audio thread. Its other side is the
-/// [`VoicePages`] the node reads.
+/// The loading side of an instrument's samples. Its other side is the [`VoicePages`] the node
+/// reads.
 ///
-/// It starts no thread and never waits: [`fill`](Self::fill) is one bounded step, at most one
-/// page read, and it blocks only in the source. Each step reads for the voice that would go
-/// short first. A node that is not rendered answers nothing, and then nothing more is read.
+/// Run it off the audio thread. It starts no thread, and [`fill`](Self::fill) is one bounded step,
+/// at most one page read. It never waits for the audio thread and blocks only in the source. It
+/// reads first for the voice that would run out of audio first.
 ///
-/// It keeps at most [`open_files`](VoiceSource::open_files) files open, the ones read last, and
-/// at most one page for each slot of each window beside a few spares.
+/// # Examples
+///
+/// See [`VoiceSource`](VoiceSource#examples).
+///
+/// # Limits
+///
+/// It keeps at most [`open_files`](VoiceSource::open_files) files open, the ones read last. It
+/// keeps at most one page for each slot of each window, beside a few spares.
+///
+/// A node that is not rendered answers nothing, and then nothing more is read.
 pub struct VoiceFeeder<S: VoiceSource> {
     source: S,
     states: SeqSlotsReader<S::Voice>,
@@ -213,10 +341,14 @@ impl<S: VoiceSource> fmt::Debug for VoiceFeeder<S> {
 }
 
 impl<S: VoiceSource> VoiceFeeder<S> {
-    /// The two sides of `voices` voices reading `source`. A voice that reads two samples at once
-    /// is two of them.
+    /// Creates the two sides of `voices` voices reading `source`.
     ///
-    /// It allocates the rings, the windows and the states, and no page.
+    /// A voice that reads two samples at once counts as two. It allocates the queues, the windows
+    /// and the states, and no page.
+    ///
+    /// # Examples
+    ///
+    /// See [`VoiceSource`](VoiceSource#examples).
     #[must_use]
     pub fn new(source: S, voices: usize) -> (Self, VoicePages<S::Voice>) {
         // A slot has one swap unanswered, so neither ring is ever full.
@@ -256,25 +388,25 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         (feeder, pages)
     }
 
-    /// The source read.
+    /// Returns the source.
     #[must_use]
     pub fn source(&self) -> &S {
         &self.source
     }
 
-    /// The bytes of the page buffers alive now, here and on the node's side.
+    /// Returns the bytes of the page buffers alive now, on both sides.
     #[must_use]
     pub fn page_bytes(&self) -> usize {
         self.pages.saturating_mul(AnyPage::BYTES)
     }
 
-    /// The files open now.
+    /// Returns the number of files open now.
     #[must_use]
     pub fn open_count(&self) -> usize {
         self.open.len()
     }
 
-    /// The files that failed, each by its name, while the sample is there.
+    /// Returns the files that failed, each with its name, for samples that still exist.
     pub fn faults(&self) -> impl Iterator<Item = (&S::Name, &Fault<S::Error>)> {
         self.faults.iter().map(|(_, name, fault)| (name, fault))
     }
@@ -283,8 +415,8 @@ impl<S: VoiceSource> VoiceFeeder<S> {
     ///
     /// # Errors
     ///
-    /// [`SourcePanicked`] where a file panicked: its fault stands for good, and the others are
-    /// forgotten.
+    /// Returns [`SourcePanicked`] if a file panicked. That fault is kept for good, and the others
+    /// are forgotten.
     pub fn retry(&mut self) -> Result<(), SourcePanicked> {
         self.faults
             .retain(|(_, _, fault)| matches!(fault, Fault::Panicked(_)));
@@ -298,17 +430,20 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         }
     }
 
-    /// One step towards having what the voices read next in their windows: at most one page
-    /// read and sent.
+    /// Loads one step of what the voices read next: at most one page read and sent.
     ///
-    /// Call it again at once while it answers [`VoiceFilled::Read`]. At
-    /// [`VoiceFilled::Ready`] come back after a while, a quarter of the lead; at
-    /// [`VoiceFilled::Waiting`], after a block's time.
+    /// Call it again at once while it returns [`VoiceFilled::Read`]. After [`VoiceFilled::Ready`],
+    /// come back after a while, a quarter of the lead. After [`VoiceFilled::Waiting`], after a
+    /// block's time.
     ///
     /// # Errors
     ///
-    /// [`FeedError::Detached`] once the [`VoicePages`] are dropped. A file that fails is no
-    /// error of the step: see [`faults`](Self::faults).
+    /// Returns [`FeedError::Detached`] once the [`VoicePages`] are dropped. A file that fails is
+    /// not an error of the step: see [`faults`](Self::faults).
+    ///
+    /// # Examples
+    ///
+    /// See [`VoiceSource`](VoiceSource#examples).
     pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
         if self.swaps.is_abandoned() {
             return Err(FeedError::Detached);
@@ -619,10 +754,18 @@ fn before(lead: Seconds, horizon: usize) -> Seconds {
     }
 }
 
-/// The node's side of a [`VoiceFeeder`]: a window for each voice, and what the voices state.
+/// The node's side of a [`VoiceFeeder`]: a window of loaded pages for each voice.
 ///
-/// Nothing here allocates, frees, locks or waits, and no call takes more than a swap for each
-/// slot of each window. The pages are freed when this is dropped, which is off the audio thread.
+/// Nothing here allocates, frees, locks or waits, and no call swaps more than one page for each
+/// slot of each window. The pages are freed when this is dropped, which must be off the audio
+/// thread.
+///
+/// In each block, call [`install`](Self::install) before you render the voices. At the end of the
+/// block, call [`state`](Self::state) with what each voice reads now.
+///
+/// # Examples
+///
+/// See [`VoiceSource`](VoiceSource#examples).
 pub struct VoicePages<V: Pod> {
     states: SeqSlotsWriter<V>,
     /// The voices last stated as reading.
@@ -645,7 +788,7 @@ impl<V: Pod> fmt::Debug for VoicePages<V> {
 }
 
 impl<V: Pod> VoicePages<V> {
-    /// The voices it has windows for.
+    /// Returns the number of voices it has windows for.
     #[must_use]
     pub fn voices(&self) -> usize {
         self.windows.len()
@@ -678,29 +821,49 @@ impl<V: Pod> VoicePages<V> {
         }
     }
 
-    /// Whether pages have arrived that [`install`](Self::install) has not taken.
+    /// Returns `true` if pages have arrived that [`install`](Self::install) has not taken.
     #[must_use]
     pub fn has_swaps(&self) -> bool {
         !self.swaps.is_empty()
     }
 
-    /// Trades the window of the voice at `voice` for `other`, for a voice that keeps the window
-    /// it reads by while it renders: trade before, and again after, so that the pages stay here
-    /// when the voice is gone. Nothing for a voice there is not.
+    /// Trades the window of the voice at `voice` for `other`.
+    ///
+    /// Use it for a voice that keeps the window it reads by while it renders. Trade before the
+    /// render and again after, so that the pages stay here when the voice is gone. It does nothing
+    /// for a voice that does not exist.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_stream::VoicePages;
+    /// use tutti_nodes_stream::tutti_dsp_paging::Window;
+    ///
+    /// /// Renders voice 0 with its window in hand.
+    /// fn render(pages: &mut VoicePages<u32>, mine: &mut Box<Window>) {
+    ///     pages.swap_window(0, mine);
+    ///     // ... render from `mine` ...
+    ///     pages.swap_window(0, mine);
+    /// }
+    /// ```
     pub fn swap_window(&mut self, voice: usize, other: &mut Box<Window>) {
         if let Some(window) = self.windows.get_mut(voice) {
             core::mem::swap(window, other);
         }
     }
 
-    /// The pages of the voice at `voice`, as it reads them.
+    /// Returns the loaded pages of the voice at `voice`, as it reads them.
+    ///
+    /// A voice that does not exist has an empty window. See [`VoiceSource`](VoiceSource#examples).
     #[must_use]
     pub fn window(&self, voice: usize) -> &Window {
         self.windows.get(voice).map_or(&self.none, |window| window)
     }
 
-    /// States what the voice at `voice` reads, or with `None` that it reads nothing. Only the
-    /// latest of a voice counts.
+    /// Tells the loader what the voice at `voice` reads, or with `None` that it reads nothing.
+    ///
+    /// Only the latest value of a voice counts. A voice that does not exist is ignored. See
+    /// [`VoiceSource`](VoiceSource#examples).
     pub fn state(&mut self, voice: usize, state: Option<V>) {
         let Some(stated) = self.stated.get_mut(voice) else {
             return;

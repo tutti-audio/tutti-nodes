@@ -3,8 +3,9 @@
 use tutti_buffers::ChannelMap;
 use tutti_units::{SampleRate, Samples};
 
-/// Why [`Conversion::new`](crate::Conversion::new) refused a source and a sink. Nothing was
-/// read or written.
+/// The reason [`Conversion::new`](crate::Conversion::new) refused a source and a sink.
+///
+/// Nothing was read or written.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConversionError {
@@ -35,7 +36,7 @@ pub enum ConversionError {
     TooLong,
 }
 
-/// What stopped a conversion.
+/// The reason a conversion stopped.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Cause<S, K> {
@@ -53,12 +54,14 @@ pub enum Cause<S, K> {
     AlreadyFailed,
 }
 
-/// A conversion that did not finish: what stopped it, and how far it came.
+/// A conversion that did not finish: why, and how far it came.
 ///
-/// Where the source failed or ended early, the sink has the conversion of the `read` frames
-/// before that, as though the source ended there: `written` is `read` times the ratio of the
-/// rates, rounded up. It is less only where the sink also refused one of those last writes; the
-/// cause stays the source's.
+/// Where the source failed or ended early, the sink has the conversion of the `read` frames before
+/// that, as though the source ended there. So `written` is `read` times the ratio of the rates,
+/// rounded up.
+///
+/// `written` is less only if the sink also refused one of those last writes. The cause is still the
+/// source's.
 #[derive(Debug, thiserror::Error)]
 #[error("the conversion stopped after {} frames read and {} written", .read.get(), .written.get())]
 pub struct ConversionFailure<S: std::error::Error + 'static, K: std::error::Error + 'static> {
@@ -71,8 +74,8 @@ pub struct ConversionFailure<S: std::error::Error + 'static, K: std::error::Erro
     pub written: Samples,
 }
 
-/// What [`Conversion::run`](crate::Conversion::run) gives back where it did not finish: the
-/// failure, and the sink with what was written before it.
+/// The error of [`Conversion::run`](crate::Conversion::run): the failure, and the sink with what
+/// was written to it.
 #[derive(thiserror::Error)]
 #[error("{failure}")]
 pub struct RunError<T, S: std::error::Error + 'static, K: std::error::Error + 'static> {

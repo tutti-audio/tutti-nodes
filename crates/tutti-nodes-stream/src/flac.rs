@@ -10,17 +10,40 @@ use crate::open::refuse_later_parts;
 use crate::pcm::{CHUNK, converted, scratch};
 use crate::{ClipSource, OpenError};
 
-/// A [`ClipSource`] over a FLAC file in any seekable reader, such as a file. Its integer samples
-/// are read by full scale, as either float.
+/// A [`ClipSource`] over a FLAC file.
 ///
-/// A file whose metadata states no length is refused. A truncated file states one, so it is read
-/// up to the fault, where [`read`](ClipSource::read) fails.
+/// It reads from any seekable reader, such as a file. Its integer samples are read by full scale,
+/// as either float.
 ///
-/// The source is the frames that STREAMINFO states; what follows them in the file is not looked
-/// at, so another FLAC file appended to this one, which RFC 9639 does not allow, is left out.
+/// # Examples
 ///
-/// The sample format and the channels of a source do not change: in a file where they do, a read
-/// that reaches the change fails with [`DecodeError::PartEnd`].
+/// Open a file, and a second reader of the same file:
+///
+/// ```no_run
+/// use std::fs::File;
+/// use std::io::BufReader;
+/// use tutti_nodes_stream::{ClipSource, FlacSource};
+///
+/// fn open(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+///     let source = FlacSource::new(BufReader::new(File::open(path)?))?;
+///     // Reads the same file without reading its metadata again.
+///     let second = source.with_reader(BufReader::new(File::open(path)?))?;
+///     assert_eq!(ClipSource::<f32>::frames(&second), ClipSource::<f32>::frames(&source));
+///     Ok(())
+/// }
+/// ```
+///
+/// # Length and faults
+///
+/// A file whose metadata states no length is refused. A truncated file still states one, so it is
+/// read up to the fault, where [`read`](ClipSource::read) fails.
+///
+/// The source is the frames that the file's STREAMINFO block states. What follows them is not
+/// looked at. So a second FLAC file appended to this one, which RFC 9639 does not allow, is left
+/// out.
+///
+/// The sample format and the number of channels of a source do not change. In a file where they do,
+/// a read that reaches the change fails with [`DecodeError::PartEnd`].
 pub struct FlacSource<R> {
     decoder: Decoder<R>,
     frames: Samples,
@@ -60,14 +83,19 @@ impl Scratch {
 impl<R: Read + Seek> FlacSource<R> {
     /// Opens the FLAC file in `reader`, at its first frame.
     ///
-    /// A file with a later part is refused, which takes a seek past the stated length and a read of
-    /// one frame there. For ten minutes of stereo at 44.1 kHz from the page cache that is about
-    /// 0.35 ms, which is nearly all that an open takes.
+    /// A file with a later part is refused. Finding one takes a seek past the stated length and a
+    /// read of one frame there. For ten minutes of stereo at 44.1 kHz from the page cache that is
+    /// about 0.35 ms, which is nearly all that an open takes.
     ///
     /// # Errors
     ///
-    /// [`OpenError`]: the decoder's refusal of the file, a file that states no length, or
-    /// [`OpenError::LaterParts`] where another part follows the first.
+    /// Returns [`OpenError::Decoder`] if the decoder refuses or cannot read the file,
+    /// [`OpenError::NoLength`] if it states no length, and [`OpenError::LaterParts`] if another
+    /// part follows the first.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](FlacSource#examples).
     pub fn new(reader: R) -> Result<Self, OpenError<DecodeError>> {
         let decoder = Decoder::new(reader).map_err(OpenError::Decoder)?;
         let mut source = Self::over(decoder)?;
@@ -86,12 +114,17 @@ impl<R: Read + Seek> FlacSource<R> {
         })
     }
 
-    /// Another source of the same file, which reads from `reader` and starts at the first frame,
-    /// without reading the metadata again.
+    /// Creates another source of the same file, which reads from `reader`, at the first frame.
+    ///
+    /// The metadata is not read again.
     ///
     /// # Errors
     ///
-    /// [`OpenError::Decoder`] where `reader` holds another file or cannot be read.
+    /// Returns [`OpenError::Decoder`] if `reader` holds another file or cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](FlacSource#examples).
     pub fn with_reader<T: Read + Seek>(
         &self,
         reader: T,

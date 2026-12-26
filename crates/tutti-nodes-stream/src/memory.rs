@@ -7,26 +7,33 @@ use tutti_units::{Frame, Samples};
 
 use crate::ClipSource;
 
-/// A [`ClipSource`] over audio in memory, which it shares.
+/// A [`ClipSource`] over audio in memory.
 ///
-/// It is a source of `F` wherever its stored format reads as `F`
-/// ([`IntoFloat`]): `F` itself, and `i16`, `I24` and `i32` by full scale. A read copies and
-/// converts; it fails only for a view of another width than the audio's.
+/// It shares the audio, so a clone does not copy it. Use it for audio short enough to keep in
+/// memory, or to stand in for a file in a test.
+///
+/// It reads its own sample type, and reads `i16`, `I24` and `i32` audio as floats by full scale
+/// ([`IntoFloat`]). A read fails only if `out` has another number of channels than the audio.
+///
+/// # Examples
+///
+/// A 16-bit recording is read as floats:
 ///
 /// ```
-/// use tutti_buffers::{AudioBuf, InterleavedMut};
+/// use tutti_buffers::{AudioBuf, BufferError, InterleavedMut};
 /// use tutti_nodes_stream::{ClipSource, MemorySource};
 /// use tutti_units::{Frame, SampleRate, Samples};
 ///
-/// let mut source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0i16, 16_384, -32_768]));
-/// // An integer file reads as either float, so the float is named.
-/// let source: &mut dyn ClipSource<f32, Error = tutti_buffers::BufferError> = &mut source;
+/// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0i16, 16_384, -32_768]);
+/// let mut source = MemorySource::new(audio);
+/// // An integer source can be read as either float, so say which.
+/// let source: &mut dyn ClipSource<f32, Error = BufferError> = &mut source;
 /// source.seek(Frame::new(1))?;
 /// let mut out = [0.0f32; 4];
 /// let read = source.read(InterleavedMut::mono(&mut out))?;
 /// assert_eq!(read, Samples::new(2));
-/// assert_eq!(out[..2], [0.5, -1.0]);
-/// # Ok::<(), tutti_buffers::BufferError>(())
+/// assert_eq!(out[..2], [0.5, -1.0]); // 16 384 is half of full scale
+/// # Ok::<(), BufferError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct MemorySource<S: Sample = f32> {
@@ -35,7 +42,10 @@ pub struct MemorySource<S: Sample = f32> {
 }
 
 impl<S: Sample> MemorySource<S> {
-    /// A source over `audio`, at its first frame. Takes an [`AudioBuf`] or an [`Arc`] of one.
+    /// Creates a source over `audio`, at its first frame.
+    ///
+    /// It takes an [`AudioBuf`] or an [`Arc`] of one. See the
+    /// [type's example](MemorySource#examples).
     #[must_use]
     pub fn new(audio: impl Into<Arc<AudioBuf<S>>>) -> Self {
         Self {
@@ -44,7 +54,7 @@ impl<S: Sample> MemorySource<S> {
         }
     }
 
-    /// The audio the source reads.
+    /// Returns the audio the source reads.
     #[must_use]
     pub const fn audio(&self) -> &Arc<AudioBuf<S>> {
         &self.audio
