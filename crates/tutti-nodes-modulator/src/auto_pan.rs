@@ -17,97 +17,109 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Samples, Tail};
 
-/// The cells an app writes to move an [`AutoPan`]; clones share the cells.
+/// The knobs of an [`AutoPan`]: how fast and how far the sound travels.
 ///
-/// The rate is clamped to plus or minus half the sample rate it is prepared for and the depth to
-/// `-1..=1`, where the effect reads them, after the control input has moved them; a cell keeps what
-/// was written.
+/// Clones are the same knobs, so any thread can have one. The node limits them when it reads them:
+/// the rate to plus or minus half the sample rate, and the depth to -1 to 1.
 #[derive(Clone, Debug, Controls)]
 pub struct AutoPanControls {
-    /// How fast the position sweeps; a negative rate runs the wave backwards. A control input moves
-    /// it in octaves: +1 doubles it.
+    /// Trips from side to side and back a second. A negative rate runs the wave backwards.
+    ///
+    /// A control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
-    /// How far the position travels either side of the centre: 0 none, 1 from hard left to hard
-    /// right, and a negative depth sweeps the opposite way. A control input adds to it.
+    /// How far the sound travels either side of the centre: 0 not at all, 1 from hard left to
+    /// right.
+    ///
+    /// A negative depth travels the opposite way. A control input adds to it.
     pub depth: Param<Bipolar>,
 }
 
-/// The cells an app writes to move an [`AutoPan`] made [`synced`](AutoPan::synced); clones share the
-/// cells.
+/// The knobs of an [`AutoPan`] made with [`synced`](AutoPan::synced).
+///
+/// Clones are the same knobs, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedAutoPanControls {
-    /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
-    /// holds the wave at the start of its first cycle.
+    /// The beats in one cycle: 1 is a quarter note.
+    ///
+    /// A length that is not above zero and finite keeps the wave at its start.
     pub division: Param<BeatDuration>,
     /// As [`AutoPanControls::depth`].
     pub depth: Param<Bipolar>,
-    /// What the app reads of the node.
+    /// What the node counts, to read from your program.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// An auto-pan over tutti-dsp-modulator: a stereo pair placed between left and right by an LFO, of
-/// a wave chosen when it is built.
+/// Moves a stereo sound between left and right with a slow wave.
 ///
-/// The position is `p = depth * u` for the wave `u` in `-1..=1` at a frame, and the left channel is
-/// scaled by `cos(pi/4 (1 + p))` and the right by `sin(pi/4 (1 + p))`: the equal-power law of the
-/// MIDI Default Pan Formula (RP-036). The squares of the two gains sum to 1 at every position, so
-/// a source in both channels keeps its power across the sweep, and each side is `sqrt(1/2)`, -3 dB,
-/// at the centre. Position -1 is hard left and 1 is hard right. The sine and the triangle are at
-/// the centre at frame 0 of the graph's outputs, where the wave starts wherever the node was added.
-/// The output is the panned signal alone.
+/// It works on a stereo signal only. [`new`](Self::new) runs the wave at a rate in hertz;
+/// [`synced`](Self::synced) ties it to the beats of a song. To hold a sound in one place instead,
+/// use a panner from `tutti-nodes-spatial`.
+///
+/// # How loud each side is
+///
+/// A sound in both channels keeps the same total power wherever it is. At the centre each side is
+/// -3 dB, about 0.71.
+///
+/// The position is `p = depth * u` for the wave `u` between -1 and 1. The left gain is
+/// `cos(pi/4 (1 + p))` and the right one `sin(pi/4 (1 + p))`: the equal-power law of the MIDI
+/// Default Pan Formula (RP-036). -1 is hard left and 1 is hard right. The sine and triangle start
+/// at the centre on frame 0.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the stereo signal, left then right |
+/// | audio input 1 | the rate control input, mono: octaves to add (not on a synced node) |
+/// | audio input 2 | the depth control input, mono: what to add to the depth |
+/// | audio output 0 | the panned signal, stereo |
 ///
-/// 1. audio input 0: the stereo signal, left then right;
-/// 2. audio input 1: the rate control input, mono, an offset in octaves;
-/// 3. audio input 2: the depth control input, mono, an offset added to the depth;
-/// 4. audio output 0: the panned signal, stereo.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// Read as the controls of [`Tremolo`](crate::Tremolo) are: the cells aimed at every frame that is
-/// a multiple of [`GRID`], with the depth reaching a new value in a line over [`GRID`] frames and
-/// the wave keeping its phase when the rate moves, and each control input added at every frame
-/// (`AutoPanSignals`).
+/// A synced node has no rate input, so its depth input is audio input 1.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and the tail is none. The node reports idle in the first call whose
-/// signal and control inputs are all silent. A write to a cell wakes it, and it moves its wave and
-/// depth ramp on by the frames skipped before it reads the cell, as [`Tremolo`](crate::Tremolo)
-/// does (`AutoPan::advance`).
+/// There is no latency and no tail. It rests while the signal and control inputs are silent (a
+/// synced one only while the song is stopped, or plays at one tempo with no meter change and no
+/// loop), keeping its place in the wave.
 ///
-/// # The transport's rate
+/// # Changing the settings
 ///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the wave runs on at the speed it
-/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
-/// published: the tone goes on with no step or stop.
+/// As for [`Tremolo`](crate::Tremolo): knobs are read every [`GRID`] frames, a new
+/// depth is reached over 16 frames, and control inputs are added at every frame.
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// # Following a song
 ///
-/// # Example
+/// A synced node follows a transport as [`Tremolo`](crate::Tremolo#following-a-song) does,
+/// including what happens to a transport at another sample rate and to changes that arrive late.
+///
+/// # Examples
+///
+/// A 100 Hz square wave swings a sound hard right and then hard left:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::{AutoPan, LfoWave};
 /// use tutti_units::{Bipolar, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut pan, controls) = AutoPan::<f32>::new(LfoWave::Sine, Hz::new(1.0), Bipolar::MAX);
-/// controls.rate.store(Hz::new(0.25));
-/// let (declaration, _processor) = prepare_alone(&mut pan, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut pan, _controls) =
+///     AutoPan::<f32>::new(LfoWave::Square, Hz::new(100.0), Bipolar::MAX);
+///
+/// let mut rig = NodeRig::prepare(&mut pan, RenderConfig::default())?;
+/// let [signal, _rate, _depth] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// let mut input = rig.audio_input_mut(signal);
+/// input.plane_mut(0).fill(1.0); // left
+/// input.plane_mut(1).fill(1.0); // right
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!(heard.plane(0)[120].abs() < 1e-6); // hard right: nothing on the left
+/// assert!((heard.plane(1)[120] - 1.0).abs() < 1e-6);
+/// assert!((heard.plane(0)[360] - 1.0).abs() < 1e-6); // hard left
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct AutoPan<F> {
@@ -118,8 +130,18 @@ pub struct AutoPan<F> {
 }
 
 impl<F: Float> AutoPan<F> {
-    /// An auto-pan moving the position with `wave` at `rate` and `depth`, and the cells that move
-    /// them.
+    /// Creates an auto-pan, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_modulator::{AutoPan, LfoWave};
+    /// use tutti_units::{Bipolar, Hz};
+    ///
+    /// let (_node, controls) = AutoPan::<f32>::new(LfoWave::Sine, Hz::new(1.0), Bipolar::MAX);
+    /// controls.rate.store(Hz::new(0.25)); // once every four seconds
+    /// assert_eq!(controls.depth.load(), Bipolar::MAX);
+    /// ```
     #[must_use]
     pub fn new(wave: LfoWave, rate: Hz, depth: Bipolar) -> (Self, AutoPanControls) {
         let controls = AutoPanControls {
@@ -135,29 +157,39 @@ impl<F: Float> AutoPan<F> {
         (node, controls)
     }
 
-    /// An auto-pan whose wave is locked to the song position of `transport`, a cycle every
-    /// `division` beats, at `depth`, and the cells that move them.
+    /// Creates an auto-pan in time with a song, one cycle every `division` beats, and its knobs.
+    ///
+    /// # Examples
+    ///
+    /// With a cycle of one beat, a quarter of a beat in the sound is hard right:
     ///
     /// ```
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
-    /// use tutti_nodes_modulator::tutti_timeline::Transport;
+    /// use tutti_nodes_modulator::tutti_timeline::{Playback, Transport};
     /// use tutti_nodes_modulator::{AutoPan, LfoWave, Publisher};
     /// use tutti_tempo::TempoMap;
-    /// use tutti_units::{BeatDuration, Bipolar, Bpm, SampleRate, Samples};
+    /// use tutti_units::{Beat, BeatDuration, Bipolar, Bpm, SampleRate};
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// let song = Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
-    /// ));
-    /// let (mut pan, controls) =
-    ///     AutoPan::<f32>::synced(LfoWave::Sine, &transport, BeatDuration::new(4.0), Bipolar::MAX);
-    /// controls.division.store(BeatDuration::new(2.0));
-    /// let (declaration, _processor) = prepare_alone(&mut pan, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 2);
-    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    /// )
+    /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+    /// let transport = Publisher::new(song);
+    /// let (mut pan, _controls) =
+    ///     AutoPan::<f32>::synced(LfoWave::Sine, &transport, BeatDuration::new(1.0), Bipolar::MAX);
+    ///
+    /// let mut rig = NodeRig::prepare(&mut pan, RenderConfig::default())?;
+    /// let [signal, _depth] = rig.declaration().audio_inputs().indices()?;
+    /// let [out] = rig.declaration().audio_outputs().indices()?;
+    /// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+    /// # let quarter = OutputFrame::new(Frame::new(6_000), Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(64), quarter)?; // the block that starts at frame 6 000
+    /// assert!(rig.audio_output(out).plane(0)[0].abs() < 1e-4);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn synced(

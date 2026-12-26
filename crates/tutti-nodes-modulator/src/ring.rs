@@ -13,68 +13,69 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate, Tail};
 
-/// The cell an app writes to move a [`RingModulator`]; clones share the cell.
+/// The knob of a [`RingModulator`]: the frequency of its sine.
 ///
-/// The frequency is clamped to `0..=` half the sample rate it is prepared for, where the effect
-/// reads it, after the control input has moved it; a cell keeps what was written.
+/// Clones are the same knob, so any thread can have one. The node limits it to 0 up to half the
+/// sample rate when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct RingModulatorControls {
-    /// The carrier's frequency. A control input moves it in octaves: +1 doubles it.
+    /// The frequency of the *carrier*, the sine the signal is multiplied by.
+    ///
+    /// A control input moves it in octaves: +1 doubles it.
     pub frequency: Param<Hz>,
 }
 
-/// A ring modulator over tutti-dsp-modulator: every channel multiplied by one sine carrier, of a
-/// width chosen when it is built.
+/// Multiplies a signal by a sine wave, for bell-like and robotic sounds.
 ///
-/// For a sine in at `f` the output is `sin(2 pi f n / fs) sin(2 pi fc n / fs)`, which is
-/// `1/2 cos(2 pi (f - fc) n / fs) - 1/2 cos(2 pi (f + fc) n / fs)`: the sum and the difference
-/// frequencies, each at half the input's amplitude, with neither the carrier nor the input in the
-/// output. The channels share one carrier, which is at phase 0 at frame 0 of the graph's outputs
-/// wherever the node was added. The output is the modulated
-/// signal alone; the blend with the dry input is the graph's mix.
+/// A tone at `f` hertz comes out as two tones, at `f - fc` and `f + fc` (with `fc` the carrier's
+/// frequency), each half as loud. Neither the original tone nor the carrier is left. Mix in the dry
+/// signal with a mixer node if you want it back.
+///
+/// All channels share one carrier, which is at its start on frame 0 of the graph. To move every
+/// frequency one way only, use a [`FrequencyShifter`](crate::FrequencyShifter).
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the frequency control input, mono, an offset in octaves;
-/// 3. audio output 0: the modulated signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The carrier is aimed at the frequency cell at every frame that is a multiple of [`GRID`],
-/// counted from frame 0 of the graph's outputs, and the control input moves it at every frame: each
-/// frame of the input is added to the cell's value by its law, and the sum clamped, for that frame's
-/// step of the carrier (`RingModulatorSignals`), so a source at audio rate modulates the carrier's
-/// frequency. A frame that is not finite moves nothing. A change of frequency, from the cell or
-/// the input, bends the carrier's phase slope and never jumps it. The output is the same bits
-/// whatever the renderer's block length.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the frequency control input, mono: octaves to add |
+/// | audio output 0 | the result, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and the tail is none: the modulator has no memory. The node reports idle in
-/// the first call whose signal and control input are both silent. A write to the frequency cell
-/// wakes a skipped node (`Processor::wakes`), which moves the carrier on by the frames skipped
-/// (`RingModulator::advance`), at the frequency it had, before it reads the cell: from that call on
-/// it plays as a node called all along does, so the new frequency applies from its own block.
+/// There is no latency and no tail. It rests while the signal and the control input are silent,
+/// keeping its place in the carrier, and writing the frequency wakes it.
 ///
-/// # Example
+/// # Changing the frequency
+///
+/// The knob is read every [`GRID`] frames. The control input acts at every frame, so
+/// a signal at audio rate can modulate the frequency. A change never makes the carrier jump.
+///
+/// # Examples
+///
+/// A steady signal comes out as the carrier itself:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::RingModulator;
 /// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut ring, controls) = RingModulator::<f32>::new(ChannelMap::MONO, Hz::new(440.0));
-/// controls.frequency.store(Hz::new(1_000.0));
-/// let (declaration, _processor) = prepare_alone(&mut ring, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut ring, _controls) = RingModulator::<f32>::new(ChannelMap::MONO, Hz::new(100.0));
+///
+/// let mut rig = NodeRig::prepare(&mut ring, RenderConfig::default())?;
+/// let [signal, _frequency] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!((heard.plane(0)[120] - 1.0).abs() < 1e-4); // the crest of the 100 Hz sine
+/// assert!((heard.plane(0)[360] + 1.0).abs() < 1e-4); // its trough
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct RingModulator<F> {
@@ -84,7 +85,19 @@ pub struct RingModulator<F> {
 }
 
 impl<F: Float> RingModulator<F> {
-    /// A ring modulator over `map` with a carrier at `frequency`, and the cell that moves it.
+    /// Creates a ring modulator for the channels of `map`, and the knob of its carrier.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_modulator::RingModulator;
+    /// use tutti_units::Hz;
+    ///
+    /// let (_node, controls) = RingModulator::<f32>::new(ChannelMap::MONO, Hz::new(440.0));
+    /// controls.frequency.store(Hz::new(30.0)); // slow enough to hear as a pulse
+    /// assert_eq!(controls.frequency.load(), Hz::new(30.0));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, frequency: Hz) -> (Self, RingModulatorControls) {
         let controls = RingModulatorControls {

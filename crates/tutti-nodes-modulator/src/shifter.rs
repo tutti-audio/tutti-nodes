@@ -12,72 +12,87 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Tail};
 
-/// The cell an app writes to move a [`FrequencyShifter`]; clones share the cell.
+/// The knob of a [`FrequencyShifter`]: how far it moves every frequency.
 ///
-/// The shift is clamped to plus or minus half the sample rate it is prepared for, where the effect
-/// reads it, after the control input has moved it; a cell keeps what was written.
+/// Clones are the same knob, so any thread can have one. The node limits it to plus or minus half
+/// the sample rate when it reads it.
 #[derive(Clone, Debug, Controls)]
 pub struct FrequencyShifterControls {
-    /// How far every frequency moves, up when positive and down when negative. A control input adds
-    /// hertz to it.
+    /// Hertz to move every frequency: up if positive, down if negative.
+    ///
+    /// A control input adds hertz to it.
     pub shift: Param<Hz>,
 }
 
-/// A frequency shifter over tutti-dsp-modulator: every frequency of the signal moved by a shift in
-/// hertz, of a width chosen when it is built.
+/// Moves every frequency of a signal by the same number of hertz.
 ///
-/// A pair of all-pass chains whose outputs are 90 degrees apart turns each channel into its analytic
-/// signal, which a carrier at the shift then multiplies (single-sideband modulation): a sine at `f`
-/// comes out at `f + shift`, or at `|f + shift|` when that is below zero, with no copy at the
-/// difference as a ring modulator makes. The pair is in quadrature to within the dsp's
-/// `QUADRATURE_ERROR` over the dsp's `quadrature_band`, where the sideband it should not make is at
-/// most -44 dB of the wanted one; outside the band a sine comes out as both sidebands. The channels
-/// share one carrier, which is at phase 0 at frame 0 of the graph's outputs wherever the node was
-/// added. The output is the shifted signal alone.
+/// Shifted by 100 Hz, a 440 Hz tone comes out at 540 Hz and its overtone at 880 Hz at 980 Hz. The
+/// overtones no longer line up, unlike in a pitch shifter, so the sound turns metallic. A tone
+/// shifted below 0 comes back up: it is heard at `|f + shift|`.
+///
+/// # How clean it is
+///
+/// It works by splitting each channel into two copies a quarter cycle apart
+/// (*single-sideband modulation*). This is accurate over a wide band of the spectrum, where the
+/// unwanted copy is at most -44 dB of the wanted one. Outside that band a tone comes out both
+/// shifted up and shifted down. `tutti-dsp-modulator` gives the band (`quadrature_band`) and the
+/// error (`QUADRATURE_ERROR`).
+///
+/// All channels share one carrier, which is at its start on frame 0 of the graph. The output is the
+/// shifted signal alone.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
-///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the shift control input, mono, an offset in hertz;
-/// 3. audio output 0: the shifted signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The carrier is aimed at the shift cell at every frame that is a multiple of [`GRID`], counted
-/// from frame 0 of the graph's outputs, and the control input moves it at every frame: each frame of
-/// the input is added to the cell's value, and the sum clamped, for that frame's step of the carrier
-/// (`FrequencyShifterSignals`), so a source at audio rate modulates the shift. A frame that is not
-/// finite moves nothing. A change of shift, through zero too, bends the carrier's phase slope and
-/// never jumps it. The output is the same bits whatever the renderer's block length.
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the shift control input, mono: hertz to add |
+/// | audio output 0 | the result, with the signal's channels |
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none: the network is a phase network and not a delay. The network rings for
-/// the dsp's `tail` to `Idle::FLOOR` (120 dB down), and the node reports idle once
-/// the signal and the control input have been silent for it, clearing the networks in that call.
-/// A write to the shift cell wakes a skipped node (`Processor::wakes`), which moves the carrier on
-/// by the frames skipped (`FrequencyShifter::advance`), at the shift it had, before it reads the
-/// cell: from that call on it plays as a node called all along does, so the new shift applies from
-/// its own block.
+/// There is no latency. The splitting filters ring on after the input stops (the *tail*, to 120 dB
+/// down), and the node rests once that has passed with silent inputs. Writing the shift wakes it.
 ///
-/// # Example
+/// # Changing the shift
+///
+/// The knob is read every [`GRID`] frames. The control input acts at every frame, so
+/// a signal at audio rate can modulate the shift. A change, through zero too, never makes the
+/// carrier jump.
+///
+/// # Examples
+///
+/// A 1000 Hz tone shifted up by 500 Hz, counted by the times it rises through zero:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::FrequencyShifter;
-/// use tutti_units::{Hz, Tail};
+/// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut shifter, controls) = FrequencyShifter::<f32>::new(ChannelMap::STEREO, Hz::new(100.0));
-/// controls.shift.store(Hz::new(-50.0));
-/// let (declaration, _processor) = prepare_alone(&mut shifter, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 2);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut shifter, _controls) = FrequencyShifter::<f32>::new(ChannelMap::MONO, Hz::new(500.0));
+///
+/// let mut rig = NodeRig::prepare(&mut shifter, RenderConfig::default())?;
+/// let [signal, _shift] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+///
+/// // 200 ms in blocks of 480 samples.
+/// let mut heard = Vec::new();
+/// for block in 0..20_u64 {
+///     for (i, x) in rig.audio_input_mut(signal).plane_mut(0).iter_mut().take(480).enumerate() {
+///         let n = block * 480 + i as u64;
+///         *x = (std::f32::consts::TAU * 1_000.0 * n as f32 / 48_000.0).sin();
+///     }
+///     # let at = OutputFrame::new(Frame::new(block * 480), Alignment::ZERO, Arrival::ZERO);
+///     rig.run(Samples::new(480), at)?;
+///     heard.extend_from_slice(&rig.audio_output(out).plane(0)[..480]);
+/// }
+///
+/// // In the last 100 ms, a 1500 Hz tone rises 150 times.
+/// let rises = heard[4_800..].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+/// assert!((149..=151).contains(&rises));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct FrequencyShifter<F> {
@@ -87,7 +102,19 @@ pub struct FrequencyShifter<F> {
 }
 
 impl<F: Float> FrequencyShifter<F> {
-    /// A frequency shifter over `map` shifting by `shift`, and the cell that moves it.
+    /// Creates a frequency shifter for the channels of `map`, and the knob of its shift.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_modulator::FrequencyShifter;
+    /// use tutti_units::Hz;
+    ///
+    /// let (_node, controls) = FrequencyShifter::<f32>::new(ChannelMap::STEREO, Hz::new(100.0));
+    /// controls.shift.store(Hz::new(-50.0)); // now down
+    /// assert_eq!(controls.shift.load(), Hz::new(-50.0));
+    /// ```
     #[must_use]
     pub fn new(map: ChannelMap, shift: Hz) -> (Self, FrequencyShifterControls) {
         let controls = FrequencyShifterControls {

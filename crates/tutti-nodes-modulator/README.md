@@ -1,41 +1,76 @@
 # tutti-nodes-modulator
 
-Modulation effects for the tutti graph: nodes that change a signal by modulating it, over `tutti-dsp-modulator`. A node that makes a control signal (an LFO, an envelope) is in `tutti-nodes-modulation`.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-The effects are a tremolo, an auto-pan, a ring modulator and a frequency shifter.
+Effects that change a sound with a moving wave: pulse its volume, move it from side to side, or shift its pitch in strange ways.
 
-`Tremolo<F>` scales every channel by a gain that an LFO swings between 1 and `1 - depth`; `AutoPan<F>` places a stereo pair between left and right by an LFO under the equal-power law; `RingModulator<F>` multiplies the signal by a sine carrier; `FrequencyShifter<F>` moves every frequency of the signal by a shift in hertz, by single-sideband modulation. The tremolo and the auto-pan take their LFO wave when they are built, and every node but the auto-pan (which is stereo) takes its width, a `ChannelMap`.
+- Tremolo and auto-pan, at their own rate or in time with a song.
+- A ring modulator and a frequency shifter.
 
-Each control is a cell the app writes (`Param<U>`, through `TremoloControls`, `AutoPanControls`, `RingModulatorControls` or `FrequencyShifterControls`) and a mono control input that the node always declares. The value on the input is added to the cell: in octaves for a rate and a carrier frequency, and linearly for a depth and a shift in hertz, as `tutti-nodes-control` defines; an unwired input adds nothing. The ports are, in this order, the signal input, the control inputs in the order of the controls (the rate then the depth, the frequency, the shift), and the signal output.
+These are effects. Slow waves and envelopes that move other controls are in [`tutti-nodes-modulation`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-nodes-modulation).
 
-```rust
-use tutti_buffers::ChannelMap;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_modulator::{LfoWave, Tremolo};
-use tutti_units::{Bipolar, Hz};
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-let (mut tremolo, controls) = Tremolo::<f32>::new(
-    ChannelMap::STEREO,
-    LfoWave::Sine,
-    Hz::new(5.0),
-    Bipolar::new(0.5).unwrap(),
-);
-// An app moves the depth through the cell, from any thread.
-controls.depth.store(Bipolar::new(1.0).unwrap());
+## Example
 
-let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
-assert_eq!(declaration.audio_inputs().len(), 3);
-assert_eq!(declaration.audio_outputs().len(), 1);
-# Ok::<(), tutti_graph_node::PrepareError>(())
+```toml
+[dependencies]
+tutti-nodes-modulator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-The cells are aimed every 16 frames (`GRID`), counted from frame 0 of the graph's outputs, and each control input is added to its cell's value at every frame, by the dsp's per-frame signals, so a source at audio rate modulates any of the controls. The output is the same bits whatever the renderer's block length. Each is clamped where the effect reads it, after the offset: a rate to plus or minus half the sample rate, a depth to `-1..=1`, a carrier frequency to `0..=` half the sample rate, a shift to plus or minus half the sample rate.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-Each of the four reports idle like any other node: the tremolo, the auto-pan and the ring modulator in the first call whose inputs are all silent, the frequency shifter once its phase networks have rung out. The phase of the LFO or of the carrier runs with the frames, so a node moves it on by the frames that were skipped (the dsp's `advance`, from `Idle::start_block`) and honouring a report gives the same bits as dropping it. A write to a cell wakes a skipped node (`Processor::wakes`), which makes that move on the values it had before it reads the cell, so from the write's block on it plays as a node called all along does. The latency of each is none.
+A tone pulses twice a second:
 
-`Tremolo::synced` and `AutoPan::synced` lock the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`division`, in `SyncedTremoloControls` and `SyncedAutoPanControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no rate cell and no rate input.
+```rust
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_modulator::{LfoWave, Tremolo};
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
+use tutti_units::{Amplitude, Bipolar, Hz};
 
-The crate adapts algorithms to the node interface and holds no algorithm of its own.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    // A sine wave at 2 Hz, with a depth of 1.
+    let (tremolo, _controls) =
+        Tremolo::<f32>::new(ChannelMap::MONO, LfoWave::Sine, Hz::new(2.0), Bipolar::MAX);
+
+    let (tone_key, tremolo_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let ports = graph.add(tremolo_key, tremolo)?;
+    let [signal, _rate, _depth] = ports.audio_inputs().indices()?;
+    let [out] = ports.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(tremolo_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(tremolo_key, out), speaker))?;
+    graph.commit()?;
+
+    // On the audio thread: play half a second, in blocks of 10 ms.
+    let mut peaks = Vec::new();
+    for _ in 0..50 {
+        renderer.render(Samples::new(480), |_, _, planes| {
+            peaks.push(planes.plane(0).iter().fold(0.0f32, |p, x| p.max(x.abs())));
+        });
+    }
+    assert!(peaks[12] > 0.99); // a quarter of the way: the crest of the wave
+    assert!(peaks[37] < 0.01); // three quarters: the trough, silent
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-modulator/src/lib.rs) says which effect to use for what and how to move its knobs. Build it with `cargo doc --open -p tutti-nodes-modulator`.
+
+The optional `serde` feature saves and loads the LFO wave. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

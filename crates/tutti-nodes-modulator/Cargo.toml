@@ -3,7 +3,7 @@ name = "tutti-nodes-modulator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Modulation effects for the tutti graph, which change a signal by modulating it: a tremolo, an auto-pan, free-running or tempo-synced, a ring modulator and a frequency shifter over tutti-dsp-modulator, each control a cell and a control input"
+description = "Effects that change a sound with a moving wave: tremolo, auto-pan, ring modulator and frequency shifter"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -60,6 +60,9 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The examples pulse a tone in a graph.
+tutti-graph.workspace = true
+tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [[test]]
 name = "modulator"

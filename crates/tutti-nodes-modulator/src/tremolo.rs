@@ -17,107 +17,120 @@ use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Bipolar, Frame, Hz, Samples, Tail};
 
-/// The cells an app writes to move a [`Tremolo`]; clones share the cells.
+/// The knobs of a [`Tremolo`]: how fast and how deep the volume pulses.
 ///
-/// The rate is clamped to plus or minus half the sample rate it is prepared for and the depth to
-/// `-1..=1`, where the effect reads them, after the control input has moved them; a cell keeps what
-/// was written.
+/// Clones are the same knobs, so any thread can have one. The node limits them when it reads them:
+/// the rate to plus or minus half the sample rate, and the depth to -1 to 1.
 #[derive(Clone, Debug, Controls)]
 pub struct TremoloControls {
-    /// How fast the gain swings; a negative rate runs the wave backwards. A control input moves it
-    /// in octaves: +1 doubles it.
+    /// Pulses a second. A negative rate runs the wave backwards.
+    ///
+    /// A control input moves it in octaves: +1 doubles it.
     pub rate: Param<Hz>,
-    /// How far the gain falls below unity: 0 none, 1 down to silence at the trough of the wave, and
-    /// a negative depth swings the other way. A control input adds to it.
+    /// How far the gain falls: 0 not at all, 1 down to silence.
+    ///
+    /// A negative depth turns the wave upside down. A control input adds to it.
     pub depth: Param<Bipolar>,
 }
 
-/// The cells an app writes to move an [`Tremolo`] made [`synced`](Tremolo::synced); clones share the
-/// cells.
+/// The knobs of a [`Tremolo`] made with [`synced`](Tremolo::synced).
+///
+/// Clones are the same knobs, so any thread can have one.
 #[derive(Clone, Debug, Controls)]
 pub struct SyncedTremoloControls {
-    /// The beats of one cycle: 1 is a quarter note. A length that is not above zero and finite
-    /// holds the wave at the start of its first cycle.
+    /// The beats in one cycle: 1 is a quarter note.
+    ///
+    /// A length that is not above zero and finite keeps the wave at its start.
     pub division: Param<BeatDuration>,
     /// As [`TremoloControls::depth`].
     pub depth: Param<Bipolar>,
-    /// What the app reads of the node.
+    /// What the node counts, to read from your program.
     #[controls(skip)]
     pub readings: TransportReadings,
 }
 
-/// A tremolo over tutti-dsp-modulator: every channel scaled by one gain that an LFO swings, of a
-/// width and a wave chosen when it is built.
+/// Makes the volume of a signal pulse, with a slow wave.
 ///
-/// With the depth `d` and the wave `u` in `-1..=1` at a frame the gain is `1 - d (1 - u) / 2` for a
-/// positive depth, so it swings between 1 at the crest of the wave and `1 - d` at its trough, and
-/// `1 - |d| (1 + u) / 2` for a negative one, which swings the other way. A depth of 0 passes the
-/// signal unchanged. The sine and the triangle start at 0, so frame 0 of the graph's outputs has the
-/// gain `1 - |d| / 2`, and the wave counts the graph's frames wherever the node was added. The output
-/// is the modulated signal alone.
+/// Every channel gets the same gain. The wave is an *LFO* (low-frequency oscillator) of the
+/// [`LfoWave`] you choose. [`new`](Self::new) runs it at a rate in hertz;
+/// [`synced`](Self::synced) ties it to the beats of a song.
+///
+/// # Choosing the settings
+///
+/// At a depth of 0 the signal passes unchanged. At 1 it falls to silence at the trough of the wave.
+/// In between, it falls to `1 - depth`. The sine and triangle start halfway, at a gain of
+/// `1 - |depth| / 2` on frame 0.
+///
+/// The exact gain, for a wave value `u` between -1 and 1 and a depth `d`, is `1 - d (1 - u) / 2`
+/// for a positive depth and `1 - |d| (1 + u) / 2` for a negative one.
 ///
 /// # Ports
 ///
-/// The declaration is, in this order:
+/// | Port | Carries |
+/// |---|---|
+/// | audio input 0 | the signal, with the channels given to [`new`](Self::new) |
+/// | audio input 1 | the rate control input, mono: octaves to add (not on a synced node) |
+/// | audio input 2 | the depth control input, mono: what to add to the depth |
+/// | audio output 0 | the result, with the signal's channels |
 ///
-/// 1. audio input 0: the signal, of the [`ChannelMap`] given to [`new`](Self::new);
-/// 2. audio input 1: the rate control input, mono, an offset in octaves;
-/// 3. audio input 2: the depth control input, mono, an offset added to the depth;
-/// 4. audio output 0: the modulated signal, of the signal's map.
-///
-/// A control input left unwired reads silence, which moves nothing.
-///
-/// # Controls
-///
-/// The effect is aimed at every frame that is a multiple of [`GRID`], counted from frame 0 of the
-/// graph's outputs, at the value each control has at that frame, so the output is the same bits
-/// whatever the renderer's block length. The wave keeps its phase when the rate moves, and the
-/// depth reaches a new value in a line over [`GRID`] frames. The effect is aimed again only when a
-/// value moved. A rate control input is therefore read at the grid and not at every frame.
+/// A synced node has no rate input, so its depth input is audio input 1.
 ///
 /// # Latency, tail and idle
 ///
-/// The latency is none and the tail is none: the gain applies to the frame it is computed for. The
-/// node reports idle in the first call whose signal and control inputs are all silent, and the
-/// renderer then skips it with exact zeros out. A write to a cell wakes a skipped node
-/// (`Processor::wakes`), which moves the wave and the depth ramp on by the frames skipped
-/// (`Tremolo::advance`), on the values it had, before it reads the cell: from that call on it plays
-/// as a node called all along does, so a written rate applies from its own block and a written
-/// depth ramps. A node first called past frame 0 of the graph's outputs takes its cells at once, and the frames
-/// before it run on them.
+/// There is no latency and no tail. The node rests while the signal and the control inputs are
+/// silent (a synced one only while the song is stopped, or plays at one tempo with no
+/// meter change and no loop). The wave keeps its
+/// place while it rests, and writing a knob wakes it.
 ///
-/// # The transport's rate
+/// # Changing the settings
 ///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) and not followed. While it is, the wave runs on at the speed it
-/// had, as it would if the tempo stayed, and it is put back on the song when a transport at the graph's rate is
-/// published: the tone goes on with no step or stop.
+/// Knobs are read every [`GRID`] frames (16). The wave goes on from where it is when
+/// the rate moves, and a new depth is reached in a straight line over 16 frames. See
+/// [Changing a setting](crate#changing-a-setting).
 ///
-/// Each change queued on the transport ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame. One published after the
-/// node rendered that frame is followed from the next one, a beat between them not given, and is counted in
-/// [`transport_losses`](TransportReadings::transport_losses) as lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the
-/// first frame no node has rendered: the frames rendered, and the graph's output latency after them.
+/// # Following a song
 ///
-/// # Example
+/// A synced node reads a *transport*: whether the song plays, and at which beat and tempo. A cycle
+/// starts on every multiple of `division` beats. A change of tempo keeps it in time. A seek or a
+/// loop wrap moves the wave to the new place, and a stopped song holds it still.
+///
+/// The transport must count frames at the graph's sample rate. Adding the node fails with
+/// [`TransportRateError`](crate::TransportRateError) otherwise. One published later at another rate
+/// is counted in [`transport_losses`](TransportReadings::transport_losses) and ignored: the wave
+/// runs on at its last speed until a transport at the right rate arrives.
+///
+/// A change queued on the transport
+/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) takes effect on its frame.
+/// If it arrives after the node has passed that frame, it takes effect from the next frame and is
+/// counted as lost. So give [`Machine::command`](tutti_timeline::Machine::command) a frame that no
+/// node has rendered yet: the frames rendered plus the graph's output latency.
+///
+/// # Examples
+///
+/// A 100 Hz square wave on a steady signal, run alone for one cycle of 480 samples:
 ///
 /// ```
 /// use tutti_buffers::ChannelMap;
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_modulator::{LfoWave, Tremolo};
 /// use tutti_units::{Bipolar, Hz};
+/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_units::{Frame, Samples};
 ///
-/// let (mut tremolo, controls) = Tremolo::<f32>::new(
-///     ChannelMap::STEREO,
-///     LfoWave::Sine,
-///     Hz::new(5.0),
-///     Bipolar::new(0.5).unwrap(),
-/// );
-/// controls.depth.store(Bipolar::new(1.0).unwrap());
-/// let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
-/// assert_eq!(declaration.audio_inputs().len(), 3);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let half = Bipolar::new(0.5).unwrap();
+/// let (mut tremolo, _controls) =
+///     Tremolo::<f32>::new(ChannelMap::MONO, LfoWave::Square, Hz::new(100.0), half);
+///
+/// let mut rig = NodeRig::prepare(&mut tremolo, RenderConfig::default())?;
+/// let [signal, _rate, _depth] = rig.declaration().audio_inputs().indices()?;
+/// let [out] = rig.declaration().audio_outputs().indices()?;
+/// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+/// rig.run(Samples::new(480), start)?;
+///
+/// let heard = rig.audio_output(out);
+/// assert!((heard.plane(0)[120] - 1.0).abs() < 1e-6); // the wave is up: full
+/// assert!((heard.plane(0)[360] - 0.5).abs() < 1e-6); // down: 1 - depth
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Tremolo<F> {
@@ -129,8 +142,20 @@ pub struct Tremolo<F> {
 }
 
 impl<F: Float> Tremolo<F> {
-    /// A tremolo over `map` swinging the gain with `wave` at `rate` and `depth`, and the cells
-    /// that move them.
+    /// Creates a tremolo for the channels of `map`, and the knobs that move it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_modulator::{LfoWave, Tremolo};
+    /// use tutti_units::{Bipolar, Hz};
+    ///
+    /// let (_node, controls) =
+    ///     Tremolo::<f32>::new(ChannelMap::STEREO, LfoWave::Sine, Hz::new(5.0), Bipolar::MAX);
+    /// controls.depth.store(Bipolar::new(0.25).unwrap()); // gentler
+    /// assert_eq!(controls.rate.load(), Hz::new(5.0));
+    /// ```
     #[must_use]
     pub fn new(
         map: ChannelMap,
@@ -152,35 +177,46 @@ impl<F: Float> Tremolo<F> {
         (node, controls)
     }
 
-    /// A tremolo over `map` whose wave is locked to the song position of `transport`, a cycle every
-    /// `division` beats, at `depth`, and the cells that move them.
+    /// Creates a tremolo in time with a song, one cycle every `division` beats, and its knobs.
+    ///
+    /// # Examples
+    ///
+    /// Three quarters of a beat in, the sine is at its trough and a full depth gives silence:
     ///
     /// ```
     /// use tutti_buffers::ChannelMap;
-    /// use tutti_graph_node::testing::prepare_alone;
-    /// use tutti_graph_node::RenderConfig;
-    /// use tutti_nodes_modulator::tutti_timeline::Transport;
+    /// use tutti_nodes_modulator::tutti_timeline::{Playback, Transport};
     /// use tutti_nodes_modulator::{LfoWave, Publisher, Tremolo};
     /// use tutti_tempo::TempoMap;
-    /// use tutti_units::{BeatDuration, Bipolar, Bpm, SampleRate, Samples};
+    /// use tutti_units::{Beat, BeatDuration, Bipolar, Bpm, SampleRate};
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
     ///
-    /// let transport = Publisher::new(Transport::new(
+    /// // 120 beats a minute, playing from beat 0 at frame 0: a beat is 24 000 frames.
+    /// let song = Transport::new(
     ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
     ///     Default::default(),
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
-    /// ));
-    /// let (mut tremolo, controls) = Tremolo::<f32>::synced(
-    ///     ChannelMap::STEREO,
+    /// )
+    /// .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
+    /// let transport = Publisher::new(song);
+    /// let (mut tremolo, _controls) = Tremolo::<f32>::synced(
+    ///     ChannelMap::MONO,
     ///     LfoWave::Sine,
     ///     &transport,
     ///     BeatDuration::new(1.0),
     ///     Bipolar::MAX,
     /// );
-    /// controls.division.store(BeatDuration::new(0.5));
-    /// let (declaration, _processor) = prepare_alone(&mut tremolo, &RenderConfig::default())?;
-    /// assert_eq!(declaration.audio_inputs().len(), 2);
-    /// # Ok::<(), tutti_graph_node::PrepareError>(())
+    ///
+    /// let mut rig = NodeRig::prepare(&mut tremolo, RenderConfig::default())?;
+    /// let [signal, _depth] = rig.declaration().audio_inputs().indices()?;
+    /// let [out] = rig.declaration().audio_outputs().indices()?;
+    /// rig.audio_input_mut(signal).plane_mut(0).fill(1.0);
+    /// # let trough = OutputFrame::new(Frame::new(18_000), Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(64), trough)?; // the block that starts at frame 18 000
+    /// assert!(rig.audio_output(out).plane(0)[0].abs() < 1e-4);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn synced(
