@@ -44,9 +44,9 @@ pub fn played_with_config<F: Float>(
         .collect()
 }
 
-/// The output of `instance` over `script` as the renderer calls it (an input of exact zeros is marked
-/// silent, an idle node is skipped, an output it marks silent reads as zeros), as one sequence of
-/// samples like [`played`].
+/// The output of `instance` over `script` as the renderer calls it (an input of exact zeros is
+/// marked silent, an idle node is skipped, an output it marks silent reads as zeros), as one
+/// sequence of samples like [`played`].
 ///
 /// # Panics
 ///
@@ -116,8 +116,8 @@ pub fn channel(out: &[f64], block: usize, channels: usize, channel: usize) -> Ve
 }
 
 /// The amplitude of the sinusoid of `cycles` per frame in the last `window` samples of `signal` (a
-/// sine from frame 0 of the script), by correlation with a sine and a cosine of it. `window` holds a
-/// whole number of its cycles, which makes the estimate exact for a sinusoid.
+/// sine from frame 0 of the script), by correlation with a sine and a cosine of it. `window` holds
+/// a whole number of its cycles, which makes the estimate exact for a sinusoid.
 #[must_use]
 pub fn amplitude(signal: &[f64], cycles: f64, window: usize) -> f64 {
     tone(signal, cycles, signal.len() - window, window).0
@@ -127,8 +127,8 @@ pub fn amplitude(signal: &[f64], cycles: f64, window: usize) -> f64 {
 /// correlation with a sine and a cosine of it: its amplitude and its phase in radians (the phase of
 /// `a sin(2 pi cycles n + phase)` at frame `n` of the script).
 ///
-/// With `window` a whole number of cycles of `cycles`, and of every other sinusoid in the signal, the
-/// others correlate to zero.
+/// With `window` a whole number of cycles of `cycles`, and of every other sinusoid in the signal,
+/// the others correlate to zero.
 #[must_use]
 pub fn tone(signal: &[f64], cycles: f64, from: usize, window: usize) -> (f64, f64) {
     let (mut s, mut c) = (0.0, 0.0);
@@ -180,9 +180,9 @@ pub fn through_runner(
 
 /// The frames a runner takes to reach rest after an impulse at the first frame of every channel of
 /// its input of `inputs` channels: `process` runs it over blocks of 16 frames into `outputs`
-/// channels under flush-to-zero (as a renderer runs a node), the first with the impulse and the rest
-/// silent, until `at_rest` says it is, and the count is the frames run. It is the dsp's own figure
-/// for a node whose tail is `Tail::Unknown`.
+/// channels under flush-to-zero (as a renderer runs a node), the first with the impulse and the
+/// rest silent, until `at_rest` says it is, and the count is the frames run. It is the dsp's own
+/// figure for a node whose tail is `Tail::Unknown`.
 ///
 /// # Panics
 ///

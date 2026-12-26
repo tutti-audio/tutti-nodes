@@ -292,7 +292,8 @@ fn publish_ahead(publisher: &Publisher<Transport>) {
 
 /// Panics unless the node `make` makes for a transport renders a song whose changes were all
 /// published before it, inside its blocks, as one whose changes come on the first frame of a block
-/// each: bit for bit, with something heard, and whether or not the node is skipped where it may be. Its first audio input is fed a noise when `signal`.
+/// each: bit for bit, with something heard, and whether or not the node is skipped where it may be.
+/// Its first audio input is fed a noise when `signal`.
 ///
 /// # Panics
 ///
@@ -319,8 +320,8 @@ pub fn queued_changes_sound_on_their_frames<N: Node<f64>>(
     }
 }
 
-/// As [`queued_changes_sound_on_their_frames`], for a node with an event output, its event input fed
-/// `events`.
+/// As [`queued_changes_sound_on_their_frames`], for a node with an event output, its event input
+/// fed `events`.
 ///
 /// # Panics
 ///

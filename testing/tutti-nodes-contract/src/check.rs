@@ -48,9 +48,9 @@ impl Pass {
 /// Both ways of presenting an input of zeros: unmarked, and marked silent.
 pub(crate) const BOTH: [Pass; 2] = [Pass::UNFLAGGED, Pass::FLAGGED];
 
-/// The rig over the node of `instance`, and the script played through it; `after` sees the rig after
-/// each block, with the index of the block and its first frame. Returns what the node was given and
-/// how many event outputs it has.
+/// The rig over the node of `instance`, and the script played through it; `after` sees the rig
+/// after each block, with the index of the block and its first frame. Returns what the node was
+/// given and how many event outputs it has.
 pub(crate) fn through_rig<F: Float>(
     mut instance: Instance<F>,
     config: RenderConfig,
@@ -625,19 +625,19 @@ const HALF_A_FRAME: f64 = 0.5 + 1e-3;
 /// declared latency, to within half a frame.
 ///
 /// It reads a response that is symmetric about the latency and decays inside the frames read: that
-/// of a linear-phase filter, or a pointwise curve of one. A circuit with a state of its own, such as
-/// a capacitor, adds its own delay to the centre, and passes only while that is under half a frame.
-/// It does not read a node whose output keeps what the impulse left, such as a hysteresis, whose
-/// remanence never decays: [`fundamental_group_delay_is_latency`] does.
+/// of a linear-phase filter, or a pointwise curve of one. A circuit with a state of its own, such
+/// as a capacitor, adds its own delay to the centre, and passes only while that is under half a
+/// frame. It does not read a node whose output keeps what the impulse left, such as a hysteresis,
+/// whose remanence never decays: [`fundamental_group_delay_is_latency`] does.
 ///
 /// [`impulse_arrives_at_latency`] holds for a causal response, whose first frame is the latency. A
-/// linear-phase filter (a half-band oversampler, an interpolator) answers before its centre, and the
-/// centre of a symmetric response is the delay it has. The centre is the centroid of the energy,
-/// `sum(n y(n)^2) / sum(y(n)^2)` over the frames of the response, which is the centre of any response
-/// that is symmetric about a frame or a half frame, and a pointwise curve applied to a symmetric
-/// response keeps it symmetric. A declared latency is a whole number of frames, so a response whose
-/// centre is a half frame later (the mean of two inputs) declares the frame it rounds to: the bound is
-/// half a frame.
+/// linear-phase filter (a half-band oversampler, an interpolator) answers before its centre, and
+/// the centre of a symmetric response is the delay it has. The centre is the centroid of the
+/// energy, `sum(n y(n)^2) / sum(y(n)^2)` over the frames of the response, which is the centre of
+/// any response that is symmetric about a frame or a half frame, and a pointwise curve applied to a
+/// symmetric response keeps it symmetric. A declared latency is a whole number of frames, so a
+/// response whose centre is a half frame later (the mean of two inputs) declares the frame it
+/// rounds to: the bound is half a frame.
 ///
 /// A single frame of 1.0 is fed at frame 37 in blocks of at most 64 frames, for long enough for a
 /// response that ends as far after its centre as the latency is before it. Every plane of every
@@ -851,9 +851,9 @@ const BLOCKS_TO_REST_AGAIN: usize = 200;
 /// The blocks of sound before the silence of a [`SkipWrite`].
 const BLOCKS_BEFORE_THE_SILENCE: usize = 4;
 
-/// The script of a cell written while a node is skipped: four blocks of `signal`, `silent` blocks of
-/// silence on every input and `after` blocks of `signal`, the control inputs silent throughout. Each
-/// check says how many blocks before the sound it writes.
+/// The script of a cell written while a node is skipped: four blocks of `signal`, `silent` blocks
+/// of silence on every input and `after` blocks of `signal`, the control inputs silent throughout.
+/// Each check says how many blocks before the sound it writes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkipWrite {
     /// What every signal input reads while there is sound.
@@ -872,8 +872,8 @@ pub struct SkipWrite {
 }
 
 impl SkipWrite {
-    /// Noise of amplitude 0.5 in blocks of 64 frames, `silent` blocks of silence and 4 blocks of sound
-    /// after it.
+    /// Noise of amplitude 0.5 in blocks of 64 frames, `silent` blocks of silence and 4 blocks of
+    /// sound after it.
     #[must_use]
     pub const fn new(silent: usize) -> Self {
         Self {
@@ -953,8 +953,8 @@ const fn reference_pass(script: SkipWrite) -> Pass {
 /// calls it, and returns the output from that block on with whether each of those blocks was
 /// skipped.
 ///
-/// Panics unless the node was skipped in the block before the write, so it had reported idle and the
-/// write lands while it sleeps, and is called in the write's block.
+/// Panics unless the node was skipped in the block before the write, so it had reported idle and
+/// the write lands while it sleeps, and is called in the write's block.
 fn woken_from<F: Float>(
     instance: Instance<F>,
     config: RenderConfig,
@@ -1062,8 +1062,8 @@ fn written_at<F: Float, W: FnOnce() + 'static>(
 /// written 1, 2, 3 and 100 blocks before the sound comes back, and it is called in the write's
 /// block. The reference is the same node called for every block, so it never reports and runs the
 /// whole silence. The node moves on by the frames it was skipped for before it reads the cell, so a
-/// ramp the write starts is where a node called all along has it. A node whose clearing differs from
-/// running the silence gives a `bound` that covers what is left of its ring, and 0 otherwise.
+/// ramp the write starts is where a node called all along has it. A node whose clearing differs
+/// from running the silence gives a `bound` that covers what is left of its ring, and 0 otherwise.
 ///
 /// # Panics
 ///
@@ -1157,8 +1157,8 @@ impl CellWrite {
 /// # Panics
 ///
 /// When the list is not of `shape.controls + settings` writes, the node is not skipped up to a
-/// write, a write does not wake it, it is not skipped again where it has to be, or a sample is further than `bound` from the
-/// node called all along.
+/// write, a write does not wake it, it is not skipped again where it has to be, or a sample is
+/// further than `bound` from the node called all along.
 pub fn every_cell_wakes<F: Float>(
     mut make: impl FnMut() -> (Instance<F>, Vec<CellWrite>),
     shape: Shape,
@@ -1207,9 +1207,9 @@ pub fn every_cell_wakes<F: Float>(
 
 /// As [`write_while_skipped_is_heard`], against a stated figure, for a write that a node called
 /// through the silence would take differently (a rate, which moves a phase for as long as it is in
-/// force): `figure(write, plane, frame)` is what the output plane `plane` (the planes of the outputs
-/// counted one after the other) holds at graph frame `frame` after the silence, with the write at
-/// graph frame `write`.
+/// force): `figure(write, plane, frame)` is what the output plane `plane` (the planes of the
+/// outputs counted one after the other) holds at graph frame `frame` after the silence, with the
+/// write at graph frame `write`.
 ///
 /// The write lands 1, 2, 3 and 100 blocks before the sound and the node is called in its block, as
 /// there.
@@ -1293,8 +1293,8 @@ pub fn write_while_skipped_gives<F: Float, W: FnOnce() + 'static>(
 /// # Panics
 ///
 /// When the node is not skipped in the block before the event's, a sample before the event's frame
-/// differs from the node without it, the event changes nothing a listener could hear, or a sample is
-/// further than `bound` from the reference.
+/// differs from the node without it, the event changes nothing a listener could hear, or a sample
+/// is further than `bound` from the reference.
 pub fn event_while_skipped_is_heard<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     port: usize,
@@ -1363,22 +1363,23 @@ pub struct IdleSummary {
 /// comes after the ring-out.
 ///
 /// The rig runs `script` twice with every input of exact zeros marked silent, and gives the node
-/// the events of its event inputs in both. With
-/// [`honour_idle`](NodeRig::honour_idle) on it skips a block when the node reported idle on its
-/// last call, every input is silent in this one and no event arrives, and the skipped outputs are zeros, as in the
-/// renderer; with it off it calls every block. The outputs of the two must agree bit for bit in
-/// every block.
+/// the events of its event inputs in both. With [`honour_idle`](NodeRig::honour_idle) on it skips a
+/// block when the node reported idle on its last call, every input is silent in this one and no
+/// event arrives, and the skipped outputs are zeros, as in the renderer; with it off it calls every
+/// block. The outputs of the two must agree bit for bit in every block.
 ///
 /// That agreement is blind to a tail that is too short: a node that reports while it still rings
 /// clears its state in the call that reports, so the call is the same in both passes and the calls
 /// after it are zeros in both. The pass that calls every block is therefore also read against the
-/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that follows a control moving
-/// during the ring-out, an amplitude of 1e-5): every frame of the calls after one that reports idle, while every input stays
-/// silent and no event arrives, must be within the floor, of the loudest output so far (and of a full-scale 1.0), of what
-/// the node rests at. A plane rests at 0 where the last frame of the call that reports is within the floor, and at that
-/// frame where it is not, as a node naming a constant with `rest_audio` does. A node that reports before its output has
-/// died away either moves in the calls after or, its state cleared, falls silent after ending the call that reports above
-/// the floor; and a script that ends on such a call fails too.
+/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that
+/// follows a control moving during the ring-out, an amplitude of 1e-5): every frame of the calls
+/// after one that reports idle, while every input stays silent and no event arrives, must be within
+/// the floor, of the loudest output so far (and of a full-scale 1.0), of what the node rests at. A
+/// plane rests at 0 where the last frame of the call that reports is within the floor, and at that
+/// frame where it is not, as a node naming a constant with `rest_audio` does. A node that reports
+/// before its output has died away either moves in the calls after or, its state cleared, falls
+/// silent after ending the call that reports above the floor; and a script that ends on such a call
+/// fails too.
 ///
 /// The summary says how many calls the honouring pass skipped, so a test of a node that is meant to
 /// report idle asserts it did.
@@ -1412,9 +1413,9 @@ pub fn idle_is_honest<F: Float>(
 }
 
 /// The floor a report is read against: `Idle::FLOOR` of `tutti-nodes-idle` (120 dB down) with 20 dB
-/// of margin, as an amplitude. A tail follows the design the controls aim at, so a control that moves
-/// during the ring-out leaves the tail an estimate for the design it ends at, a few dB over the floor;
-/// a report that comes before the ring-out is tens of dB over it.
+/// of margin, as an amplitude. A tail follows the design the controls aim at, so a control that
+/// moves during the ring-out leaves the tail an estimate for the design it ends at, a few dB over
+/// the floor; a report that comes before the ring-out is tens of dB over it.
 const IDLE_FLOOR: f64 = 1e-5;
 
 /// Whether every input of `step` reads silence.
@@ -1639,9 +1640,9 @@ const FRAMES_AFTER_FIRST_CALL: usize = 16_384;
 /// oscillator, a grid of its own) is the graph's, wherever it was added.
 ///
 /// Both runs then read the same 16384 frames: noise on the signals, with the control inputs silent
-/// and with noise on them, and the events of the event inputs from frame `first` on (neither side is
-/// given an earlier one, as the inputs are silent up to `first`). Neither calls `make`'s `tweak` by the block, because the two scripts cut
-/// the stream before `first` differently; no cell moves.
+/// and with noise on them, and the events of the event inputs from frame `first` on (neither side
+/// is given an earlier one, as the inputs are silent up to `first`). Neither calls `make`'s `tweak`
+/// by the block, because the two scripts cut the stream before `first` differently; no cell moves.
 ///
 /// A node whose output depends on when it was added does not pass this check, and a test of its
 /// crate says why: a generator that reads no frame count (its phase counts the frames it has
@@ -1792,11 +1793,11 @@ fn widths_agree(
 /// `process` allocates and frees nothing.
 ///
 /// The script of [`writes_every_output_sample`] is called inside `assert_no_alloc`, which aborts
-/// the process on an allocation or a free, with the control inputs silent (marked and not) and
-/// with noise on them, and with the events of the event inputs; then a script of sound, a long silence and sound again, with the idle
-/// reports honoured, so the report, the skipped blocks and the first call after them are covered.
-/// It checks nothing unless the test binary installs `assert_no_alloc::AllocDisabler` as its
-/// global allocator:
+/// the process on an allocation or a free, with the control inputs silent (marked and not) and with
+/// noise on them, and with the events of the event inputs; then a script of sound, a long silence
+/// and sound again, with the idle reports honoured, so the report, the skipped blocks and the first
+/// call after them are covered. It checks nothing unless the test binary installs
+/// `assert_no_alloc::AllocDisabler` as its global allocator:
 ///
 /// ```no_run
 /// #[global_allocator]

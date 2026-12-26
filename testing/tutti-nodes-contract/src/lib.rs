@@ -1,73 +1,93 @@
-//! The checks every tutti node passes.
+//! Checks that every node passes: a test calls them on its node.
 //!
-//! A check takes `make`, a closure that builds a fresh [`Instance`] of the node each time it is
-//! called, the [`Shape`] of the node's audio ports and a `RenderConfig`; it panics with a message
-//! that names the failed rule. The checks run through [`NodeRig`](tutti_graph_node::testing::NodeRig):
-//! an input of exact zeros is marked silent with `silence_audio_input` where a check presents it as
-//! the renderer does an unwired one, and a node is skipped while idle with `honour_idle`.
+//! A *node* makes or changes sound in an audio graph. The graph relies on rules that the compiler
+//! cannot check, such as writing every output sample. Each function here checks one rule.
 //!
-//! A node under test has audio inputs, audio outputs, event inputs, event outputs and in-place ports.
-//! Its audio inputs are the signal inputs, of any width, followed by `controls` mono control
-//! inputs, and `signals` counts the signal inputs and the in-place audio ports. An in-place audio
-//! port is a signal input that comes after the others and an audio output that comes after the
-//! others; an in-place event port is an event input and an event output the same way. The events of its event inputs are part of the [`Instance`]
-//! ([`with_events`](Instance::with_events)), at frames of the script, and every check gives them to
-//! the node as the renderer does: each call gets the events that fall inside it, and a call with an
-//! event is never skipped. A check whose verdict rests on the events refuses a case that gives an
-//! event input none.
+//! # Examples
 //!
-//! A check that compares outputs compares the events of the event outputs with them, exactly: the
-//! same packets, word for word, at the same frames, port by port in the order the node gave them.
-//! The `bound` a check takes is for samples; no event may differ. The checks that compare a
-//! node's events, and [`process_does_not_allocate`], refuse a case in which an event output gives
-//! none. The checks of written samples, of non-finite input and of the latency of an impulse read audio
-//! alone; the latency of an event has checks of its own.
+//! A check takes a closure that builds a fresh [`Instance`] of the node, the [`Shape`] of its audio
+//! ports and a `RenderConfig`. It panics with a message that names the rule that failed:
+//!
+//! ```
+//! use tutti_buffers::ChannelMap;
+//! use tutti_graph_node::RenderConfig;
+//! use tutti_nodes_contract::{Instance, Shape, writes_every_output_sample};
+//! use tutti_nodes_gain::Gain;
+//! use tutti_units::Db;
+//!
+//! // One input that carries sound, then one mono control input.
+//! let shape = Shape { signals: 1, controls: 1 };
+//! let make = || Instance::new(Gain::<f32>::new(ChannelMap::MONO, Db::new(-6.0)).0);
+//! writes_every_output_sample(make, shape, RenderConfig::default());
+//! ```
+//!
+//! # How a node is driven
+//!
+//! The checks run a node alone with [`NodeRig`](tutti_graph_node::testing::NodeRig). Where a check
+//! presents an input as the graph presents one with no wire, it gives exact zeros and marks them
+//! silent. A node that reports idle is skipped where the check says so.
+//!
+//! The inputs that carry sound come first, of any width, followed by `controls` mono control
+//! inputs. `signals` counts the sound inputs and the in-place audio ports. An *in-place* port is
+//! one buffer used as input and output: it counts after the other inputs and after the other
+//! outputs. An in-place event port is an event input and an event output in the same way.
+//!
+//! The events of a node's event inputs are part of its [`Instance`]
+//! ([`with_events`](Instance::with_events)), at frames of the script. Each call gets the events
+//! that fall inside it, and a call with an event is never skipped. A check that depends on events
+//! refuses a case that gives an event input none.
+//!
+//! Checks that compare outputs also compare event outputs, exactly: the same packets, word for
+//! word, on the same frames, in the order each port gave them. A `bound` applies to samples only.
+//! Those checks, and [`process_does_not_allocate`], refuse a case in which an event output gives
+//! nothing. The checks of written samples, of non-finite input and of an impulse's latency read
+//! audio alone. The latency of an event has checks of its own.
+//!
+//! # The checks
 //!
 //! | Check | Rule |
 //! |---|---|
 //! | [`writes_every_output_sample`] | every sample of every output is written, on every call |
 //! | [`non_finite_input_does_not_latch`] | a NaN or an infinity is passed on and nothing is kept |
 //! | [`impulse_arrives_at_latency`] | the first response is at the declared latency |
-//! | [`impulse_is_centred_on_latency`] | the response of a linear-phase node is centred on the declared latency |
-//! | [`impulse_on_output_is_centred_on_latency`] | the same, on one audio output of a node that splits its input |
-//! | [`fundamental_group_delay_is_latency`] | the group delay of the fundamental of an oversampled rate-independent medium is the declared latency |
+//! | [`impulse_is_centred_on_latency`] | a linear-phase response is centred on the declared latency |
+//! | [`impulse_on_output_is_centred_on_latency`] | the same, on one output of a node that splits its input |
+//! | [`fundamental_group_delay_is_latency`] | the fundamental of an oversampled node is delayed by the declared latency |
 //! | [`event_arrives_at_latency`] | the first event an event gives is at the declared latency |
 //! | [`events_are_centred_on_latency`] | the events an event gives are centred on the declared latency |
-//! | [`idle_is_honest`] | honouring or dropping the idle reports gives the same bits, and a report comes after the ring-out |
-//! | [`write_while_skipped_is_heard`] | a cell written while the node is skipped is heard from the first call after it |
-//! | [`every_cell_wakes`] | a write to any one cell wakes a skipped node, which plays as one called all along |
-//! | [`event_while_skipped_is_heard`] | an event wakes a skipped node, acts from its frame on, and the node plays as one called all along |
+//! | [`idle_is_honest`] | skipping or not gives the same bits, and idle is reported after the tail |
+//! | [`write_while_skipped_is_heard`] | a knob turned while the node is skipped is heard at once |
+//! | [`every_cell_wakes`] | each knob wakes a skipped node, which plays as one called all along |
+//! | [`event_while_skipped_is_heard`] | an event wakes a skipped node and acts from its frame |
 //! | [`silent_control_equals_cell`] | a silent control input moves nothing |
-//! | [`output_does_not_depend_on_the_cut`] | the same stream gives the same bits in blocks of any length |
-//! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one called from frame 0 through silence |
-//! | [`f32_agrees_with_f64`] | the two widths play the same stream to within a stated bound |
-//! | [`f32_agrees_with_f64_over`] | the same over the first frames, for widths that part for good after them |
+//! | [`output_does_not_depend_on_the_cut`] | blocks of any length give the same bits |
+//! | [`first_call_equals_silence_before`] | a node first called mid-stream plays as one that heard silence before |
+//! | [`f32_agrees_with_f64`] | the two sample types agree within a stated bound |
+//! | [`f32_agrees_with_f64_over`] | the same over the first frames, for widths that part for good after |
 //! | [`process_does_not_allocate`] | `process` allocates and frees nothing |
-//! | [`events_stay_within_the_declared_rate`] | no event output goes past its declared rate, and no event is refused |
+//! | [`events_stay_within_the_declared_rate`] | no event output exceeds its rate, and none is refused |
 //!
-//! A sink (a meter, a tap) has no output for those checks to compare. It is checked by its
-//! readings, which the case reads through a [`Sink`]:
+//! A *sink*, such as a meter or a tap, has no output to compare. Its case reads it through a
+//! [`Sink`]:
 //!
 //! | Check | Rule |
 //! |---|---|
-//! | [`readings_do_not_depend_on_the_cut`] | the same stream gives the same readings at the same frames in blocks of any length |
-//! | [`idle_reports_keep_the_readings`] | honouring or dropping the idle reports gives the same readings |
-//! | [`f32_readings_agree_with_f64`] | the two widths publish the same readings to within a stated bound |
-//! | [`non_finite_input_leaves_readings_finite`] | a NaN or an infinity in the input leaves no reading that is NaN or `+inf` |
+//! | [`readings_do_not_depend_on_the_cut`] | blocks of any length give the same readings on the same frames |
+//! | [`idle_reports_keep_the_readings`] | skipping or not gives the same readings |
+//! | [`f32_readings_agree_with_f64`] | the two sample types agree within a stated bound |
+//! | [`non_finite_input_leaves_readings_finite`] | a NaN or an infinity in leaves no reading NaN or `+inf` |
 //!
-//! [`process_does_not_allocate`] applies to a sink as it stands.
+//! [`process_does_not_allocate`] applies to a sink as it is.
 //!
-//! The table of every node of the repository, with the latency each states, is the `table` test of
-//! this crate (N111); [`declaration_of`] reads what a node declares for it.
+//! # Other helpers
 //!
-//! The figures the test binaries of the node crates share are here too ([`script()`], [`played`], [`assert_near`],
-//! [`amplitude`], [`tone`], [`through_runner`] and the rest of the measuring helpers).
-//!
-//! What a test of a node that follows a transport is given (constructed songs and the place each has at
-//! every frame) is [`song`].
-//!
-//! What a test of a node driven by MIDI adds (the packets it is given, its outputs as streams) is
-//! [`midi`].
+//! - [`declaration_of`] reads the ports and latency a node declares.
+//! - [`script()`], [`played`], [`assert_near`], [`amplitude`], [`tone`] and [`through_runner`] are
+//!   what the node crates' tests measure with.
+//! - [`song`] makes songs for a node that follows a transport.
+//! - [`midi`] makes the MIDI packets for a node driven by MIDI.
+// The `table` test of this crate lists every node of the repository with the latency each states
+// (N111).
 #![forbid(unsafe_code)]
 
 mod check;

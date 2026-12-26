@@ -14,8 +14,8 @@ use tutti_graph_node::RenderConfig;
 /// compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Combine {
-    /// The value at the frame the reading is stamped with: the last reading of a slot at a frame both
-    /// cuts end a block on is the same, stamp and value.
+    /// The value at the frame the reading is stamped with: the last reading of a slot at a frame
+    /// both cuts end a block on is the same, stamp and value.
     Latest,
     /// The largest value within the call that wrote it (a peak of a block): the largest of the
     /// readings of a slot between two frames both cuts end a block on is the same.
@@ -193,8 +193,8 @@ fn combined(steps: &[Vec<SinkReading>], meet: &[bool]) -> Vec<SinkReading> {
 /// zeros is marked silent.
 ///
 /// `frames` frames of noise are played in stretches of `meet` frames, each stretch cut into blocks
-/// of 1, 7, 16, 17, 64 frames or the longest (the last of a stretch shorter), so that every cut ends
-/// a block on every multiple of `meet`. What the cuts must agree on there is stated by each
+/// of 1, 7, 16, 17, 64 frames or the longest (the last of a stretch shorter), so that every cut
+/// ends a block on every multiple of `meet`. What the cuts must agree on there is stated by each
 /// reading's [`Combine`]. The control inputs are silent (marked and not) and then carry noise. The
 /// cells stay where the constructor put them: the `tweak` of the [`Instance`] is not called, and a
 /// tweak at a frame is.
@@ -246,8 +246,8 @@ pub fn readings_do_not_depend_on_the_cut<F: Float>(
 /// stamps and values.
 ///
 /// The script is played twice with every input of exact zeros marked silent: with the reports
-/// honoured the node is skipped while it is idle, as the renderer skips it. A sink that reports idle
-/// while a reader expects its stamp or its stream to go on fails.
+/// honoured the node is skipped while it is idle, as the renderer skips it. A sink that reports
+/// idle while a reader expects its stamp or its stream to go on fails.
 ///
 /// # Panics
 ///

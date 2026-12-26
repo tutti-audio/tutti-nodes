@@ -79,8 +79,8 @@ impl<F: Float> Instance<F> {
     /// renderer gives them. Events at one frame keep the order they are given in, those of an
     /// earlier call of this method first.
     ///
-    /// The rig has room for one event per frame of the largest block in each call, and a check panics
-    /// past it.
+    /// The rig has room for one event per frame of the largest block in each call, and a check
+    /// panics past it.
     #[must_use]
     pub fn with_events(
         mut self,
@@ -149,10 +149,10 @@ impl<F: Float> Instance<F> {
         self
     }
 
-    /// Calls `tweak` once, immediately before the call that starts at `frame` of the script (counted
-    /// from the first block): a block of the script that `frame` falls inside is split in two calls
-    /// there, so the cells move at that frame whatever the script's blocks are. A stream cut another
-    /// way gives the same bits, and a check of the cut calls it.
+    /// Calls `tweak` once, immediately before the call that starts at `frame` of the script
+    /// (counted from the first block): a block of the script that `frame` falls inside is split in
+    /// two calls there, so the cells move at that frame whatever the script's blocks are. A stream
+    /// cut another way gives the same bits, and a check of the cut calls it.
     #[must_use]
     pub fn with_tweak_at(mut self, frame: u64, tweak: impl FnOnce() + 'static) -> Self {
         self.tweaks_at.push(TweakAt {
