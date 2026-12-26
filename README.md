@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) goes on from here and turns the volume down while the tone plays. To hear a graph on a sound card, use [tutti-cpal](https://github.com/tutti-audio/tutti-cpal).
+The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) goes on from here and turns the volume down while the tone plays. To hear a graph on a sound card, use [tutti-cpal](https://github.com/tutti-audio/tutti-audio-device/tree/main/crates/tutti-cpal).
 
 ## The crates
 
