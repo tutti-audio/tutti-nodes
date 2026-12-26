@@ -120,7 +120,7 @@ pub struct MidiDelayReadings {
 pub struct MidiDelayControls {
     /// The time or the beats between echoes.
     pub interval: IntervalControl,
-    /// The echoes of each note, at most [`MAX_REPEATS`].
+    /// The echoes of each note, at most [`MAX_REPEATS`](crate::MAX_REPEATS).
     pub repeats: Param<u8>,
     /// How much weaker each echo is: its velocity times this.
     pub decay: Param<Normalized>,
