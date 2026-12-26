@@ -78,8 +78,52 @@ fn the_level_is_over_every_output_and_send() {
     rig.handle.level.store(Amplitude::clamped(0.5));
     sends_at(&rig.buses(300, &[on(0, 60)]), 299, 0.5);
     rig.handle.level.store(Amplitude::clamped(1.0e9));
-    let buses = rig.buses(10, &[]);
-    near(buses[1][0][9] / MAX_LEVEL, level(0.5));
+    let buses = rig.buses(300, &[]);
+    near(buses[1][0][299] / MAX_LEVEL, level(0.5));
+}
+
+/// A new level is reached in a straight line over `GAIN_RAMP`, 240 frames at 48 kHz, so no two
+/// frames of a steady signal differ by more than the change over 240, in any block length.
+#[test]
+fn a_new_level_glides_over_every_output_and_send() {
+    for block in [1, 7, 256] {
+        let mut rig = Rig::new(SENDING, outputs(2));
+        rig.buses_in(block, 300, &[on(0, 60)]);
+        rig.handle.level.store(Amplitude::clamped(0.25));
+        let buses = rig.buses_in(block, 512, &[]);
+        for frame in 0..512 {
+            let line = 1.0 - 0.75 * ((frame + 1).min(240) as f64 / 240.0);
+            sends_at(&buses, frame, line);
+        }
+    }
+}
+
+/// A glide begun under a note goes on when the note is cut: the node does not rest, and a note
+/// that starts before the glide is over is on the line.
+#[test]
+fn a_glide_of_the_level_goes_on_past_the_end_of_its_notes() {
+    for block in [1, 16, 256] {
+        let mut rig = Rig::new(SENDING, outputs(2));
+        rig.honour_idle();
+        rig.buses_in(block, 300, &[on(0, 60)]);
+        rig.handle.level.store(Amplitude::clamped(0.25));
+        // All Sound Off: the voice fades over 64 frames.
+        rig.buses_in(block, 128, &[control(0, 120, 0)]);
+        let buses = rig.buses_in(block, 200, &[on(16, 60)]);
+        for frame in 16..200 {
+            let line = 1.0 - 0.75 * ((128 + frame + 1).min(240) as f64 / 240.0);
+            sends_at(&buses, frame, line);
+        }
+    }
+}
+
+/// A level set while no note sounds is there from the first frame of the next note.
+#[test]
+fn a_level_set_with_nothing_sounding_has_no_glide() {
+    let mut rig = Rig::new(SENDING, outputs(2));
+    rig.play(300, &[]);
+    rig.handle.level.store(Amplitude::clamped(0.25));
+    sends_at(&rig.buses(64, &[on(0, 60)]), 0, 0.25);
 }
 
 /// The control input is an offset in decibels of each frame.

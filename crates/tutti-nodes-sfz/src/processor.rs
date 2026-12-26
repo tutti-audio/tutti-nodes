@@ -194,6 +194,8 @@ pub(crate) struct SfzProcessor<F: Float> {
 struct Engine<F: Float> {
     events: EventInput,
     level: Control<Amplitude>,
+    /// The level on its way to the knob's value.
+    glide: Ramp<f64>,
     outputs: Box<[AudioOutput]>,
     set: Gauge<u64>,
     /// `set` as last read.
@@ -402,6 +404,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         let engine = Engine {
             events,
             level,
+            glide: Ramp::new(1.0).with_steps(ramp),
             outputs,
             set,
             taken,
@@ -1293,6 +1296,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     fn block(&mut self, table: &PlaceTable<Version<F>>, io: &mut Io<'_, '_, F>) {
         let first = io.output_frame().get();
         let frames = io.block_frames().get();
+        let level = self.level.value();
+        if level != self.glide.target() {
+            self.glide.retarget(level);
+            // With nothing sounding before this block there is nothing to click.
+            if self.voices.is_silent() {
+                self.glide.jump_to_target();
+            }
+        }
         self.mix.clear(0..frames);
         self.adopt(table, first);
         // There is one: the table always has the file new notes sound.
@@ -1311,8 +1322,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         let mut silent: ArrayVec<bool, BUSES> = ArrayVec::new();
         {
             let (inputs, mut outputs) = io.audio();
-            let steady = self.level.is_silent(&inputs);
-            let gain = self.level.value();
+            let glide = self.glide.block(Samples::new(frames));
+            let steady = self.level.is_silent(&inputs) && glide.blended() == Samples::ZERO;
+            let gain = glide.target();
             for (&port, bus) in self.outputs.iter().zip(&self.mix.planes) {
                 // Most buses of a node with many have nothing in them: no gain to apply.
                 let empty = bus
@@ -1334,7 +1346,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                         for (frame, (sample, &mixed)) in
                             plane.iter_mut().zip(&mix[..frames]).enumerate()
                         {
-                            *sample = mixed * F::from_design(self.level.value_at(&inputs, frame));
+                            let gain = self.level.apply_at(&inputs, glide.value_at(frame), frame);
+                            *sample = mixed * F::from_design(gain);
                         }
                     }
                 }
@@ -1382,7 +1395,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             for ramp in &mut self.sides {
                 ramp.jump_to_target();
             }
-            io.report_idle();
+            // A glide of the level still on its way keeps the node awake, so that a note that
+            // starts before it is over hears the rest of it.
+            if !self.glide.is_moving() {
+                io.report_idle();
+            }
         }
         // The file before is done with its last voice: nothing of a later block reaches it.
         self.former = self.former.filter(|&place| self.voices.pool.sounds(place));

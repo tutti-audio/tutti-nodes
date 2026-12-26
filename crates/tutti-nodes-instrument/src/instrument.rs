@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_general_midi::master;
 use tutti_graph_node::{
     AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
@@ -77,8 +77,10 @@ const OUTPUTS: usize = PLANES / 2;
 pub struct InstrumentControls {
     /// The volume of the whole output, as a linear gain: 1 changes nothing. 1 at first.
     ///
-    /// A new value is used from the next block, with no glide. A signal on the node's control input
-    /// is added to it in decibels, at every frame; a NaN or an infinity there is ignored.
+    /// A new value is read at the next block and reached in a straight line over [`GAIN_RAMP`],
+    /// in linear gain, so it does not click. With no note sounding it is there at once, as it is at
+    /// the first block. A signal on the node's control input is added to the value on its way, in
+    /// decibels, at every frame, with no glide of its own; a NaN or an infinity there is ignored.
     pub level: Param<Amplitude>,
     /// What the instrument has counted.
     #[controls(skip)]
@@ -479,6 +481,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         let core = Core {
             events,
             level,
+            glide: Ramp::new(Amplitude::UNITY.get()).with_steps(steps),
             outs,
             input: InputReader::new(self.group, self.rules.device),
             clock: FrameClock::new(rate),
@@ -514,6 +517,8 @@ struct InstrumentProcessor<F, V: InstrumentVoice, R> {
 struct Core<F, V: InstrumentVoice> {
     events: EventInput,
     level: Control<Amplitude>,
+    /// The level on its way to the knob's value.
+    glide: Ramp<f64>,
     outs: [AudioOutput; OUTPUTS],
     input: InputReader,
     clock: FrameClock,
@@ -847,6 +852,14 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
     ) {
         let first = io.output_frame().get();
         let frames = io.block_frames().get();
+        let level = self.level.value();
+        if level != self.glide.target() {
+            self.glide.retarget(level);
+            // With nothing sounding before this block there is nothing to click.
+            if self.table.is_empty() && self.fade.is_empty() {
+                self.glide.jump_to_target();
+            }
+        }
         for (range, events) in io.event_input(self.events).segments() {
             if !events.is_empty() {
                 let frame = first + range.start as u64;
@@ -876,8 +889,9 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         let mut unset = [false; EFFECT_OUTPUTS];
         {
             let (inputs, mut outputs) = io.audio();
-            let steady = self.level.is_silent(&inputs);
-            let gain = self.level.value();
+            let glide = self.glide.block(Samples::new(frames));
+            let steady = self.level.is_silent(&inputs) && glide.blended() == Samples::ZERO;
+            let gain = glide.target();
             for ((&output, sides), silent) in self
                 .outs
                 .iter()
@@ -893,7 +907,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                         let gain = if steady {
                             gain
                         } else {
-                            self.level.value_at(&inputs, frame)
+                            self.level.apply_at(&inputs, glide.value_at(frame), frame)
                         };
                         *sample = mixed * F::from_design(gain);
                     }
@@ -923,7 +937,13 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 io.silence_audio_output(output);
             }
         }
-        if silent == [true; OUTPUTS] && self.table.is_empty() && self.fade.is_empty() {
+        // A glide still on its way keeps the node awake, so that a note that starts before it is
+        // over hears the rest of it.
+        if silent == [true; OUTPUTS]
+            && self.table.is_empty()
+            && self.fade.is_empty()
+            && !self.glide.is_moving()
+        {
             // A setting moves only at an event, so it stands at what the last one left.
             for (&output, &value) in self.settings.iter().zip(&self.setting) {
                 if value != F::ZERO {

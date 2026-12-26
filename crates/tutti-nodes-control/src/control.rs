@@ -131,8 +131,48 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
         if inputs.is_silent(self.port) {
             return self.value();
         }
+        self.apply_at(inputs, self.cell.load().get(), frame)
+    }
+
+    /// Returns `base` moved by the input on frame `frame` of the block, kept inside the range.
+    ///
+    /// It is for a node that does not take the knob's value as it is, such as one that glides to
+    /// it: `base` stands where the knob's value would. A silent input moves nothing.
+    ///
+    /// # Panics
+    ///
+    /// As [`value_at`](Self::value_at).
+    ///
+    /// # Examples
+    ///
+    /// In a processor, where `gliding` is the node's own value on this frame:
+    ///
+    /// ```
+    /// use tutti_graph_node::AudioInputs;
+    /// use tutti_nodes_control::Control;
+    /// use tutti_units::Hz;
+    ///
+    /// fn cutoff_at(
+    ///     cutoff: &Control<Hz>,
+    ///     inputs: &AudioInputs<'_, '_, f32>,
+    ///     gliding: f64,
+    ///     frame: usize,
+    /// ) -> f64 {
+    ///     cutoff.apply_at(inputs, gliding, frame)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn apply_at<F: Float>(
+        &self,
+        inputs: &AudioInputs<'_, '_, F>,
+        base: f64,
+        frame: usize,
+    ) -> f64 {
+        if inputs.is_silent(self.port) {
+            return self.clamped(base);
+        }
         let offset = inputs.get(self.port).plane(0)[frame].into();
-        self.clamped(self.offset.apply(self.cell.load().get(), offset))
+        self.clamped(self.offset.apply(base, offset))
     }
 
     /// Returns the control input over some frames of the block, as a signal for a DSP processor.

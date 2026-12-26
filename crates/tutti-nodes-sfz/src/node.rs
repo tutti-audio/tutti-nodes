@@ -241,7 +241,10 @@ impl Default for SfzConfig {
 /// # Level, Master Volume and Balance
 ///
 /// The level ([`SfzHandle::level`] and its control input) is over every output, sends among them,
-/// at most [`MAX_LEVEL`]. A new level is used from the next block, with no glide.
+/// at most [`MAX_LEVEL`]. A new level is read at the next block and reached in a straight line, in
+/// linear gain, over [`GAIN_RAMP`](crate::GAIN_RAMP), so it does not click. With no note sounding
+/// it is there at once, as it is at the first block. The control input is added to the level on its
+/// way, at every frame, with no glide of its own.
 ///
 /// Master Volume, by General MIDI 2's square law, and Master Balance, over the left and right of
 /// each output ([`balance_gains`](tutti_general_midi::master::balance_gains)), are over every

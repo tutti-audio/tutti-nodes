@@ -85,9 +85,9 @@
 //! A voice's controls move the notes that are sounding, mostly in a straight line over
 //! [`GAIN_RAMP`], so they do not click. Each voice's page says when a change is heard.
 //!
-//! The instrument's own [`level`](InstrumentControls::level) works differently. It takes a new
-//! value at the next block in one step, with no glide. A signal wired to its control input is added
-//! in decibels, at every frame.
+//! The instrument's own [`level`](InstrumentControls::level) does the same: it reaches a new value
+//! in a straight line over [`GAIN_RAMP`], and with no note sounding it is there at once. A signal
+//! wired to its control input is added in decibels, at every frame.
 //!
 //! A MIDI controller, such as the volume of a channel, is a message like a note. It acts from its
 //! frame, and what it does is up to the voice.

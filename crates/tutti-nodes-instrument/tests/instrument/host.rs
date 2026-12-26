@@ -3,8 +3,8 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use crate::support::{
-    BLOCK, Level, One, assert_stream, control, instrument, off, on, real_time, rules, sent,
-    streams, sysex,
+    BLOCK, Level, One, assert_stream, centred, control, initial, instrument, off, on, real_time,
+    rules, sent, streams, sysex,
 };
 use tutti_events::Timed;
 use tutti_nodes_contract::midi::{midi2_ump, pitch_bend, timed};
@@ -19,19 +19,6 @@ use tutti_voice_allocation::{Order, Steal};
 /// left, 64 the centre, 127 hard right).
 fn angle(value: u8) -> f64 {
     FRAC_PI_2 * f64::from(value.saturating_sub(1)) / 126.0
-}
-
-/// The gain of a channel at its initial Volume of 100 and Expression of 127 (GM2 sections
-/// 3.3.4 and 3.3.6): each proportional to the square of its value, read on 14 bits with an LSB
-/// of 0 out of 16383.
-fn initial() -> f64 {
-    (100.0 * 128.0 / 16383.0 * (127.0 * 128.0 / 16383.0_f64)).powi(2)
-}
-
-/// What each side of a centred channel at its initial levels gives for `keys`.
-fn centred(keys: &[u8]) -> f64 {
-    let sum: f64 = keys.iter().map(|&key| f64::from(key) / 1000.0).sum();
-    sum * initial() * FRAC_PI_4.cos()
 }
 
 fn played(events: impl IntoIterator<Item = Timed<Ump>>, blocks: usize) -> [Vec<f64>; 2] {

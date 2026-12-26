@@ -11,6 +11,7 @@ mod effects;
 mod fed;
 mod host;
 mod keys;
+mod level;
 mod lfo;
 mod replies;
 mod sound;

@@ -2,6 +2,7 @@
 //! instrument.
 
 use core::num::NonZeroUsize;
+use std::f64::consts::FRAC_PI_4;
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
@@ -9,7 +10,7 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_nodes_instrument::{
-    ChannelStrip, Instrument, InstrumentVoice, VoiceChannel, VoiceOutputs,
+    ChannelStrip, Instrument, InstrumentControls, InstrumentVoice, VoiceChannel, VoiceOutputs,
 };
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice::{self, NoteNumber};
@@ -31,6 +32,19 @@ pub(crate) const SHAPE: Shape = Shape {
     signals: 0,
     controls: 1,
 };
+
+/// The gain of a channel at its initial Volume of 100 and Expression of 127 (GM2 sections
+/// 3.3.4 and 3.3.6): each proportional to the square of its value, read on 14 bits with an LSB
+/// of 0 out of 16383.
+pub(crate) fn initial() -> f64 {
+    (100.0 * 128.0 / 16383.0 * (127.0 * 128.0 / 16383.0_f64)).powi(2)
+}
+
+/// What each side of a centred channel at its initial levels gives for `keys`.
+pub(crate) fn centred(keys: &[u8]) -> f64 {
+    let sum: f64 = keys.iter().map(|&key| f64::from(key) / 1000.0).sum();
+    sum * initial() * FRAC_PI_4.cos()
+}
 
 /// A voice that writes `(key + bend) / 1000` while its note is on and ends at once on a
 /// release, so the output of a centred channel says which keys sound. A [`ChannelStrip`] places
@@ -131,7 +145,14 @@ pub(crate) fn rules(polyphony: usize) -> VoiceConfig {
 }
 
 pub(crate) fn instrument(polyphony: usize) -> Instrument<Level, One> {
-    Instrument::new(rules(polyphony), One, Level::default()).0
+    instrument_and_controls(polyphony, Level::default()).0
+}
+
+pub(crate) fn instrument_and_controls(
+    polyphony: usize,
+    voice: Level,
+) -> (Instrument<Level, One>, InstrumentControls) {
+    Instrument::new(rules(polyphony), One, voice)
 }
 
 /// A MIDI 2.0 message to the first channel of the first Group, at `frame`.
