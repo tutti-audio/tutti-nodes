@@ -18,8 +18,8 @@
 //! use tutti_voice_allocation::tutti_ump::midi2::{ChannelVoice, Velocity};
 //! use tutti_voice_allocation::tutti_ump::{Group, Message, Ump};
 //! use tutti_voice_allocation::{
-//!     DeviceId, Input, InputReader, Patch, Strike, VoiceAllocator, VoiceCommand, VoiceConfig,
-//!     VoiceSpec,
+//!     DeviceId, Input, InputReader, Instant, Patch, Reading, Strike, VoiceAllocator,
+//!     VoiceCommand, VoiceConfig, VoiceSpec,
 //! };
 //!
 //! // Your instrument says which voices a note starts: here, one.
@@ -38,7 +38,12 @@
 //! let note_on = ChannelVoice::note_on(middle_c, Velocity::CENTER);
 //! let packet = Ump::from(Message::midi2(MidiChannel::MIN, note_on));
 //!
-//! let Some(Input::Midi2(channel, message)) = reader.read(packet) else { unreachable!() };
+//! // The reader reads no clock: you give it the time the packet arrived.
+//! let Some(Reading { input: Input::Midi2(channel, message), .. }) =
+//!     reader.read(packet, Instant::from_micros(0))
+//! else {
+//!     unreachable!()
+//! };
 //! // The closure says how loud each voice is. There is none yet.
 //! let commands = allocator.receive(channel, message, &OneVoice, |_| None);
 //! let [VoiceCommand::Start { key, .. }] = *commands else { unreachable!() };
@@ -53,9 +58,9 @@
 //!   [`VoiceConfig`].
 //! - **To choose the sounds of a note**, implement [`Patch`].
 //! - **To read packets**, use an [`InputReader`].
-//! - **To follow a device that goes quiet**, use
-//!   [`receive_active_sensing`](VoiceAllocator::receive_active_sensing), with a [`FrameClock`]
-//!   for the times.
+//! - **To follow a device that goes quiet**, turn the voices off
+//!   ([`turn_voices_off`](VoiceAllocator::turn_voices_off)) when the [`InputReader`] says the
+//!   input timed out. A [`FrameClock`] makes its times from audio frames.
 //!
 //! # What it understands
 //!
@@ -92,7 +97,7 @@ mod phase;
 mod table;
 mod voicing;
 
-pub use edge::{FrameClock, Input, InputReader};
+pub use edge::{FrameClock, Input, InputReader, Reading};
 pub use note_id::NoteId;
 pub use phase::Phase;
 pub use table::{NoteStart, NoteVoice, VoiceTable};

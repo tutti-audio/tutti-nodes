@@ -1,7 +1,6 @@
 //! `VoiceTable`: the allocator's commands carried out on preallocated slots.
 
 use std::num::NonZeroUsize;
-use std::time::Duration;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi1::MidiChannel;
@@ -12,7 +11,7 @@ use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::{Addressed, gm};
 use tutti_voice_allocation::{
-    Glide, Instant, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
+    Glide, NoteStart, NoteVoice, Order, Steal, VoiceConfig, VoiceTable, Zones,
 };
 
 use super::support::{ALL, One, general_midi, note_on};
@@ -189,11 +188,11 @@ fn a_fork_has_no_sounding_voice_and_plays_on_its_own() {
     assert_eq!(keys(&table), [60]);
 }
 
-/// The zones and the Active Sensing timeout reach the table's voices: a
-/// configuration cuts the voice of a channel that enters the zone, and a silence
-/// releases the rest.
+/// The zones and turning the voices off reach the table's voices: a
+/// configuration cuts the voice of a channel that enters the zone, and turning
+/// them off releases the rest.
 #[test]
-fn zones_and_a_timeout_reach_the_voices() {
+fn zones_and_turning_voices_off_reach_the_voices() {
     let mut table = table(4, Steal::Never);
     let member = MidiChannel::new(1).unwrap();
     table.receive(member, note_on(60), &One, &());
@@ -207,12 +206,8 @@ fn zones_and_a_timeout_reach_the_voices() {
     assert_eq!(keys(&table), [] as [u8; 0]);
 
     table.receive(member, note_on(64), &One, &());
-    let start = Instant::from_micros(0);
-    table.receive_active_sensing(start, &());
-    table.receive_other(start + Duration::from_millis(100), &());
-    table.on_timeout(start + Duration::from_millis(331), &());
     assert!(table.iter().all(|v| !v.released));
-    table.on_timeout(table.allocator().deadline().unwrap(), &());
+    table.turn_voices_off(&());
     assert!(table.iter().all(|v| v.released));
     assert_eq!(keys(&table), [64]);
 }

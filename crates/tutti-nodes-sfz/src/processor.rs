@@ -8,7 +8,6 @@ use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::master;
 use tutti_graph_node::{AudioOutput, EventInput, Io, Processor};
 use tutti_midi_set::Set;
-use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::{MidiChannel, U7, reset_all_controllers};
@@ -29,7 +28,7 @@ use tutti_units::{
 use tutti_universal_sysex::Universal;
 use tutti_universal_sysex::device_control;
 use tutti_universal_sysex::universal::{NonRealTime, RealTime};
-use tutti_voice_allocation::{FrameClock, Input, InputReader};
+use tutti_voice_allocation::{self as allocation, FrameClock, Input, InputReader};
 
 use crate::bus::{BUSES, Buses, SENDS};
 use crate::channel::{Channel, Surroundings};
@@ -207,7 +206,6 @@ struct Engine<F: Float> {
     sides: [Ramp<f64>; 2],
     input: InputReader,
     clock: FrameClock,
-    sensing: Monitor,
     rate: SampleRate,
     channels: Box<[Channel; 16]>,
     /// The channels as the file before has them: the same but for the controllers no message
@@ -412,7 +410,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             sides: core::array::from_fn(|_| Ramp::new(1.0).with_steps(ramp)),
             input: InputReader::new(config.group, config.device),
             clock: FrameClock::new(rate),
-            sensing: Monitor::new(),
             rate,
             channels: Box::new([channel; 16]),
             former_channels: Box::new([channel; 16]),
@@ -1123,19 +1120,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     fn read(&mut self, files: &mut Files<'_, F>, ump: Ump, frame: u64) {
-        let Some(input) = self.input.read(ump) else {
+        let Some(allocation::Reading { timed_out, input }) =
+            self.input.read(ump, self.clock.instant(frame))
+        else {
             return;
         };
-        let now = self.clock.instant(frame);
-        // A System Reset ends Active Sensing too.
-        let ends_sensing = matches!(input, Input::SystemReset);
         let heard = match input {
-            Input::ActiveSensing => {
-                if self.sensing.receive_active_sensing(now) {
-                    self.silent_input(files, frame);
-                }
-                return;
-            }
             Input::Universal(addressed) => {
                 self.tuner.hear_universal(*addressed);
                 match addressed.message {
@@ -1162,11 +1152,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             },
             Input::Other => Heard::Nothing,
         };
-        if self.sensing.receive_other(now) {
+        if timed_out {
             self.silent_input(files, frame);
-        }
-        if ends_sensing {
-            self.sensing = Monitor::new();
         }
         match heard {
             Heard::Said {
@@ -1189,16 +1176,13 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// mix, releasing every key at the frame the input has been silent too long.
     fn render(&mut self, files: &mut Files<'_, F>, first: u64, range: core::ops::Range<usize>) {
         let mut start = range.start;
-        if let Some(deadline) = self.sensing.deadline() {
+        if let Some(deadline) = self.input.deadline() {
             let timeout = self.clock.frame(deadline);
             if timeout < first + range.end as u64 {
                 // Before the range's end, so it fits in `usize`.
                 let at = (timeout.saturating_sub(first) as usize).max(start);
                 self.render_span(files, first, start..at);
-                if self
-                    .sensing
-                    .on_timeout(self.clock.instant(first + at as u64))
-                {
+                if self.input.on_timeout(self.clock.instant(first + at as u64)) {
                     self.silent_input(files, first + at as u64);
                 }
                 start = at;

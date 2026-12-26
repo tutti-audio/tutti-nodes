@@ -14,7 +14,7 @@
 //! Reading order: [`VoiceConfig`] (the declared differences, in `config`), [`VoiceCommand`]
 //! (what comes out, in `command`), then `VoiceAllocator::receive` here, which carries each
 //! of the receiver's events out through `poly`, `mono` and `release`. `channels`, `zones`,
-//! `tuning`, `sensing` and `chase` hold what else an instrument asks or tells the core.
+//! `tuning`, `silence` and `chase` hold what else an instrument asks or tells the core.
 //!
 //! # What the instrument tells the core
 //!
@@ -67,11 +67,9 @@
 //!
 //! # Active Sensing
 //!
-//! The core reads no clock. The caller passes the time of each Active Sensing
-//! ([`VoiceAllocator::receive_active_sensing`]) and of any other input
-//! ([`VoiceAllocator::receive_other`]), and calls
-//! [`VoiceAllocator::on_timeout`] at [`VoiceAllocator::deadline`]; a silence of
-//! over 330 ms turns every voice off.
+//! The core reads no clock and keeps no time. An
+//! [`InputReader`](crate::InputReader) judges the silence after Active Sensing,
+//! and the caller then calls [`VoiceAllocator::turn_voices_off`].
 //!
 //! # Rules of this crate's own
 //!
@@ -107,11 +105,10 @@ use tutti_general_midi::mpe::{Event, Receiver, Scope};
 use tutti_general_midi::receiver::{Config, Event as Plain, InitializedMode, Program};
 use tutti_general_midi::{INITIAL_VALUES, chorus, portamento_time, reverb};
 use tutti_midi_set::Set;
-use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::receiver::{self as channel_notes, Overlap};
-use tutti_midi1::{Instant, MidiChannel, U7};
+use tutti_midi1::{MidiChannel, U7};
 use tutti_mpe::{Layout, Zones};
 use tutti_ump::controller_state::{ControllerState, InitialValues};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
@@ -133,7 +130,7 @@ mod config;
 mod mono;
 mod poly;
 mod release;
-mod sensing;
+mod silence;
 #[cfg(test)]
 mod tests;
 mod tuning;
@@ -246,8 +243,6 @@ pub struct VoiceAllocator<L = Zones> {
     receiver: Receiver<NoteId, L>,
     /// What the last message [`receive`](Self::receive) read reaches.
     scope: Option<Scope>,
-    /// The Active Sensing of the input.
-    sensing: Monitor,
     /// What the receiver said of the message being read.
     received: Vec<Event<NoteId>>,
     /// Sorted by id: voices are appended as they start.
@@ -290,7 +285,6 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
             rules: self.rules,
             receiver: self.receiver.clone(),
             scope: self.scope,
-            sensing: self.sensing,
             received: Vec::with_capacity(self.received.capacity()),
             notes,
             next: self.next,
@@ -363,7 +357,6 @@ impl<L: Layout> VoiceAllocator<L> {
         Self {
             receiver,
             scope: None,
-            sensing: Monitor::new(),
             received: Vec::with_capacity(Receiver::<NoteId, L>::max_events(&config)),
             notes: Vec::with_capacity(polyphony + 1),
             // A change of a whole zone says each voice's pitch from its Member
@@ -382,7 +375,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// Returns the allocator to its power-up condition.
     ///
     /// Every note, pedal, controller, pitch bend and per-note controller is forgotten, the Master
-    /// Volume, Balance and Tuning return to their defaults, and Active Sensing is forgotten. The
+    /// Volume, Balance and Tuning return to their defaults. The
     /// MPE zones return to those given to [`with_layout`](Self::with_layout). The stored tuning
     /// programs are kept, and voice ids are not reused.
     ///
@@ -391,7 +384,6 @@ impl<L: Layout> VoiceAllocator<L> {
         self.notes.clear();
         self.receiver.reset();
         self.scope = None;
-        self.sensing = Monitor::new();
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the controllers.

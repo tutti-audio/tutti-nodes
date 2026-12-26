@@ -7,7 +7,7 @@ use tutti_ump::midi1::channel_voice;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::SampleRate;
 use tutti_universal_sysex::DeviceId;
-use tutti_voice_allocation::{FrameClock, Input, InputReader, Instant};
+use tutti_voice_allocation::{FrameClock, Input, InputReader, Instant, Reading};
 
 fn group(number: u8) -> Group {
     Group::new(number).unwrap()
@@ -32,20 +32,82 @@ fn note(on: u8) -> Ump {
 #[test]
 fn a_reader_reads_its_group_alone_and_tells_each_packet_apart() {
     let mut reader = InputReader::new(group(1), DeviceId::DEFAULT);
-    assert_eq!(reader.read(note(0)), None);
-    assert!(matches!(reader.read(note(1)), Some(Input::Midi1(channel, _)) if channel.get() == 3));
+    let now = Instant::from_micros(0);
+    let read = |input| {
+        Some(Reading {
+            timed_out: false,
+            input,
+        })
+    };
+    assert_eq!(reader.read(note(0), now), None);
+    assert!(matches!(
+        reader.read(note(1), now),
+        Some(Reading { input: Input::Midi1(channel, _), .. }) if channel.get() == 3
+    ));
     assert_eq!(
-        reader.read(real_time(1, RealTime::ActiveSensing)),
-        Some(Input::ActiveSensing)
+        reader.read(real_time(1, RealTime::ActiveSensing), now),
+        read(Input::Other)
     );
     assert_eq!(
-        reader.read(real_time(1, RealTime::Reset)),
-        Some(Input::SystemReset)
+        reader.read(real_time(1, RealTime::Reset), now),
+        read(Input::SystemReset)
     );
     assert_eq!(
-        reader.read(real_time(1, RealTime::TimingClock)),
-        Some(Input::Other)
+        reader.read(real_time(1, RealTime::TimingClock), now),
+        read(Input::Other)
     );
+}
+
+/// The packet `reader` of Group 0 reads at `at` microseconds: whether it came too late.
+fn timed_out(reader: &mut InputReader, ump: Ump, at: u64) -> bool {
+    reader
+        .read(ump, Instant::from_micros(at))
+        .expect("a packet of the Group")
+        .timed_out
+}
+
+/// MIDI 1.0: until Active Sensing has arrived no silence counts; after it, input of the Group
+/// must follow within 330 ms, and a later packet says it came too late, once.
+#[test]
+fn a_reader_times_the_input_out_330_ms_after_active_sensing() {
+    let sensing = real_time(0, RealTime::ActiveSensing);
+    let other = real_time(0, RealTime::TimingClock);
+    let mut reader = InputReader::new(group(0), DeviceId::DEFAULT);
+    assert!(!timed_out(&mut reader, other, 0));
+    assert!(!timed_out(&mut reader, other, 5_000_000));
+    assert_eq!(reader.deadline(), None);
+
+    assert!(!timed_out(&mut reader, sensing, 0));
+    assert_eq!(reader.deadline(), Some(Instant::from_micros(330_001)));
+    assert!(!timed_out(&mut reader, other, 200_000));
+    assert_eq!(reader.deadline(), Some(Instant::from_micros(530_001)));
+    // Another Group's packet moves nothing and tells nothing.
+    assert_eq!(reader.read(note(1), Instant::from_micros(400_000)), None);
+    assert_eq!(reader.deadline(), Some(Instant::from_micros(530_001)));
+    assert!(!reader.on_timeout(Instant::from_micros(530_000)));
+    assert!(reader.on_timeout(Instant::from_micros(530_001)));
+    assert_eq!(reader.deadline(), None);
+    assert!(!timed_out(&mut reader, other, 2_000_000));
+
+    // A packet that is late says so, and Active Sensing that is late starts the time again.
+    for late in [other, sensing] {
+        assert!(!timed_out(&mut reader, sensing, 0));
+        assert!(timed_out(&mut reader, late, 330_001));
+    }
+    assert_eq!(reader.deadline(), Some(Instant::from_micros(660_002)));
+}
+
+/// A System Reset ends Active Sensing: the power-up condition has had none.
+#[test]
+fn a_system_reset_ends_the_readers_active_sensing() {
+    let mut reader = InputReader::new(group(0), DeviceId::DEFAULT);
+    assert!(!timed_out(
+        &mut reader,
+        real_time(0, RealTime::ActiveSensing),
+        0
+    ));
+    assert!(!timed_out(&mut reader, real_time(0, RealTime::Reset), 100));
+    assert_eq!(reader.deadline(), None);
 }
 
 /// The first frame at or after an instant: MIDI 1.0 p.32's 330 ms is frame 15840 at 48 kHz,

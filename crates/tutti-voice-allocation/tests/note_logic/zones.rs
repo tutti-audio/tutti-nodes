@@ -1,7 +1,6 @@
 //! MPE zones on input and Active Sensing, as the voices hear them.
 
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::time::Duration;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_ci_profiles::mpe::{ChannelResponse, Zone, ZoneSet};
@@ -18,7 +17,7 @@ use tutti_ump::midi2::{
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::universal::{Reader, Received};
 use tutti_voice_allocation::{
-    Instant, NoteControl, Patch, Scope, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    NoteControl, Patch, Scope, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
     VoiceSpec, Zones,
 };
 
@@ -378,36 +377,18 @@ fn the_profiles_zones_are_taken_as_a_layout() {
     assert_eq!(released(&send(0, control_change(64, 0))), [id]);
 }
 
-/// A silence of over 330 ms after Active Sensing releases every voice, those a
-/// pedal keeps too; other input moves the deadline, and late input brings the
-/// releases with it.
+/// Turning the voices off, as a timed out input does, releases every voice, those a pedal
+/// keeps too.
 #[test]
-fn an_active_sensing_timeout_turns_the_voices_off() {
-    let start = Instant::from_micros(0);
-    let over = Duration::from_micros(330_001);
+fn turning_the_voices_off_releases_every_voice() {
     let mut core = VoiceAllocator::new(rules());
-    assert_eq!(core.deadline(), None);
-    assert_eq!(core.receive_active_sensing(start), []);
-    assert_eq!(core.deadline(), Some(start + over));
-
     let damped = strike(&mut core, 0, 60);
     let down = strike(&mut core, 9, 36);
     receive(&mut core, 0, control_change(64, 127));
     receive(&mut core, 0, note_off(60));
-    let later = start + Duration::from_millis(200);
-    assert_eq!(core.receive_other(later), []);
-    assert_eq!(core.deadline(), Some(later + over));
-    assert_eq!(core.on_timeout(start + over), []);
-    assert_eq!(released(core.on_timeout(later + over)), [damped, down]);
-    assert_eq!(core.deadline(), None);
-
-    core.receive_active_sensing(start);
+    assert_eq!(released(core.turn_voices_off()), [damped, down]);
     let again = strike(&mut core, 1, 64);
-    assert_eq!(released(core.receive_other(start + over)), [again]);
-
-    core.receive_active_sensing(start);
-    core.reset();
-    assert_eq!(core.deadline(), None);
+    assert_eq!(released(core.turn_voices_off()), [again]);
 }
 
 /// The zones a core is built with are what `reset` returns it to, whatever a
@@ -470,10 +451,9 @@ fn a_chase_carries_the_zones() {
 /// Zones, their messages and the timeout allocate nothing, with every voice
 /// sounding, and in a copy too.
 #[test]
-fn zones_and_active_sensing_allocate_nothing() {
+fn zones_and_turning_voices_off_allocate_nothing() {
     let original = VoiceAllocator::new(rules());
     let mut core = original.clone();
-    let start = Instant::from_micros(0);
     assert_no_alloc(|| {
         for round in 0..20u8 {
             let level = |_: VoiceId| Some(Amplitude::UNITY);
@@ -481,7 +461,6 @@ fn zones_and_active_sensing_allocate_nothing() {
                 std::hint::black_box(core.receive(channel(on), voice, &One, level).len());
             };
             send(&mut core, 0, configuration(7 + round % 2));
-            core.receive_active_sensing(start);
             send(&mut core, 0, control_change(64, 127));
             for on in 1..=15 {
                 send(&mut core, on, note_on(40 + on + round % 3));
@@ -502,7 +481,7 @@ fn zones_and_active_sensing_allocate_nothing() {
                 send(&mut core, on, note_on(60 + on));
             }
             send(&mut core, 0, control_change(123, 0));
-            std::hint::black_box(core.on_timeout(start + Duration::from_secs(1)).len());
+            std::hint::black_box(core.turn_voices_off().len());
             std::hint::black_box(core.set_layout(Some(zones(5))).len());
             std::hint::black_box(core.set_layout(None).len());
         }

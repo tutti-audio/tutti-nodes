@@ -10,7 +10,7 @@ use tutti_universal_sysex::Addressed;
 use tutti_universal_sysex::tuning::{KeyTable, NoSuchTuning};
 
 use crate::{
-    Glide, Instant, Layout, NoteControl, Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    Glide, Layout, NoteControl, Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
     VoiceSpec, Zones,
 };
 
@@ -475,28 +475,11 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
         execute(&mut self.active, &mut self.free, commands, context);
     }
 
-    /// Notes an Active Sensing message at `now`, and carries out what the allocator says.
+    /// Releases every voice and carries out what the allocator says.
     ///
-    /// See [`VoiceAllocator::receive_active_sensing`] for an example.
-    pub fn receive_active_sensing(&mut self, now: Instant, context: &V::Context) {
-        let commands = self.allocator.receive_active_sensing(now);
-        execute(&mut self.active, &mut self.free, commands, context);
-    }
-
-    /// Notes other input at `now`, and carries out what the allocator says.
-    ///
-    /// See [`VoiceAllocator::receive_active_sensing`] for an example.
-    pub fn receive_other(&mut self, now: Instant, context: &V::Context) {
-        let commands = self.allocator.receive_other(now);
-        execute(&mut self.active, &mut self.free, commands, context);
-    }
-
-    /// Releases every voice if the input has been silent too long at `now`.
-    ///
-    /// Call it at [`deadline`](VoiceAllocator::deadline). See
-    /// [`VoiceAllocator::receive_active_sensing`] for an example.
-    pub fn on_timeout(&mut self, now: Instant, context: &V::Context) {
-        let commands = self.allocator.on_timeout(now);
+    /// See [`VoiceAllocator::turn_voices_off`] for an example.
+    pub fn turn_voices_off(&mut self, context: &V::Context) {
+        let commands = self.allocator.turn_voices_off();
         execute(&mut self.active, &mut self.free, commands, context);
     }
 

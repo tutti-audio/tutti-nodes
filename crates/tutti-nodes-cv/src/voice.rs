@@ -15,8 +15,8 @@ use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Steal,
-    Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, Reading,
+    Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
 };
 
 /// Every note is one voice.
@@ -544,14 +544,16 @@ impl<N: Notes> Voice<N> {
     /// The output frame at which the input has been silent too long, if Active Sensing has
     /// arrived.
     pub(crate) fn deadline_frame(&self) -> Option<u64> {
-        self.allocator.deadline().map(|at| self.clock.frame(at))
+        self.input.deadline().map(|at| self.clock.frame(at))
     }
 
     /// Turns the voices off if the input has been silent too long at output frame `frame`.
     pub(crate) fn on_timeout(&mut self, frame: u64) {
-        let commands = self.allocator.on_timeout(self.clock.instant(frame));
-        // A timeout releases voices and moves no per-note controller.
-        self.notes.follow(commands, frame, &mut |_, _| {});
+        if self.input.on_timeout(self.clock.instant(frame)) {
+            // A timeout releases voices and moves no per-note controller.
+            let commands = self.allocator.turn_voices_off();
+            self.notes.follow(commands, frame, &mut |_, _| {});
+        }
     }
 
     /// Reads one packet at output frame `frame`, telling `expression` what it did to the
@@ -562,16 +564,11 @@ impl<N: Notes> Voice<N> {
         frame: u64,
         mut expression: impl FnMut(usize, Expression),
     ) -> Option<Heard> {
-        let input = self.input.read(ump)?;
-        let now = self.clock.instant(frame);
-        // Every message of the Group is one the Active Sensing rule hears, whatever its channel.
-        if input == Input::ActiveSensing {
-            let commands = self.allocator.receive_active_sensing(now);
+        let Reading { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
+        if timed_out {
+            let commands = self.allocator.turn_voices_off();
             self.notes.follow(commands, frame, &mut expression);
-            return None;
         }
-        let commands = self.allocator.receive_other(now);
-        self.notes.follow(commands, frame, &mut expression);
         let (channel, message) = match input {
             Input::Universal(&addressed) => {
                 return Some(self.universal(addressed, frame, &mut expression));

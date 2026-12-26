@@ -1,5 +1,6 @@
 //! Reading packets for an instrument: which are its own, and the time of a frame.
 
+use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
 use tutti_midi1::system::{self, RealTime};
 use tutti_midi1::{Instant, MidiChannel};
@@ -11,8 +12,8 @@ use tutti_universal_sysex::{Addressed, DeviceId};
 
 /// Turns a count of audio frames into the times that Active Sensing is judged by.
 ///
-/// A *frame* is one sample for each channel of a stream. [`VoiceAllocator`] reads no clock, so
-/// you give it an [`Instant`] with each message; this type makes one from the frame the message
+/// A *frame* is one sample for each channel of a stream. An [`InputReader`] reads no clock, so
+/// you give it an [`Instant`] with each packet; this type makes one from the frame the packet
 /// arrived at. Frame 0 is the start of the clock.
 ///
 /// # Examples
@@ -27,8 +28,6 @@ use tutti_universal_sysex::{Addressed, DeviceId};
 /// assert_eq!(clock.instant(48_000), Instant::from_micros(1_000_000));
 /// assert_eq!(clock.frame(Instant::from_micros(1_000_000)), 48_000);
 /// ```
-///
-/// [`VoiceAllocator`]: crate::VoiceAllocator
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameClock {
     sample_rate: SampleRate,
@@ -54,7 +53,7 @@ impl FrameClock {
     /// Returns the first frame whose time is `at` or later.
     ///
     /// Use it to find the frame at which to call
-    /// [`VoiceAllocator::on_timeout`](crate::VoiceAllocator::on_timeout).
+    /// [`InputReader::on_timeout`].
     ///
     /// See [`FrameClock`] for an example.
     #[must_use]
@@ -70,14 +69,9 @@ impl FrameClock {
 
 /// What one packet means to an instrument.
 ///
-/// An [`InputReader`] returns it. See there for an example.
+/// An [`InputReader`] returns it, in a [`Reading`]. See the reader for an example.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input<'a> {
-    /// Active Sensing, a message a device repeats to say it is still connected (`FEH`).
-    ///
-    /// Give it to [`receive_active_sensing`](crate::VoiceAllocator::receive_active_sensing) and do
-    /// nothing else with it.
-    ActiveSensing,
     /// A Universal System Exclusive message for this device or for all devices.
     ///
     /// These are standard messages such as Master Volume and tuning. Pass it to
@@ -97,10 +91,22 @@ pub enum Input<'a> {
     ///
     /// Pass both to [`receive`](crate::VoiceAllocator::receive).
     Midi2(MidiChannel, ChannelVoice),
-    /// Any other packet of the Group.
+    /// Any other packet of the Group, Active Sensing among them.
     ///
-    /// It counts as input for Active Sensing and needs nothing more.
+    /// The reader has counted it for Active Sensing, and it needs nothing more.
     Other,
+}
+
+/// One packet of the reader's Group, as [`InputReader::read`] returns it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading<'a> {
+    /// Whether the input had been silent too long after Active Sensing when the packet
+    /// arrived. Turn every voice off
+    /// ([`turn_voices_off`](crate::VoiceAllocator::turn_voices_off)) before you apply
+    /// [`input`](Self::input).
+    pub timed_out: bool,
+    /// What the packet is.
+    pub input: Input<'a>,
 }
 
 /// Reads the packets of one Group for an instrument.
@@ -109,9 +115,12 @@ pub enum Input<'a> {
 /// belongs to one of 16 *Groups*, which work like separate cables. The reader takes the packets
 /// of its Group and says what each one is.
 ///
-/// Every [`Input`] except [`Input::ActiveSensing`] counts for the Active Sensing rule. Call
-/// [`VoiceAllocator::receive_other`](crate::VoiceAllocator::receive_other), or the
-/// [`VoiceTable`](crate::VoiceTable) method of that name, before you apply it.
+/// *Active Sensing* is a message that a device repeats so that a broken cable is noticed. Once
+/// one has arrived, more input of the Group must follow within 330 ms, or every voice is to be
+/// turned off (MIDI 1.0, Active Sensing; General MIDI 2 section 5.1). The reader keeps that
+/// time: [`read`](Self::read) says when a packet came too late, and while none comes, call
+/// [`on_timeout`](Self::on_timeout) at the [`deadline`](Self::deadline). A System Reset ends
+/// the rule until Active Sensing arrives again.
 ///
 /// # Examples
 ///
@@ -121,16 +130,34 @@ pub enum Input<'a> {
 /// use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
 /// use tutti_ump::midi2::{ChannelVoice, Velocity};
 /// use tutti_ump::{Group, Message, Ump};
-/// use tutti_voice_allocation::{DeviceId, Input, InputReader};
+/// use tutti_voice_allocation::{DeviceId, Input, InputReader, Instant, Reading};
 ///
 /// let note = ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::CENTER);
 /// let packet = Ump::from(Message::midi2(MidiChannel::MIN, note)); // on the first Group
 ///
 /// let mut reader = InputReader::new(Group::MIN, DeviceId::DEFAULT);
-/// assert_eq!(reader.read(packet), Some(Input::Midi2(MidiChannel::MIN, note)));
+/// let now = Instant::from_micros(0);
+/// let read = Reading { timed_out: false, input: Input::Midi2(MidiChannel::MIN, note) };
+/// assert_eq!(reader.read(packet, now), Some(read));
 ///
 /// let mut elsewhere = InputReader::new(Group::new(1).unwrap(), DeviceId::DEFAULT);
-/// assert_eq!(elsewhere.read(packet), None);
+/// assert_eq!(elsewhere.read(packet, now), None);
+/// ```
+///
+/// Active Sensing followed by a second of silence:
+///
+/// ```
+/// use tutti_midi1::system::{Message as SystemMessage, RealTime};
+/// use tutti_ump::{Group, Message, Ump};
+/// use tutti_voice_allocation::{DeviceId, InputReader, Instant};
+///
+/// let sensing = Message::System(Group::MIN, SystemMessage::RealTime(RealTime::ActiveSensing));
+/// let mut reader = InputReader::new(Group::MIN, DeviceId::DEFAULT);
+/// reader.read(Ump::from(sensing), Instant::from_micros(0));
+/// let deadline = reader.deadline().unwrap();
+/// assert!(!reader.on_timeout(Instant::from_micros(deadline.as_micros() - 1)));
+/// assert!(reader.on_timeout(deadline));
+/// assert_eq!(reader.deadline(), None);
 /// ```
 #[derive(Debug)]
 pub struct InputReader {
@@ -139,6 +166,8 @@ pub struct InputReader {
     /// The last Universal System Exclusive message, which [`Input::Universal`] lends: it is
     /// many times the size of any other packet's reading.
     message: Option<Addressed>,
+    /// The Active Sensing of the Group.
+    sensing: Monitor,
 }
 
 impl InputReader {
@@ -154,33 +183,41 @@ impl InputReader {
             group,
             reader: Reader::new(group, device),
             message: None,
+            sensing: Monitor::new(),
         }
     }
 
-    /// Returns what `ump` means, or `None` if it belongs to another Group or to none.
+    /// Returns what `ump`, which arrived at `now`, means, or `None` if it belongs to another
+    /// Group or to none.
     ///
     /// See [`InputReader`] for an example.
-    pub fn read(&mut self, ump: Ump) -> Option<Input<'_>> {
+    pub fn read(&mut self, ump: Ump, now: Instant) -> Option<Reading<'_>> {
         if ump.group() != Some(self.group) {
             return None;
         }
         let decoded = ump.decode();
         if let Ok(Message::System(_, system::Message::RealTime(RealTime::ActiveSensing))) = decoded
         {
-            return Some(Input::ActiveSensing);
+            return Some(Reading {
+                timed_out: self.sensing.receive_active_sensing(now),
+                input: Input::Other,
+            });
         }
+        let timed_out = self.sensing.receive_other(now);
         // The reader takes every other packet: a message that is no part of a System Exclusive
         // message ends an open one (M2-104 section 7.7.1).
         if let Some(received) = self.reader.push(ump) {
-            return Some(match received {
+            let input = match received {
                 Received::Message(addressed) => Input::Universal(self.message.insert(addressed)),
                 // A Machine Control command in error: an instrument is no transport.
                 Received::CommandErrors { .. } => Input::Other,
-            });
+            };
+            return Some(Reading { timed_out, input });
         }
-        Some(match decoded {
+        let input = match decoded {
             Ok(Message::System(_, system::Message::RealTime(RealTime::Reset))) => {
                 self.reader.reset();
+                self.sensing = Monitor::new();
                 Input::SystemReset
             }
             Ok(Message::Midi1ChannelVoice(address, message)) => {
@@ -190,6 +227,26 @@ impl InputReader {
                 Input::Midi2(address.channel, message)
             }
             _ => Input::Other,
-        })
+        };
+        Some(Reading { timed_out, input })
+    }
+
+    /// Returns when to call [`on_timeout`](Self::on_timeout) if no packet of the Group arrives
+    /// before.
+    ///
+    /// It is `None` until Active Sensing has arrived, and after a timeout. See [`InputReader`]
+    /// for an example.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        self.sensing.deadline()
+    }
+
+    /// Returns `true` if the input has been silent too long at `now`: turn every voice off.
+    ///
+    /// It returns `true` once for a silence, and `false` before the
+    /// [`deadline`](Self::deadline). See [`InputReader`] for an example.
+    #[must_use = "a timed out input turns off all voices"]
+    pub fn on_timeout(&mut self, now: Instant) -> bool {
+        self.sensing.on_timeout(now)
     }
 }

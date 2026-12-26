@@ -21,8 +21,8 @@ use tutti_ump::{Form, Group, Ump, sysex7};
 use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
 use tutti_universal_sysex::tuning::KeyTable;
 use tutti_voice_allocation::{
-    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, VoiceConfig,
-    VoiceTable,
+    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, Reading,
+    VoiceConfig, VoiceTable,
 };
 
 use crate::channel::VoiceChannel;
@@ -585,13 +585,10 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         context: &V::Context,
         feed: &mut dyn VoiceFeed<V>,
     ) -> Option<Addressed> {
-        let input = self.input.read(ump)?;
-        let now = self.clock.instant(frame);
-        if input == Input::ActiveSensing {
-            self.table.receive_active_sensing(now, context);
-            return None;
+        let Reading { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
+        if timed_out {
+            self.table.turn_voices_off(context);
         }
-        self.table.receive_other(now, context);
         // What each channel's voices are sounding at, which the message may move.
         let allocator = self.table.allocator();
         let sounding: [Modulation; CHANNELS] = core::array::from_fn(|index| {
@@ -650,14 +647,15 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         feed: &mut dyn VoiceFeed<V>,
     ) {
         let mut start = range.start;
-        if let Some(deadline) = self.table.allocator().deadline() {
+        if let Some(deadline) = self.input.deadline() {
             let timeout = self.clock.frame(deadline);
             if timeout < first + range.end as u64 {
                 // Before the range's end, so it fits in `usize`.
                 let at = (timeout.saturating_sub(first) as usize).max(start);
                 self.render_span(start..at, context, feed);
-                self.table
-                    .on_timeout(self.clock.instant(first + at as u64), context);
+                if self.input.on_timeout(self.clock.instant(first + at as u64)) {
+                    self.table.turn_voices_off(context);
+                }
                 self.aim();
                 start = at;
             }
