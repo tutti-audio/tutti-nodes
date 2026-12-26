@@ -267,7 +267,11 @@ fn publish_as_they_come(publisher: &Publisher<Transport>) -> impl FnMut(u64) {
         let due = changes().into_iter().filter(|(frame, _)| *frame == start);
         let mut changed = false;
         for (_, command) in due {
-            changed |= machine.command(command, now).expect("a command").is_some();
+            changed |= machine
+                .command(command, now)
+                .expect("a command")
+                .transport
+                .is_some();
         }
         changed |= machine.advance(now).is_some();
         if changed {

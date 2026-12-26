@@ -165,7 +165,7 @@ impl App {
     /// of the transport.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
         let now = Frame::new(self.now as u64);
-        if let Some(transport) = self.machine.command(command, now)? {
+        if let Some(transport) = self.machine.command(command, now)?.transport {
             self.transport.publish(transport.clone());
         }
         Ok(())

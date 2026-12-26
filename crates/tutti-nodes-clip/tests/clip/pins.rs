@@ -77,7 +77,12 @@ fn a_queued_jump_is_kept_before_it_is_near() {
         to: Beat::new(4.0),
         at: At::Frame(at),
     };
-    let queued = machine.command(seek, Frame::ZERO).unwrap().unwrap().clone();
+    let queued = machine
+        .command(seek, Frame::ZERO)
+        .unwrap()
+        .transport
+        .unwrap()
+        .clone();
     let source = MemorySource::new(ramps(LONG, 1));
     let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), queued);
     streamed.handle.set(whole(LONG)).unwrap();
@@ -110,7 +115,12 @@ fn frames_composed_past_a_queued_seek_are_not_missing() {
         to: Beat::new(8.0),
         at: At::Frame(at),
     };
-    let queued = machine.command(seek, Frame::ZERO).unwrap().unwrap().clone();
+    let queued = machine
+        .command(seek, Frame::ZERO)
+        .unwrap()
+        .transport
+        .unwrap()
+        .clone();
     let source = MemorySource::new(ramps(LONG, 1));
     let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), queued);
     // It starts on beat 2, which is the seek's frame, and lasts a beat.

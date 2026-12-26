@@ -155,7 +155,7 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
             10 => {
                 // A seek queued far enough ahead to be primed for, or not, on a frame or on a
                 // beat; before it lands it is left to come, overtaken, moved by a new tempo or
-                // cancelled by a stop, or a loop changes under it.
+                // met by a stop, or a loop changes under it.
                 let ahead = 64 + random.below(12_000);
                 let beat = rig
                     .transport

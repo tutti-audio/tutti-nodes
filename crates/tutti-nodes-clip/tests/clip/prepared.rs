@@ -25,7 +25,7 @@ fn at_the_head(capacity: StreamCapacity) -> (Streaming, Machine) {
 /// locate count.
 fn give(streamed: &mut Streaming, machine: &mut Machine, now: usize, command: Command) -> Locates {
     let now = Frame::new(now as u64);
-    if let Some(transport) = machine.command(command, now).unwrap() {
+    if let Some(transport) = machine.command(command, now).unwrap().transport {
         streamed.transport.publish(transport.clone());
     }
     machine.advance(now);

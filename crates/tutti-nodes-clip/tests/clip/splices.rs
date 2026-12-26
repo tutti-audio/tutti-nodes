@@ -164,6 +164,7 @@ fn a_scheduled_start_is_exact() {
             Frame::ZERO,
         )
         .unwrap()
+        .transport
         .unwrap()
         .clone();
     let mut rig = Rig::mono(queued, ramp_clip(0.0));

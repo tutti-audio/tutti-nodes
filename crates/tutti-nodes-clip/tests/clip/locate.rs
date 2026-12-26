@@ -30,7 +30,7 @@ impl Session {
 
     fn give(&mut self, command: Command) {
         let now = self.now();
-        if let Some(transport) = self.machine.command(command, now).unwrap() {
+        if let Some(transport) = self.machine.command(command, now).unwrap().transport {
             for rig in &mut self.clips {
                 rig.publish(transport.clone());
             }

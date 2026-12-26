@@ -178,7 +178,7 @@ pub(crate) fn give(
     command: Command,
     now: Frame,
 ) {
-    if let Some(queued) = machine.command(command, now).expect("a command") {
+    if let Some(queued) = machine.command(command, now).expect("a command").transport {
         transport.publish(queued.clone());
     }
     apply_due(machine, transport, now);

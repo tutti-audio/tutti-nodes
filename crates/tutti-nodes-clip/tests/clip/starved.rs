@@ -233,7 +233,12 @@ fn a_queued_seek_is_loaded_ahead_and_one_told_too_late_is_counted() {
             to: Beat::new(4.0),
             at: At::Frame(at),
         };
-        let queued = machine.command(seek, Frame::ZERO).unwrap().unwrap().clone();
+        let queued = machine
+            .command(seek, Frame::ZERO)
+            .unwrap()
+            .transport
+            .unwrap()
+            .clone();
         let mut streamed = clip_of_ramp(playing(0, 0.0));
         if told {
             streamed.transport.publish(queued);

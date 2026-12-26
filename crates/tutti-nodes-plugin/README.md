@@ -98,7 +98,7 @@ fn play(
     spare: Samples,
 ) -> Result<(), CommandError> {
     let from = rendered + latency + spare;
-    if let Some(changed) = machine.command(Command::Play { at: At::NextBlock }, from)? {
+    if let Some(changed) = machine.command(Command::Play { at: At::NextBlock }, from)?.transport {
         transport.publish(changed.clone());
     }
     Ok(())

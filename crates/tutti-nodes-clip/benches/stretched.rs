@@ -289,7 +289,7 @@ fn main() {
                         At::Frame(Frame::new(due))
                     },
                 };
-                if let Some(queued) = machine.command(seek, now).expect("a seek") {
+                if let Some(queued) = machine.command(seek, now).expect("a seek").transport {
                     transport.publish(queued.clone());
                 }
             }
