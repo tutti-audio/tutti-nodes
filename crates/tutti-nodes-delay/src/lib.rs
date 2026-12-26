@@ -68,7 +68,7 @@
 //! ```
 //! use tutti_nodes_delay::tutti_buffers::ChannelMap;
 //! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
-//! use tutti_music::NoteDuration;
+//! use tutti_nodes_delay::tutti_music::NoteDuration;
 //! use tutti_nodes_delay::tutti_timeline::Transport;
 //! use tutti_nodes_delay::{DelayTime, FeedbackDelay, NoteTimes, TransportPublisher};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -200,6 +200,8 @@ pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayCon
 pub use tutti_buffers;
 /// Delay times in seconds or in note lengths, and why one is refused, re-exported.
 pub use tutti_dsp_delay_line;
+/// The note lengths a [`NoteTimes`] is made of, re-exported.
+pub use tutti_dsp_delay_line::tutti_music;
 /// A delay time, in seconds or as note lengths.
 pub use tutti_dsp_delay_line::{DelayTime, NoteTimes};
 /// The sweep settings of the chorus, flanger and phaser, re-exported.
