@@ -11,6 +11,7 @@ use tutti_units::{Hz, Q, SampleRate};
 
 /// Which signal a node measures to decide how much gain to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Key {
     /// The signal itself.
     Own,
@@ -25,6 +26,7 @@ pub enum Key {
 ///
 /// The filter is on the detector's side alone, so the signal is not filtered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum KeyFilterKind {
     /// A second-order high-pass: the key without its low frequencies, so that a bass note does not
     /// drive the gain.

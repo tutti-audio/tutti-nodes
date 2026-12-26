@@ -30,3 +30,5 @@ assert_eq!(declaration.audio_outputs().len(), 1);
 ```
 
 The crate adapts generators of `tutti-dsp-synthesis` to the node interface and holds none of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

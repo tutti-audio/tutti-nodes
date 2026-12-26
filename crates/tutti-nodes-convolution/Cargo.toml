@@ -15,6 +15,10 @@ exclude.workspace = true
 # `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`), and so does the FFT.
 std-only = true
 
+[features]
+# `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
+serde = ["dep:serde", "tutti-units/serde"]
+
 [lints]
 workspace = true
 
@@ -39,12 +43,15 @@ tutti-rt-metrics.workspace = true
 tutti-rt-seqlock.workspace = true
 # The `Error` derive of the error types.
 thiserror.workspace = true
+serde = { workspace = true, optional = true }
 
 # The model of the swap of a response, under `--cfg loom`.
 [target.'cfg(loom)'.dependencies]
 loom = "0.7.3"
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

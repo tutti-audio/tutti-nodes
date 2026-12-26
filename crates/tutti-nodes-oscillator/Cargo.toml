@@ -22,6 +22,8 @@ workspace = true
 # `design_min_blep_table`, which designs the step of a `MinBlepOscillator`'s table: the minimum-phase
 # design of `tutti-dsp-fir`, behind that crate's `fft` feature.
 min-blep-design = ["dep:tutti-dsp-fir", "dep:thiserror", "tutti-dsp-fir/fft"]
+# `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
+serde = ["dep:serde", "tutti-dsp-chaos/serde", "tutti-dsp-noise/serde", "tutti-dsp-oscillator/serde"]
 
 [dependencies]
 # The count of refused coefficient changes and of orbits put back, which `ChaosReadings` holds.
@@ -51,8 +53,11 @@ tutti-dsp-chaos = { workspace = true, features = ["param"] }
 tutti-dsp-fir = { workspace = true, optional = true }
 # The `Error` derive of `MinBlepDesignError`.
 thiserror = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }

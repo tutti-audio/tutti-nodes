@@ -15,6 +15,10 @@ exclude.workspace = true
 # `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
 std-only = true
 
+[features]
+# `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
+serde = ["dep:serde", "tutti-dsp-synthesis/serde"]
+
 [lints]
 workspace = true
 
@@ -35,8 +39,11 @@ tutti-buffers.workspace = true
 tutti-dsp-synthesis.workspace = true
 # `Offset`, how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 # The contract of a range-checked type.
 tutti-test-support.workspace = true
 # The checks every node passes.

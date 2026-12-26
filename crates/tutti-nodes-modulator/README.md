@@ -37,3 +37,5 @@ Each of the four reports idle like any other node: the tremolo, the auto-pan and
 `Tremolo::synced` and `AutoPan::synced` lock the wave to the song position of a published transport (`tutti_timeline::Transport`) instead: a cycle of a length in beats (`division`, in `SyncedTremoloControls` and `SyncedAutoPanControls`) starts on each line of the transport's grid, a loop wrap or a seek takes the phase with it, and a stopped transport holds it. A synced node has no rate cell and no rate input.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

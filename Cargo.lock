@@ -1660,6 +1660,7 @@ name = "tutti-dsp-chaos"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "tutti-param",
  "tutti-units",
 ]
@@ -1669,6 +1670,7 @@ name = "tutti-dsp-delay-line"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1683,6 +1685,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
  "num-complex",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -1701,6 +1704,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "num-complex",
  "realfft",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-analysis",
@@ -1776,6 +1780,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
  "libm",
+ "serde",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
@@ -1810,6 +1815,7 @@ name = "tutti-dsp-quantization"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-noise",
@@ -1823,6 +1829,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "libm",
  "num-complex",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1838,6 +1845,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "rand_core",
  "rand_xoshiro",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -1866,6 +1874,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
  "num-complex",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1879,6 +1888,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "num-complex",
  "realfft",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -1898,6 +1908,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
  "realfft",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-analysis",
@@ -1939,6 +1950,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f7
 dependencies = [
  "num-complex",
  "realfft",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-fir",
@@ -1955,6 +1967,7 @@ name = "tutti-dsp-time-varying-delay"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=084cf4f64936fa1de08f75478ec80c42f08d0ddf#084cf4f64936fa1de08f75478ec80c42f08d0ddf"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -2471,6 +2484,8 @@ dependencies = [
  "arc-lend",
  "assert_no_alloc",
  "loom",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-fir",
@@ -2499,6 +2514,8 @@ name = "tutti-nodes-cv"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-events",
@@ -2519,6 +2536,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -2540,6 +2559,8 @@ name = "tutti-nodes-distortion"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
@@ -2559,6 +2580,8 @@ name = "tutti-nodes-dynamics"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-dynamics",
  "tutti-dsp-interpolation",
@@ -2589,6 +2612,8 @@ name = "tutti-nodes-filter"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-analog-filter",
  "tutti-dsp-delay-line",
@@ -2609,6 +2634,8 @@ name = "tutti-nodes-gain"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph-node",
@@ -2634,6 +2661,8 @@ dependencies = [
  "bytemuck",
  "rtrb",
  "rubato",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-events",
  "tutti-graph-node",
@@ -2684,6 +2713,8 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "bytemuck",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-analysis",
  "tutti-dsp-dynamics",
@@ -2705,6 +2736,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
@@ -2750,6 +2783,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-dynamics",
  "tutti-dsp-interpolation",
@@ -2774,6 +2809,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-modulator",
@@ -2795,6 +2832,8 @@ name = "tutti-nodes-oscillator"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-chaos",
@@ -2846,6 +2885,8 @@ name = "tutti-nodes-resonator"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
@@ -2863,6 +2904,8 @@ name = "tutti-nodes-reverb"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -2951,6 +2994,8 @@ name = "tutti-nodes-spatial"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
@@ -2969,6 +3014,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -2991,6 +3038,8 @@ dependencies = [
  "assert_no_alloc",
  "rtrb",
  "rubato",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-aiff",
  "tutti-buffers",
@@ -3009,6 +3058,8 @@ name = "tutti-nodes-synthesis"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-fir",
@@ -3458,6 +3509,7 @@ dependencies = [
  "libm",
  "num-complex",
  "rustfft",
+ "serde",
  "thiserror",
  "tutti-units",
 ]

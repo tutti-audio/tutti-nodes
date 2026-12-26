@@ -16,6 +16,7 @@ use tutti_units::{Mix, Samples, Tail};
 /// The kind of voice whose vowel table a [`FormantFilter`] plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Voice {
     /// A bass voice.
     Bass,
@@ -32,6 +33,7 @@ pub enum Voice {
 /// A vowel of the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Vowel {
     /// The vowel of "father".
     A,

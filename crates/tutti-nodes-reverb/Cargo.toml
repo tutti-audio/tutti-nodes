@@ -27,6 +27,8 @@ fft = [
     "tutti-dsp-reverb/fft",
     "tutti-dsp-stft/fft",
 ]
+# `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+serde = ["tutti-dsp-reverb/serde", "tutti-dsp-stft?/serde"]
 
 [dependencies]
 # `ResponseSlot` and its runner: the convolver of the convolution reverb and the swap of its response.
@@ -55,6 +57,9 @@ tutti-dsp-interpolation.workspace = true
 tutti-dsp-spatial.workspace = true
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde.workspace = true
+serde_json.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

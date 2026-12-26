@@ -56,3 +56,5 @@ band that lifts it and a leveller whose gain is cut): those report once the runn
 state, which is where the silence leaves it. The multiband reports once its crossover (whose tail the dsp reads from the poles of its sections) and its band gains have rung out. A write to any cell wakes a skipped node (`Processor::wakes`): it moves on by the frames skipped, then reads the cell, and plays as a node called all along does. A node does not clear, or report, while a ramp is going that the clear would cut short or that nothing moves over skipped frames.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Key`, `KeyFilterKind`, `Detection`, and the settings of `tutti-dsp-dynamics`.

@@ -11,6 +11,7 @@ use tutti_units::{Db, Hz, Q, SampleRate};
 /// What an [`EqBand`] does to the signal around its frequency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BandShape {
     /// A bell: the gain at the frequency, 1 far from it.
     Peak,

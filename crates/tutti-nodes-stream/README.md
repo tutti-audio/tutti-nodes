@@ -66,3 +66,5 @@ user give up. It starts no thread, blocks only in the source and the sink, and r
 run on the audio thread.
 
 The crate needs `std` (`rubato` does).
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

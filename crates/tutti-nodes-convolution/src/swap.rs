@@ -23,6 +23,8 @@ use tutti_units::{Db, Latency, Samples, Seconds, Tail};
 ///
 /// The default takes responses no longer than the first and fades over 50 ms.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Swap {
     /// The frames of the longest response a set may bring: the input's history is kept this far
     /// back. Under the first response's own length it is that length.

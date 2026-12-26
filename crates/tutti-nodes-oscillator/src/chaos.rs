@@ -88,6 +88,7 @@ pub struct ChaosReadings {
 /// does not contain is refused by [`Chaos::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChaosSystem {
     /// The logistic map from `start`, in `(0, 1)`.
     Logistic {

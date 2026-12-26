@@ -15,6 +15,10 @@ exclude.workspace = true
 # `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
 std-only = true
 
+[features]
+# `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
+serde = ["dep:serde", "tutti-units/serde"]
+
 [lints]
 workspace = true
 
@@ -41,8 +45,11 @@ rtrb.workspace = true
 rubato.workspace = true
 # `NoUninit`, the bound of the value of a gauge, for `ClockRatio`; `Pod`, of the value of `InletPositions`' cell.
 bytemuck.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

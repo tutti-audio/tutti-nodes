@@ -44,6 +44,7 @@ const MAX_STEP: f64 = 0.25;
     what = "a bandwidth from 0.001 to 1 Hz",
     valid = |raw| raw.get() >= 0.001 && raw.get() <= 1.0
 ))]
+#[cfg_attr(feature = "serde", unit(Serde))]
 pub struct LoopBandwidth(Hz);
 
 impl LoopBandwidth {

@@ -47,6 +47,7 @@ pub struct SweptDelayControls {
 /// The numbers a [`synced`](SweptDelay::synced) swept delay starts at: a [`Sweep`] without its
 /// rate, which a synced node does not have. The length of its cycle, in beats, is its rate.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SyncedSweep {
     /// The delay the sweep is centred on.
     pub centre: Seconds,

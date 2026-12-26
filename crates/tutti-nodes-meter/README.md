@@ -35,3 +35,5 @@ assert_eq!(controls.readings.channel(0).and_then(|r| r.value()), None);
 ```
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Level`.

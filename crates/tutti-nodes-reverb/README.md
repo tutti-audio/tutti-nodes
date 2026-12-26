@@ -33,3 +33,6 @@ With the `fft` feature, `Shimmer<F>` is the dsp's shimmer as a node: the network
 With the `fft` feature, `ConvolutionReverb<F>` is a room's impulse response as a node: the same pre-delay, width and wet level around `tutti-nodes-convolution`, with a dry level (silent by default), over a response for each channel or a matrix (true stereo, or mono into a stereo room). It takes a new response while it renders, through the `ResponseHandle` it is made with.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes: those of `tutti-dsp-reverb` and, with `fft`, of
+`tutti-dsp-stft`.

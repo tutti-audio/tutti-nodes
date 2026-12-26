@@ -20,6 +20,7 @@ use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 
 /// What one output of a [`ControllersToCv`] follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Signal {
     /// A Control Change of the channel, `0..=1`.
     ///

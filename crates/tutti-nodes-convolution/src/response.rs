@@ -12,6 +12,7 @@ use tutti_units::{Db, Latency, SampleRate, Samples, Tail};
 
 /// How the first partition of a response is run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Head {
     /// As a direct filter, so the convolution has no latency; it costs a partition of multiply-adds
     /// a frame for each path.
@@ -25,6 +26,8 @@ pub enum Head {
 ///
 /// The default is partitions of 512 frames with a direct [`Head`], so no latency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 pub struct Partitioning {
     /// The frames of a partition.
     pub partition: Samples,

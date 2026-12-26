@@ -39,12 +39,17 @@ tutti-dsp-spatial = { workspace = true, features = ["param"] }
 
 # `FftFloat`, the float bound of the HRTF renderer's convolver.
 tutti-dsp-fir = { workspace = true, optional = true, features = ["fft"] }
+serde = { workspace = true, optional = true }
 
 [features]
 # `Hrtf`, the binaural renderer; it runs on a partitioned convolver whose FFT needs std.
 fft = ["dep:tutti-dsp-fir", "tutti-dsp-spatial/fft"]
+# `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
+serde = ["dep:serde", "tutti-dsp-spatial/serde"]
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde_json.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

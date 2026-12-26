@@ -50,8 +50,13 @@ flac = ["dep:tutti-flac"]
 mp3 = ["dep:tutti-mp3"]
 vorbis = ["dep:tutti-vorbis"]
 wav = ["dep:tutti-wav"]
+# `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+serde = ["tutti-dsp-sample/serde"]
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde.workspace = true
+serde_json.workspace = true
 # The `Error` derive of the errors the tests' source and sink give.
 thiserror.workspace = true
 # The allocation gate of the reading side: the test binary installs `AllocDisabler`.

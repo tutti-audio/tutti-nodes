@@ -76,3 +76,6 @@ let (_oscillator, _controls) = MinBlepOscillator::<f32>::new(
 ```
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `ChaosSystem`, and the settings of the oscillators, noise and chaotic systems of
+`tutti-dsp`.

@@ -27,6 +27,8 @@ let (node, handle) = Convolver::<f32>::new(ChannelMap::STEREO, response, Swap::d
 # Ok::<(), tutti_nodes_convolution::ResponseError>(())
 ```
 
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Head`, `Partitioning` and `Swap`.
+
 ## License
 
 Licensed under either of Apache License, Version 2.0 or MIT license at your option.

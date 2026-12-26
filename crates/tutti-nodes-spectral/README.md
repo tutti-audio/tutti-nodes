@@ -38,3 +38,5 @@ assert!(declaration.latency().get().get() > 1_024);
 `CrossSynthesizer<F>` (`fft`) is a vocoder over the cross-synthesis of `tutti-dsp-spectral-mask`: it gives a carrier the spectral envelope of a modulator, on a second input of the same map, smoothed by a `Lifter`, a control (`CrossSynthesizerControls`): a cutoff that does not fit the window is refused and counted. The declared latency is the window.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes, with `fft`.

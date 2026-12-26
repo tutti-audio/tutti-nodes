@@ -42,3 +42,5 @@ The waveshaper reads its drive at every frame, because the dsp `Waveshaper` take
 The circuits are designed in chunks of 16 frames of their rate, and the crusher holds for a count of frames; both are counted from frame 0 of the graph's outputs, over the frames a node is not called for. A write to a cell wakes a skipped node, which moves those counts on before it reads the cell, so it plays as one called all along does. A node first called past frame 0 aims at the cells on that frame and reads a control input from the next multiple of 16.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

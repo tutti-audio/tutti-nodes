@@ -39,3 +39,5 @@ exactly that many frames. Each of the four ramped nodes reports idle once its si
 has arrived, and `Vca` in any block where either of its inputs is silent; none has a tail.
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

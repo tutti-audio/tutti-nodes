@@ -28,3 +28,5 @@ let (declaration, _processor) = prepare_alone(&mut metronome, &RenderConfig::def
 assert_eq!(declaration.audio_outputs().len(), 1);
 # Ok::<(), tutti_graph_node::PrepareError>(())
 ```
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

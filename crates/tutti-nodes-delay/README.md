@@ -57,3 +57,5 @@ A centre or a depth written to a cell moves at no more than an eighth of a frame
 A write to a cell wakes a skipped node of any of these types (`Processor::wakes`), which moves its ramps and oscillator on by the skipped frames on the values it had before it reads the cell, so from the write's block on it plays as a node called all along does.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `SyncedSweep`, and `Sweep` and the other settings of `tutti-dsp-time-varying-delay`.

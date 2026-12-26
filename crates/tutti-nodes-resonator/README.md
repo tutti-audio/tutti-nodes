@@ -24,3 +24,5 @@ assert_eq!(declaration.audio_inputs().len(), 2);
 ```
 
 The crate adapts algorithms of `tutti-dsp-synthesis` to the node interface and holds none of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Voice`, `Vowel`, and the modes of `tutti-dsp-synthesis`.

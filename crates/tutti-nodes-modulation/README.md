@@ -42,3 +42,5 @@ assert_eq!(declaration.audio_inputs().len(), 8);
 An LFO reports idle only where its wave stands still (a rate of 0, or a stopped transport for a synced one), and an automation only while its transport is stopped. The follower reports idle once its input has been silent for the frames its release takes to fall to -120 dB, and an envelope once its release has ended and its inputs are silent.
 
 The crate adapts algorithms to the node interface and holds no algorithm of its own.
+
+The `serde` feature turns on `Serialize` and `Deserialize` of the settings of the crates below that this one takes.

@@ -22,6 +22,7 @@ const LEVEL: Db = Db::new(300.0);
 
 /// What a [`Limiter`] measures to find the peak it limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Detection {
     /// The largest sample of any channel at each frame: no output sample is over the ceiling.
     #[default]

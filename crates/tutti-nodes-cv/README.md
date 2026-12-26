@@ -51,3 +51,5 @@ the MIDI Tuning Standard, the General MIDI System messages), Active Sensing, wit
 System Reset.
 
 The crate adapts to the node interface and holds no note logic of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Signal`.

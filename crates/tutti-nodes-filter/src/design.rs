@@ -33,6 +33,7 @@ pub(crate) fn drive_range() -> RangeInclusive<Drive> {
 /// the resonance control is the quality factor `Q` of all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Stepped)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Response {
     /// Passes what is below the cutoff (a gain of 1 at DC), 12 dB per octave above it.
     LowPass,

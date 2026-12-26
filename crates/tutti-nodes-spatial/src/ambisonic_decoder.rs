@@ -10,6 +10,7 @@ use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processo
 /// How the decoding matrix of an [`AmbisonicDecoder`] is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Decoding {
     /// Speaker `s` takes `(2n + 1) Y(n, m)` of its direction, over the number of speakers, of
     /// channel `(n, m)`: the harmonics sampled at the speaker. Exact for a layout that is a

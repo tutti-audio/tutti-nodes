@@ -31,6 +31,8 @@ fft = [
     "dep:tutti-rt-metrics",
     "dep:tutti-spectrum",
 ]
+# `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
+serde = ["tutti-dsp-spectral-mask?/serde", "tutti-dsp-stft?/serde"]
 
 [dependencies]
 # `Offset`: how a control input moves a control; `Ramp`: the mix.
@@ -61,6 +63,9 @@ thiserror = { workspace = true, optional = true }
 tutti-dsp-delay-line.workspace = true
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde.workspace = true
+serde_json.workspace = true
 # The checks every node passes.
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The allocation gate: the test binary installs `AllocDisabler`.

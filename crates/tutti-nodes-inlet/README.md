@@ -29,3 +29,5 @@ Both audio inlets say which input frame they played at which output frame: `posi
 None of the inlets reports idle: nothing in a ring can wake a skipped inlet. A ring has one reader at a time: a node can be prepared again once its previous processor is dropped.
 
 The crate is the one that depends on `rubato`, the resampler behind `FollowingInlet`.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `LoopBandwidth`.

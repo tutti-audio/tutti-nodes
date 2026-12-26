@@ -41,3 +41,5 @@ Every node that has a control aims it every 16 frames (`GRID`) at the value of i
 The ambisonic nodes are in the AmbiX convention, ACN order with SN3D or N3D scaling, as `tutti-dsp-spatial` states it. `Hrtf` is behind the `fft` feature, because its partitioned convolver needs std's FFT; the `HrtfSet` it renders is built by the app for the rate the graph runs at, and `prepare` refuses a set of another rate (`HrtfRateMismatch`).
 
 The crate adapts an algorithm to the node interface and holds no algorithm of its own.
+
+The `serde` feature adds `Serialize` and `Deserialize` to the settings an app saves: `Decoding`, and the settings of `tutti-dsp-spatial`.
