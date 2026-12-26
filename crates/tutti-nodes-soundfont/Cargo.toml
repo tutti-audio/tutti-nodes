@@ -3,7 +3,7 @@ name = "tutti-nodes-soundfont"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A SoundFont instrument for the tutti graph: an event input's notes played by the regions of a bank"
+description = "A SoundFont instrument for an audio graph: MIDI notes in, the recorded sounds of an SF2 file out"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -68,6 +68,9 @@ tutti-events.workspace = true
 tutti-universal-sysex.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# The examples play a note through a graph.
+tutti-graph.workspace = true
+tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
 
 [[test]]
 name = "soundfont"

@@ -1,89 +1,85 @@
 # tutti-nodes-soundfont
 
-A SoundFont instrument for the tutti graph: the notes of an event input played by the regions of
-a [SoundFont 2](https://github.com/tutti-audio/tutti-soundfont) bank. "SoundFont" is a trademark
-registered to E-mu Systems, Inc.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Item | What it is |
-|---|---|
-| `soundfont_instrument` | The node: `tutti-nodes-instrument`'s `Instrument` over a patch and voice of a bank, in stereo with its reverb and chorus sends and Master Volume and Balance, answering a tuning dump request on an event output. |
-| `SoundFontPatch`, `preset` | Which regions a note starts, by General MIDI 2's program and bank rule. |
-| `SoundFontVoice` | A region as an `InstrumentVoice`: the bank's modulators are the channel's laws, with what Controller Destination Setting routes added. |
-| `SoundFontHandle` | What the app keeps: the level, the counts, and `set`, which gives a playing instrument another bank: new notes sound it, sounding ones keep theirs. |
-| `SoundFontFeeder` | What reads a streamed bank's samples from its file while notes play. |
+A SoundFont instrument for an audio graph: send it MIDI notes and it plays the recorded sounds of an `.sf2` file.
 
-The notes, pedals, polyphony, stealing, bend and tuning are `tutti-voice-allocation`'s, and
-the sound is `tutti-soundfont`'s. The effects are the graph's nodes, wired after the send
-outputs.
+- Play the presets of a SoundFont, drum kits included.
+- Change the volume or the file while it plays.
+- Play large files straight from disk.
 
-## Loading
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as this one, with wires and plays the result.
 
-A bank is made off the audio thread, by `tutti_soundfont::BankLoader` from bytes the app has read, and
-is then shared by every instrument that plays it.
+## Example
 
-## Streaming
-
-A bank loaded with `tutti_soundfont::BankLoader::streamed` keeps in memory the start of every sample and what its loops
-need to sound at once; the rest a node reads from the file while the notes play. The app runs the node's feeder
-(`SoundFontHandle::feeder`) off the audio thread:
-
+```toml
+[dependencies]
+tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "3c42d355fc81ac0080e1730eab11e79d32729cbe" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-use std::io::Cursor;
+
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
+
+Load a file, press one key and compute a second of its sound:
+
+```rust,no_run
 use std::sync::Arc;
-use tutti_nodes_soundfont::{StreamSettings, VoiceFilled, soundfont_instrument};
-use tutti_soundfont::BankLoader;
-use tutti_voice_allocation::VoiceConfig;
-
-fn instrument(file: Arc<[u8]>) -> Result<(), Box<dyn std::error::Error>> {
-    // Each call opens the file again.
-    let open = move || Ok(Cursor::new(Arc::clone(&file)));
-    let bank = Arc::new(BankLoader::streamed(open, StreamSettings::default()).run()?);
-    let (_instrument, mut handle) = soundfont_instrument(VoiceConfig::default(), bank);
-    let mut feeder = handle.feeder().expect("the first call");
-    // On a thread of the app's: a step reads one page at most.
-    while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
-    Ok(())
-}
-```
-
-- With no late page the output is bit for bit that of the bank loaded whole.
-- A page that is not there in time fades its voice to silence over 64 frames and back once it is, the voice keeping
-  its time; `InstrumentReadings::missing` counts the frames. With no feeder run, notes sound what is in memory and
-  then silence.
-- A file that fails silences only the voices that read it past memory; `SoundFontFeeder::faults` names the sample.
-- A node prepared `Offline` reads for itself as it renders, so a bounce needs no feeder and is never late.
-- A compressed (SF3) bank is loaded whole.
-
-## Another bank
-
-`SoundFontHandle::set` gives a playing instrument another bank. New notes sound it from the start of a
-block, a note that sounds keeps the one it started with, and the channels keep their program,
-controllers, pedals and tuning.
-
-**Call `SoundFontHandle::collect` regularly**, where the app calls `Graph::reclaim`. The node takes one
-table of banks at a time, so a bank set before it has run since the last set waits,
-and only `collect` or another `set` installs it: an app that does neither leaves it waiting,
-and the node goes on with the bank before. `collect` also lets go of the banks no note sounds
-any more, which otherwise stay in memory, however many are set. The
-newest bank wins, and `applied` says when the node has taken it.
-
-
-The `sf3` feature, off by default, decodes the Ogg Vorbis samples of a version 3 (SF3) bank when
-the bank is made; a sample that cannot be decoded is listed by `Bank::unusable_samples`, and a
-preset that uses it has no region for it. Without the feature a compressed sample is refused
-(`BankError::CompressedSample`).
-
-```
-use std::sync::Arc;
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_soundfont::soundfont_instrument;
-use tutti_soundfont::{BankLoader, LoadError};
+use tutti_soundfont::BankLoader;
+use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::{Address, Group, Message, Ump};
+use tutti_units::Frame;
 use tutti_voice_allocation::VoiceConfig;
 
-fn instrument(file: Vec<u8>) -> Result<(), LoadError> {
-    let bank = Arc::new(BankLoader::new(file).run()?);
-    let (_instrument, mut handle) = soundfont_instrument(VoiceConfig::default(), bank);
-    // Where the app calls `Graph::reclaim`.
-    handle.collect();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let bank = Arc::new(BankLoader::new(std::fs::read("piano.sf2")?).run()?);
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    // The inlet brings your messages into the graph. The instrument plays them.
+    let (inlet, mut midi) = EventInlet::new(16);
+    let (instrument, _handle) = soundfont_instrument(VoiceConfig::default(), bank);
+    let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [midi_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
+    let ports = graph.add(instrument_key, instrument)?;
+    let [midi_in] = ports.event_inputs().indices()?;
+    let [notes, ..] = ports.audio_outputs().indices::<8>()?;
+    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+    let from = Port::new(inlet_key, midi_out);
+    graph.connect(Wire::event(from, Port::new(instrument_key, midi_in)))?;
+    graph.connect(Wire::audio(Port::new(instrument_key, notes), speaker))?;
+    graph.commit()?;
+
+    // Press A4 (key 69) at the first frame.
+    let channel = Address { group: Group::MIN, channel: MidiChannel::new(0).unwrap() };
+    let press = channel_voice::Message::note_on(NoteNumber::new(69).unwrap(), U7::new(100).unwrap());
+    midi.push(Frame::new(0), Ump::from(Message::midi1(channel, press)))?;
+
+    // On the audio thread: compute one second.
+    let mut left = Vec::new();
+    renderer.render(Samples::new(48_000), |_, _, planes| left.extend_from_slice(planes.plane(0)));
+    assert!(left.iter().any(|&x| x != 0.0));
     Ok(())
 }
 ```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-soundfont/src/lib.rs) streams a file from disk and changes it while it plays. Build it with `cargo doc --open -p tutti-nodes-soundfont`.
+
+The optional `sf3` feature plays compressed `.sf3` files. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+"SoundFont" is a trademark registered to E-mu Systems, Inc.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

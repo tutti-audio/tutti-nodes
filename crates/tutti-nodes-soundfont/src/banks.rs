@@ -1,5 +1,5 @@
-//! [`SoundFontHandle`], what the app keeps of an instrument and gives it banks by, and the
-//! processor's side of the banks, [`BankReader`]: [`tutti_nodes_control`]'s places, of banks.
+//! [`SoundFontHandle`], what your program keeps of an instrument and gives it banks through, and
+//! the audio thread's side of the banks, [`BankReader`].
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -19,8 +19,9 @@ use crate::patch::voices;
 use crate::stream::{Feed, HandleStream, NodeStream};
 use crate::voice::SoundFontVoice;
 
-/// The banks a block of a SoundFont instrument reads: the one a new note sounds, and those whose
-/// notes still do. It is the voices'
+/// The banks a block of a SoundFont instrument reads.
+///
+/// They are the one new notes sound and those whose notes still sound. It is the voices'
 /// [`Context`](tutti_voice_allocation::NoteVoice::Context).
 pub type BankTable = PlaceTable<Bank>;
 
@@ -67,41 +68,53 @@ impl Source {
     }
 }
 
-/// A second processor was asked of a SoundFont patch whose first one lives: [`SoundFontHandle`]
-/// hears one processor. Another instrument, such as that of a bounce, is made with its own.
+/// The error where a second processor is asked of a SoundFont patch whose first one is still alive.
+///
+/// A [`SoundFontHandle`] hears one processor. Make another instrument for a second render, such as
+/// a bounce.
 #[derive(Debug, thiserror::Error)]
 #[error("the SoundFont patch's banks are in use by a processor that lives")]
 pub struct BanksInUse;
 
-/// What the app keeps of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
-/// and what gives it another bank while it plays.
+/// The controls of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
+/// and its bank.
 ///
-/// The bank [`set`](Self::set) last is the one new notes sound, from the start of a block; a note
-/// that sounds keeps the bank it started with until it ends, and a releasing or pedalled one with
-/// it. The channels keep their program, controllers, pedals and tuning. A channel whose program the
-/// new bank lacks falls back as [`preset`](crate::preset) says, and is silent where that gives none,
-/// with its program number kept for a later bank.
+/// Keep it when the node goes into the graph.
+///
+/// New notes sound the bank last [`set`](Self::set), from the start of a block. A note that sounds
+/// keeps the bank it started with until it ends, and so does a released or pedaled one. The
+/// channels keep their program, controllers, pedals and tuning.
+///
+/// A channel whose program the new bank lacks falls back as [`preset`](crate::preset) says. Where
+/// that gives none it is silent, and keeps its program number for a later bank.
+///
+/// See [`set`](Self::set) for an example.
 ///
 /// # Call [`collect`](Self::collect)
 ///
-/// Call [`collect`](Self::collect) regularly, where the app calls `Graph::reclaim`. The node
-/// takes one table of banks at a time, so a bank set before the node has run since the last set
-/// **waits**, and only `collect` or another `set` installs it. **An app that does neither leaves it
-/// waiting for good**: the node goes on with the bank before. `collect` is also what lets go of a
-/// bank no note sounds any more; without it every such bank stays in memory.
+/// Call [`collect`](Self::collect) regularly, where your program calls `Graph::reclaim`.
 ///
-/// At most polyphony + 2 banks are kept for the node, and one waiting. A bank let go may stay
-/// alive until the next `Graph::reclaim`.
+/// The node takes one table of banks at a time. So a bank set before the node has run since the
+/// last set **waits**, and only `collect` or another `set` installs it. **A program that does
+/// neither leaves it waiting for good**, and the node keeps the bank before.
+///
+/// `collect` also lets go of the banks no note sounds any more. Without it every such bank stays in
+/// memory.
+///
+/// At most polyphony + 2 banks are kept for the node, and one waiting. A bank let go may stay alive
+/// until the next `Graph::reclaim`.
 ///
 /// # A node that does not run
 ///
-/// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A set
+/// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A `set`
 /// wakes a sleeping node.
 #[derive(Debug, Controls)]
 pub struct SoundFontHandle {
-    /// The gain over the whole output: [`InstrumentControls::level`].
+    /// The volume of the whole output, as a linear gain: 1 changes nothing.
+    ///
+    /// It is [`InstrumentControls::level`].
     pub level: Param<Amplitude>,
-    /// The counts.
+    /// What the instrument has counted.
     #[controls(skip)]
     pub readings: InstrumentReadings,
     #[controls(skip)]
@@ -125,48 +138,135 @@ impl SoundFontHandle {
         }
     }
 
-    /// Has the node's new notes sound `bank`, now or, where the node has not taken the last
-    /// table, at a later [`collect`](Self::collect), and answers the generation to compare
-    /// [`applied`](Self::applied) with. The newest bank wins: one that waits is let go for it, and
-    /// the node never gets it. This allocates; call it off the audio thread.
+    /// Makes new notes sound `bank`.
+    ///
+    /// The bank is taken now or, where the node has not taken the last table, at a later
+    /// [`collect`](Self::collect). The newest bank wins: one that waits is dropped for it, and the
+    /// node never gets it.
+    ///
+    /// Returns the number to compare [`applied`](Self::applied) with. It allocates, so call it off
+    /// the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_nodes_soundfont::soundfont_instrument;
+    /// use tutti_soundfont::BankLoader;
+    /// use tutti_voice_allocation::VoiceConfig;
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
+    /// # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
+    /// # fn square_wave_file() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    /// #     use tutti_soundfont_file::{
+    /// #         Bank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset, PresetZone,
+    /// #         Sample, SampleGenerators, SampleMode,
+    /// #     };
+    /// #     use tutti_ump::midi1::channel_voice::NoteNumber;
+    /// #     let mut file = Bank::new(InfoText::new("Squares")?);
+    /// #     let points = (0..200).map(|n| if n % 100 < 50 { 8000 } else { -8000 }).collect::<Vec<i16>>();
+    /// #     let sample = file.push_sample(Sample {
+    /// #         name: Name::new("square")?,
+    /// #         content: Content::Pcm(Pcm::new(points)?.looped(50..150)?),
+    /// #         sample_rate: 44_000.try_into()?, // 100 points a cycle: 440 Hz
+    /// #         original_key: NoteNumber::new(69),
+    /// #         correction: 0,
+    /// #     })?;
+    /// #     let instrument = file.push_instrument(Instrument {
+    /// #         name: Name::new("square")?,
+    /// #         global: None,
+    /// #         zones: vec![InstrumentZone {
+    /// #             keys: None,
+    /// #             velocities: None,
+    /// #             generators: Default::default(),
+    /// #             sample_generators: SampleGenerators {
+    /// #                 mode: Some(SampleMode::Continuous),
+    /// #                 ..Default::default()
+    /// #             },
+    /// #             modulators: Vec::new(),
+    /// #             sample,
+    /// #         }],
+    /// #     })?;
+    /// #     let mut preset = Preset::new(Name::new("Square")?, 0, 0);
+    /// #     preset.zones.push(PresetZone {
+    /// #         keys: None,
+    /// #         velocities: None,
+    /// #         generators: Default::default(),
+    /// #         modulators: Vec::new(),
+    /// #         instrument,
+    /// #     });
+    /// #     file.push_preset(preset)?;
+    /// #     Ok(file.to_vec()?.0)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let load = || -> Result<_, Box<dyn std::error::Error>> {
+    ///     Ok(Arc::new(BankLoader::new(square_wave_file()?).run()?))
+    /// };
+    /// let first = load()?;
+    /// let (mut node, mut handle) = soundfont_instrument(VoiceConfig::default(), first.clone());
+    /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+    ///
+    /// let generation = handle.set(load()?);
+    /// assert!(!handle.applied().has_reached(generation)); // the node has not run yet
+    /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(64), start)?;
+    /// assert!(handle.applied().has_reached(generation));
+    ///
+    /// // No note sounds the first bank, so it comes back.
+    /// let gone = handle.collect();
+    /// assert!(gone.iter().any(|bank| Arc::ptr_eq(bank, &first)));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set(&mut self, bank: Arc<Bank>) -> Generation {
         // The feeder has the bank before a voice can read it.
         self.stream.add(&bank);
         self.places.set(bank)
     }
 
-    /// The generation of the last bank the node's new notes sound: a bank is applied once this
-    /// [has reached](Generation::has_reached) what its [`set`](Self::set) answered. One that a newer
-    /// set replaced counts as applied with the newer one.
+    /// Returns the number of the last bank that new notes sound.
+    ///
+    /// A bank is applied once this [has reached](Generation::has_reached) what its
+    /// [`set`](Self::set) returned. One that a newer `set` replaced counts as applied with the
+    /// newer one. See [`set`](Self::set) for an example.
     #[must_use]
     pub fn applied(&self) -> Generation {
         self.places.applied()
     }
 
-    /// Installs the waiting bank, if the node has taken the last table, and lets go of the banks
-    /// no note sounds. Hands back each bank let go since the last call, those a [`set`](Self::set)
-    /// let go among them; one may stay alive until the next `Graph::reclaim`. It allocates
-    /// and frees; call it off the audio thread.
+    /// Installs the waiting bank, and returns the banks no note sounds any more.
+    ///
+    /// The waiting bank is installed if the node has taken the last table. Every bank dropped since
+    /// the last call is returned, those a [`set`](Self::set) dropped among them. One may stay alive
+    /// until the next `Graph::reclaim`.
+    ///
+    /// It allocates and frees, so call it off the audio thread. See [`set`](Self::set) for an
+    /// example.
     pub fn collect(&mut self) -> Vec<Arc<Bank>> {
         let gone = self.places.collect();
         self.stream.remove(&gone);
         gone
     }
 
-    /// The feeder of the streamed banks the node plays, those loaded with
-    /// [`BankLoader::streamed`](tutti_soundfont::BankLoader::streamed): the first call's, and
-    /// `None` after. It follows what [`set`](Self::set) sets. With no streamed bank it has
-    /// nothing to read.
+    /// Returns the feeder of the node's streamed banks on the first call, and `None` after.
+    ///
+    /// A *streamed* bank is one loaded with
+    /// [`BankLoader::streamed`](tutti_soundfont::BankLoader::streamed). The feeder follows what
+    /// [`set`](Self::set) sets. With no streamed bank it has nothing to read.
     ///
     /// An offline render needs none: a node prepared
     /// [`Offline`](tutti_graph_node::RenderMode::Offline) reads for itself as it renders.
+    ///
+    /// See [Streaming from disk](crate#streaming-from-disk) for an example.
     pub fn feeder(&mut self) -> Option<SoundFontFeeder> {
         self.stream.feeder.take()
     }
 }
 
-/// The processor's side of a SoundFont instrument's banks: it reads the table in force once a
-/// block and reports which of its banks the voices sound.
+/// The audio thread's side of a SoundFont instrument's banks.
+///
+/// It reads the table in force once a block and reports which of its banks the voices sound.
 pub struct BankReader {
     places: PlaceReader<Bank>,
     feed: Feed,

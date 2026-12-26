@@ -114,15 +114,18 @@ impl Note {
     }
 }
 
-/// A voice of a SoundFont bank: one region sounding one note, as [`tutti_soundfont::Voice`] has
-/// it.
+/// The voice of a SoundFont bank: one region sounding one note.
+///
+/// The sound itself is [`tutti_soundfont::Voice`]'s. This type joins it to the instrument: the
+/// channel's controllers, the note's tuning and pressure, and streaming.
+/// [`soundfont_instrument`](crate::soundfont_instrument) makes one for you.
 ///
 /// # What moves the sound
 ///
-/// The bank's modulators are the channel's laws (SoundFont 2.04 sections 8.4 and 9.5), and they
-/// read the channel's controllers, pressure, wheel and SoundFont NRPN offsets
-/// ([`ControllerState`]). A controller no modulator
-/// names moves nothing, the Sound Controllers aside (below): the voice applies none of
+/// The bank's *modulators* (its own rules from a controller to a setting) are the channel's laws
+/// (SoundFont 2.04 sections 8.4 and 9.5), and they read the channel's controllers, pressure, wheel
+/// and SoundFont NRPN offsets ([`ControllerState`]). A controller no modulator names moves nothing,
+/// the Sound Controllers aside (below): the voice applies none of
 /// [`ChannelStrip`](tutti_nodes_instrument::ChannelStrip)'s laws.
 ///
 /// Beside the bank:
@@ -130,10 +133,10 @@ impl Note {
 /// - The pitch is the channel's ([`Modulation::bend`]: its wheel, tuning and Pitch Control),
 ///   the key's tuning or per-note pitch, and a glide. The bank's tenth default modulator, pitch
 ///   wheel to pitch, is not read, so the wheel bends once.
-/// - A key that Key-Based Instrument Control messages have set (General MIDI 2 section 4.8; a
-///   Rhythm Channel's) has its Volume as a gain of `value / 64` over the bank's, its Pan as a
-///   move of the bank's position by the distance the value is from the centre, and its Reverb
-///   Send and Chorus Send of `value / 127` in place of the bank's sends.
+/// - Key-Based Instrument Control messages (General MIDI 2 section 4.8) set a key of a Rhythm
+///   Channel. Its Volume is a gain of `value / 64` over the bank's. Its Pan moves the bank's
+///   position by the distance of the value from the centre. Its Reverb Send and Chorus Send, of
+///   `value / 127`, replace the bank's sends.
 /// - The preset Pan of General MIDI 2's Drum Set ([`VoiceChannel::key_pan`]) is not read: the
 ///   bank's sound has its own.
 ///
@@ -152,10 +155,10 @@ impl Note {
 /// | LFO Filter Depth | `modLfoToFilterFc`, by its cents |
 /// | LFO Amplitude Depth | `modLfoToVolume` and the gain: the note swings between its level and `1 - depth` of it |
 ///
-/// Each offset is added after the modulators and kept in its generator's range. The LFOs run at
-/// the bank's rates and delays, as triangles (SoundFont 2.04 section 9.1.6); the filter and the
-/// volume are moved by the modulation LFO, which is the one a bank has for them. An amplitude
-/// depth swings the level evenly in decibels, no deeper than 96 dB.
+/// Each offset is added after the modulators and kept in its generator's range. The LFOs (slow
+/// waves) run at the bank's rates and delays, as triangles (SoundFont 2.04 section 9.1.6). The
+/// filter and the volume are moved by the modulation LFO, which is the one a bank has for them. An
+/// amplitude depth swings the level evenly in decibels, no deeper than 96 dB.
 ///
 /// # Sound Controllers
 ///
@@ -174,31 +177,36 @@ impl Note {
 /// | 77 | `vibLfoToPitch` | `50 x` cents; a depth taken down stops at none |
 /// | 78 | `delayVibLFO` | `4250 x` timecents below the middle, `2 x` seconds added above it |
 ///
-/// Each is added where SoundFont's NRPN offsets are, so the two share the generator's NRPN
-/// range and then its own (sections 9.6.3 and 10.5). A time that is instant stays so, and a
-/// cutoff at the top of its range does not rise. Below the middle CC 78 scales the delay the region
-/// has; above it the controller adds a time, so it delays a region with none by as much
-/// ([`Mix::vibrato_delay`]), and a change moves the start of a vibrato that has not started.
+/// Each is added where SoundFont's NRPN offsets are, so the two share the generator's NRPN range
+/// and then its own (sections 9.6.3 and 10.5). A time that is instant stays so, and a cutoff at
+/// the top of its range does not rise.
+///
+/// Below the middle CC 78 scales the delay the region has. Above it the controller adds a time, so
+/// it delays a region with none by as much ([`Mix::vibrato_delay`]). A change moves the start of a
+/// vibrato that has not started.
 ///
 /// A controller that a modulator of the note's region reads, as a source or as an amount's, is
 /// the bank's: the region gets no offset for that one. A Rhythm Channel gets none
 /// ([`SoundControllers`](tutti_nodes_instrument::SoundControllers)).
 ///
-/// A routed Control Change does what its message says alone (section 4.6.2): the channel no
-/// longer gives it to the controllers the modulators read, so it moves nothing further. What the
-/// wheel or a Sound Controller had moved before ends: the modulators read a routed Modulation
-/// Wheel at 0 and a routed CC 71 to 78 at 64. An unrouted Modulation Wheel moves the vibrato by
-/// the bank's modulators, not by the Modulation Depth Range. Channel Pressure is read by the
-/// bank's modulators whether it is routed or not, and what it is routed to adds to them (General
-/// MIDI 2 section 3.7).
+/// A routed Control Change does what its message says alone (section 4.6.2): the channel no longer
+/// gives it to the controllers the modulators read, so it moves nothing further. What the wheel or
+/// a Sound Controller had moved before ends: the modulators read a routed Modulation Wheel at 0 and
+/// a routed CC 71 to 78 at 64.
+///
+/// An unrouted Modulation Wheel moves the vibrato by the bank's modulators, not by the Modulation
+/// Depth Range. Channel Pressure is read by the bank's modulators whether it is routed or not, and
+/// what it is routed to adds to them (General MIDI 2 section 3.7).
 ///
 /// # Notes
 ///
 /// A damped note, such as one of an exclusive class, falls its whole range in 6 ms at most
-/// ([`Voice::damp`]). The damper catching a release
-/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes each layer
-/// that is above its sustain level back to it, and a loop until release round again, as
-/// [`Voice::recapture`] says; the others, and a damped note, fall on. A release velocity is not
+/// ([`Voice::damp`]).
+///
+/// The damper catching a release
+/// ([`VoiceConfig::redamper`](tutti_voice_allocation::VoiceConfig::redamper)) takes each layer that
+/// is above its sustain level back to it, and a loop until release goes round again, as
+/// [`Voice::recapture`] says. The others, and a damped note, fall on. A release velocity is not
 /// read.
 ///
 /// A releasing note moved to another key without a new attack (a legato's or a Portamento
@@ -206,8 +214,9 @@ impl Note {
 ///
 /// # Banks
 ///
-/// A voice sounds the bank its [`SoundFontHandle`](crate::SoundFontHandle) had set when its note started, until
-/// the note ends: a legato's or a Portamento Control's new key is a region of that bank too.
+/// A voice sounds the bank its [`SoundFontHandle`](crate::SoundFontHandle) had set when its note
+/// started, until the note ends: a legato's or a Portamento Control's new key is a region of that
+/// bank too.
 #[derive(Clone, Debug)]
 pub struct SoundFontVoice {
     /// The place in the [`BankTable`] of the bank of the note.
@@ -241,8 +250,18 @@ impl Clone for Windows {
 }
 
 impl SoundFontVoice {
-    /// A voice at rest, at 48 kHz until [`InstrumentVoice::prepare`] sets the rate. It sounds
-    /// the banks of the [`BankTable`] each call gives it.
+    /// Creates a voice at rest, at 48 kHz until [`InstrumentVoice::prepare`] sets the rate.
+    ///
+    /// It sounds the banks of the [`BankTable`] each call gives it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::InstrumentVoice;
+    /// use tutti_nodes_soundfont::SoundFontVoice;
+    ///
+    /// assert!(SoundFontVoice::new().is_at_rest());
+    /// ```
     #[must_use]
     pub fn new() -> Self {
         let rate = SampleRate::HZ_48000;

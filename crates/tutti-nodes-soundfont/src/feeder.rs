@@ -152,14 +152,17 @@ impl VoiceSource for BankSource {
     }
 }
 
-/// Loads the pages a streamed bank's voices read, off the audio thread: what
-/// [`SoundFontHandle::feeder`](crate::SoundFontHandle::feeder) gives, once.
+/// The reader of a streamed bank's samples from its file, while its notes play.
 ///
-/// The app runs it, on a thread of its own or one it shares: it starts none, and each
-/// [`fill`](Self::fill) is one bounded step, at most one page read. Without it a note of a
-/// streamed sample sounds what is in memory of it and then silence, counted in
-/// [`InstrumentReadings::missing`](tutti_nodes_instrument::InstrumentReadings::missing). It
-/// follows the banks its handle sets. It may move between threads.
+/// [`SoundFontHandle::feeder`](crate::SoundFontHandle::feeder) gives it, once. See
+/// [Streaming from disk](crate#streaming-from-disk) for an example.
+///
+/// Run it off the audio thread, on a thread of its own or one it shares; it starts none. Each
+/// [`fill`](Self::fill) is one bounded step, at most one page (a piece of a sample) read.
+///
+/// Without it a note of a streamed sample sounds what is in memory and then silence, counted in
+/// [`InstrumentReadings::missing`](tutti_nodes_instrument::InstrumentReadings::missing). It follows
+/// the banks its handle sets. It may move between threads.
 pub struct SoundFontFeeder {
     feeder: VoiceFeeder<BankSource>,
 }
@@ -183,23 +186,29 @@ impl SoundFontFeeder {
         (Self { feeder }, pages)
     }
 
-    /// One step: at most one page read and sent, for the voice that would go short first. See
-    /// [`VoiceFeeder::fill`].
+    /// Reads and sends at most one page, for the voice that would run short first.
+    ///
+    /// See [`VoiceFeeder::fill`], and [Streaming from disk](crate#streaming-from-disk) for an
+    /// example.
     ///
     /// # Errors
     ///
-    /// [`FeedError::Detached`] once the node is gone.
+    /// Returns [`FeedError::Detached`] once the node is gone.
     pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
         self.feeder.fill()
     }
 
-    /// The samples whose reading failed, each by its name in the bank, and how. A voice that
-    /// reads one plays what was loaded of it and then silence, and the others are not touched.
+    /// Returns the samples whose reading failed, each with its name in the bank and how it failed.
+    ///
+    /// A voice that reads one plays what was loaded of it and then silence. The others are not
+    /// touched.
     pub fn faults(&self) -> impl Iterator<Item = (&Name, &Fault<OpenSampleError>)> {
         self.feeder.faults()
     }
 
     /// Forgets the faults, so that the next steps open those samples again.
+    ///
+    /// See [Streaming from disk](crate#streaming-from-disk) for the feeder in use.
     ///
     /// # Errors
     ///
@@ -208,8 +217,9 @@ impl SoundFontFeeder {
         self.feeder.retry()
     }
 
-    /// The bytes of the page buffers alive now, beside what the banks keep in memory
-    /// ([`Bank::resident_bytes`]).
+    /// Returns the bytes of the page buffers alive now.
+    ///
+    /// This is beside what the banks keep in memory ([`Bank::resident_bytes`]).
     #[must_use]
     pub fn page_bytes(&self) -> usize {
         self.feeder.page_bytes()
