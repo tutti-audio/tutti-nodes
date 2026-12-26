@@ -18,7 +18,6 @@ use tutti_units::{Frame, SampleSpan};
 /// It holds from [`first_input`](Self::first_input) to [`end_input`](Self::end_input), between two
 /// gaps in the sound. Nothing carries across a gap, or across a jump of the graph's output frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
 pub struct InletPosition {
     /// The frame of the graph's output, the numbering a tap records with.
     pub output: Frame,
@@ -31,8 +30,11 @@ pub struct InletPosition {
     pub ratio: ClockRatio,
     /// The first input frame played since the last gap, or since the start.
     pub first_input: SampleSpan,
-    /// The input frame at which the queue ran out: from it on nothing has been played without a
-    /// gap. `None` while the node plays.
+    /// The first input frame that is not played without a gap any more: the queue ran out, or the
+    /// node was removed or prepared again. `None` while the node plays.
+    ///
+    /// A [`FollowingInlet`](crate::FollowingInlet) needs the frames after one to play it, so it ends
+    /// about 30 frames before the last one it took.
     pub end_input: Option<SampleSpan>,
 }
 
@@ -43,7 +45,8 @@ impl InletPosition {
     /// before.
     ///
     /// Returns `None` for a frame on the other side of a gap, because its distance is not known,
-    /// and for one before the graph's first.
+    /// and for one before frame 0 of the graph. The last frame before a gap can be rounded to the
+    /// first silent one.
     ///
     /// # Examples
     ///
@@ -157,8 +160,6 @@ const NO_END: f64 = -1.0;
 /// The one writer of an [`InletPositions`]' cell, on the audio thread.
 pub(crate) struct PositionWriter {
     cell: SeqLockWriter<Raw>,
-    /// What the cell holds.
-    latest: Option<InletPosition>,
 }
 
 impl PositionWriter {
@@ -171,15 +172,15 @@ impl PositionWriter {
             first_input: position.first_input.get(),
             end_input: position.end_input.map_or(NO_END, SampleSpan::get),
         });
-        self.latest = Some(position);
     }
 
     /// Says that nothing from input frame `end` on is played without a gap, unless an end is set
     /// already. Does not allocate, free, lock or wait.
     pub(crate) fn end_at(&mut self, end: SampleSpan) {
-        if let Some(latest) = self.latest.filter(|latest| latest.end_input.is_none()) {
-            self.set(InletPosition {
-                end_input: Some(end),
+        if let Some(latest) = self.cell.last().filter(|latest| latest.end_input == NO_END) {
+            let end_input = end.get();
+            self.cell.write(Raw {
+                end_input,
                 ..latest
             });
         }
@@ -192,5 +193,5 @@ pub(crate) fn positions() -> (PositionWriter, InletPositions) {
     let reader = InletPositions {
         cell: cell.reader(),
     };
-    (PositionWriter { cell, latest: None }, reader)
+    (PositionWriter { cell }, reader)
 }

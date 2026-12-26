@@ -2089,11 +2089,17 @@ order written, whole frames at a time.
 An audio inlet shall state which input frame it played at which output frame, as one value any thread reads: the
 output frame of the graph, the input frame there counted in the frames its writer accepted, from 0, and the input
 frames per output frame (1 for the plain inlet). It shall state none before a frame has played, write it from each
-block that plays one and keep it through a gap, and the count shall go on when the node is prepared again. The
-writer shall state the frames it has accepted so far.
+block that plays one, and the count shall go on when the node is prepared again. The writer shall state the
+frames it has accepted so far.
+
+The position shall also state the first input frame played since the last gap, and the first that is not played
+without one any more: when the ring runs dry, or the processor is dropped. It is kept through the gap with that
+end. An input frame outside the two has no output frame (`InletPosition::output_at`).
 
 *Test* (`tutti-nodes-inlet`): `the_plain_inlets_position_is_a_whole_frame_f32`; `the_plain_inlets_position_is_a_whole_frame_f64`;
 `a_position_counts_in_the_frames_of_the_graphs_outputs`; `a_position_goes_on_counting_when_the_node_is_prepared_again`;
+`the_plain_inlet_finds_no_frame_across_a_gap`; `the_plain_inlet_notices_a_gap_between_two_blocks`;
+`a_node_that_is_prepared_again_finds_no_frame_from_before`; `a_position_is_carried_to_the_nearest_frame_of_the_graph`;
 `the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written`;
 `planes_and_interleaved_pushes_write_the_same_frames`; `the_writer_counts_the_frames_it_accepted`; `an_empty_ring_plays_silence_and_counts_every_missing_frame`;
 `a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest`; `a_full_ring_refuses_a_push_whole_and_returns_the_frames`;
@@ -2174,11 +2180,13 @@ allocate, the resampler being built in `prepare`.
 
 The following inlet's position (N70) shall have the fraction its resampler reads at, with the resampler's delay
 taken in, so that the output frame it states carries that input frame, at any ratio and after a new start, with
-the frames a start dropped counted.
+the frames a start dropped counted. It shall end at the last frame made: what the resampler still has then is
+not played.
 
 *Test* (`tutti-nodes-inlet`): `a_position_is_the_accepted_frame_played_at_equal_rates_f32`;
 `a_position_is_the_accepted_frame_played_at_equal_rates_f64`; `a_position_holds_for_a_drifting_producer`;
-`a_position_is_right_again_after_running_dry`; `the_following_inlet_declares_no_latency_and_its_lead_is_the_reading`; `the_lead_is_the_target_and_the_resamplers_delay`;
+`a_position_is_right_again_after_running_dry`; `the_following_inlet_finds_only_frames_that_it_played`;
+`a_following_inlet_that_is_prepared_again_finds_no_frame_from_before`; `the_following_inlet_declares_no_latency_and_its_lead_is_the_reading`; `the_lead_is_the_target_and_the_resamplers_delay`;
 `equal_rates_give_the_input_delayed_by_the_output_delay`; `a_sine_passes_at_its_own_frequency_whichever_way_the_producer_drifts`;
 `nothing_plays_and_nothing_is_lost_until_the_ring_has_the_target`; `a_start_plays_the_targets_distance_behind_the_newest_frame`;
 `the_lead_holds_from_the_first_block_within_a_push_and_a_block`;

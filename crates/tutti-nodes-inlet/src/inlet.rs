@@ -100,12 +100,9 @@ impl<F: Float> Node<F> for Inlet<F> {
             }));
         }
         // A loan that is refused later in this call goes home when it drops.
-        let (Some(mut consumer), Some(losses)) = (self.consumer.lend(), self.losses.reopen())
-        else {
+        let (Some(consumer), Some(losses)) = (self.consumer.lend(), self.losses.reopen()) else {
             return Err(PrepareError::failed(InletError::AlreadyPrepared));
         };
-        // Nobody knows how long the node was without a processor.
-        consumer.end_position();
         let mut ports = Declaration::new();
         let out = ports.audio_output(self.map);
         let processor = InletProcessor {
@@ -126,6 +123,13 @@ struct InletProcessor<F: Float> {
     losses: CounterWriter<Losses>,
     width: usize,
     out: AudioOutput,
+}
+
+/// A graph can go on without the node, and nobody knows for how long.
+impl<F: Float> Drop for InletProcessor<F> {
+    fn drop(&mut self) {
+        self.ring.end_position();
+    }
 }
 
 impl<F: Float> Processor<F> for InletProcessor<F> {

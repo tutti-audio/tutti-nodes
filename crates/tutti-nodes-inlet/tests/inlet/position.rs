@@ -319,6 +319,23 @@ fn the_plain_inlet_notices_a_gap_between_two_blocks() {
     assert_eq!(positions.latest().unwrap().end_input, Some(end));
 }
 
+/// Played from output frame 0 on, half a frame and more before input 100.
+#[test]
+fn a_position_is_carried_to_the_nearest_frame_of_the_graph() {
+    let position = InletPosition {
+        output: Frame::new(10),
+        input: SampleSpan::clamped(100.0),
+        ratio: ClockRatio::clamped(1.001),
+        first_input: SampleSpan::clamped(0.0),
+        end_input: None,
+    };
+    let output_at = |input| position.output_at(SampleSpan::clamped(input));
+    assert_eq!(output_at(100.6), Some(Frame::new(11)));
+    assert_eq!(output_at(2102.0), Some(Frame::new(2010)));
+    assert_eq!(output_at(90.0), Some(Frame::new(0)));
+    assert_eq!(output_at(80.0), None, "before frame 0");
+}
+
 /// The start skips what is older than the target, and the end is the last frame that is heard:
 /// what the resampler still holds then is not played.
 #[test]
@@ -334,8 +351,10 @@ fn the_following_inlet_finds_only_frames_that_it_played() {
 
     inlet.push(60);
     let mut last_block = inlet.block();
-    while inlet.positions.latest().unwrap().end_input.is_none() {
-        last_block = inlet.block();
+    for _ in 0..TARGET / BLOCK + 2 {
+        if inlet.positions.latest().unwrap().end_input.is_none() {
+            last_block = inlet.block();
+        }
     }
     // The queue gave its 3,060 frames, and the resampler keeps about 28 of them.
     let end = inlet.positions.latest().unwrap().end_input.unwrap().get();
@@ -363,8 +382,11 @@ fn a_node_that_is_prepared_again_finds_no_frame_from_before() {
         Inlet::<f64>::new(ChannelMap::STEREO, Samples::new(CAPACITY), RATE);
     let positions = writer.positions();
     push(&mut writer, 0, 2 * BLOCK);
-    Rig::new(&mut node, BLOCK).block(BLOCK);
+    let mut rig = Rig::new(&mut node, BLOCK);
+    rig.block(BLOCK);
     assert_eq!(output_at(&positions, 64.0), Some(64));
+    drop(rig);
+    assert_eq!(output_at(&positions, 64.0), None);
     let mut rig = Rig::new(&mut node, BLOCK);
     assert_eq!(output_at(&positions, 64.0), None);
     rig.block(BLOCK);
@@ -382,8 +404,19 @@ fn a_following_inlet_that_is_prepared_again_finds_no_frame_from_before() {
     );
     let positions = writer.positions();
     push(&mut writer, 0, TARGET + 1);
-    Rig::new(&mut node, BLOCK).block(BLOCK);
+    let mut rig = Rig::new(&mut node, BLOCK);
+    rig.block(BLOCK);
     assert_eq!(output_at(&positions, 10.0), Some(41));
-    let _rig = Rig::new(&mut node, BLOCK);
-    assert_eq!(output_at(&positions, 400.0), None);
+    // The resampler has taken this one, and it plays in the next block.
+    assert_eq!(output_at(&positions, 40.0), Some(71));
+    drop(rig);
+    let check = || {
+        assert_eq!(output_at(&positions, 32.0), Some(63), "the last one played");
+        assert_eq!(output_at(&positions, 40.0), None);
+    };
+    check();
+    let rig = Rig::new(&mut node, BLOCK);
+    check();
+    drop(rig);
+    check();
 }
