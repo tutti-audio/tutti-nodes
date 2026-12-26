@@ -11,9 +11,9 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_cv::{MAX_VOICES, PolyToCv, TooManyVoices};
 use tutti_ump::midi1::system::{self, RealTime};
-use tutti_ump::midi2::{ChannelVoice, ControlValue};
+use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Pitch};
 use tutti_ump::{Group, Message, Ump};
-use tutti_voice_allocation::Steal;
+use tutti_voice_allocation::{Order, Steal};
 
 /// The streams of one voice.
 struct Cv {
@@ -307,4 +307,48 @@ fn system_messages_reach_every_voice() {
             assert!(stream[100..].iter().all(|&x| x == 0.0));
         }
     }
+}
+
+/// A Portamento Control that names a released key moves its voice to the new one (M1 p.16), and
+/// the voice leaves its release: its gate is up again. Under [`Steal::Never`], which frees a
+/// released voice, the new note starts that voice anew instead, to the same signals.
+#[test]
+fn a_released_voice_taken_again_raises_its_gate() {
+    for steal in [
+        Steal::Never,
+        Steal::By(Order::Oldest),
+        Steal::By(Order::Quietest),
+    ] {
+        let events = [
+            sent(0, note_on(60, FULL)),
+            sent(40, note_off(60)),
+            sent(100, control_change(84, 60 << 25)),
+            sent(100, note_on(67, FULL)),
+        ];
+        let [a] = play::<1>(node(1).with_steal(steal), events, 40);
+        let frames = a.gate.len();
+        assert_stream(&a.gate, gate(&[(0, 40), (100, frames)]), 0.0, "gate");
+        assert!(
+            (a.pitch[frames - 1] - octaves(67)).abs() < 1e-12,
+            "{steal:?}"
+        );
+    }
+}
+
+/// A glide starts at the pitch of its source key, also for a note that carries a pitch of its own
+/// (M2-104 section 7.4.3, Pitch 7.9).
+#[test]
+fn a_glide_to_a_told_pitch_starts_at_its_source() {
+    let told = ChannelVoice::NoteOn {
+        note: note_number(69),
+        velocity: tutti_ump::midi2::Velocity::MAX,
+        attribute: Attribute::Pitch7_9(Pitch::from(note_number(72))),
+    };
+    let events = [
+        sent(0, control_change(5, u32::MAX)),
+        sent(0, control_change(84, 57 << 25)),
+        sent(0, told),
+    ];
+    let [a] = play::<1>(node(1), events, 1);
+    assert!((a.pitch[0] - octaves(57)).abs() < 1e-9, "{}", a.pitch[0]);
 }

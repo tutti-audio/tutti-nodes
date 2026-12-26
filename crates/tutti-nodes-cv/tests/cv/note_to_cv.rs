@@ -372,3 +372,23 @@ fn the_damper_keeps_the_gate_until_it_comes_up_and_all_sound_off_drops_it() {
     let want = |n| f64::from(u8::from((10..70).contains(&n) || (100..130).contains(&n)));
     assert_stream(&cv.gate, want, 0.0, "gate");
 }
+
+/// A Portamento Control that names the released key of a monophonic node moves its note to the
+/// new one (M1 p.16), with no new trigger, and the gate is up again.
+#[test]
+fn a_released_note_taken_again_raises_the_gate_with_no_trigger() {
+    let events = [
+        sent(0, note_on(60, FULL)),
+        sent(40, note_off(60)),
+        sent(100, control_change(84, 60 << 25)),
+        sent(100, note_on(67, FULL)),
+    ];
+    let cv = play(mono(), events, 2);
+    assert_stream(
+        &cv.gate,
+        |n| f64::from(u8::from(!(40..100).contains(&n))),
+        0.0,
+        "gate",
+    );
+    assert_eq!(frames_at_one(&cv.trigger), [0]);
+}

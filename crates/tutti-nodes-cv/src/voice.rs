@@ -244,6 +244,8 @@ fn apply(
             ..
         } => {
             note.pitch = NotePitch::new(key, tune);
+            // A releasing voice that is moved leaves its release.
+            note.released = false;
             expression(voice, Expression::Clear);
             return Some(Struck {
                 voice,
