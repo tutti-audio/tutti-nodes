@@ -4,18 +4,17 @@ use tutti_midi_effects::Counts;
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
-/// The counts of a node that keeps notes: [`Transpose`](crate::Transpose),
-/// [`ChannelMap`](crate::ChannelMap) and [`MidiFilter`](crate::MidiFilter). Each counts from when
-/// the node was made, and a clone reads the same count.
+/// The counts of a node that keeps track of notes, such as [`Transpose`](crate::Transpose).
+///
+/// Each counts from when the node was made, and a clone reads the same count.
 #[derive(Clone, Debug)]
 pub struct NoteReadings {
-    /// What the graph did not get, or got late: Note Ons and other messages refused (`refused`),
-    /// and Note Offs sent after their frame (`late`).
+    /// What did not come out on time: Note Ons and other messages refused, and Note Offs sent late.
     pub losses: SharedCounter<Losses>,
-    /// The notes, and the per-note messages, the settings gave no output for: out of range, or
-    /// filtered out (`lost`).
+    /// The notes and per-note messages the settings gave no output for: out of range or filtered
+    /// out.
     pub unmapped: SharedCounter<Losses>,
-    /// The Note Offs that matched no Note On, and were not sent (`lost`).
+    /// The Note Offs that matched no Note On, and were not sent.
     pub unmatched_note_offs: SharedCounter<Losses>,
 }
 

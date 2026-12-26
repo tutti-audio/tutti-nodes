@@ -16,27 +16,79 @@ use crate::events::each_event;
 use crate::sent::{keep_for, releases};
 use tutti_nodes_control::Published;
 
-/// Moves the velocity of every Note On of its event input by a [`VelocityLaw`]: a power, a factor,
-/// an offset or one fixed velocity.
+/// Changes how hard every Note On says its key was struck.
 ///
-/// The ports are one event input and one event output, and the output's rate is the input's. A
-/// packet keeps its protocol, and everything but a Note On passes as it is. A MIDI 1.0 Note On
-/// never becomes velocity 0, which would be a Note Off; a MIDI 2.0 velocity of 0 is a Note On like
-/// any other. The law is read at the start of each call. It reports idle in every call.
+/// The *velocity* is that strength. A [`VelocityLaw`] changes it by a power, a factor, an offset or
+/// one fixed value. Use it to make a keyboard feel heavier or lighter.
+///
+/// A packet keeps its protocol, and everything but a Note On passes as it is. A MIDI 1.0 Note On
+/// never becomes velocity 0, which would mean Note Off; in MIDI 2.0 a velocity of 0 is a Note On
+/// like any other. The law is read at the start of each call.
 ///
 /// It keeps the notes it sent, [`NOTES`] of them unless made
-/// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
-/// out of it, and its own removal, give a Note Off in the Note On's protocol for each
-/// ([`SentNotes`] has the rules). The damper, Sostenuto and Hold 2 pedals it sent
-/// and left down are lifted after the Note Offs. A Note On past the capacity is
-/// not sent, and counted with what the output refused.
+/// [`with_capacity`](Self::with_capacity), to end them when it is removed (see
+/// [Removing a node](crate#removing-a-node)). A Note On past that many is not sent, and counted
+/// with what the output refused.
+///
+/// # Ports
+///
+/// One event input and one event output, with room for as many events as come in.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It always rests.
+///
+/// # Examples
+///
+/// Every note at half strength:
 ///
 /// ```
 /// use tutti_nodes_midi::{VelocityCurve, VelocityLaw};
 /// use tutti_units::Gain;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (_node, controls) = VelocityCurve::new(VelocityLaw::default());
-/// controls.law.publish(VelocityLaw::Scale(Gain::new(0.5)));
+/// let (mut node, _controls) = VelocityCurve::new(VelocityLaw::Scale(Gain::new(0.5)));
+/// let heard = play(&mut node, &[note_on(60)], 1)?;
+/// // Half of the top velocity, in the second word of a MIDI 2.0 Note On.
+/// assert!((heard[0].1.words()[1] >> 16).abs_diff(0x8000) <= 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct VelocityCurve {
@@ -45,28 +97,39 @@ pub struct VelocityCurve {
     readings: VelocityCurveReadings,
 }
 
-/// What an app reads of a [`VelocityCurve`]. A clone reads the same count.
+/// The counts of a [`VelocityCurve`]. A clone reads the same count.
 #[derive(Clone, Debug)]
 pub struct VelocityCurveReadings {
-    /// The events the output refused, and the Note Ons past the node's capacity (`refused`),
-    /// since the node was made.
+    /// The events the output refused, and the Note Ons past the node's capacity, since the node was
+    /// made.
     pub losses: SharedCounter<Losses>,
 }
 
-/// The handle of a [`VelocityCurve`].
+/// The settings and counts of a [`VelocityCurve`].
 #[derive(Clone, Debug, Controls)]
 pub struct VelocityCurveControls {
-    /// The law of the Note Ons from the next call on. A publish allocates and frees: not for the
-    /// audio thread.
+    /// The law for the Note Ons from the next call on.
+    ///
+    /// Publishing allocates and frees, so do not do it on the audio thread.
     #[controls(skip)]
     pub law: Publisher<VelocityLaw>,
-    /// What the app reads of the node.
+    /// The counts of the node.
     #[controls(skip)]
     pub readings: VelocityCurveReadings,
 }
 
 impl VelocityCurve {
-    /// A node that moves velocities by `law`, and the handle that changes it.
+    /// Creates a node that changes velocities by `law`, and the controls that change it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{VelocityCurve, VelocityLaw};
+    /// use tutti_units::Gain;
+    ///
+    /// let (_node, controls) = VelocityCurve::new(VelocityLaw::default());
+    /// controls.law.publish(VelocityLaw::Scale(Gain::new(0.5)));
+    /// ```
     #[must_use]
     pub fn new(law: VelocityLaw) -> (Self, VelocityCurveControls) {
         let node = Self {
@@ -83,7 +146,9 @@ impl VelocityCurve {
         (node, controls)
     }
 
-    /// The node keeping `notes` notes it sent ([`NOTES`] without this).
+    /// Returns the node keeping `notes` notes it sent, instead of [`NOTES`].
+    ///
+    /// See [`Transpose::with_capacity`](crate::Transpose::with_capacity) for an example.
     #[must_use]
     pub fn with_capacity(mut self, notes: usize) -> Self {
         self.capacity = notes;

@@ -1,4 +1,117 @@
-#![doc = include_str!("../README.md")]
+//! Nodes that change MIDI: transpose it, filter it, arpeggiate it, echo it or send it on.
+//!
+//! An audio graph, from the crate `tutti-graph`, is made of *nodes* joined by wires. These nodes
+//! carry MIDI rather than sound: a note's *number* (which key: 60 is middle C), its *velocity* (how
+//! hard it was struck) and its *channel* (one of 16). A message travels as a *Universal MIDI
+//! Packet*, one to four 32-bit words.
+//!
+//! # Examples
+//!
+//! A key goes into a transposer and comes out an octave higher:
+//!
+//! ```
+//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_nodes_inlet::EventInlet;
+//! use tutti_nodes_midi::Transpose;
+//! use tutti_nodes_tap::{EventTap, Pull};
+//! use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+//! use tutti_ump::midi2::{ChannelVoice, Velocity};
+//! use tutti_ump::{Message, Ump};
+//! use tutti_units::{Frame, Semitones};
+//!
+//! let parts = Graph::<f32>::builder().build()?;
+//! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+//!
+//! // The inlet plays what you write into it, and the tap lets you read what arrives.
+//! let (inlet, mut keyboard) = EventInlet::new(16);
+//! let (up, _controls) = Transpose::new(Semitones::new(12.0));
+//! let (tap, mut heard) = EventTap::<f32>::new(16);
+//!
+//! let keys = [NodeKey::new(1), NodeKey::new(2), NodeKey::new(3)];
+//! let [from_inlet] = graph.add(keys[0], inlet)?.event_outputs().indices()?;
+//! let ports = graph.add(keys[1], up)?;
+//! let [into_up] = ports.event_inputs().indices()?;
+//! let [from_up] = ports.event_outputs().indices()?;
+//! let [into_tap] = graph.add(keys[2], tap)?.event_inputs().indices()?;
+//!
+//! graph.connect(Wire::event(Port::new(keys[0], from_inlet), Port::new(keys[1], into_up)))?;
+//! graph.connect(Wire::event(Port::new(keys[1], from_up), Port::new(keys[2], into_tap)))?;
+//! graph.commit()?;
+//!
+//! // From any thread: press middle C.
+//! let middle_c = ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::MAX);
+//! keyboard.push(Frame::ZERO, Ump::from(Message::midi2(MidiChannel::MIN, middle_c)))?;
+//!
+//! // On the audio thread.
+//! renderer.render(Samples::new(64), |_, _, _| {});
+//!
+//! let Pull::Ready(event) = heard.pull() else { panic!("nothing came out") };
+//! let (_address, note) = event.event.decode()?.started_note().unwrap();
+//! assert_eq!(note.get(), 72); // an octave up
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which node?
+//!
+//! To change what you play:
+//!
+//! - [`Transpose`]: move notes up or down.
+//! - [`ChannelMap`]: move them to another channel.
+//! - [`MidiFilter`]: keep only some messages, such as one hand of a split.
+//! - [`VelocityCurve`]: make the keyboard feel heavier or lighter.
+//!
+//! To make notes:
+//!
+//! - [`Arpeggiator`]: break up a chord, one note after another.
+//! - [`NoteRepeat`]: strike the keys that are down, again and again.
+//! - [`MidiDelay`]: echo notes.
+//! - [`ClipPlayer`]: play a clip from a song.
+//!
+//! To talk to other devices:
+//!
+//! - [`ToMidi1`] and [`ToMidi2`]: translate between the two versions of MIDI.
+//! - [`ClockOut`]: send the song's beat.
+//! - [`MtcOut`]: send the song's time code.
+//!
+//! # Settings
+//!
+//! A node's `new` returns the node and its controls (or its counts). Store a value in a control
+//! from any thread. A setting that is not a number is a [`Publisher`]: publishing allocates, so do
+//! it off the audio thread. Every node reads its settings at the start of each call. No node has a
+//! control input.
+//!
+//! Every node but [`ToMidi1`] and [`ToMidi2`] keeps each packet in its version of MIDI.
+//!
+//! # Removing a node
+//!
+//! A node that sends notes asks the graph for one last call, so that no note is left sounding. When
+//! a wire out of it is removed, what was on that wire gets a Note Off for each note sounding; a
+//! removed node does the same for all. The Note Off uses the version of MIDI its Note On used.
+//! Then the node lifts the sustain, sostenuto and Hold 2 pedals it sent and left down.
+//! [`VelocityCurve`], [`ToMidi1`] and [`ToMidi2`] keep at most [`NOTES`] notes for this, unless
+//! made `with_capacity`; a Note On past that is not sent, and counted. [`ClockOut`] sends a Stop
+//! instead, and [`MtcOut`] the message that says time has stopped.
+//!
+//! A graph does not tell a node that it is bypassed. Send All Notes Off through it beforehand.
+//!
+//! # Following a transport
+//!
+//! A *transport* is the play, stop and position of a song, from the crate `tutti-timeline`. The
+//! synced forms of [`Arpeggiator`], [`NoteRepeat`] and [`MidiDelay`], and [`ClipPlayer`],
+//! [`ClockOut`] and [`MtcOut`], read one that you publish.
+//!
+//! The transport must count frames at the graph's sample rate. `prepare` refuses another one with
+//! [`TransportRateError`], and one published later is not followed, and counted. Each node's page
+//! says what it does meanwhile.
+//!
+//! A change queued on the transport
+//! ([`Transport::next_change`](tutti_timeline::Transport::next_change)) takes effect on its frame.
+//! A change published after the node rendered that frame takes effect from the next one, skipping
+//! a beat, and counts as lost. So give
+//! [`Machine::command`](tutti_timeline::Machine::command) the first frame no node has rendered: the
+//! frames rendered, plus the graph's output latency.
+//!
+//! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_has_atomic = "64"))]
@@ -27,15 +140,13 @@ mod to_midi2;
 mod transpose;
 mod velocity;
 
-/// The notes a node keeps at once unless it is made with another capacity.
+/// The notes a node keeps at once, unless made with another number.
 pub const NOTES: usize = 128;
 
-/// The keys an [`Arpeggiator`] or a [`NoteRepeat`] keeps unless it is made with another
-/// capacity.
+/// The keys an [`Arpeggiator`] or a [`NoteRepeat`] keeps, unless made with another number.
 pub const KEY_CAPACITY: usize = 32;
 
-/// The events a [`ClipPlayer`] declares for each largest block unless it is made with another
-/// number.
+/// The events a [`ClipPlayer`] has room for in each largest block, unless made with another number.
 pub const CLIP_EVENTS: u32 = 1024;
 
 pub use arpeggiator::{Arpeggiator, ArpeggiatorControls, ArpeggiatorReadings};
@@ -53,19 +164,23 @@ pub use to_midi2::{ToMidi2, ToMidi2Readings};
 pub use transpose::{Transpose, TransposeControls};
 pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
 
-/// The cell a setting that is no number is published through.
+/// Changes a setting that is not a number, while the node plays.
 pub use arc_lend::Publisher;
-/// The playback state the synced nodes read, which the app publishes.
+/// Clips and MIDI files, for a [`ClipPlayer`].
 pub use tutti_midi_effects::tutti_midi_file;
-/// The time code an [`MtcOut`] starts from, among the Universal messages.
+/// The standard messages, with the time code an [`MtcOut`] starts from.
 pub use tutti_midi_effects::tutti_universal_sysex;
-/// The settings of the nodes, from the effects they adapt.
+/// The settings of the nodes.
 pub use tutti_midi_effects::{
     ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,
     MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
 };
-/// Why `prepare` refuses a synced node's transport.
+/// The transport a synced node reads, and why `prepare` refuses one.
 pub use tutti_nodes_control::{TransportRateError, TransportSource};
 pub use tutti_timeline;
 /// How [`ToMidi1`] writes the smallest and the largest values.
 pub use tutti_ump::translation::Translation;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

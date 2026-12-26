@@ -11,32 +11,79 @@ use crate::notes::{self, Settings};
 use crate::readings::NoteReadings;
 use tutti_nodes_control::Published;
 
-/// Keeps what a [`Pass`] names of its event input and drops the rest:
-/// [`tutti_midi_effects::MidiFilter`].
+/// Keeps the messages that a [`Pass`] names and drops the rest.
 ///
-/// The ports are one event input and one event output. A keyboard split is two filters on one
-/// source, and a layer two wires from it. A note is kept or dropped with its per-note messages, and
-/// the Note Off of a note that was kept passes, whatever the pass is by then. The rest of the rules
-/// are [`NoteLedger`](tutti_midi_effects::NoteLedger)'s.
+/// Use it to split a keyboard between two instruments (two filters on one source), or to drop
+/// controllers. A layer is two wires from one filter. This is [`tutti_midi_effects::MidiFilter`] as
+/// a node.
 ///
-/// The pass is read at the start of each call. The output declares one event for each event of the
-/// input and one for each note the node keeps ([`with_capacity`](Self::with_capacity)); a note that
-/// is dropped takes a place among them until its Note Off. A removed wire out of the node, and the
-/// node's removal, give a Note Off for each note sounding, and then lift the pedals it passed on
-/// and left down ([`NoteLedger::releases`](tutti_midi_effects::NoteLedger::releases)). A bypass the
-/// graph does not tell a node of: what sounds past a bypassed node is ended by an All Notes Off
-/// sent through it beforehand.
+/// A note is kept or dropped together with its per-note messages. The Note Off of a note that was
+/// kept passes, whatever the pass is by then. Other rules are those of
+/// [`NoteLedger`](tutti_midi_effects::NoteLedger).
 ///
-/// The node reports idle unless a Note Off the output refused is still to be sent.
+/// The pass is read at the start of each call.
+///
+/// # Ports
+///
+/// One event input and one event output. The output has room for one event for each input event,
+/// plus one for each note the node keeps ([`with_capacity`](Self::with_capacity)). A dropped note
+/// takes one of those places until its Note Off.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It rests unless a refused Note Off is still to be sent. For what happens
+/// on removal see [Removing a node](crate#removing-a-node).
+///
+/// # Examples
+///
+/// The right hand of a split, from middle C (note 60) up:
 ///
 /// ```
 /// use tutti_nodes_midi::{MidiFilter, Pass};
-/// use tutti_ump::midi1::channel_voice::NoteNumber;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// // The keys from C4 up: the right hand of a split.
 /// let right = Pass { low: NoteNumber::new(60).unwrap(), ..Pass::default() };
-/// let (_node, controls) = MidiFilter::new(right);
-/// controls.pass.publish(Pass::default());
+/// let (mut node, _controls) = MidiFilter::new(right);
+/// let heard = play(&mut node, &[note_on(40), note_on(64)], 1)?;
+/// assert_eq!(started(&heard), [(0, 64)]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct MidiFilter {
@@ -45,11 +92,12 @@ pub struct MidiFilter {
     readings: NoteReadings,
 }
 
-/// The handle of a [`MidiFilter`].
+/// The settings and counts of a [`MidiFilter`].
 #[derive(Clone, Debug, Controls)]
 pub struct MidiFilterControls {
-    /// What is kept of what comes from the next call on. A publish allocates and frees: not for
-    /// the audio thread.
+    /// What is kept of what comes from the next call on.
+    ///
+    /// Publishing allocates and frees, so do not do it on the audio thread.
     #[controls(skip)]
     pub pass: Publisher<Pass>,
     /// What the node refused, dropped and could not match.
@@ -58,7 +106,17 @@ pub struct MidiFilterControls {
 }
 
 impl MidiFilter {
-    /// A node that keeps what `pass` names, and the handle that changes it.
+    /// Creates a node that keeps what `pass` names, and the controls that change it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{MidiFilter, Pass};
+    ///
+    /// let (_node, controls) = MidiFilter::new(Pass::default());
+    /// // Publishing allocates: call it off the audio thread.
+    /// controls.pass.publish(Pass::default());
+    /// ```
     #[must_use]
     pub fn new(pass: Pass) -> (Self, MidiFilterControls) {
         let node = Self {
@@ -73,8 +131,10 @@ impl MidiFilter {
         (node, controls)
     }
 
-    /// The node keeping `capacity` notes at once ([`NOTES`] without this). A Note On past them is
-    /// refused and counted.
+    /// Returns the node keeping `capacity` notes at once, instead of [`NOTES`].
+    ///
+    /// A Note On past that many is refused and counted. See
+    /// [`Transpose::with_capacity`](crate::Transpose::with_capacity) for an example.
     #[must_use]
     pub fn with_capacity(mut self, capacity: usize) -> Self {
         self.capacity = capacity;

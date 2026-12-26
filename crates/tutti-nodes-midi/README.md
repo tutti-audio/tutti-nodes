@@ -1,42 +1,82 @@
 # tutti-nodes-midi
 
-MIDI to MIDI for the tutti graph: nodes with one event input and one event output, and nodes that send what a transport says.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml)
 
-| Node | What it does | Output rate |
-|---|---|---|
-| `Transpose` | moves notes by semitones | the input's, and one for each note it keeps |
-| `ChannelMap` | moves Groups and channels | the input's, and one for each note it keeps |
-| `MidiFilter` | keeps messages by Group, channel, kind and key range | the input's, and one for each note it keeps |
-| `VelocityCurve` | moves Note On velocities by a power, a factor, an offset or a fixed value | the input's |
-| `Arpeggiator` | plays the keys that are down one at a time, free or on the beat | two for each step a block can hold, and the input's |
-| `NoteRepeat` | strikes the keys that are down again, free or on the beat | two for each step and key, and the input's |
-| `MidiDelay` | echoes notes in seconds or beats | the queue's, and 17 times the input's |
-| `ToMidi2` | MIDI 1.0 to MIDI 2.0, the Default Translation over a stream (M2-104 D.3) | the input's, and 256 |
-| `ToMidi1` | MIDI 2.0 to MIDI 1.0, the Default Translation (M2-104 D.2) | four times the input's |
-| `ClockOut` | no input: the transport as Beat Clock, Start, Stop, Continue and Song Position Pointer (MIDI 1.0) | one for each 64 frames, and 8 |
-| `MtcOut` | no input: the transport as MIDI Time Code, Quarter Frames, Full Message and NAK | one for each 64 frames, and 8 |
-| `ClipPlayer` | no input: a clip of events placed in beats, with loop, seek, stop and controller chase | 1 024, or as made |
+Change what a MIDI keyboard says on its way to an instrument: transpose it, split it, arpeggiate it or echo it.
 
-All but the translations keep each packet in its protocol; translation is a node of its own. Settings are cells the app writes
-(a `Param`, or a `Publisher` for one that is no number), read at the start of each call; no node has a control input.
+- Transpose, split, move channels and shape how hard keys feel.
+- Arpeggiate, repeat and echo notes, at your own speed or in time with a song.
+- Play clips, send clock and time code, and translate between MIDI 1.0 and 2.0.
 
-A node that sends notes asks the graph for a final call: a removed wire out of it gets a Note Off for each note sounding,
-in the protocol of its Note On, and the wires it keeps get nothing, and a removed node gives the same for each note it has
-sounding. `VelocityCurve`, `ToMidi1` and `ToMidi2` record what they pass on for this (`tutti_midi_effects::SentNotes`), at
-most `NOTES` notes unless made `with_capacity`; a Note On past that is not sent, and counted. After the Note Offs each of these nodes lifts the damper, Sostenuto and Hold 2 pedals it sent and left down. A `ClockOut` whose receivers
-are told to play gives a Stop the same way, and an `MtcOut` whose receivers were told that time runs gives the NAK.
+The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
-```rust
-use tutti_nodes_midi::{ToMidi2, Transpose};
-use tutti_units::{Seconds, Semitones};
+## Example
 
-// An octave up, then to MIDI 2.0: wire one node's event output to the next one's input.
-let (up, controls) = Transpose::new(Semitones::new(12.0));
-let (to_midi2, to_midi2_readings) = ToMidi2::new(Seconds::new(0.1));
+```toml
+[dependencies]
+tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-The nodes that play in time are made `free` or `synced`. A synced one takes the `Publisher` of the `tutti_timeline::Transport`
-the app's transport publishes, and reads it at its output frame. `ClockOut`, `MtcOut` and `ClipPlayer` take one too.
+Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-The algorithms of all but the translations are `tutti-midi-effects`, and the translation is `tutti-ump`'s: the crate adapts them
-to the node interface and holds no note logic of its own.
+A key goes into a transposer and comes out an octave higher:
+
+```rust
+use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_inlet::EventInlet;
+use tutti_nodes_midi::Transpose;
+use tutti_nodes_tap::{EventTap, Pull};
+use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+use tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_ump::{Message, Ump};
+use tutti_units::{Frame, Semitones};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
+
+    // The inlet plays what you write into it, and the tap lets you read what arrives.
+    let (inlet, mut keyboard) = EventInlet::new(16);
+    let (up, _controls) = Transpose::new(Semitones::new(12.0));
+    let (tap, mut heard) = EventTap::<f32>::new(16);
+
+    let keys = [NodeKey::new(1), NodeKey::new(2), NodeKey::new(3)];
+    let [from_inlet] = graph.add(keys[0], inlet)?.event_outputs().indices()?;
+    let ports = graph.add(keys[1], up)?;
+    let [into_up] = ports.event_inputs().indices()?;
+    let [from_up] = ports.event_outputs().indices()?;
+    let [into_tap] = graph.add(keys[2], tap)?.event_inputs().indices()?;
+
+    graph.connect(Wire::event(Port::new(keys[0], from_inlet), Port::new(keys[1], into_up)))?;
+    graph.connect(Wire::event(Port::new(keys[1], from_up), Port::new(keys[2], into_tap)))?;
+    graph.commit()?;
+
+    // From any thread: press middle C.
+    let middle_c = ChannelVoice::note_on(NoteNumber::new(60).unwrap(), Velocity::MAX);
+    keyboard.push(Frame::ZERO, Ump::from(Message::midi2(MidiChannel::MIN, middle_c)))?;
+
+    // On the audio thread.
+    renderer.render(Samples::new(64), |_, _, _| {});
+
+    let Pull::Ready(event) = heard.pull() else { panic!("nothing came out") };
+    let (_address, note) = event.event.decode()?.started_note().unwrap();
+    assert_eq!(note.get(), 72); // an octave up
+    Ok(())
+}
+```
+
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-midi/src/lib.rs) says which node to use for what. Build it with `cargo doc --open -p tutti-nodes-midi`.
+
+The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti-nodes/blob/main/LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

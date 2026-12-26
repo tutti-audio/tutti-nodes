@@ -18,54 +18,99 @@ use tutti_timeline::Transport;
 /// The messages of a jump and of a start, beside the Clocks of a block.
 const BESIDE: u64 = 8;
 
-/// Sends the published transport as MIDI Beat Clock, Start, Stop, Continue and Song Position
-/// Pointer: [`tutti_midi_effects::ClockOut`], whose documentation states what each change of the
-/// transport sends.
+/// Sends the song's position to other devices as MIDI Beat Clock, so that they play in time.
 ///
-/// The node has no input and one event output. It reads the transport at its output frame, so a
-/// Clock comes out on the frame of its place in the song. A node added while the transport plays
-/// points the receivers at where it is and continues. A graph latency that grows moves its output
-/// frame on past frames it does not write: where a Clock's line is among them, the receivers are
-/// pointed at the song again on the next quarter note.
+/// *Beat Clock* is a tick 24 times each quarter note, with Start, Stop, Continue and Song Position
+/// Pointer (where in the song). This is [`tutti_midi_effects::ClockOut`] as a node; see there for
+/// what each change of the transport sends.
 ///
-/// The output declares one event for each 64 frames of the largest block, and eight more. A
-/// quarter note is 24 Clocks, so that is room for tempos to 1 875 BPM at 48 kHz; a message past it
-/// is refused and counted. The node reports idle while the transport is stopped.
+/// A Clock comes out on the frame of its place in the song. A node added while the transport plays
+/// tells the receivers where it is and continues. If the graph's latency grows, the node skips past
+/// frames it does not write; where a tick fell among them, the receivers are pointed at the song
+/// again on the next quarter note.
 ///
-/// It asks the graph for a final call: while its receivers are told to play, a removed wire out of
-/// it gets a Stop, after the block's own messages, and the node goes on; its own removal gives a
-/// Stop at the first frame of its last block.
+/// While the transport is at another rate than the graph (see
+/// [Following a transport](crate#following-a-transport)), it sends Stop, so no receiver runs on a
+/// wrong clock, and tells them where to go on when a transport at the graph's rate plays.
+///
+/// When the node or its wire is removed while its receivers are told to play, they get a Stop: at
+/// the first frame of the last block for a removed node, after the block's own messages for a
+/// removed wire.
+///
+/// # Ports
+///
+/// No input and one event output. It has room for one event for each 64 frames of the largest
+/// block, and eight more. That is enough for tempos up to 1875 beats a minute at 48 kHz; a message
+/// past it is refused and counted.
+///
+/// # Latency, tail and idle
+///
+/// No latency. It rests while the transport is stopped.
+///
+/// # Examples
+///
+/// A playing transport sends ticks:
 ///
 /// ```
-/// use tutti_nodes_midi::tutti_timeline::Transport;
-/// use tutti_nodes_midi::{ClockOut, Publisher};
-/// use tutti_tempo::TempoMap;
-/// use tutti_units::{Bpm, SampleRate, Samples};
-///
+/// use tutti_nodes_midi::ClockOut;
+/// use tutti_ump::midi1::system::{Message as System, RealTime};
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
+/// # use tutti_nodes_midi::Publisher;
+/// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+/// # use tutti_tempo::TempoMap;
+/// # use tutti_units::{Beat, Bpm, SampleRate};
+/// // A transport at 120 beats a minute, playing from beat 0.
 /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// let session = Publisher::new(Transport::new(
-///     tempo,
-///     Default::default(),
-///     SampleRate::HZ_48000,
-///     Samples::new(512),
-/// ));
-/// let (_node, readings) = ClockOut::new(&session);
-/// assert_eq!(readings.unplaced.get().total(), 0);
+/// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+///     .unwrap();
+/// let session = Publisher::new(transport);
+///
+/// let (mut node, _readings) = ClockOut::new(&session);
+/// let heard = play(&mut node, &[], 1)?;
+/// assert!(heard.iter().any(|(_, packet)| matches!(
+///     packet.decode(),
+///     Ok(Message::System(_, System::RealTime(RealTime::TimingClock)))
+/// )));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ClockOutReadings::transport_losses) and not followed. While it is, the node
-/// does what it does at a stop: it sends Stop, so no receiver runs on a wrong clock, and tells them
-/// the position and to go on when a transport at the graph's rate plays.
-///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One
-/// published after the node rendered that frame is followed from the next one, a beat between them
-/// not given, and is counted in [`transport_losses`](ClockOutReadings::transport_losses) as lost.
-/// So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no node
-/// has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClockOut {
     transport: TransportSource,
@@ -77,18 +122,20 @@ pub struct ClockOut {
 /// same count.
 #[derive(Clone, Debug)]
 pub struct ClockOutReadings {
-    /// The messages the output refused (`refused`): [`ClockCounts::refused`].
+    /// The messages the output refused: [`ClockCounts::refused`].
     pub losses: SharedCounter<Losses>,
-    /// The starts of playback no Song Position Pointer reaches (`lost`): [`ClockCounts::unplaced`].
+    /// The starts of playback that no Song Position Pointer can reach: [`ClockCounts::unplaced`].
     pub unplaced: SharedCounter<Losses>,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
+    /// Transport changes the node did not follow.
+    ///
+    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
     pub transport_losses: SharedCounter<Losses>,
 }
 
 impl ClockOut {
-    /// A node that sends what `transport` publishes, on the first Group, and its counts.
+    /// Creates a node that sends what `transport` publishes, on the first Group, and its counts.
+    ///
+    /// See [`ClockOut`] for an example.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> (Self, ClockOutReadings) {
         let readings = ClockOutReadings {
@@ -104,7 +151,28 @@ impl ClockOut {
         (node, readings)
     }
 
-    /// The node sending on `group` (the first without this).
+    /// Returns the node sending on `group`, instead of the first Group.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::ClockOut;
+    /// use tutti_ump::Group;
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (node, _readings) = ClockOut::new(&session);
+    /// let node = node.with_group(Group::new(1).unwrap());
+    /// ```
     #[must_use]
     pub fn with_group(mut self, group: Group) -> Self {
         self.group = group;

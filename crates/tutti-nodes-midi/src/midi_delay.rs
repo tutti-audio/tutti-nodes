@@ -18,43 +18,82 @@ use crate::notes::MOST_NOTES;
 use crate::readings::NoteReadings;
 use crate::stepped::{releases, write};
 
-/// The events of echoes to come a [`MidiDelay`] keeps unless it is made with another capacity.
+/// The events of echoes still to come that a [`MidiDelay`] keeps, unless made with another number.
 pub const ECHO_EVENTS: usize = 512;
 
-/// Sends its event input on, and each note again at an interval, weaker each time:
-/// [`tutti_midi_effects::MidiDelay`].
+/// An echo for notes: each note is played again after a time, weaker each time.
 ///
-/// The ports are one event input and one event output. A node made [`free`](Self::free) spaces
-/// the echoes by a time; one made [`synced`](Self::synced) by beats of the published transport's
-/// tempo, which it reads at its output frame. A synced echo waits for its beats to pass, so a
-/// change of tempo moves it and a seek or a loop wrap does not, and a stop of that transport ends
-/// the echoes. A musical delay is not latency: the node declares none.
+/// The input goes on as it is. This is [`tutti_midi_effects::MidiDelay`] as a node. A node made
+/// [`free`](Self::free) spaces the echoes by a time; one made [`synced`](Self::synced) by beats of
+/// a transport's tempo.
 ///
-/// The cells are read at the start of each call. The node reports idle when no echo is to come or
-/// sounding.
+/// A synced echo waits for its beats to pass, so a change of tempo moves it and a jump in the song
+/// does not. A stop of the transport ends the echoes. While the transport is at another rate than
+/// the graph (see [Following a transport](crate#following-a-transport)), the delay does the same.
+/// The delay is music, not processing latency, so the node reports none.
+///
+/// The settings are read at the start of each call.
+///
+/// # Ports
+///
+/// One event input and one event output.
+///
+/// # Latency, tail and idle
+///
+/// No latency. It rests when no echo is to come or sounding.
+///
+/// # Examples
+///
+/// A note and two echoes, 10 ms (480 frames at 48 kHz) apart:
 ///
 /// ```
 /// use tutti_nodes_midi::MidiDelay;
 /// use tutti_units::Seconds;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (_node, controls) = MidiDelay::free(Seconds::new(0.25));
-/// controls.repeats.store(4);
+/// let (mut node, controls) = MidiDelay::free(Seconds::new(0.01));
+/// controls.repeats.store(2);
+/// let heard = play(&mut node, &[note_on(60)], 3)?;
+/// assert_eq!(started(&heard), [(0, 60), (480, 60), (960, 60)]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](MidiDelayReadings::transport_losses) and not followed. While it is, a
-/// synced delay does what it does at a stop: it drops the echoes to come and ends those that sound,
-/// so none is left sounding or put off the beat.
-///
-/// Each change queued on the transport
-/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
-/// One published after the node rendered that frame is followed from the next one, a beat between
-/// them not given, and is counted in [`transport_losses`](MidiDelayReadings::transport_losses) as
-/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
-/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct MidiDelay {
     source: Source<Seconds>,
@@ -64,35 +103,35 @@ pub struct MidiDelay {
     readings: MidiDelayReadings,
 }
 
-/// What an app reads of a [`MidiDelay`]. A clone reads the same counts, each from when the node was
-/// made.
+/// The counts of a [`MidiDelay`]. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct MidiDelayReadings {
-    /// What the node refused (an echo past its capacity is a refused note) and sent late.
+    /// What the node refused and sent late. An echo past its capacity counts as a refused note.
     pub notes: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
+    /// Transport changes the node did not follow.
+    ///
+    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// The handle of a [`MidiDelay`].
+/// The settings and counts of a [`MidiDelay`].
 #[derive(Clone, Debug, Controls)]
 pub struct MidiDelayControls {
     /// The time or the beats between echoes.
     pub interval: IntervalControl,
     /// The echoes of each note, at most [`MAX_REPEATS`].
     pub repeats: Param<u8>,
-    /// The factor from one velocity to the next.
+    /// How much weaker each echo is: its velocity times this.
     pub decay: Param<Normalized>,
-    /// What the app reads of the node.
+    /// The counts of the node.
     #[controls(skip)]
     pub readings: MidiDelayReadings,
 }
 
 impl MidiDelay {
-    /// A node that spaces echoes by `interval`.
+    /// Creates a node whose echoes are `interval` apart.
+    ///
+    /// See [`MidiDelay`] for an example.
     #[must_use]
     pub fn free(interval: Seconds) -> (Self, MidiDelayControls) {
         let interval = Param::new(interval);
@@ -102,7 +141,28 @@ impl MidiDelay {
         )
     }
 
-    /// A node that spaces echoes by `division` beats of the transport `transport` publishes.
+    /// Creates a node whose echoes are `division` beats apart, by the transport that `transport`
+    /// publishes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{IntervalControl, MidiDelay};
+    /// use tutti_units::{BeatDuration, Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (_node, controls) = MidiDelay::synced(&session, BeatDuration::new(0.5));
+    /// assert!(matches!(controls.interval, IntervalControl::Division(_)));
+    /// ```
     #[must_use]
     pub fn synced(
         transport: impl Into<TransportSource>,
@@ -136,8 +196,19 @@ impl MidiDelay {
         (node, controls)
     }
 
-    /// The node keeping `events` events of echoes to come, two for each echo ([`ECHO_EVENTS`]
-    /// without this).
+    /// Returns the node keeping `events` events of echoes to come, instead of [`ECHO_EVENTS`].
+    ///
+    /// Each echo takes two: its Note On and its Note Off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::MidiDelay;
+    /// use tutti_units::Seconds;
+    ///
+    /// let (node, _controls) = MidiDelay::free(Seconds::new(0.25));
+    /// let node = node.with_capacity(64);
+    /// ```
     #[must_use]
     pub fn with_capacity(mut self, events: usize) -> Self {
         self.capacity = events;

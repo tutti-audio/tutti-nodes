@@ -11,17 +11,18 @@ use tutti_timeline::Transport;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_units::{BeatDuration, Bpm, Frame, Hz, Losses, SampleRate, Samples, Seconds};
 
-/// What an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
-/// steps by.
+/// How an [`Arpeggiator`](crate::Arpeggiator) or a [`NoteRepeat`](crate::NoteRepeat) counts its
+/// steps. You can change the value inside while it plays.
 #[derive(Clone, Debug, Controls)]
 pub enum StepControl {
-    /// A free node: the steps a second.
+    /// A free node: the steps each second.
     Rate(Param<Hz>),
     /// A synced node: the beats of a step.
     Division(Param<BeatDuration>),
 }
 
-/// How far apart the echoes of a [`MidiDelay`](crate::MidiDelay) are.
+/// How far apart the echoes of a [`MidiDelay`](crate::MidiDelay) are. You can change the value
+/// inside while it plays.
 #[derive(Clone, Debug, Controls)]
 pub enum IntervalControl {
     /// A free node: the time.

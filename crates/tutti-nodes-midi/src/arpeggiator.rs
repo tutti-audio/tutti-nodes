@@ -17,42 +17,79 @@ use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
 use tutti_nodes_control::{Published, TransportSource};
 
-/// Plays the keys of its event input that are down, one at a time:
-/// [`tutti_midi_effects::Arpeggiator`].
+/// Plays the keys that are down one after another: hold a chord and hear it broken up.
 ///
-/// The ports are one event input and one event output. A node made [`free`](Self::free) steps at
-/// a rate in Hz; one made [`synced`](Self::synced) steps on the grid of the published transport,
-/// which it reads at its output frame: it is silent while the transport is stopped, and after a
-/// seek or a loop wrap the pattern goes on from the new position. The rules of the set of keys, the
-/// patterns and the notes are the effect's.
+/// This is [`tutti_midi_effects::Arpeggiator`] as a node. Make it [`free`](Self::free) to step at a
+/// rate of your choosing, or [`synced`](Self::synced) to step on the beats of a transport. The
+/// patterns, the set of keys and the notes follow the effect's rules.
 ///
-/// The cells are read at the start of each call. The node reports idle when no note sounds and no
-/// step is to come: with no key in the set, or while its transport is stopped.
+/// A synced node is silent while the transport is stopped, and after a jump the pattern goes on
+/// from the new position. See [Following a transport](crate#following-a-transport): while the
+/// transport is at another rate than the graph, the note ends, the keys stay and no step is given.
+///
+/// The settings are read at the start of each call.
+///
+/// # Ports
+///
+/// One event input and one event output.
+///
+/// # Latency, tail and idle
+///
+/// No latency. It rests when no note sounds and none is to come: with no key down, or while its
+/// transport is stopped.
+///
+/// # Examples
+///
+/// Two keys down, at 8 steps a second, or one every 6000 frames at 48 kHz:
 ///
 /// ```
-/// use tutti_nodes_midi::{Arpeggiator, Pattern, StepControl};
+/// use tutti_nodes_midi::Arpeggiator;
 /// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (_node, controls) = Arpeggiator::free(Hz::new(8.0), 1);
-/// controls.pattern.publish(Pattern::UpDown);
-/// controls.octaves.store(2);
-/// assert!(matches!(controls.step, StepControl::Rate(_)));
+/// let (mut node, _controls) = Arpeggiator::free(Hz::new(8.0), 1);
+/// let heard = play(&mut node, &[note_on(60), note_on(64)], 24)?;
+/// let keys: Vec<u8> = started(&heard).iter().map(|&(_, key)| key).collect();
+/// assert_eq!(keys, [60, 64, 60]); // up, and around again
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ArpeggiatorReadings::transport_losses) and not followed. While it is, a
-/// synced arpeggiator does what it does at a stop: the note it sounds ends, the keys stay in the
-/// set and no step is given, so no note is left sounding or put off the beat.
-///
-/// Each change queued on the transport
-/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
-/// One published after the node rendered that frame is followed from the next one, a beat between
-/// them not given, and is counted in [`transport_losses`](ArpeggiatorReadings::transport_losses) as
-/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
-/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct Arpeggiator {
     source: Source<Hz>,
@@ -66,47 +103,87 @@ pub struct Arpeggiator {
     readings: ArpeggiatorReadings,
 }
 
-/// What an app reads of an [`Arpeggiator`]. A clone reads the same counts, each from when the node
-/// was made.
+/// The counts of an [`Arpeggiator`]. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct ArpeggiatorReadings {
     /// What the node refused and sent late.
     pub notes: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
+    /// Transport changes the node did not follow.
+    ///
+    /// Changes published after their frame was rendered count as lost, and transports at another
+    /// rate than the graph's as refused. A free node reads no transport.
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// The handle of an [`Arpeggiator`].
+/// The settings and counts of an [`Arpeggiator`].
 #[derive(Clone, Debug, Controls)]
 pub struct ArpeggiatorControls {
-    /// The rate, or the beat division.
+    /// How fast it steps: a rate, or a length in beats.
     pub step: StepControl,
-    /// The order of the notes. A publish allocates and frees: not for the audio thread.
+    /// The order of the notes.
+    ///
+    /// Publishing allocates and frees, so do not do it on the audio thread.
     #[controls(skip)]
     pub pattern: Publisher<Pattern>,
-    /// The octaves played: [`ArpSettings::octaves`].
+    /// How many octaves it plays: [`ArpSettings::octaves`].
     pub octaves: Param<u8>,
-    /// The length of a note as a fraction of its step.
+    /// How long each note is, as a fraction of its step.
     pub gate: Param<Normalized>,
-    /// Whether a chord stays once its keys are up.
+    /// Whether a chord keeps playing after its keys come up.
     pub latch: Param<bool>,
-    /// What the app reads of the node.
+    /// The counts of the node.
     #[controls(skip)]
     pub readings: ArpeggiatorReadings,
 }
 
 impl Arpeggiator {
-    /// A node that steps at `rate`; `seed` fixes its [`Pattern::Random`] sequence.
+    /// Creates a node that steps at `rate` times a second.
+    ///
+    /// `seed` fixes the sequence of [`Pattern::Random`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{Arpeggiator, Pattern, StepControl};
+    /// use tutti_units::Hz;
+    ///
+    /// let (_node, controls) = Arpeggiator::free(Hz::new(8.0), 1);
+    /// controls.pattern.publish(Pattern::UpDown);
+    /// controls.octaves.store(2);
+    /// assert!(matches!(controls.step, StepControl::Rate(_)));
+    /// ```
     #[must_use]
     pub fn free(rate: Hz, seed: u64) -> (Self, ArpeggiatorControls) {
         let rate = Param::new(rate);
         Self::new(Source::Free(rate.clone()), StepControl::Rate(rate), seed)
     }
 
-    /// A node that steps every `division` beats of the transport `transport` publishes.
+    /// Creates a node that steps every `division` beats of the transport that `transport`
+    /// publishes.
+    ///
+    /// `seed` fixes the sequence of [`Pattern::Random`].
+    ///
+    /// # Examples
+    ///
+    /// A step every sixteenth note, a quarter of a beat:
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{Arpeggiator, StepControl};
+    /// use tutti_units::{BeatDuration, Samples, Frame};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (_node, controls) = Arpeggiator::synced(&session, BeatDuration::new(0.25), 1);
+    /// assert!(matches!(controls.step, StepControl::Division(_)));
+    /// ```
     #[must_use]
     pub fn synced(
         transport: impl Into<TransportSource>,
@@ -148,14 +225,35 @@ impl Arpeggiator {
         (node, controls)
     }
 
-    /// The node playing the keys of `group` (the first without this).
+    /// Returns the node playing the keys of `group`, instead of the first Group.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::Arpeggiator;
+    /// use tutti_ump::Group;
+    /// use tutti_units::Hz;
+    ///
+    /// let (node, _controls) = Arpeggiator::free(Hz::new(8.0), 1);
+    /// let node = node.with_group(Group::new(1).unwrap());
+    /// ```
     #[must_use]
     pub fn with_group(mut self, group: Group) -> Self {
         self.group = group;
         self
     }
 
-    /// The node keeping `keys` keys that are down ([`KEY_CAPACITY`] without this).
+    /// Returns the node keeping `keys` keys that are down, instead of [`KEY_CAPACITY`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::Arpeggiator;
+    /// use tutti_units::Hz;
+    ///
+    /// let (node, _controls) = Arpeggiator::free(Hz::new(8.0), 1);
+    /// let node = node.with_capacity(8);
+    /// ```
     #[must_use]
     pub fn with_capacity(mut self, keys: usize) -> Self {
         self.keys = keys;

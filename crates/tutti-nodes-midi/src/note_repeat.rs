@@ -16,34 +16,68 @@ use crate::clock::{Clock, Source, StepControl};
 use crate::readings::NoteReadings;
 use crate::stepped::{self, Stepped};
 
-/// Strikes every key of its event input that is down again at each step:
-/// [`tutti_midi_effects::NoteRepeat`].
+/// Strikes every key that is down again and again, as a drum machine's note repeat does.
 ///
-/// The ports, the free and synced forms, the set of keys and idle are
-/// [`Arpeggiator`](crate::Arpeggiator)'s, without patterns or a latch.
+/// This is [`tutti_midi_effects::NoteRepeat`] as a node. Ports, the free and synced forms, the set
+/// of keys and idle are as for [`Arpeggiator`](crate::Arpeggiator), without patterns or a latch.
+///
+/// The settings are read at the start of each call. While a synced node's transport is at another
+/// rate than the graph (see [Following a transport](crate#following-a-transport)), the repeat ends,
+/// the keys stay down and no step is given.
+///
+/// # Examples
+///
+/// One key, 8 strikes a second, one every 6000 frames at 48 kHz:
 ///
 /// ```
 /// use tutti_nodes_midi::NoteRepeat;
-/// use tutti_units::{Hz, Normalized};
+/// use tutti_units::Hz;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (_node, controls) = NoteRepeat::free(Hz::new(16.0));
-/// controls.gate.store(Normalized::clamped(0.25));
+/// let (mut node, _controls) = NoteRepeat::free(Hz::new(8.0));
+/// let heard = play(&mut node, &[note_on(36)], 24)?;
+/// let strikes = started(&heard);
+/// assert_eq!(strikes.len(), 3);
+/// assert_eq!(strikes[2].0 - strikes[1].0, 6000);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](NoteRepeatReadings::transport_losses) and not followed. While it is, a
-/// synced node does what it does at a stop: the repeat that sounds ends, the keys stay down and no
-/// step is given, so no note is left sounding or put off the beat.
-///
-/// Each change queued on the transport
-/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
-/// One published after the node rendered that frame is followed from the next one, a beat between
-/// them not given, and is counted in [`transport_losses`](NoteRepeatReadings::transport_losses) as
-/// lost. So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no
-/// node has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct NoteRepeat {
     source: Source<Hz>,
@@ -53,40 +87,61 @@ pub struct NoteRepeat {
     readings: NoteRepeatReadings,
 }
 
-/// What an app reads of a [`NoteRepeat`]. A clone reads the same counts, each from when the node
-/// was made.
+/// The counts of a [`NoteRepeat`]. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct NoteRepeatReadings {
     /// What the node refused and sent late.
     pub notes: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which a synced node did not follow
-    /// (`refused`): [`SyncedTransport`](tutti_nodes_control::SyncedTransport). A free
-    /// node reads no transport.
+    /// Transport changes the node did not follow.
+    ///
+    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// The handle of a [`NoteRepeat`].
+/// The settings and counts of a [`NoteRepeat`].
 #[derive(Clone, Debug, Controls)]
 pub struct NoteRepeatControls {
-    /// The rate, or the beat division.
+    /// How fast it strikes: a rate, or a length in beats.
     pub step: StepControl,
-    /// The length of a note as a fraction of its step.
+    /// How long each note is, as a fraction of its step.
     pub gate: Param<Normalized>,
-    /// What the app reads of the node.
+    /// The counts of the node.
     #[controls(skip)]
     pub readings: NoteRepeatReadings,
 }
 
 impl NoteRepeat {
-    /// A node that steps at `rate`.
+    /// Creates a node that strikes at `rate` times a second.
+    ///
+    /// See [`NoteRepeat`] for an example.
     #[must_use]
     pub fn free(rate: Hz) -> (Self, NoteRepeatControls) {
         let rate = Param::new(rate);
         Self::new(Source::Free(rate.clone()), StepControl::Rate(rate))
     }
 
-    /// A node that steps every `division` beats of the transport `transport` publishes.
+    /// Creates a node that strikes every `division` beats of the transport that `transport`
+    /// publishes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{NoteRepeat, StepControl};
+    /// use tutti_units::{BeatDuration, Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (_node, controls) = NoteRepeat::synced(&session, BeatDuration::new(0.25));
+    /// assert!(matches!(controls.step, StepControl::Division(_)));
+    /// ```
     #[must_use]
     pub fn synced(
         transport: impl Into<TransportSource>,
@@ -118,14 +173,18 @@ impl NoteRepeat {
         (node, controls)
     }
 
-    /// The node repeating the keys of `group` (the first without this).
+    /// Returns the node repeating the keys of `group`, instead of the first Group.
+    ///
+    /// See [`Arpeggiator::with_group`](crate::Arpeggiator::with_group) for an example.
     #[must_use]
     pub fn with_group(mut self, group: Group) -> Self {
         self.group = group;
         self
     }
 
-    /// The node keeping `keys` keys that are down ([`KEY_CAPACITY`] without this).
+    /// Returns the node keeping `keys` keys that are down, instead of [`KEY_CAPACITY`].
+    ///
+    /// See [`Arpeggiator::with_capacity`](crate::Arpeggiator::with_capacity) for an example.
     #[must_use]
     pub fn with_capacity(mut self, keys: usize) -> Self {
         self.keys = keys;

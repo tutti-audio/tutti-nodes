@@ -10,37 +10,79 @@ use crate::NOTES;
 use crate::notes::{self, Settings};
 use crate::readings::NoteReadings;
 
-/// Moves every note of its event input by a number of semitones:
-/// [`tutti_midi_effects::Transpose`].
+/// Moves every note up or down by a number of semitones (the steps of a piano keyboard).
 ///
-/// The ports are one event input and one event output. A note keeps the shift it started with: its
-/// Note Off and its per-note messages go to the note its Note On went to, whatever the cell holds
-/// by then. A note that leaves 0 to 127 is dropped with its per-note messages, and counted. The
-/// rest of the rules are [`NoteLedger`](tutti_midi_effects::NoteLedger)'s.
+/// Use it to change key without changing what is played. This is
+/// [`tutti_midi_effects::Transpose`] as a node.
 ///
-/// The cell is read at the start of each call. It is rounded to the nearest semitone, and a shift
-/// past -128 or 127 semitones reads as that end.
+/// A note keeps the shift it started with: its Note Off and its per-note messages go to the note
+/// its Note On went to, whatever the shift is by then. A note that would leave the range 0 to 127
+/// is dropped with its per-note messages, and counted. Other rules are those of
+/// [`NoteLedger`](tutti_midi_effects::NoteLedger).
 ///
-/// The output declares one event for each event of the input and one for each note the node keeps
-/// ([`with_capacity`](Self::with_capacity)). A removed wire out of the node, and the node's
-/// removal, give a Note Off for each note sounding, and then lift the pedals it passed on and left
-/// down ([`NoteLedger::releases`](tutti_midi_effects::NoteLedger::releases)). A bypass the graph
-/// does not tell a node of: what sounds past a bypassed node is ended by an All Notes Off sent
-/// through it beforehand.
+/// The setting is read at the start of each call. It is rounded to the nearest semitone, and a
+/// shift past -128 or 127 reads as that end.
 ///
-/// The node reports idle unless a Note Off the output refused is still to be sent.
+/// # Ports
+///
+/// One event input and one event output. The output has room for one event for each input event,
+/// plus one for each note the node keeps ([`with_capacity`](Self::with_capacity)).
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It rests unless a Note Off that the output refused is still to be sent.
+/// For what happens on removal see [Removing a node](crate#removing-a-node).
+///
+/// # Examples
+///
+/// An octave up:
 ///
 /// ```
-/// use tutti_graph_node::testing::prepare_alone;
-/// use tutti_graph_node::RenderConfig;
 /// use tutti_nodes_midi::Transpose;
 /// use tutti_units::Semitones;
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (mut node, controls) = Transpose::new(Semitones::new(12.0));
-/// controls.semitones.store(Semitones::new(-12.0));
-/// let (declaration, _processor) = prepare_alone::<f32>(&mut node, &RenderConfig::default())?;
-/// assert_eq!(declaration.event_outputs().len(), 1);
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// let (mut node, _controls) = Transpose::new(Semitones::new(12.0));
+/// let heard = play(&mut node, &[note_on(60)], 1)?;
+/// assert_eq!(started(&heard), [(0, 72)]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct Transpose {
@@ -49,10 +91,10 @@ pub struct Transpose {
     readings: NoteReadings,
 }
 
-/// The handle of a [`Transpose`].
+/// The settings and counts of a [`Transpose`].
 #[derive(Clone, Debug, Controls)]
 pub struct TransposeControls {
-    /// The shift of the notes that start from the next call on.
+    /// The shift, for the notes that start from the next call on.
     pub semitones: Param<Semitones>,
     /// What the node refused, dropped and could not match.
     #[controls(skip)]
@@ -60,7 +102,18 @@ pub struct TransposeControls {
 }
 
 impl Transpose {
-    /// A node that moves notes by `semitones`, and the handle that changes it.
+    /// Creates a node that moves notes by `semitones`, and the controls that change it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::Transpose;
+    /// use tutti_units::Semitones;
+    ///
+    /// let (_node, controls) = Transpose::new(Semitones::new(12.0));
+    /// controls.semitones.store(Semitones::new(-12.0));
+    /// assert_eq!(controls.semitones.load(), Semitones::new(-12.0));
+    /// ```
     #[must_use]
     pub fn new(semitones: Semitones) -> (Self, TransposeControls) {
         let node = Self {
@@ -75,8 +128,61 @@ impl Transpose {
         (node, controls)
     }
 
-    /// The node keeping `capacity` notes at once ([`NOTES`] without this). A Note On past them is
-    /// refused and counted.
+    /// Returns the node keeping `capacity` notes at once, instead of [`NOTES`].
+    ///
+    /// A Note On past that many is refused and counted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::Transpose;
+    /// use tutti_units::{Losses, Semitones};
+    /// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::{Message, Ump};
+    /// # use tutti_units::{Frame, Samples};
+    /// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+    /// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+    /// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+    /// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+    /// #     heard.iter()
+    /// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+    /// #         .collect()
+    /// # };
+    /// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+    /// # // returns what came out, each packet with its frame.
+    /// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+    /// #     let config = RenderConfig::default();
+    /// #     let frames = Samples::new(config.max_block().get());
+    /// #     let mut rig = NodeRig::prepare(node, config)?;
+    /// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+    /// #     let [output] = rig.declaration().event_outputs().indices()?;
+    /// #     let mut heard = Vec::new();
+    /// #     for block in 0..blocks {
+    /// #         if let Some([port]) = inputs {
+    /// #             rig.event_input_mut(port).clear();
+    /// #             for &value in input.iter().filter(|_| block == 0) {
+    /// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+    /// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+    /// #             }
+    /// #         }
+    /// #         let first = block * frames.get() as u64;
+    /// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+    /// #         for event in rig.event_output(output).events(frames).iter() {
+    /// #             heard.push((first + event.offset.get() as u64, *event.value));
+    /// #         }
+    /// #     }
+    /// #     Ok(heard)
+    /// # }
+    ///
+    /// let (node, controls) = Transpose::new(Semitones::new(0.0));
+    /// let mut node = node.with_capacity(1);
+    /// let heard = play(&mut node, &[note_on(60), note_on(61)], 1)?;
+    /// assert_eq!(started(&heard), [(0, 60)]); // the second note did not fit
+    /// assert_eq!(controls.readings.losses.get(), Losses::refused(1));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_capacity(mut self, capacity: usize) -> Self {
         self.capacity = capacity;

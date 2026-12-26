@@ -19,39 +19,85 @@ use crate::sent::{keep_for, releases};
 /// Registered or Assignable Controller (M2-104 Appendix D.2.3).
 const MOST_MESSAGES: u32 = 4;
 
-/// Translates the MIDI 2.0 channel voice messages of its event input to the MIDI 1.0 Protocol, by
-/// the Default Translation of M2-104 Appendix D.2 and M2-115
-/// ([`Message::to_midi1`](tutti_ump::Message::to_midi1)).
+/// Translates MIDI 2.0 messages to MIDI 1.0, for gear that only speaks the older version.
 ///
-/// The ports are one event input and one event output. Each MIDI 2.0 channel voice message
-/// becomes MIDI 1.0 channel voice packets on its Group, at its frame:
+/// *MIDI 2.0* carries finer values than *MIDI 1.0*, the protocol nearly every device speaks. This
+/// follows the Default Translation of M2-104 Appendix D.2 and M2-115
+/// ([`Message::to_midi1`](tutti_ump::Message::to_midi1)). Each MIDI 2.0 channel message becomes
+/// MIDI 1.0 packets on its Group, at its frame:
 ///
-/// - a Note On velocity never becomes 0, which would be a Note Off (D.2.1), and an attribute is
-///   not written;
-/// - a Registered or Assignable Controller becomes four Control Changes (D.2.3), and a Program
-///   Change with a bank becomes three messages (D.2.4);
-/// - a message with no MIDI 1.0 form (the per-note controllers, Per-Note Pitch Bend and Per-Note
-///   Management, and the relative controllers, D.2.8) is not sent, and is counted.
+/// - A Note On velocity never becomes 0, which would mean Note Off (D.2.1), and an attribute is not
+///   written.
+/// - A Registered or Assignable Controller becomes four Control Changes (D.2.3), and a Program
+///   Change with a bank becomes three messages (D.2.4).
+/// - A message with no MIDI 1.0 form is not sent, and is counted (D.2.8): the per-note controllers,
+///   Per-Note Pitch Bend and Per-Note Management, and the relative controllers.
 ///
-/// Every other packet passes as it is: a MIDI 1.0 message is already one, and a Universal MIDI
-/// Packet of any other type belongs to neither protocol.
-///
-/// The output declares four events for each event of the input. The node reports idle in every
-/// call.
+/// Every other packet passes as it is.
 ///
 /// It keeps the notes it sent, [`NOTES`] of them unless made
-/// [`with_capacity`](Self::with_capacity), and asks the graph for a final call: a removed wire
-/// out of it, and its own removal, give a MIDI 1.0 Note Off for each note sent in MIDI 1.0, and
-/// a MIDI 2.0 one for a MIDI 2.0 Note On that passed
-/// ([`SentNotes`] has the rules). The damper, Sostenuto and Hold 2 pedals it sent
-/// and left down are lifted after the Note Offs. A Note On past the capacity is
-/// not sent, and counted with what the output refused.
+/// [`with_capacity`](Self::with_capacity), to end them when it is removed (see
+/// [Removing a node](crate#removing-a-node)). A note it translated gets a MIDI 1.0 Note Off, and a
+/// MIDI 2.0 Note On that passed gets a MIDI 2.0 one. A Note On past that many is not sent, and
+/// counted with what the output refused.
+///
+/// # Ports
+///
+/// One event input and one event output, with room for four events for each input event.
+///
+/// # Latency, tail and idle
+///
+/// No latency and no tail. It always rests.
+///
+/// # Examples
+///
+/// A MIDI 2.0 Note On becomes a MIDI 1.0 one, one word long:
 ///
 /// ```
 /// use tutti_nodes_midi::{ToMidi1, Translation};
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
 ///
-/// let (_node, readings) = ToMidi1::new(Translation::Default);
-/// assert_eq!(readings.untranslatable.get().total(), 0);
+/// let (mut node, _readings) = ToMidi1::new(Translation::Default);
+/// let heard = play(&mut node, &[note_on(60)], 1)?;
+/// assert_eq!(heard[0].1.words()[0], 0x2090_3C7F); // note 60, velocity 127
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
 pub struct ToMidi1 {
@@ -60,19 +106,21 @@ pub struct ToMidi1 {
     readings: ToMidi1Readings,
 }
 
-/// The counts of a [`ToMidi1`]. Each counts from when the node was made, and a clone reads the
-/// same count.
+/// The counts of a [`ToMidi1`]. Each counts from when the node was made, and a clone reads the same
+/// count.
 #[derive(Clone, Debug)]
 pub struct ToMidi1Readings {
-    /// The messages that have no MIDI 1.0 form, and were not sent (`refused`).
+    /// The messages that have no MIDI 1.0 form, and were not sent.
     pub untranslatable: SharedCounter<Losses>,
     /// The packets the output refused, and the Note Ons past the node's capacity.
     pub losses: SharedCounter<Losses>,
 }
 
 impl ToMidi1 {
-    /// A node that writes the smallest and the largest MIDI 1.0 values as `extremes` says
+    /// Creates a node that writes the smallest and largest MIDI 1.0 values as `extremes` says
     /// (M2-104 Appendix D.1.5), and its counts.
+    ///
+    /// See [`ToMidi1`] for an example.
     #[must_use]
     pub fn new(extremes: Translation) -> (Self, ToMidi1Readings) {
         let readings = ToMidi1Readings {
@@ -87,7 +135,9 @@ impl ToMidi1 {
         (node, readings)
     }
 
-    /// The node keeping `notes` notes it sent ([`NOTES`] without this).
+    /// Returns the node keeping `notes` notes it sent, instead of [`NOTES`].
+    ///
+    /// See [`Transpose::with_capacity`](crate::Transpose::with_capacity) for an example.
     #[must_use]
     pub fn with_capacity(mut self, notes: usize) -> Self {
         self.capacity = notes;

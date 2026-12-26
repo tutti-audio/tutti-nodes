@@ -18,56 +18,91 @@ use tutti_nodes_control::{Published, SyncedTransport, TransportSource};
 use tutti_rt_metrics::SharedCounter;
 use tutti_timeline::Transport;
 
-/// Plays a clip of events placed in beats under the published transport:
-/// [`tutti_midi_effects::ClipPlayer`], whose documentation states what an event, a seek, a loop
-/// wrap, another clip and a stop send.
+/// Plays a clip, a part of a song with its notes placed on beats, in time with a transport.
 ///
-/// The node has no input and one event output, whose events are on the frames their beats come
-/// out at. A clip published in place of the one playing is swapped whole at the start of the next
-/// call.
+/// This is [`tutti_midi_effects::ClipPlayer`] as a node; see there for what an event, a seek, a
+/// loop wrap, another clip and a stop send. Each event comes out on the frame of its beat. A clip
+/// published over the one playing is swapped whole at the start of the next call.
 ///
-/// The output declares [`CLIP_EVENTS`] events for each largest block, or what
-/// [`with_events`](Self::with_events) says; what a block has past that is refused and counted, a
-/// Note Off kept and sent later. The node reports idle while the transport is stopped and nothing
-/// is to be returned.
+/// While the transport is at another rate than the graph (see
+/// [Following a transport](crate#following-a-transport)), the node ends what it sounds, and finds
+/// its place in the clip again when a transport at the graph's rate plays.
+///
+/// # Ports
+///
+/// No input and one event output. It has room for [`CLIP_EVENTS`] events in each largest block, or
+/// what [`with_events`](Self::with_events) says. What a block has past that is refused and counted;
+/// a Note Off is kept and sent later.
+///
+/// # Latency, tail and idle
+///
+/// No latency. It rests while the transport is stopped and nothing is to be returned.
+///
+/// # Examples
+///
+/// A note on beat 0 comes out on frame 0:
 ///
 /// ```
 /// use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
-/// use tutti_nodes_midi::tutti_timeline::Transport;
-/// use tutti_nodes_midi::{ClipTimeline, ClipPlayer, Publisher};
-/// use tutti_tempo::TempoMap;
-/// use tutti_ump::Ump;
-/// use tutti_units::{Beat, Bpm, SampleRate, Samples};
-///
+/// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
+/// # use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
+/// # use tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::{Message, Ump};
+/// # use tutti_units::{Frame, Samples};
+/// # let packet = |message| Ump::from(Message::midi2(MidiChannel::MIN, message));
+/// # let note_on = |key| packet(ChannelVoice::note_on(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let note_off = |key| packet(ChannelVoice::note_off(NoteNumber::new(key).unwrap(), Velocity::MAX));
+/// # let started = |heard: &[(u64, Ump)]| -> Vec<(u64, u8)> {
+/// #     heard.iter()
+/// #         .filter_map(|(frame, p)| Some((*frame, p.decode().ok()?.started_note()?.1.get())))
+/// #         .collect()
+/// # };
+/// # // Runs the node alone for `blocks` blocks of the largest size, sends `input` at frame 0 and
+/// # // returns what came out, each packet with its frame.
+/// # fn play(node: &mut impl Node<f32>, input: &[Ump], blocks: u64) -> Result<Vec<(u64, Ump)>, Box<dyn std::error::Error>> {
+/// #     let config = RenderConfig::default();
+/// #     let frames = Samples::new(config.max_block().get());
+/// #     let mut rig = NodeRig::prepare(node, config)?;
+/// #     let inputs = rig.declaration().event_inputs().indices::<1>().ok();
+/// #     let [output] = rig.declaration().event_outputs().indices()?;
+/// #     let mut heard = Vec::new();
+/// #     for block in 0..blocks {
+/// #         if let Some([port]) = inputs {
+/// #             rig.event_input_mut(port).clear();
+/// #             for &value in input.iter().filter(|_| block == 0) {
+/// #                 let at = tutti_events::Timed { offset: Samples::ZERO, value };
+/// #                 rig.event_input_mut(port).events_mut(frames).push(at)?;
+/// #             }
+/// #         }
+/// #         let first = block * frames.get() as u64;
+/// #         rig.run(frames, OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO))?;
+/// #         for event in rig.event_output(output).events(frames).iter() {
+/// #             heard.push((first + event.offset.get() as u64, *event.value));
+/// #         }
+/// #     }
+/// #     Ok(heard)
+/// # }
+/// # use tutti_nodes_midi::Publisher;
+/// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+/// # use tutti_tempo::TempoMap;
+/// # use tutti_units::{Beat, Bpm, SampleRate};
+/// // A transport at 120 beats a minute, playing from beat 0.
 /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// let session = Publisher::new(Transport::new(
-///     tempo,
-///     Default::default(),
-///     SampleRate::HZ_48000,
-///     Samples::new(512),
-/// ));
-/// let on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+/// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+///     .unwrap();
+/// let session = Publisher::new(transport);
+///
 /// let mut timeline = Timeline::default();
-/// timeline.packets = vec![(Beat::ZERO, on)];
+/// timeline.packets = vec![(Beat::ZERO, note_on(60))];
 /// let clip = ClipTimeline::try_from(&timeline)?;
-/// let (_node, controls) = ClipPlayer::new(&session, clip);
-/// controls.clip.publish(ClipTimeline::default());
+///
+/// let (mut node, _controls) = ClipPlayer::new(&session, clip);
+/// let heard = play(&mut node, &[], 1)?;
+/// assert_eq!(started(&heard), [(0, 60)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)), and one published later is counted in
-/// [`transport_losses`](ClipPlayerReadings::transport_losses) and not followed. While it is, the
-/// node does what it does at a stop: it ends what it sounds, and it finds its place in the clip
-/// again when a transport at the graph's rate plays.
-///
-/// Each change queued on the transport ([`Transport::next_change`]) is followed on its frame. One
-/// published after the node rendered that frame is followed from the next one, a beat between them
-/// not given, and is counted in [`transport_losses`](ClipPlayerReadings::transport_losses) as lost.
-/// So an app gives [`Machine::command`](tutti_timeline::Machine::command) the first frame no node
-/// has rendered: the frames rendered, and the graph's output latency after them.
 #[derive(Debug)]
 pub struct ClipPlayer {
     transport: TransportSource,
@@ -78,32 +113,36 @@ pub struct ClipPlayer {
     readings: ClipPlayerReadings,
 }
 
-/// What an app reads of a [`ClipPlayer`]. A clone reads the same counts, each from when the node
-/// was made.
+/// The counts of a [`ClipPlayer`]. A clone reads the same counts.
 #[derive(Clone, Debug)]
 pub struct ClipPlayerReadings {
-    /// What the node refused and sent late. A Note Off of a note that a seek or a loop wrap
-    /// ended is among the unmatched ones.
+    /// What the node refused and sent late.
+    ///
+    /// The Note Off of a note that a seek or a loop wrap already ended counts as unmatched.
     pub notes: NoteReadings,
-    /// The transport changes published after the node rendered their frame (`lost`), and the
-    /// publications at another rate than the graph's, which the node did not follow
-    /// (`refused`): [`SyncedTransport`].
+    /// Transport changes the node did not follow.
+    ///
+    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
     pub transport_losses: SharedCounter<Losses>,
 }
 
-/// The handle of a [`ClipPlayer`].
+/// The settings and counts of a [`ClipPlayer`].
 #[derive(Clone, Debug, Controls)]
 pub struct ClipPlayerControls {
-    /// The clip played. A publish allocates and frees: not for the audio thread.
+    /// The clip played.
+    ///
+    /// Publishing allocates and frees, so do not do it on the audio thread.
     #[controls(skip)]
     pub clip: Publisher<ClipTimeline>,
-    /// What the app reads of the node.
+    /// The counts of the node.
     #[controls(skip)]
     pub readings: ClipPlayerReadings,
 }
 
 impl ClipPlayer {
-    /// A node that plays `clip` under what `transport` publishes, and its handle.
+    /// Creates a node that plays `clip` by what `transport` publishes, and its controls.
+    ///
+    /// See [`ClipPlayer`] for an example.
     #[must_use]
     pub fn new(
         transport: impl Into<TransportSource>,
@@ -127,23 +166,87 @@ impl ClipPlayer {
         (node, controls)
     }
 
-    /// The node with room for `tuning`'s tuning programs in the receiver that reads its chases
-    /// (one bank of 128 without this). What the room costs is
-    /// [`tutti_midi_effects::ClipPlayer::with_tuning`]'s.
+    /// Returns the node with room for `tuning`'s tuning programs (one bank of 128 without this).
+    ///
+    /// The room is in the receiver that reads the node's chases (the messages that bring a
+    /// synthesizer up to the song's position). [`tutti_midi_effects::ClipPlayer::with_tuning`] says
+    /// what it costs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count};
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let room = Capacity::new(Count::new(2).unwrap(), Count::new(128).unwrap());
+    /// let node = node.with_tuning(room);
+    /// ```
     #[must_use]
     pub fn with_tuning(mut self, tuning: Capacity) -> Self {
         self.tuning = tuning;
         self
     }
 
-    /// The node keeping at most `notes` notes sounding ([`NOTES`] without this).
+    /// Returns the node keeping at most `notes` notes sounding, instead of [`NOTES`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let node = node.with_capacity(32);
+    /// ```
     #[must_use]
     pub fn with_capacity(mut self, notes: usize) -> Self {
         self.notes = notes;
         self
     }
 
-    /// The node declaring `events` events for each largest block ([`CLIP_EVENTS`] without this).
+    /// Returns the node with room for `events` events in each largest block, instead of
+    /// [`CLIP_EVENTS`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_nodes_midi::Publisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = Publisher::new(transport);
+    ///
+    /// let (node, _controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let node = node.with_events(4096);
+    /// ```
     #[must_use]
     pub fn with_events(mut self, events: u32) -> Self {
         self.events = events;
