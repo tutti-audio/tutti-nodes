@@ -12,7 +12,7 @@ use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 #[non_exhaustive]
 pub enum ClipError {
     /// The audio has another width than the node's port, which is fixed at `prepare`.
-    #[error("audio of {audio:?} of audio cannot play on a port of {port:?}")]
+    #[error("audio of {audio:?} cannot play on a port of {port:?}")]
     Width {
         /// The audio's width.
         audio: ChannelCount,

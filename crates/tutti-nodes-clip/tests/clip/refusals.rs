@@ -232,3 +232,19 @@ fn a_transport_of_another_rate_gives_counted_silence() {
     check(rig.mono_out(), 100..400, |_| 0.0);
     assert_eq!(rig.handle.readings.other_rate.get(), Losses::lost(300));
 }
+
+#[test]
+fn the_width_refusal_says_each_width_once() {
+    let refused = ClipError::Width {
+        audio: ChannelCount::STEREO,
+        port: ChannelCount::MONO,
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "audio of {:?} cannot play on a port of {:?}",
+            ChannelCount::STEREO,
+            ChannelCount::MONO
+        )
+    );
+}
