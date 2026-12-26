@@ -21,18 +21,62 @@ tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
 
-Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
+The `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-A slow wave turns the volume of a tone up and down, twice a second:
+A slow wave turns the volume of a tone up and down, twice a second. `Mix` sets how far, here 6 decibels each way:
 
 ```rust
-
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_nodes_gain::{Gain, Mix};
+use tutti_nodes_modulation::tutti_units::{Amplitude, Db, Hz};
+use tutti_nodes_modulation::{Lfo, LfoWave};
+use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parts = Graph::<f32>::builder().build()?;
+    let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
+    let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
+    let (lfo, _rate) = Lfo::<f32>::new(LfoWave::Sine, Hz::new(2.0));
+    let (depth, _) = Mix::new(
+        ChannelMap::MONO,
+        &[tutti_nodes_modulation::tutti_units::Gain::new(6.0)],
+    );
+    let (volume, _) = Gain::new(ChannelMap::MONO, Db::new(-6.0));
+
+    // Add the four nodes and a speaker, each under a key you choose.
+    let [tone_key, lfo_key, depth_key, volume_key] = [1, 2, 3, 4].map(NodeKey::new);
+    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
+    let [lfo_out] = graph.add(lfo_key, lfo)?.audio_outputs().indices()?;
+    let ports = graph.add(depth_key, depth)?;
+    let [depth_in, _] = ports.audio_inputs().indices()?;
+    let [depth_out] = ports.audio_outputs().indices()?;
+    let ports = graph.add(volume_key, volume)?;
+    let [signal, control] = ports.audio_inputs().indices()?;
+    let [volume_out] = ports.audio_outputs().indices()?;
+    let speaker = graph.add_output(NodeKey::new(5), ChannelMap::MONO)?;
+
+    // The sound: tone to volume, volume to speaker.
+    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(volume_key, signal)))?;
+    graph.connect(Wire::audio(Port::new(volume_key, volume_out), speaker))?;
+    // The modulation: LFO to depth, depth to the volume's control input.
+    graph.connect(Wire::audio(Port::new(lfo_key, lfo_out), Port::new(depth_key, depth_in)))?;
+    graph.connect(Wire::audio(Port::new(depth_key, depth_out), Port::new(volume_key, control)))?;
+    graph.commit()?;
+
+    // On the audio thread: play half a second, one cycle of the LFO, in blocks of 10 ms.
+    let mut peaks = Vec::new();
+    for _ in 0..50 {
+        renderer.render(Samples::new(480), |_, _, planes| {
+            peaks.push(planes.plane(0).iter().fold(0.0f32, |p, x| p.max(x.abs())));
+        });
+    }
+    // A quarter of the way the gain is -6 + 6 = 0 dB: full size.
+    assert!((peaks[12] - 1.0).abs() < 0.02);
+    // Three quarters of the way it is -6 - 6 = -12 dB: a quarter of the size.
+    assert!((peaks[37] - 0.25).abs() < 0.01);
     Ok(())
 }
 ```
