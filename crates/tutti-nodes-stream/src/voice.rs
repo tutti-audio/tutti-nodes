@@ -247,7 +247,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         let pages = VoicePages {
             states: writer,
             stated: vec![false; voices].into(),
-            windows: (0..voices).map(|_| Window::new()).collect(),
+            windows: (0..voices).map(|_| Box::default()).collect(),
             none: Window::new(),
             swaps: to_read,
             answers: answering,
@@ -627,7 +627,7 @@ pub struct VoicePages<V: Pod> {
     states: SeqSlotsWriter<V>,
     /// The voices last stated as reading.
     stated: Box<[bool]>,
-    windows: Box<[Window]>,
+    windows: Box<[Box<Window>]>,
     /// The window of a voice past the last.
     none: Window,
     swaps: Consumer<VoiceSwap>,
@@ -684,10 +684,19 @@ impl<V: Pod> VoicePages<V> {
         !self.swaps.is_empty()
     }
 
+    /// Trades the window of the voice at `voice` for `other`, for a voice that keeps the window
+    /// it reads by while it renders: trade before, and again after, so that the pages stay here
+    /// when the voice is gone. Nothing for a voice there is not.
+    pub fn swap_window(&mut self, voice: usize, other: &mut Box<Window>) {
+        if let Some(window) = self.windows.get_mut(voice) {
+            core::mem::swap(window, other);
+        }
+    }
+
     /// The pages of the voice at `voice`, as it reads them.
     #[must_use]
     pub fn window(&self, voice: usize) -> &Window {
-        self.windows.get(voice).unwrap_or(&self.none)
+        self.windows.get(voice).map_or(&self.none, |window| window)
     }
 
     /// States what the voice at `voice` reads, or with `None` that it reads nothing. Only the

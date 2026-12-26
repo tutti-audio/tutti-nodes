@@ -5,8 +5,8 @@ use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
 use tutti_general_midi::pan::stereo_position_from_steps;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
 use tutti_soundfont::{
-    Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, RegionId, Strike, Voice, VoiceSettings,
-    Window,
+    Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, Playhead, RegionId, Strike, Voice,
+    VoiceSettings, Window,
 };
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
@@ -221,6 +221,23 @@ pub struct SoundFontVoice {
     /// The glide of a note that has been given no span yet: the voice starts with the channel
     /// the first span brings, which the note logic does not have.
     waiting: Option<Option<Glide>>,
+    /// The voice's number among the instrument's.
+    number: usize,
+    /// The frames the notes before this one missed.
+    lost: Samples,
+    /// The windows a streamed note reads by, for the two samples of a pair: empty but while the
+    /// node's feed has lent the node's.
+    windows: Windows,
+}
+
+/// The two windows of a voice. A clone has empty ones: the pages are the node's.
+#[derive(Debug, Default)]
+struct Windows([Box<Window>; 2]);
+
+impl Clone for Windows {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 impl SoundFontVoice {
@@ -245,6 +262,9 @@ impl SoundFontVoice {
             region: None,
             named: Named::default(),
             waiting: None,
+            number: 0,
+            lost: Samples::ZERO,
+            windows: Windows::default(),
         }
     }
 
@@ -253,8 +273,34 @@ impl SoundFontVoice {
         self.place
     }
 
+    /// The voice's number among the instrument's.
+    pub(crate) fn fed_as(&self) -> usize {
+        self.number
+    }
+
+    /// The windows the voice reads by.
+    pub(crate) fn windows(&mut self) -> &mut [Box<Window>; 2] {
+        &mut self.windows.0
+    }
+
+    /// Where each of the note's two samples is read, for those that are paged.
+    pub(crate) fn playheads(&self) -> [Option<Playhead>; 2] {
+        self.voice.playheads()
+    }
+
+    /// The note's level now.
+    pub(crate) fn sounding(&self) -> Amplitude {
+        self.voice.level()
+    }
+
+    /// The rate the voice renders at.
+    pub(crate) fn output_rate(&self) -> SampleRate {
+        self.rate
+    }
+
     /// Puts the voice at rest, with nothing of the note before.
     fn silence(&mut self) {
+        self.lost = InstrumentVoice::missing(self);
         self.voice = Voice::new(VoiceSettings {
             sample_rate: self.rate,
         });
@@ -447,6 +493,14 @@ impl InstrumentVoice for SoundFontVoice {
         self.silence();
     }
 
+    fn number(&mut self, number: usize) {
+        self.number = number;
+    }
+
+    fn missing(&self) -> Samples {
+        Samples::new(self.lost.get().saturating_add(self.voice.missing().get()))
+    }
+
     fn render<F: Float>(
         &mut self,
         channel: &VoiceChannel<'_>,
@@ -463,11 +517,10 @@ impl InstrumentVoice for SoundFontVoice {
         // `as` saturates, and neither factor is negative.
         let later = Samples::new((later.get() * self.rate.get()).round() as usize);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
-        // The node does not stream: a voice reads what its bank keeps in memory.
-        let bare = Window::new();
+        let [first, second] = &self.windows.0;
         self.voice.render(
             bank,
-            [&bare, &bare],
+            [first, second],
             &unrouted(channel, offsets),
             pitch,
             Mix {

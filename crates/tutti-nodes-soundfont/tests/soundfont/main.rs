@@ -8,6 +8,7 @@ mod mapping;
 #[cfg(feature = "sf3")]
 mod sf3;
 mod sound_controllers;
+mod streamed;
 mod support;
 mod voice;
 

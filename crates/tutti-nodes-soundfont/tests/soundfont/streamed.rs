@@ -1,0 +1,569 @@
+//! A streamed bank: the node with its feeder renders what the node renders of the same bank
+//! loaded whole. The banks are generated, and no test waits on a clock: it runs the feeder and
+//! renders by turns.
+
+use std::io::{self, Cursor};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_buffers::{Float, MaxBlock};
+use tutti_events::Timed;
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{
+    Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig, RenderMode,
+};
+use tutti_nodes_soundfont::{
+    Fault, OpenSampleError, SoundFontFeeder, SoundFontHandle, SoundFontInstrument, StreamSettings,
+    VoiceFilled, soundfont_instrument,
+};
+use tutti_soundfont::{Bank, BankLoader};
+use tutti_soundfont_file_testing as testing;
+use tutti_soundfont_file_testing::{Generator, Sample, amount};
+use tutti_ump::Ump;
+use tutti_units::{Frame, SampleRate, Samples};
+use tutti_voice_allocation::VoiceConfig;
+
+use crate::support::{PAN, control, off, on, preset, zone};
+
+/// The frames of each sample.
+const LENGTH: usize = 150_000;
+
+/// Frames a note of the default lead has in memory, at its sample's own pitch or above.
+const LEAD: usize = 4_800;
+
+const MODES: u16 = 54;
+
+/// The samples of a bank here: noise, other noise, the two linked as a pair, and a constant.
+const NOISE: i16 = 0;
+const RIGHT: i16 = 1;
+const CONSTANT: i16 = 2;
+
+/// A point that depends on every bit of `at`.
+fn noise(at: usize) -> i16 {
+    let mixed = (at as u32).wrapping_add(1).wrapping_mul(0x9E37_79B9);
+    (((mixed ^ (mixed >> 15)) >> 16) as i32 - 32_768) as i16 / 2
+}
+
+/// The bytes of a bank of one preset of `zones`, with 24-bit points where `wide`. The first two
+/// samples are a linked pair.
+fn file(zones: Vec<testing::Zone>, wide: bool) -> Vec<u8> {
+    let blocks: [Vec<i16>; 3] = [
+        (0..LENGTH).map(noise).collect(),
+        (0..LENGTH).map(|at| noise(at + 977)).collect(),
+        vec![16_384; LENGTH],
+    ];
+    let links = [(1, 4), (0, 2), (0, 1)];
+    let mut points = Vec::new();
+    let mut samples = Vec::new();
+    for (block, (link, kind)) in blocks.into_iter().zip(links) {
+        let start = points.len() as u32;
+        samples.push(Sample {
+            points: [start, start + LENGTH as u32, start + 5_000, start + 90_000],
+            rate: 48_000,
+            link,
+            kind,
+            ..Sample::default()
+        });
+        points.extend(block);
+        points.extend([0; 46]);
+    }
+    testing::Bank {
+        sm24: wide.then(|| (0..points.len()).map(|at| (at * 31 % 251) as u8).collect()),
+        smpl: Some(
+            points
+                .iter()
+                .flat_map(|point| point.to_le_bytes())
+                .collect(),
+        ),
+        presets: vec![preset(0, 0, 0)],
+        instruments: vec![testing::Instrument {
+            name: "instrument",
+            zones,
+        }],
+        samples,
+        ..testing::Bank::default()
+    }
+    .bytes()
+}
+
+/// A zone over every key of the sample `of`, played once unless `more` loops it.
+fn every(of: i16, more: &[Generator]) -> testing::Zone {
+    let mut generators = vec![amount(MODES, 0)];
+    generators.extend_from_slice(more);
+    zone((0, 127), of, &generators)
+}
+
+/// The file of a bank, which a test can take away.
+#[derive(Clone)]
+struct Disk {
+    bytes: Arc<[u8]>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Disk {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            gone: Arc::default(),
+        }
+    }
+
+    fn whole(&self) -> Arc<Bank> {
+        let bank = BankLoader::new(self.bytes.to_vec()).run();
+        Arc::new(bank.expect("a bank"))
+    }
+
+    fn streamed(&self) -> Arc<Bank> {
+        let disk = self.clone();
+        let open = move || {
+            if disk.gone.load(Ordering::Relaxed) {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            Ok(Cursor::new(Arc::clone(&disk.bytes)))
+        };
+        let bank = BankLoader::streamed(open, StreamSettings::default()).run();
+        let bank = bank.expect("a bank");
+        assert!(bank.stream_settings().is_some());
+        Arc::new(bank)
+    }
+}
+
+/// A node with its feeder, if it has one to run, rendering in blocks.
+struct Played<F: Float> {
+    rig: NodeRig<F>,
+    events: EventInput,
+    level: AudioInput,
+    notes: AudioOutput,
+    handle: SoundFontHandle,
+    feeder: Option<SoundFontFeeder>,
+    offline: bool,
+    frame: usize,
+}
+
+type Planes = [Vec<f64>; 2];
+
+impl<F: Float + Into<f64>> Played<F> {
+    fn over(node: &mut SoundFontInstrument, handle: SoundFontHandle, mode: RenderMode) -> Self {
+        let block = MaxBlock::new(Samples::new(8_192)).expect("a block");
+        let config = RenderConfig::new(SampleRate::HZ_48000, block, mode);
+        let rig = NodeRig::prepare(node, config).expect("the node prepares");
+        let declaration = rig.declaration();
+        let [events] = declaration.event_inputs().indices().expect("one input");
+        let [level] = declaration.audio_inputs().indices().expect("one input");
+        let notes = declaration
+            .audio_outputs()
+            .iter()
+            .next()
+            .expect("outputs")
+            .0;
+        Self {
+            rig,
+            events,
+            level,
+            notes,
+            handle,
+            feeder: None,
+            offline: mode == RenderMode::Offline,
+            frame: 0,
+        }
+    }
+
+    fn new(bank: Arc<Bank>, voices: usize) -> Self {
+        let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
+        let (mut node, handle) = soundfont_instrument(rules, bank);
+        Self::over(&mut node, handle, RenderMode::Realtime)
+    }
+
+    /// With the node's feeder, which each block is then fed by.
+    fn fed(bank: Arc<Bank>, voices: usize) -> Self {
+        let mut played = Self::new(bank, voices);
+        played.feeder = played.handle.feeder();
+        assert!(played.feeder.is_some());
+        assert!(played.handle.feeder().is_none());
+        played
+    }
+
+    /// Runs the feeder until it has nothing to read without the node.
+    fn feed(&mut self) {
+        let Some(feeder) = &mut self.feeder else {
+            return;
+        };
+        for _ in 0..1_000 {
+            if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
+                return;
+            }
+        }
+        panic!("the feeder did not stop reading");
+    }
+
+    /// The left and right of the notes over the next `length` frames, one block, given those of
+    /// `events` that fall in it. A live node renders under `assert_no_alloc`.
+    fn block(&mut self, length: usize, events: &[Timed<Ump>]) -> Planes {
+        let slots = self.rig.event_input_mut(self.events);
+        slots.clear();
+        let mut slots = slots.events_mut(Samples::new(length));
+        for event in events {
+            let at = event.offset.get();
+            if (self.frame..self.frame + length).contains(&at) {
+                let offset = Samples::new(at - self.frame);
+                slots
+                    .push(Timed {
+                        offset,
+                        value: event.value,
+                    })
+                    .expect("room for the block's events");
+            }
+        }
+        self.rig.silence_audio_input(self.level);
+        let output = OutputFrame::new(
+            Frame::new(self.frame as u64),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        let rig = &mut self.rig;
+        let mut run = || rig.run(Samples::new(length), output).expect("a block");
+        if self.offline {
+            run();
+        } else {
+            assert_no_alloc(run);
+        }
+        self.frame += length;
+        let planes = self.rig.audio_output(self.notes);
+        core::array::from_fn(|side| {
+            let plane = &planes.plane(side)[..length];
+            plane.iter().map(|&y| y.into()).collect()
+        })
+    }
+
+    /// The next `frames` frames in blocks of `block`, the feeder run before each.
+    fn play(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Planes {
+        let mut out: Planes = Default::default();
+        let end = self.frame + frames;
+        while self.frame < end {
+            self.feed();
+            let planes = self.block(block.min(end - self.frame), events);
+            for (all, part) in out.iter_mut().zip(planes) {
+                all.extend(part);
+            }
+        }
+        out
+    }
+
+    /// As [`play`](Self::play), with the feeder left alone.
+    fn play_unfed(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Planes {
+        let feeder = self.feeder.take();
+        let out = self.play(block, frames, events);
+        self.feeder = feeder;
+        out
+    }
+
+    fn missing(&self) -> u64 {
+        self.handle.readings.missing.get().lost
+    }
+}
+
+#[track_caller]
+fn same(streamed: &Planes, whole: &Planes, what: &str) {
+    for (side, (streamed, whole)) in streamed.iter().zip(whole).enumerate() {
+        assert_eq!(streamed.len(), whole.len(), "{what}");
+        let differs = streamed
+            .iter()
+            .zip(whole)
+            .position(|(a, b)| a.to_bits() != b.to_bits());
+        if let Some(at) = differs {
+            panic!(
+                "{what}, side {side}: {} for {} at frame {at}",
+                streamed[at], whole[at]
+            );
+        }
+    }
+    let sounds = whole.iter().flatten().any(|&y| y != 0.0);
+    assert!(sounds, "{what}: silence");
+}
+
+/// Address offsets, both loops, a linked pair and 24-bit points, at three keys and in blocks of
+/// several lengths, on both graph floats, with notes that take the voices of others.
+#[test]
+fn streamed_is_whole_bit_for_bit() {
+    fn case<F: Float + Into<f64>>(bytes: &[u8], key: u8, block: usize, what: &str) {
+        let what = format!("{what}, key {key}, blocks of {block}");
+        let disk = Disk::new(bytes.to_vec());
+        let frames = if block == 1 { 7_000 } else { 30_000 };
+        let at = |frame: u64| if block == 1 { frame / 5 } else { frame };
+        // Two voices: the third note takes the first one's, which fades from its pages.
+        let events = [
+            on(0, key, 100),
+            on(at(9_000), key - 1, 100),
+            on(at(20_000), key + 2, 127),
+            off(at(25_000), key - 1),
+        ];
+        let mut live = Played::<F>::fed(disk.streamed(), 2);
+        let mut reference = Played::<F>::new(disk.whole(), 2);
+        same(
+            &live.play(block, frames, &events),
+            &reference.play(block, frames, &events),
+            &what,
+        );
+        assert_eq!(live.missing(), 0, "{what}");
+    }
+    let pair = |mode| {
+        vec![
+            every(NOISE, &[amount(PAN, -500), amount(MODES, mode)]),
+            every(RIGHT, &[amount(PAN, 500), amount(MODES, mode)]),
+        ]
+    };
+    // Generators 0 and 4 move the start (§8.1.2).
+    let cases = [
+        ("played once", file(vec![every(NOISE, &[])], false)),
+        (
+            "from 40000",
+            file(vec![every(NOISE, &[amount(4, 1), amount(0, 7_232)])], false),
+        ),
+        (
+            "a loop",
+            file(vec![every(NOISE, &[amount(MODES, 1)])], false),
+        ),
+        (
+            "a loop until release",
+            file(vec![every(NOISE, &[amount(MODES, 3)])], false),
+        ),
+        ("a pair", file(pair(1), false)),
+        ("24-bit", file(pair(0), true)),
+    ];
+    for (what, bytes) in &cases {
+        for key in [58, 67] {
+            case::<f64>(bytes, key, 4_096, what);
+        }
+        case::<f64>(bytes, 67, 64, what);
+        case::<f32>(bytes, 62, 512, what);
+    }
+    case::<f64>(&cases[2].1, 64, 1, "a loop");
+}
+
+/// With the feeder never run a note sounds from its first frame for the lead, and then silence,
+/// counted on the node.
+#[test]
+fn a_note_sounds_its_lead_with_no_feeder_and_then_silence() {
+    let disk = Disk::new(file(vec![every(NOISE, &[])], false));
+    let events = [on(0, 72, 100), on(5 * LEAD as u64, 72, 100)];
+    // One voice, which the second note takes: what both miss is counted.
+    let mut live = Played::<f64>::new(disk.streamed(), 1);
+    let mut reference = Played::<f64>::new(disk.whole(), 1);
+    same(
+        &live.play(64, LEAD, &events),
+        &reference.play(64, LEAD, &events),
+        "the lead",
+    );
+    assert_eq!(live.missing(), 0);
+    let later = live.play(64, 4 * LEAD, &events);
+    reference.play(64, 4 * LEAD, &events);
+    assert!(later[0][2 * LEAD..].iter().all(|&y| y == 0.0));
+    let first = live.missing();
+    assert!(first >= 2 * LEAD as u64, "{first}");
+    live.play(64, 5 * LEAD, &events);
+    let both = live.missing();
+    assert!(both >= first + 2 * LEAD as u64, "{first} {both}");
+}
+
+/// The largest step between two frames of `out`.
+fn largest_step(out: &[f64]) -> f64 {
+    out.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f64::max)
+}
+
+/// A constant sample, so that every step in the output is the node's: a page that is late slides
+/// to silence and fades back in, a sixty-fourth a frame, and the voice keeps its time: what
+/// follows is the whole bank's at the same frames.
+#[test]
+fn a_late_page_does_not_click_and_keeps_the_time() {
+    let disk = Disk::new(file(vec![every(CONSTANT, &[amount(MODES, 1)])], false));
+    // At the highest velocity no modulator turns the filter on (§8.4.2).
+    let events = [on(0, 60, 127)];
+    let mut live = Played::<f64>::fed(disk.streamed(), 8);
+    let mut reference = Played::<f64>::new(disk.whole(), 8);
+    let [mut out, _] = live.play(256, 2 * LEAD, &events);
+    reference.play(256, 2 * LEAD, &events);
+    out.extend(live.play_unfed(256, 16 * LEAD, &events)[0].iter());
+    reference.play(256, 16 * LEAD, &events);
+    assert_eq!(out.last(), Some(&0.0), "the window ran out");
+    let missing = live.missing();
+    assert!(missing > 0);
+    // One block for the pages to arrive and 64 frames to fade back in.
+    out.extend(live.play(256, 512, &events)[0].iter());
+    reference.play(256, 512, &events);
+    let back = live.play(256, 2 * LEAD, &events);
+    same(&back, &reference.play(256, 2 * LEAD, &events), "after");
+    out.extend(back[0].iter());
+    let full = out[LEAD];
+    assert!(full > 0.0);
+    assert!(largest_step(&out[64..]) <= full / 64.0 + 1e-9);
+}
+
+/// A note of a streamed bank goes on from its file after another bank, of another format, is
+/// set, and the new one's notes come from theirs. The feeder lets go of a bank given back.
+#[test]
+fn an_old_note_outlives_a_set() {
+    let first = Disk::new(file(vec![every(NOISE, &[])], false));
+    let second = Disk::new(file(vec![every(RIGHT, &[])], true));
+    let events = [on(0, 67, 100), on(3 * LEAD as u64, 60, 100)];
+    let mut live = Played::<f64>::fed(first.streamed(), 8);
+    let mut reference = Played::<f64>::new(first.whole(), 8);
+    live.play(256, 2 * LEAD, &events);
+    reference.play(256, 2 * LEAD, &events);
+    live.handle.set(second.streamed());
+    reference.handle.set(second.whole());
+    same(
+        &live.play(256, 8 * LEAD, &events),
+        &reference.play(256, 8 * LEAD, &events),
+        "both banks",
+    );
+    let over = [
+        on(0, 67, 100),
+        on(3 * LEAD as u64, 60, 100),
+        off(12 * LEAD as u64, 67),
+    ];
+    same(
+        &live.play(256, 8 * LEAD, &over),
+        &reference.play(256, 8 * LEAD, &over),
+        "the old note's end",
+    );
+    let gone = live.handle.collect();
+    assert_eq!(gone.len(), 1);
+    live.feed();
+    assert_eq!(Arc::strong_count(&gone[0]), 1);
+    assert_eq!(live.missing(), 0);
+}
+
+/// A node prepared offline reads for itself: with blocks longer than a voice's lead, and no
+/// feeder of the app's, it renders what the whole bank renders, and nothing is late.
+#[test]
+fn an_offline_render_is_never_late() {
+    let first = Disk::new(file(vec![every(NOISE, &[])], false));
+    let second = Disk::new(file(vec![every(RIGHT, &[amount(MODES, 1)])], true));
+    // Two octaves up, a block reads more of the sample than a voice has in memory.
+    let events = [on(100, 84, 100), off(30_000, 84), on(33_000, 60, 100)];
+    let offline = |bank| {
+        let rules = VoiceConfig::poly(4.try_into().expect("voices"));
+        let (mut node, handle) = soundfont_instrument(rules, bank);
+        Played::<f64>::over(&mut node, handle, RenderMode::Offline)
+    };
+    let mut live = offline(first.streamed());
+    let mut reference = offline(first.whole());
+    let rendered = |live: &mut Played<f64>, reference: &mut Played<f64>, what| {
+        let (mut a, mut b): (Planes, Planes) = Default::default();
+        for _ in 0..4 {
+            for (all, part) in a.iter_mut().zip(live.block(8_192, &events)) {
+                all.extend(part);
+            }
+            for (all, part) in b.iter_mut().zip(reference.block(8_192, &events)) {
+                all.extend(part);
+            }
+        }
+        same(&a, &b, what);
+    };
+    rendered(&mut live, &mut reference, "offline");
+    live.handle.set(second.streamed());
+    reference.handle.set(second.whole());
+    rendered(&mut live, &mut reference, "offline, set again");
+    assert_eq!(live.missing(), 0);
+}
+
+/// Two banks sounding, a side each: the file of one no longer opens, so its note is named and
+/// falls silent past what is in memory, and the other's sounds as it does whole.
+#[test]
+fn a_bad_file_silences_only_its_own_voices() {
+    let bad = Disk::new(file(vec![every(NOISE, &[amount(PAN, -500)])], false));
+    let good = Disk::new(file(vec![every(RIGHT, &[amount(PAN, 500)])], false));
+    let events = [on(0, 60, 100), on(512, 64, 100)];
+    let mut live = Played::<f64>::fed(bad.streamed(), 8);
+    let mut reference = Played::<f64>::new(bad.whole(), 8);
+    bad.gone.store(true, Ordering::Relaxed);
+    let mut a = live.block(256, &events);
+    let mut b = reference.block(256, &events);
+    live.handle.set(good.streamed());
+    reference.handle.set(good.whole());
+    for (all, part) in a.iter_mut().zip(live.play(256, 40_000, &events)) {
+        all.extend(part);
+    }
+    for (all, part) in b.iter_mut().zip(reference.play(256, 40_000, &events)) {
+        all.extend(part);
+    }
+    assert_eq!(a[0][..LEAD], b[0][..LEAD]);
+    assert_eq!(a[0].last(), Some(&0.0));
+    assert!(b[0].last() != Some(&0.0));
+    same(
+        &[a[1].clone(), Vec::new()],
+        &[b[1].clone(), Vec::new()],
+        "the good bank",
+    );
+    assert!(live.missing() > 0);
+    let feeder = live.feeder.as_ref().expect("a feeder");
+    let faults: Vec<bool> = feeder
+        .faults()
+        .map(|(_, fault)| matches!(fault, Fault::Source(OpenSampleError::Io(_))))
+        .collect();
+    assert_eq!(faults, [true]);
+}
+
+/// A node that has nothing to sound still takes the feeder's swaps, so the pages of an ended
+/// note come back.
+#[test]
+fn an_idle_node_gives_its_pages_back() {
+    let disk = Disk::new(file(vec![every(NOISE, &[amount(MODES, 1)])], false));
+    let events = [on(0, 60, 100), off(8 * LEAD as u64, 60)];
+    let mut live = Played::<f64>::fed(disk.streamed(), 8);
+    live.rig.honour_idle(true);
+    // A zone over every key keeps four leads of the start in memory.
+    live.play(256, 8 * LEAD, &events);
+    let bytes = |live: &Played<f64>| live.feeder.as_ref().map_or(0, SoundFontFeeder::page_bytes);
+    assert!(bytes(&live) > 0);
+    // The note ends and the node goes to sleep before the feeder looks again.
+    live.play_unfed(256, 2 * LEAD, &events);
+    assert!(live.rig.is_skipped());
+    assert!(bytes(&live) > 0);
+    live.play(256, 2 * LEAD, &events);
+    assert_eq!(bytes(&live), 0);
+}
+
+/// The feeder on a thread of its own while the node renders: whatever each finds of the other,
+/// the output is a constant sample's and never steps by more than a slide does.
+#[test]
+fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
+    let disk = Disk::new(file(vec![every(CONSTANT, &[amount(MODES, 1)])], false));
+    let events = [
+        on(0, 60, 127),
+        on(1_000, 64, 127),
+        on(2_000, 67, 127),
+        on(3_000, 72, 127),
+        control(4_000, 64, 0),
+    ];
+    let mut live = Played::<f64>::fed(disk.streamed(), 8);
+    let mut reference = Played::<f64>::new(disk.whole(), 8);
+    let [want, _] = reference.play(128, 100_000, &events);
+    let mut feeder = live.feeder.take().expect("a feeder");
+    let done = AtomicBool::new(false);
+    let [out, _] = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Bounded, so that a render that fails does not leave it running.
+            for _ in 0..100_000_000_u64 {
+                if done.load(Ordering::Acquire) {
+                    break;
+                }
+                if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
+                    std::thread::yield_now();
+                }
+            }
+        });
+        let out = live.play(128, 100_000, &events);
+        done.store(true, Ordering::Release);
+        out
+    });
+    // The whole bank's largest step, a note's start, and a slide of the four at once.
+    let loudest = want.iter().fold(0.0, |most: f64, &y| most.max(y));
+    let step = largest_step(&out);
+    assert!(step <= largest_step(&want) + loudest / 64.0, "{step}");
+    assert!(out.iter().all(|&y| y >= 0.0));
+    assert!(out.iter().any(|&y| y > 0.0));
+}

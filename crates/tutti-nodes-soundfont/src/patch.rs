@@ -13,6 +13,7 @@ use tutti_ump::midi1::U7;
 use tutti_voice_allocation::{Strike, VoiceSpec};
 
 use crate::banks::{BankReader, Source};
+use crate::stream::{HandleStream, sides};
 use crate::voice::SoundFontVoice;
 
 /// The preset of `bank` a channel of `role` plays at `program`, by General MIDI 2's rule
@@ -72,10 +73,15 @@ impl core::fmt::Debug for SoundFontPatch {
 }
 
 impl SoundFontPatch {
-    /// The patch of `bank`, and what gives it another.
-    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>) {
-        let (banks, places) = Source::new(bank);
-        (Self { banks }, places)
+    /// The patch of `bank` for a node of `polyphony` voices, what gives it another, and the
+    /// handle's side of its streaming.
+    pub(crate) fn new(
+        bank: Arc<Bank>,
+        polyphony: NonZeroUsize,
+    ) -> (Self, Replacer<Bank>, HandleStream) {
+        let (node, handle) = sides(&bank, polyphony);
+        let (banks, places) = Source::new(bank, node);
+        (Self { banks }, places, handle)
     }
 }
 

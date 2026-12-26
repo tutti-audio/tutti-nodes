@@ -9,8 +9,10 @@ compile_error!(
 );
 
 mod banks;
+mod feeder;
 mod patch;
 mod sound;
+mod stream;
 mod voice;
 
 use std::sync::Arc;
@@ -20,7 +22,10 @@ use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
+pub use feeder::SoundFontFeeder;
 pub use patch::{SoundFontPatch, preset};
+pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked, VoiceFilled};
+pub use tutti_soundfont::{Lead, LeadError, OpenSampleError, StreamSettings};
 pub use voice::SoundFontVoice;
 
 /// An [`Instrument`] that plays a SoundFont bank.
@@ -39,11 +44,11 @@ pub fn soundfont_instrument(
     rules: VoiceConfig,
     bank: Arc<Bank>,
 ) -> (SoundFontInstrument, SoundFontHandle) {
-    let (patch, places) = SoundFontPatch::new(bank);
+    let (patch, places, stream) = SoundFontPatch::new(bank, rules.polyphony);
     let (node, controls) = Instrument::new(
         rules.with_exclusive_groups(true),
         patch,
         SoundFontVoice::new(),
     );
-    (node, SoundFontHandle::new(controls, places))
+    (node, SoundFontHandle::new(controls, places, stream))
 }

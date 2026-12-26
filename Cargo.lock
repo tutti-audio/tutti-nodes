@@ -2974,6 +2974,7 @@ name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
+ "bytemuck",
  "thiserror",
  "tutti-buffers",
  "tutti-events",
@@ -2982,8 +2983,10 @@ dependencies = [
  "tutti-nodes-contract",
  "tutti-nodes-control",
  "tutti-nodes-instrument",
+ "tutti-nodes-stream",
  "tutti-param",
  "tutti-rt-seqlock",
+ "tutti-rt-slot",
  "tutti-soundfont",
  "tutti-soundfont-file",
  "tutti-soundfont-file-testing",
