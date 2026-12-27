@@ -261,12 +261,7 @@ impl InputPort {
     }
 
     /// Ends every note the plugin holds from this port, and lifts the pedals left down.
-    fn release<F: Float>(
-        &mut self,
-        plugin: &mut impl Hosted<F>,
-        due: &mut DueEvents,
-        at: Samples,
-    ) {
+    fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, due: &mut DueEvents, at: Samples) {
         let (converter, port) = (&mut self.converter, self.port);
         self.sent_notes.release(|packet| {
             for given in converter.convert(port, packet) {

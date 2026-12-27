@@ -3274,7 +3274,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "tutti-ara",
  "tutti-au",
@@ -3299,7 +3299,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-child"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "windows-sys",
 ]
@@ -3307,7 +3307,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-client"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "bytemuck",
  "futures-core",
@@ -3340,7 +3340,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-db"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "serde",
 ]
@@ -3348,7 +3348,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -3381,7 +3381,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-scan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "futures-core",
  "objc2-foundation",
@@ -3404,7 +3404,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-server"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-types"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "bitflags",
  "dpi",
@@ -3458,7 +3458,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "tutti-midi-ci-profiles",
  "tutti-midi-receiver",
@@ -3471,7 +3471,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-wire"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "bytemuck",
  "postcard",
@@ -3624,7 +3624,7 @@ dependencies = [
 [[package]]
 name = "tutti-shared-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=5e7c6bebded533151c302801b0a28954ff0a8818#5e7c6bebded533151c302801b0a28954ff0a8818"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=eba9330269f0a6f201788d8b246a1a50ea90dae1#eba9330269f0a6f201788d8b246a1a50ea90dae1"
 dependencies = [
  "block2",
  "clap-sys",

@@ -179,7 +179,11 @@ impl PlayingPlugin {
         let (counters, seen) = (&self.counters, &mut self.counted_losses);
         add(&counters.blocks, counts.blocks_lost, &mut seen.blocks);
         add(&counters.input, input, &mut seen.input);
-        add(&counters.input, self.events_in.losses(), &mut seen.own_input);
+        add(
+            &counters.input,
+            self.events_in.losses(),
+            &mut seen.own_input,
+        );
         add(&counters.output, counts.output_lost, &mut seen.output);
         let own_output = self.events_out.losses();
         add(&counters.output, own_output, &mut seen.own_output);

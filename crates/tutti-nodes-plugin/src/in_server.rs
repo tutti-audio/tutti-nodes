@@ -15,7 +15,7 @@ use tutti_param::{ParamId, Stamp};
 use tutti_plugin::raw_window_handle::HasWindowHandle;
 use tutti_plugin::server::futures_core::Stream;
 use tutti_plugin::server::{
-    self, Controller, Editor, Mark, Plugin, Reply, Report, Reports, Server,
+    self, Controller, Editor, Plugin, Reply, Report, Reports, Server, ValueMark,
 };
 use tutti_plugin::{
     Deactivated, EditorSize, Error, ErrorKind, Host, Layout, NoteName, Output, PluginSource,
@@ -185,10 +185,10 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What the work is asked to do.
 enum WorkRequest {
-    Save(hosting::Replier<State, Error>),
-    Restore(Box<State>, hosting::Replier<NewerWrites, Error>),
-    Reload(Reply<(Plugin, Reports)>, hosting::Replier<(), Error>),
-    ChangePorts(PortChange, hosting::Replier<(), Error>),
+    Save(hosting::ReplySender<State, Error>),
+    Restore(Box<State>, hosting::ReplySender<NewerWrites, Error>),
+    Reload(Reply<(Plugin, Reports)>, hosting::ReplySender<(), Error>),
+    ChangePorts(PortChange, hosting::ReplySender<(), Error>),
 }
 
 /// What the `HostedPlugin` and its work share.
@@ -389,8 +389,8 @@ fn build_when_loaded<F: Float>(
             is_listening: false,
             unhandled_reports: earlier,
             follower: ValueFollower::default(),
-            pending_marks: VecDeque::new(),
-            marked_stamp: marked,
+            pending_value_marks: VecDeque::new(),
+            value_marked_stamp: marked,
             values_request: None,
             is_values_read_wanted: false,
             flush_output,
@@ -556,13 +556,13 @@ impl<F: Float> HostedPlugin<F, InServer> {
         match &mut *self.hosting_data.shared_with_work.controller.lock() {
             ControllerSlot::Here(controller) => ask(controller),
             ControllerSlot::Restarting(calls) => {
-                let (replier, reply) = hosting::channel();
+                let (reply_sender, reply) = hosting::channel();
                 calls.push(Box::new(move |controller| {
                     let asked = match controller {
                         Some(controller) => ask(controller),
                         None => Reply::ready(Err(gone_error(call))),
                     };
-                    Box::new(move || replier.send(asked.recv()))
+                    Box::new(move || reply_sender.send(asked.recv()))
                 }));
                 reply
             }
@@ -572,10 +572,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     fn queue_request<T>(
         &self,
-        request: impl FnOnce(hosting::Replier<T, Error>) -> WorkRequest,
+        request: impl FnOnce(hosting::ReplySender<T, Error>) -> WorkRequest,
     ) -> Reply<T> {
-        let (replier, reply) = hosting::channel();
-        let request = request(replier);
+        let (reply_sender, reply) = hosting::channel();
+        let request = request(reply_sender);
         // With no queue left the request is dropped here, and so its reply fails.
         if let Some(requests) = self.hosting_data.shared_with_work.requests.lock().as_mut() {
             requests.push_back(request);
@@ -598,7 +598,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// The reply is answered by the plugin's background work.
     pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
         let state = Box::new(state.clone());
-        self.queue_request(|replier| WorkRequest::Restore(state, replier))
+        self.queue_request(|reply_sender| WorkRequest::Restore(state, reply_sender))
     }
 
     /// Loads the plugin again in `server`, with the state it has. Use it after
@@ -619,7 +619,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
             return Reply::ready(Err(no_origin_error("reload")));
         };
         let loading = server.load(source.clone(), host);
-        self.queue_request(|replier| WorkRequest::Reload(loading, replier))
+        self.queue_request(|reply_sender| WorkRequest::Reload(loading, reply_sender))
     }
 
     /// Selects one of the plugin's [port configurations](Self::port_configs). The plugin is
@@ -631,7 +631,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// The reply is answered by the plugin's background work. On an error the plugin is active
     /// as before.
     pub fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
-        self.queue_request(|replier| WorkRequest::ChangePorts(PortChange::Select(id), replier))
+        self.queue_request(|reply_sender| {
+            WorkRequest::ChangePorts(PortChange::Select(id), reply_sender)
+        })
     }
 
     /// Changes which audio ports are on and their channels, such as to switch a sidechain on.
@@ -644,7 +646,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// The reply is answered by the plugin's background work. On an error the plugin is active
     /// as before.
     pub fn set_layout(&self, layout: Layout) -> Reply<()> {
-        self.queue_request(|replier| WorkRequest::ChangePorts(PortChange::Layout(layout), replier))
+        self.queue_request(|reply_sender| {
+            WorkRequest::ChangePorts(PortChange::Layout(layout), reply_sender)
+        })
     }
 
     /// Returns, for each parameter, whether a value can be written to it, and why not, as the
@@ -938,11 +942,11 @@ struct PluginWork<F: Float> {
     unhandled_reports: VecDeque<Report>,
     follower: ValueFollower,
     /// Marks asked for, each with the stamp of the values that had gone to the plugin before.
-    pending_marks: VecDeque<(Mark, Stamp)>,
+    pending_value_marks: VecDeque<(ValueMark, Stamp)>,
     /// The stamp of the last values a mark was asked for.
-    marked_stamp: Stamp,
+    value_marked_stamp: Stamp,
     /// The values asked for, and the stamp of what the plugin had then.
-    values_request: Option<(Mark, Stamp)>,
+    values_request: Option<(ValueMark, Stamp)>,
     is_values_read_wanted: bool,
     /// Where a flush puts what the plugin writes, which nobody hears.
     flush_output: Output,
@@ -989,7 +993,7 @@ impl<F: Float> PluginWork<F> {
             ControllerSlot::Gone
         );
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        !self.pending_marks.is_empty()
+        !self.pending_value_marks.is_empty()
             || (!is_gone && (self.shared.cells.has_writes() || (is_woken && self.is_unplayed())))
     }
 
@@ -1019,11 +1023,11 @@ impl<F: Float> PluginWork<F> {
                     self.push_event(event);
                 }
             }
-            Report::Reached(reached) => {
-                while let Some(&(mark, stamp)) = self.pending_marks.front()
+            Report::ValuesTaken(reached) => {
+                while let Some(&(mark, stamp)) = self.pending_value_marks.front()
                     && mark <= reached
                 {
-                    self.pending_marks.pop_front();
+                    self.pending_value_marks.pop_front();
                     self.shared.cells.write_reader.lock().processed_stamp = stamp;
                 }
             }
@@ -1033,7 +1037,7 @@ impl<F: Float> PluginWork<F> {
                 *self.shared_with_work.controller.lock() = ControllerSlot::Gone;
                 let processor = self.take_processor(Absence::Ended);
                 drop(processor);
-                self.pending_marks.clear();
+                self.pending_value_marks.clear();
                 self.values_request = None;
                 self.push_event(PluginEvent::Ended(exit));
             }
@@ -1166,12 +1170,12 @@ impl<F: Float> PluginWork<F> {
         }
         // The marks asked of the plugin as it was are never reached. What was sent to it is in
         // the plugin as it is now, or pending, which a read has too.
-        self.pending_marks.clear();
+        self.pending_value_marks.clear();
         self.values_request = None;
         {
             let mut reader = self.shared.cells.write_reader.lock();
             reader.processed_stamp = reader.sent_stamp;
-            self.marked_stamp = reader.sent_stamp;
+            self.value_marked_stamp = reader.sent_stamp;
         }
         let controller = self.install(activated);
         self.put_controller(controller);
@@ -1208,7 +1212,7 @@ impl<F: Float> PluginWork<F> {
         });
         if let Some(mark) = mark {
             let stamp = reader.writes.stamp();
-            self.pending_marks.push_back((mark, stamp));
+            self.pending_value_marks.push_back((mark, stamp));
         }
     }
 
@@ -1240,26 +1244,26 @@ impl<F: Float> PluginWork<F> {
         }
     }
 
-    /// Asks for a mark for the values that have gone to the plugin since the last one.
-    fn request_mark(&mut self) {
+    /// Asks for a value mark for the values that have gone to the plugin since the last one.
+    fn request_value_mark(&mut self) {
         let sent = self.shared.cells.write_reader.lock().sent_stamp;
-        if sent == self.marked_stamp {
+        if sent == self.value_marked_stamp {
             return;
         }
         // With no controller, or one that takes no mark, there is none to wait for: asking
         // again would be at once, for ever.
-        self.marked_stamp = sent;
+        self.value_marked_stamp = sent;
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
-            && let Ok(mark) = controller.mark()
+            && let Ok(mark) = controller.value_mark()
         {
-            self.pending_marks.push_back((mark, sent));
+            self.pending_value_marks.push_back((mark, sent));
         }
     }
 
     fn request_values(&mut self) {
         let is_wanted = self.is_values_read_wanted || !self.follower.values_to_read.is_empty();
         // Once the plugin has all that was sent, so that no older value of it is read.
-        if !is_wanted || self.values_request.is_some() || !self.pending_marks.is_empty() {
+        if !is_wanted || self.values_request.is_some() || !self.pending_value_marks.is_empty() {
             return;
         }
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
@@ -1325,7 +1329,7 @@ impl<F: Float> PluginWork<F> {
             };
             let event = self.follower.follow_values(&shared, &values, since);
             shared.cells.write_reader.lock().processed_stamp = since;
-            self.pending_marks.clear();
+            self.pending_value_marks.clear();
             match event {
                 PluginEvent::ValuesRead { newer_writes } => Ok(newer_writes),
                 _ => Ok(NewerWrites::default()),
@@ -1361,7 +1365,7 @@ impl<F: Float> PluginWork<F> {
         }
         self.reports = reports;
         self.is_listening = false;
-        self.pending_marks.clear();
+        self.pending_value_marks.clear();
         self.values_request = None;
         {
             let cells = &self.shared.cells;
@@ -1377,10 +1381,12 @@ impl<F: Float> PluginWork<F> {
 
     fn handle_request(&mut self, request: WorkRequest) {
         match request {
-            WorkRequest::Save(replier) => replier.send(self.save()),
-            WorkRequest::Restore(state, replier) => replier.send(self.restore(&state)),
-            WorkRequest::Reload(loading, replier) => replier.send(self.reload(loading)),
-            WorkRequest::ChangePorts(change, replier) => replier.send(self.restart(change)),
+            WorkRequest::Save(reply_sender) => reply_sender.send(self.save()),
+            WorkRequest::Restore(state, reply_sender) => reply_sender.send(self.restore(&state)),
+            WorkRequest::Reload(loading, reply_sender) => reply_sender.send(self.reload(loading)),
+            WorkRequest::ChangePorts(change, reply_sender) => {
+                reply_sender.send(self.restart(change))
+            }
         }
     }
 }
@@ -1412,7 +1418,7 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
             .cells
             .write_reader
             .try_lock()
-            .is_some_and(|reader| reader.sent_stamp != self.marked_stamp);
+            .is_some_and(|reader| reader.sent_stamp != self.value_marked_stamp);
         let requests = self.shared_with_work.requests.lock();
         let is_asked = requests
             .as_ref()
@@ -1452,15 +1458,15 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         }
         self.set_written_values(false);
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        // A mark is reached by a block or a flush: with no node, by a flush alone.
-        let is_waiting = self.shared.cells.has_writes() || !self.pending_marks.is_empty();
+        // A value mark is reached by a block or a flush: with no node, by a flush alone.
+        let is_waiting = self.shared.cells.has_writes() || !self.pending_value_marks.is_empty();
         if (is_waiting || is_woken)
             && !self.shared.is_restoring.load(Ordering::Acquire)
             && self.is_unplayed()
         {
             self.flush_unplayed();
         }
-        self.request_mark();
+        self.request_value_mark();
         self.request_values();
         Ok(())
     }

@@ -12,8 +12,6 @@ use tutti_graph_node::{
 };
 #[cfg(target_os = "linux")]
 use tutti_graph_node::{Declaration, PrepareContext, Processor};
-#[cfg(target_os = "linux")]
-use tutti_rt_seqlock::Generation;
 use tutti_midi1::data_format::system_exclusive;
 use tutti_midi1::system;
 use tutti_nodes_contract::midi::{
@@ -26,6 +24,8 @@ use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_plugin::{NodeError, PluginEvent};
 use tutti_param::Param;
+#[cfg(target_os = "linux")]
+use tutti_rt_seqlock::Generation;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{ChannelVoice, Velocity};

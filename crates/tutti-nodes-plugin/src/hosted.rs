@@ -7,8 +7,7 @@ use tutti_events::Timed;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{
     Event, Output, ParamChange, ParamModulation, Process, ProcessStatus, ProcessorCounts,
-    PushErrorKind,
-    Transport, in_process, server,
+    PushErrorKind, Transport, in_process, server,
 };
 use tutti_units::{Frame, Samples};
 
