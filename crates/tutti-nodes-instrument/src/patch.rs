@@ -4,6 +4,7 @@
 use core::num::NonZeroUsize;
 
 use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_units::Frame;
 use tutti_voice_allocation::{NoteVoice, Patch};
 
 use crate::voice::InstrumentVoice;
@@ -94,11 +95,15 @@ impl<V> VoiceFeed<V> for () {}
 pub trait PatchReader<V: InstrumentVoice>: Send + 'static {
     /// Calls `block` once, with what this block needs: the patch, the context and the feed.
     ///
+    /// `first` is the block's first frame of the node's output. A reader that tells your program
+    /// since which frame it has been playing something counts from it.
+    ///
     /// The patch starts this block's notes, the voices read the context, and the feed supplies
     /// them. Patch and context are one reading: a voice the patch starts reads that context. Every
     /// `Clone` [`Patch`] implements this with `()` for both; see [`InstrumentPatch`].
     fn read<R>(
         &mut self,
+        first: Frame,
         block: impl FnOnce(&dyn Patch, &V::Context, &mut dyn VoiceFeed<V>) -> R,
     ) -> R;
 
@@ -138,7 +143,11 @@ where
     V: InstrumentVoice + NoteVoice<Context = ()>,
     P: Patch + Send + 'static,
 {
-    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &(), &mut dyn VoiceFeed<V>) -> R) -> R {
+    fn read<R>(
+        &mut self,
+        _: Frame,
+        block: impl FnOnce(&dyn Patch, &(), &mut dyn VoiceFeed<V>) -> R,
+    ) -> R {
         block(self, &(), &mut ())
     }
 }

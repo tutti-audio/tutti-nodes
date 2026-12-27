@@ -320,12 +320,12 @@ impl fmt::Debug for BankReader {
 impl PatchReader<SoundFontVoice> for BankReader {
     fn read<R>(
         &mut self,
+        first: Frame,
         block: impl FnOnce(&dyn Patch, &BankTable, &mut dyn VoiceFeed<SoundFontVoice>) -> R,
     ) -> R {
         let feed = &mut self.feed;
         self.places
-            // The frame only says since when a bank is heard, which this node does not tell.
-            .read(Frame::ZERO, |table| block(&NewNotes(table), table, feed))
+            .read(first, |table| block(&NewNotes(table), table, feed))
     }
 
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a SoundFontVoice>) {

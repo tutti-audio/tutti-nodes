@@ -919,7 +919,10 @@ impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
 {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let Self { patch, core } = self;
-        patch.read(|patch, context, feed| core.process(io, patch, context, feed));
+        let first = io.output_frame();
+        patch.read(first, |patch, context, feed| {
+            core.process(io, patch, context, feed);
+        });
         patch.report(core.table.iter().map(|played| &played.voice));
     }
 
