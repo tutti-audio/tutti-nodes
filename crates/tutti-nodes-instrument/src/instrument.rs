@@ -56,9 +56,9 @@ pub const MAX_LEVEL: f64 = 1.0e6;
 /// The replies answer [Universal System Exclusive](Instrument#replies) requests.
 pub const REPLIES_PER_BLOCK: usize = 4;
 
-/// The SysEx7 packets of the longest reply, six bytes each.
-const REPLY_PACKETS: u32 =
-    tutti_universal_sysex::receiver::Receiver::<u8>::MAX_REPLY_LEN.div_ceil(6) as u32;
+/// The SysEx7 packets of the longest reply.
+const REPLY_PACKETS: u32 = tutti_universal_sysex::receiver::Receiver::<u8>::MAX_REPLY_LEN
+    .div_ceil(sysex7::Packet::CAPACITY) as u32;
 
 const CHANNELS: usize = 16;
 
@@ -476,7 +476,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         });
         store_tuning(&mut table, self.tuning);
         let allocator = table.allocator();
-        let heard_as = every_channel(|channel| *allocator.channel(channel));
+        let heard_as = every_channel(|channel| allocator.acting_channel(channel));
         let sounding = every_channel(|channel| Modulation::from_channel(allocator, channel));
         let span = block.max(CUT_FADE.get());
         let patch = self.patch.reader(cx, self.rules.polyphony)?;
@@ -532,7 +532,8 @@ struct Core<F, V: InstrumentVoice> {
     tuning: Option<KeyTable>,
     /// One voice's planes: its block, or the frames of one note fading out.
     note: [Vec<F>; PLANES],
-    /// Each channel's state when it was last read for its notes, which a fade renders with.
+    /// Each channel's settings as they acted when it was last read, which its notes and fades
+    /// render with.
     heard_as: [ChannelSettings; CHANNELS],
     /// What each channel does to its notes, as of the last message.
     sounding: [Modulation; CHANNELS],
@@ -562,19 +563,21 @@ struct Core<F, V: InstrumentVoice> {
 }
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
-    /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects
-    /// have, and keeps what each key is now for a fade to render with.
-    fn aim(&mut self) {
+    /// Retargets each note to the Master Volume and Balance, and the control outputs to what the
+    /// effects have, and reads what its notes render with from each channel a message changed.
+    fn retarget(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         for channel in MidiChannel::all() {
             if core::mem::take(&mut self.stale[channel.index()]) {
-                self.heard_as[channel.index()] = *allocator.channel(channel);
+                self.heard_as[channel.index()] = allocator.acting_channel(channel);
             }
         }
         self.table.retain(|played, allocator| {
             let volume = master::gain(allocator.master()).get();
-            played.aim(master::side_gains(allocator.master()).map(|side| volume * side.get()));
+            played.retarget_master(
+                master::side_gains(allocator.master()).map(|side| volume * side.get()),
+            );
             played.key_controls = allocator.key_controls(played.channel, played.key);
             played.key_pan = allocator.key_pan(played.channel, played.key);
             true
@@ -649,8 +652,18 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 return None;
             }
             Input::Midi1(channel, message) if reads(channel) => {
-                // `None` is part of a sequence that is not complete.
-                (channel, self.table.translate(channel, message)?)
+                // `None` is part of a sequence that is not complete, which may be a controller of
+                // the channel all the same.
+                let Some(message) = self.table.translate(channel, message) else {
+                    refresh(
+                        self.table.allocator(),
+                        &mut self.sounding,
+                        &mut self.stale,
+                        false,
+                    );
+                    return None;
+                };
+                (channel, message)
             }
             Input::Midi2(channel, message) if reads(channel) => (channel, message),
             _ => return None,
@@ -702,7 +715,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                         false,
                     );
                 }
-                self.aim();
+                self.retarget();
                 start = at;
             }
         }
@@ -746,6 +759,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             controls,
             missing,
             sounding,
+            heard_as,
             ..
         } = self;
         for (control, &value) in controls.iter_mut().zip(setting.iter()) {
@@ -759,7 +773,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             played.heard |= frames > 0;
             let channel = VoiceChannel::new(
                 sounding[played.channel.index()],
-                allocator.channel(played.channel),
+                &heard_as[played.channel.index()],
                 allocator,
                 played.channel,
                 played.key,
@@ -796,7 +810,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
 }
 
 /// Reads again what each channel that the allocator's last call changed does to its notes, or
-/// every channel for `all`, and marks it in `stale` for the next aim.
+/// every channel for `all`, and marks it in `stale` for the next retarget.
 fn refresh(
     allocator: &VoiceAllocator,
     sounding: &mut [Modulation; CHANNELS],
@@ -940,7 +954,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                         self.take_reply(reply, Samples::new(range.start), frame);
                     }
                 }
-                self.aim();
+                self.retarget();
             }
             self.render(first, range, context, feed);
         }

@@ -4,20 +4,20 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use tutti_general_midi::mpe::Receiver;
+use tutti_general_midi::mpe::{Receiver, Taken};
 use tutti_general_midi::receiver::{Config, GeneralMidi, Level2, Modes};
 use tutti_midi_receiver::ChannelSettings;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_ump::{Group, Message, Ump};
+use tutti_ump::{Group, Ump};
 use tutti_units::Losses;
 use tutti_universal_sysex::tuning::Capacity;
 use tutti_universal_sysex::{DeviceId, universal};
 
 pub(crate) const GROUPS: usize = 16;
 
-/// The steps of a chase that a packet takes which completes a System Exclusive message; any
-/// other takes one. Such a message can reset or retune every Channel of the receiver, tens of
-/// times the work of a Control Change.
+/// The steps of a chase that a System Reset takes, or a packet which completes a System
+/// Exclusive message; any other takes one. Such a message can reset or retune every Channel of
+/// the receiver, tens of times the work of a Control Change.
 pub(crate) const MESSAGE_STEPS: usize = 64;
 
 /// The modes a clip is read in where an app names none: a General MIDI 2 device and nothing
@@ -99,27 +99,19 @@ impl Reading {
             steps: 1,
             stored: None,
         };
-        match packet.decode() {
-            Ok(Message::Midi1ChannelVoice(address, voice)) => {
-                if let Some(voice) = self.receiver.translate(address.channel, voice) {
-                    self.receiver.receive(address.channel, voice, 0, |_| None);
-                }
+        let reader = packet
+            .group()
+            .and_then(|group| self.readers.get_mut(usize::from(group.get())));
+        let Some(reader) = reader else {
+            return read;
+        };
+        match self.receiver.receive_ump(reader, packet, 0, |_| None) {
+            Taken::Universal { heard, .. } => {
+                read.stored = heard.message.stored_tuning();
+                read.steps = MESSAGE_STEPS;
             }
-            Ok(Message::Midi2ChannelVoice(address, voice)) => {
-                self.receiver.receive(address.channel, voice, 0, |_| None);
-            }
-            _ => {
-                let reader = packet
-                    .group()
-                    .and_then(|group| self.readers.get_mut(usize::from(group.get())));
-                if let Some(universal::Received::Message(heard)) =
-                    reader.and_then(|reader| reader.push(packet))
-                {
-                    read.stored = heard.message.stored_tuning();
-                    read.steps = MESSAGE_STEPS;
-                    self.receiver.receive_universal(heard);
-                }
-            }
+            Taken::SystemReset => read.steps = MESSAGE_STEPS,
+            Taken::Nothing | Taken::ChannelVoice(_) => {}
         }
         read
     }

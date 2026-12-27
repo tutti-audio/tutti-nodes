@@ -10,7 +10,7 @@ use core::num::NonZeroUsize;
 use tutti_general_midi::mpe::{Changes, Receiver};
 use tutti_general_midi::receiver::Config;
 use tutti_midi_receiver::{
-    ChannelSettings, Event, NoteControl, NoteEvent, Receiver as ChannelVoices,
+    ChannelSettings, Event, LiftedPedals, NoteControl, NoteEvent, Receiver as ChannelVoices,
 };
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::{self, NoteNumber};
@@ -224,12 +224,11 @@ impl Device {
     /// The channels a Control Change of `channel` is of: itself, and from a Manager Channel
     /// every channel of its zone.
     pub(crate) fn zone_of(&self, channel: MidiChannel) -> Set<MidiChannel> {
-        if self.manager(channel) != Some(channel) {
+        let zone = self.channels().managed_by(channel);
+        if zone.is_empty() {
             return Set::from([channel]);
         }
-        MidiChannel::all()
-            .filter(|&each| self.manager(each) == Some(channel))
-            .collect()
+        zone
     }
 
     /// A MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that is not
@@ -239,7 +238,13 @@ impl Device {
         channel: MidiChannel,
         message: channel_voice::Message,
     ) -> Option<ChannelVoice> {
-        self.receiver.translate(channel, message)
+        let read = self.receiver.translate(channel, message);
+        // A part of a sequence changes its channel too, and no receive follows to take that:
+        // left in the receiver, it would be read as the next message's, of whatever channel.
+        if read.is_none() {
+            let _ = self.heard();
+        }
+        read
     }
 
     /// Reads a message of `channel` that is no Note On. The changes name the channels it was
@@ -292,10 +297,11 @@ impl Device {
         let _ = self.heard();
     }
 
-    /// Releases every note, as for an input that went quiet.
-    pub(crate) fn turn_voices_off(&mut self) {
-        self.receiver.turn_voices_off();
+    /// Releases every note, as for an input that went quiet. Returns the pedals that came up.
+    pub(crate) fn turn_voices_off(&mut self) -> LiftedPedals {
+        let lifted = self.receiver.turn_voices_off();
         let _ = self.heard();
+        lifted
     }
 
     /// The power-up state: the stored tuning programs are kept, but program 0 of bank 0 holds
@@ -446,7 +452,7 @@ impl Device {
         let told = [channel, manager].into_iter().any(|each| {
             let settings = channels.channel(each);
             settings
-                .last_told(ControllerNumber::SOUND_CONTROLLER_5)
+                .last_received(ControllerNumber::SOUND_CONTROLLER_5)
                 .is_some()
         });
         Some(Zoned {

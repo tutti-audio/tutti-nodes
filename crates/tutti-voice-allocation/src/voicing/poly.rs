@@ -45,9 +45,6 @@ impl<L: Layout> VoiceAllocator<L> {
         self.strike += 1;
         self.strike_note = id;
         self.reconcile(levels);
-        // The receiver glides from it and uses it up; a Mono channel also needs
-        // it, to know which releasing voice it moves.
-        let source = self.channel_notes().portamento_source(channel);
         self.feed_receiver(channel, message, id, |_| None);
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
@@ -59,26 +56,14 @@ impl<L: Layout> VoiceAllocator<L> {
                 }
             };
             match event {
-                channel_notes::Event::Start(struck) if mono => {
-                    let takeover = Takeover {
-                        moving_from: None,
-                        source,
-                    };
-                    self.play_mono(struck, takeover, patch, levels);
-                }
-                channel_notes::Event::Retrigger { to, .. } if mono => {
-                    let takeover = Takeover {
-                        moving_from: None,
-                        source,
-                    };
-                    self.play_mono(to, takeover, patch, levels);
+                channel_notes::Event::Start(struck)
+                | channel_notes::Event::Retrigger { to: struck, .. }
+                    if mono =>
+                {
+                    self.play_mono(struck, None, patch, levels);
                 }
                 channel_notes::Event::Retarget { from, to } if mono => {
-                    let takeover = Takeover {
-                        moving_from: Some(from),
-                        source,
-                    };
-                    self.play_mono(to, takeover, patch, levels);
+                    self.play_mono(to, Some(from), patch, levels);
                 }
                 channel_notes::Event::Start(struck)
                 | channel_notes::Event::Retrigger { to: struck, .. } => {
@@ -92,7 +77,7 @@ impl<L: Layout> VoiceAllocator<L> {
             }
         }
         if !self.notes.iter().any(|n| n.note == id) {
-            self.end_sound(channel, id);
+            self.end_sound(id);
         }
     }
 
@@ -133,7 +118,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 self.receiver.release(note);
                 self.push(VoiceCommand::Release {
                     id,
-                    velocity: Velocity::CENTER,
+                    velocity: Velocity::DEFAULT_RELEASE,
                 });
             }
         }
@@ -181,7 +166,7 @@ impl<L: Layout> VoiceAllocator<L> {
         for i in 0..self.retired.len() {
             let gone = self.retired[i];
             if !self.notes.iter().any(|n| n.note == gone.note) {
-                self.end_sound(gone.channel, gone.note);
+                self.end_sound(gone.note);
             }
         }
     }
@@ -191,11 +176,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// released too: a Note Off of its key is then for a strike that still
     /// sounds, and a Rhythm Channel's note, which may take none, is not kept for
     /// good.
-    pub(super) fn end_sound(&mut self, channel: MidiChannel, id: NoteId) {
-        if !self.channel_notes().is_mono(channel) {
-            self.receiver.release(id);
-        }
-        self.receiver.end(id);
+    pub(super) fn end_sound(&mut self, id: NoteId) {
+        self.receiver.stop(id);
     }
 
     /// A voice of an exclusive class ends the sounding voices of that class in
@@ -221,9 +203,9 @@ impl<L: Layout> VoiceAllocator<L> {
                 n.damped = true;
                 n.release_number.get_or_insert(release_number);
                 n.recapturable = false;
-                let (id, channel, note) = (n.id, n.channel, n.note);
+                let (id, note) = (n.id, n.note);
                 self.push(VoiceCommand::Damp(id));
-                self.fade_damped(channel, note);
+                self.fade_damped(note);
             }
         }
     }
@@ -232,11 +214,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// Portamento Control names it, and it follows its number's per-note values
     /// until the instrument no longer has a voice of it (M2-104 section 7.4.5,
     /// p. 51). On a Mono channel its key stays down, to be returned to.
-    pub(super) fn fade_damped(&mut self, channel: MidiChannel, id: NoteId) {
+    pub(super) fn fade_damped(&mut self, id: NoteId) {
         if id != self.strike_note && !self.notes.iter().any(|n| n.note == id && !n.damped) {
-            if !self.channel_notes().is_mono(channel) {
-                self.receiver.release(id);
-            }
             self.receiver.stop_fading(id);
         }
     }

@@ -1,6 +1,6 @@
 //! What a bank built in code sounds through the instrument.
 
-use tutti_nodes_contract::midi::note_number;
+use tutti_nodes_contract::midi::{note_number, timed};
 use tutti_soundfont_file_testing::{Generator, amount, modulator};
 use tutti_ump::midi2::{Attribute, ChannelVoice, Pitch, Velocity};
 use tutti_voice_allocation::VoiceConfig;
@@ -12,6 +12,8 @@ use crate::support::{
 };
 use tutti_nodes_contract::midi::pitch_bend;
 use tutti_nodes_soundfont::soundfont_instrument;
+use tutti_ump::midi1::system::{self, RealTime};
+use tutti_ump::{Group, Message};
 
 const LEFT: Generator = Generator {
     operator: PAN,
@@ -368,4 +370,31 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
     let [left, ..] = streams(node(bank), moved, 100);
     let heard = frequency(&left[640..5_440]);
     assert!((heard - 480.0).abs() < 10.0, "a moved note at {heard}");
+}
+
+/// The damper comes up in the channel's settings when Active Sensing stops (MIDI 1.0 p.32), and a
+/// voice still releasing reads it up.
+#[test]
+fn a_voice_reads_the_damper_up_after_the_input_went_silent() {
+    let bank = {
+        // A release of 16 seconds, and CC 64, linear from 0 up, onto initialAttenuation.
+        let mut zones = vec![zone((0, 127), HALF, &[amount(RELEASE_VOL, 4_800)])];
+        zones[0].modulators.push(modulator(0x00C0, 48, 200));
+        one(zones)
+    };
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let sensing = timed(0, Message::System(Group::MIN, sensing).into());
+    // 330 ms is 15 840 frames, so 400 blocks of 64 end well past it.
+    let play = |damper| {
+        let events = [sensing, control(0, 64, damper), on(0, 60, 127)];
+        let [left, ..] = streams(node(bank.clone()), events, 400);
+        left
+    };
+    let (down, up) = (play(127), play(0));
+    assert!(
+        down[10_000] < 0.5 * up[10_000],
+        "the damper takes the note down"
+    );
+    assert_near(down[20_000], up[20_000], "after the timeout");
+    assert!(up[20_000] > 1e-3, "the note is still releasing");
 }

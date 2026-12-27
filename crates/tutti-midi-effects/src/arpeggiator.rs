@@ -3,7 +3,6 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use tutti_midi1::channel_voice::NoteNumber;
 use tutti_ump::{Group, Ump};
 use tutti_units::{Frame, Normalized, Samples};
 
@@ -78,9 +77,10 @@ impl Default for ArpSettings {
 /// Plays the keys of one Group that are down one after another: hold a chord and hear it broken up.
 ///
 /// Each key is a *step* of a [`StepClock`](crate::StepClock): at a rate of your choosing, or on the
-/// beats of a transport. Each note has the channel, velocity and protocol of its key, and exactly
-/// one Note Off. A note past 127 is left out of the octaves. Every other message of the Group, and
-/// every other Group, goes through.
+/// beats of a transport. Each note has the channel, velocity, attribute and protocol of its key,
+/// and exactly one Note Off. An octave moves an Attribute Pitch 7.9 with the note number; a note
+/// whose number would pass 127, or whose pitch would leave its range, is left out of that octave.
+/// Every other message of the Group, and every other Group, goes through.
 ///
 /// # Driving it
 ///
@@ -94,8 +94,10 @@ impl Default for ArpSettings {
 /// # Which keys play
 ///
 /// The *set* is the keys down, and those the Damper or Sostenuto pedal keeps. The pedals are read
-/// and not sent on. All Notes Off, All Sound Off and System Reset empty the set, the latch with it,
-/// and end the sounding note.
+/// and not sent on. All Notes Off and the mode messages release the keys, so those a pedal keeps
+/// stay until it comes up. All Sound Off empties the set and leaves the pedals where they are;
+/// System Reset empties it and lifts them. Each of these empties the latched chord and ends the
+/// sounding note.
 ///
 /// With the latch on, a chord stays when its keys are up. A key struck when none is down starts a
 /// new chord.
@@ -146,7 +148,7 @@ struct Order {
     pattern: Pattern,
     octaves: u8,
     seed: u64,
-    /// The notes of one pass up. Room for every key in every octave.
+    /// The notes of one octave of the pass. Room for every key.
     pass: Vec<Strike>,
 }
 
@@ -166,7 +168,7 @@ impl Arpeggiator {
                 pattern: settings.pattern,
                 octaves: settings.octaves,
                 seed,
-                pass: Vec::with_capacity(capacity.max(1) * usize::from(MAX_OCTAVES)),
+                pass: Vec::with_capacity(capacity.max(1)),
             },
             gate: settings.gate,
         }
@@ -233,7 +235,8 @@ impl Arpeggiator {
 
     /// Gives `emit` what ends every note sounding, those made and those passed through.
     ///
-    /// The arpeggiator does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
+    /// The arpeggiator does not change (see
+    /// [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
     ///
     /// # Examples
     ///
@@ -242,14 +245,14 @@ impl Arpeggiator {
     /// use tutti_ump::Group;
     ///
     /// let mut ends = 0;
-    /// Arpeggiator::new(Group::MIN, 16, 1).releases(|_| {
+    /// Arpeggiator::new(Group::MIN, 16, 1).for_each_release(|_| {
     ///     ends += 1;
     ///     true
     /// });
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
-    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.stepper.releases(&mut emit);
+    pub fn for_each_release(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.stepper.for_each_release(&mut emit);
     }
 
     /// Returns the room an output needs beside one message for each packet read, over a window
@@ -272,7 +275,7 @@ impl Arpeggiator {
         self.stepper.max_output(frames, 1)
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.stepper.max_releases()
@@ -306,22 +309,22 @@ impl Arpeggiator {
 
 impl Choose for Order {
     fn choose(&mut self, notes: &[Strike], index: i64, chosen: &mut Vec<Strike>) {
-        self.pass.clear();
-        for octave in 0..self.octaves {
-            let from = self.pass.len();
-            self.pass.extend(notes.iter().filter_map(|note| {
-                let key = note.key.get().checked_add(12 * octave)?;
-                NoteNumber::new(key).map(|key| Strike { key, ..*note })
-            }));
-            if self.pattern != Pattern::AsPlayed {
-                self.pass[from..].sort_unstable_by_key(|note| (note.key.get(), note.channel.get()));
-            }
+        // A pass up is the keys of each octave in turn; only the octave of the step is put in
+        // order.
+        let octave_of = |octave: u8| {
+            notes
+                .iter()
+                .filter_map(move |note| note.raised(12 * octave))
+        };
+        let mut lens = [0; MAX_OCTAVES as usize];
+        for (octave, len) in (0..self.octaves).zip(&mut lens) {
+            *len = octave_of(octave).count() as i64;
         }
-        let len = self.pass.len() as i64;
+        let len: i64 = lens.iter().sum();
         if len == 0 {
             return;
         }
-        let place = match self.pattern {
+        let mut place = match self.pattern {
             Pattern::Up | Pattern::AsPlayed => index.rem_euclid(len),
             Pattern::Down => len - 1 - index.rem_euclid(len),
             Pattern::UpDown => {
@@ -331,7 +334,19 @@ impl Choose for Order {
             }
             Pattern::Random => (mixed(self.seed, index) % len as u64) as i64,
         };
-        chosen.extend(self.pass.get(place as usize).copied());
+        for (octave, len) in (0..self.octaves).zip(lens) {
+            if place < len {
+                self.pass.clear();
+                self.pass.extend(octave_of(octave));
+                if self.pattern != Pattern::AsPlayed {
+                    self.pass
+                        .sort_unstable_by_key(|note| (note.key.get(), note.channel.get()));
+                }
+                chosen.extend(self.pass.get(place as usize).copied());
+                return;
+            }
+            place -= len;
+        }
     }
 }
 

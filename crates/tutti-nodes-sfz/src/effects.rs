@@ -85,7 +85,7 @@ pub struct EffectBus {
 }
 
 impl EffectPlan {
-    pub(crate) fn of(sfz: &Sfz) -> Self {
+    pub(crate) fn from_sfz(sfz: &Sfz) -> Self {
         let mut main = Vec::new();
         let mut fx: [Vec<Effect>; 4] = Default::default();
         let mut unrouted = Vec::new();

@@ -428,3 +428,18 @@ fn a_voice_that_reads_its_channel_allocates_nothing() {
     process_does_not_allocate(make::<f32>, SHAPE, config);
     process_does_not_allocate(make::<f64>, SHAPE, config);
 }
+
+/// Control Change 88 is a part of the Note On that follows it (CA-031) and a controller all the
+/// same: a voice reads it from its frame.
+#[test]
+fn a_voice_reads_part_of_a_sequence_at_its_frame() {
+    let read: Reading = |channel, _| {
+        let number = ControllerNumber::new(88).unwrap();
+        let value = channel.controllers.controller(number).to_u7().get();
+        [f64::from(value) / 127.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    };
+    let events = vec![on(0, 60), control(128, 88, 5)];
+    let [left, ..] = played(1, read, events, 4);
+    let want = |n| if n < 128 { 0.0 } else { 5.0 / 127.0 };
+    assert_stream(&left, want, 1e-9, "CC 88");
+}

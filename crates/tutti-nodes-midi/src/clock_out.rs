@@ -11,7 +11,7 @@ use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
-use crate::stepped::{releases, write};
+use crate::stepped::{final_call_rate, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
 use tutti_param::Controls;
 use tutti_timeline::Transport;
@@ -211,7 +211,7 @@ impl<F: Float> Node<F> for ClockOut {
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
         // One Stop, over a removed wire and at the end.
-        ports.set_final_call(releases(tutti_midi_effects::ClockOut::max_releases()));
+        ports.set_final_call(final_call_rate(tutti_midi_effects::ClockOut::max_releases()));
         let processor = ClockOutProcessor {
             output,
             effect: tutti_midi_effects::ClockOut::new(self.group),

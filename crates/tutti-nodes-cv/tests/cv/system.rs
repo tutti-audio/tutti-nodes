@@ -1,7 +1,7 @@
 //! The system messages both nodes read: Universal System Exclusive, Active Sensing and System
 //! Reset, against the figures of their specifications.
 
-use crate::support::{BLOCK, assert_stream, sent};
+use crate::support::{BLOCK, assert_stream, sent, sysex};
 use tutti_events::Timed;
 use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::midi::{
@@ -12,7 +12,7 @@ use tutti_nodes_cv::{ControllersToCv, NoteToCv, Signal};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_ump::{Group, Message, Ump, sysex7};
+use tutti_ump::{Group, Message, Ump};
 use tutti_units::SampleRate;
 use tutti_voice_allocation::DeviceId;
 
@@ -55,13 +55,6 @@ fn gate(on: &[(usize, usize)]) -> impl Fn(usize) -> f64 {
             on.iter().any(|&(from, to)| (from..to).contains(&n)),
         ))
     }
-}
-
-/// The SysEx7 packets of `bytes` (`F0` to `F7`), all at `frame`.
-fn sysex(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
-    let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
-    let packets = message.packets(Group::MIN);
-    packets.map(|packet| timed(frame, packet)).collect()
 }
 
 /// Master Coarse Tuning to all devices (CA-025): `semitones` from A440.

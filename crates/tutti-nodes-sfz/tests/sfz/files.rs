@@ -269,7 +269,7 @@ fn a_fork_has_the_file_the_level_and_the_set_controllers() {
     let (node, handle) = rig.handle.fork();
     assert!(Arc::ptr_eq(handle.loaded(), &second));
     assert_eq!(handle.controller(CC200), Ok(value(0.5)));
-    let mut fork = Rig::of(node, handle);
+    let mut fork = Rig::from_node(node, handle);
     // It has heard no message.
     near(after(&mut fork, &[]), 0.0);
     near(after(&mut fork, &[on(0, 60)]), level(0.3) * 0.25);
@@ -360,7 +360,7 @@ fn a_change_of_file_puts_no_step_in_the_output() {
     for seed in 1..=12_u64 {
         let mut series = Series(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (node, handle) = SfzNode::new(Arc::clone(&files[0]), config(6));
-        let mut rig = Rig::of(node, handle);
+        let mut rig = Rig::from_node(node, handle);
         let (mut before, mut frame) = (0.0, 0);
         for run in 0..300 {
             match series.below(8) {

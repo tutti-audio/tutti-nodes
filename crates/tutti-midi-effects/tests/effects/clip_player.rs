@@ -435,7 +435,7 @@ fn releases_lift_a_pedal_only_a_chase_pressed() {
     let out = play(&mut player, &clip, &[(0, transport)], 1_024);
     assert_eq!(out, [(0, control(64, 127))]);
     let mut ends = Vec::new();
-    player.releases(|packet| {
+    player.for_each_release(|packet| {
         ends.push(packet);
         true
     });

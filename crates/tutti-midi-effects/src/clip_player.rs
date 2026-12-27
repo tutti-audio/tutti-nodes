@@ -6,9 +6,9 @@ use core::ops::Range;
 use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses};
-use tutti_universal_sysex::tuning::Capacity;
+use tutti_universal_sysex::tuning::{self, Capacity};
 
-use crate::chase::{Budget, Chase, Progress, waits_for_tunings};
+use crate::chase::{Budget, Chase, Progress};
 use crate::clip::ClipTimeline;
 use crate::reading::default_modes;
 use tutti_general_midi::receiver::Modes;
@@ -295,17 +295,17 @@ impl ClipPlayer {
     /// use tutti_midi_effects::ClipPlayer;
     ///
     /// let mut ends = 0;
-    /// ClipPlayer::new(128).releases(|_| {
+    /// ClipPlayer::new(128).for_each_release(|_| {
     ///     ends += 1;
     ///     true
     /// });
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
-    pub fn releases(&self, emit: impl FnMut(Ump) -> bool) {
+    pub fn for_each_release(&self, emit: impl FnMut(Ump) -> bool) {
         self.sender.for_each_release(emit);
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.sender.max_releases()
@@ -514,7 +514,7 @@ impl ClipPlayer {
         let position = transport.position_at(span.start).beat;
         let tunings_to_come = self.chase.progress() == Progress::Tunings;
         while let Some(&(beat, packet)) = clip.packets().get(self.cursor) {
-            if tunings_to_come && waits_for_tunings(packet) {
+            if tunings_to_come && tuning::may_use_program(packet) {
                 break;
             }
             let at = if beat <= position {

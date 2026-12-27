@@ -11,7 +11,7 @@ use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Frame, Losses, Normalized, Samples};
 
-use crate::keys::{Keys, Strength, Strike};
+use crate::keys::{Keys, NoteOn, Strike};
 use crate::step::{MIN_STEP, StepClock, StepTiming};
 use tutti_ump::sender::{Counts, Relay};
 
@@ -188,7 +188,7 @@ impl Stepper {
     }
 
     /// What ends everything sounding: the notes made and the notes passed through, then the pedals.
-    pub(crate) fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+    pub(crate) fn for_each_release(&self, emit: &mut dyn FnMut(Ump) -> bool) {
         // The notes made have no pedal: what goes through does, and its lifts come last.
         self.made.for_each_release(&mut *emit);
         self.through.for_each_release(emit);
@@ -212,7 +212,7 @@ impl Stepper {
             .saturating_add(self.through.capacity())
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// The most messages [`for_each_release`](Self::for_each_release) gives.
     pub(crate) fn max_releases(&self) -> usize {
         self.made.max_releases() + self.through.max_releases()
     }
@@ -240,17 +240,22 @@ impl Stepper {
             return;
         }
         if let Some((_, key)) = message.started_note() {
-            let velocity = match *message {
+            let on = match *message {
                 Message::Midi1ChannelVoice(_, channel_voice::Message::NoteOn { velocity, .. }) => {
-                    Strength::Midi1(velocity)
+                    NoteOn::Midi1(velocity)
                 }
-                Message::Midi2ChannelVoice(_, ChannelVoice::NoteOn { velocity, .. }) => {
-                    Strength::Midi2(velocity)
-                }
+                Message::Midi2ChannelVoice(
+                    _,
+                    ChannelVoice::NoteOn {
+                        velocity,
+                        attribute,
+                        ..
+                    },
+                ) => NoteOn::Midi2(velocity, attribute),
                 _ => return,
             };
             let empty = self.keys.active().is_empty();
-            if self.keys.note_on(channel, key, velocity) || empty {
+            if self.keys.note_on(channel, key, on) || empty {
                 self.clock.restart(Some(at));
             }
             return;
@@ -284,8 +289,8 @@ impl Stepper {
             _ => {}
         }
         let _ = self.through.send(packet, |packet| emit(at, packet));
-        if message.ends_notes() {
-            self.keys.clear_channel(channel);
+        if let Some(stop) = change.and_then(|(controller, _)| controller.stop()) {
+            self.keys.stop(channel, stop);
             if self.keys.active().is_empty() {
                 self.clock.restart(None);
             }
@@ -309,13 +314,13 @@ impl Stepper {
     ) {
         self.notes.clear();
         self.notes.extend_from_slice(self.keys.active());
-        // One of each key, with its first strike's place and its last strike's velocity.
+        // One of each key, with its first strike's place and its last strike's Note On.
         self.notes
             .sort_unstable_by_key(|note| (note.channel.get(), note.key.get(), note.id));
         self.notes.dedup_by(|later, first| {
             let same = later.channel == first.channel && later.key == first.key;
             if same {
-                first.velocity = later.velocity;
+                first.on = later.on;
             }
             same
         });
@@ -327,13 +332,18 @@ impl Stepper {
                 group: self.group,
                 channel: note.channel,
             };
-            let on = match note.velocity {
-                Strength::Midi1(velocity) => {
+            let on = match note.on {
+                NoteOn::Midi1(velocity) => {
                     Message::midi1(address, channel_voice::Message::note_on(note.key, velocity))
                 }
-                Strength::Midi2(velocity) => {
-                    Message::midi2(address, ChannelVoice::note_on(note.key, velocity))
-                }
+                NoteOn::Midi2(velocity, attribute) => Message::midi2(
+                    address,
+                    ChannelVoice::NoteOn {
+                        note: note.key,
+                        velocity,
+                        attribute,
+                    },
+                ),
             };
             let _ = self.made.send(Ump::from(on), |packet| emit(at, packet));
         }

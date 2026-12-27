@@ -1,7 +1,5 @@
 //! The messages that bring another receiver to this one's state, and the translation of MIDI 1.0.
 
-use core::ops::ControlFlow;
-
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
@@ -48,15 +46,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// allocator.chase(Group::MIN, |_packet| packets += 1);
     /// assert!(packets <= VoiceAllocator::chase_messages(VoiceConfig::default()));
     /// ```
-    pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        let mut told = Checkpoint::new(self.receiver.general_midi().config())
-            .with_initialized_layout(self.layout_at_power_up);
-        let mut cursor = ChaseCursor::default().with_group(group);
-        // The record has this receiver's room, and the walk breaks nowhere.
-        let _ = self.receiver.chase_paced(&mut told, &mut cursor, |packet| {
-            emit(packet);
-            ControlFlow::Continue(())
-        });
+    pub fn chase(&self, group: Group, emit: impl FnMut(Ump)) {
+        self.receiver.chase_in(group, emit);
     }
 
     /// Reads a MIDI 1.0 channel message as the MIDI 2.0 message [`receive`](Self::receive) takes.
@@ -67,6 +58,8 @@ impl<L: Layout> VoiceAllocator<L> {
     ///
     /// Returns `None` for a message that is part of a sequence that is not complete yet. The
     /// selected parameter is remembered, so pass every message of a MIDI 1.0 input through here.
+    /// Such a part may still be a controller of the channel: [`changes`](Self::changes) then says
+    /// what this call changed.
     ///
     /// # Examples
     ///
@@ -89,6 +82,12 @@ impl<L: Layout> VoiceAllocator<L> {
         channel: MidiChannel,
         message: channel_voice::Message,
     ) -> Option<ChannelVoice> {
-        self.receiver.translate(channel, message)
+        let read = self.receiver.translate(channel, message);
+        // A part of a sequence changes its channel too, and no receive follows to take that: left
+        // in the receiver, it would be read as the next message's, of whatever channel.
+        if read.is_none() {
+            self.drain();
+        }
+        read
     }
 }

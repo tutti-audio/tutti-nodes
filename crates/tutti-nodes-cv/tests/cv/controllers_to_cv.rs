@@ -1,7 +1,7 @@
 //! The signals of `ControllersToCv`, against figures: fractions of full scale, the channel's
 //! bend range and the defaults of General MIDI and RP-015.
 
-use crate::support::{BLOCK, assert_stream, sent};
+use crate::support::{BLOCK, assert_stream, sent, sysex};
 use tutti_events::Timed;
 use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{
@@ -12,12 +12,13 @@ use tutti_nodes_cv::{ControllersToCv, Signal, SignalError};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::parameter_number::Rpn;
+use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi2::{
     ChannelVoice, ControlValue, PerNoteManagement, RegisteredPerNoteController,
 };
 use tutti_ump::reserved::MaybeReserved;
-use tutti_ump::{Address, Group, Ump};
+use tutti_ump::{Address, Group, Message, Ump};
 
 fn controller_signal(number: u8) -> Signal {
     Signal::Controller(ControllerNumber::new(number).unwrap())
@@ -363,4 +364,122 @@ fn a_signal_no_message_moves_is_refused() {
         ])
         .is_ok()
     );
+}
+
+/// General MIDI 2 section 4.6.2: a routed Control Change does only what the message says, so a
+/// controller moved before it was routed reads at its start value, and stays there when the routing
+/// moves to another.
+#[test]
+fn a_routed_controller_reads_at_its_start_value() {
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    // Controller Destination Setting (CA-022): `number` to an Amplitude Control of 40H.
+    let route = |frame, number| {
+        sysex(
+            frame,
+            &[0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, number, 2, 0x40, 0xF7],
+        )
+    };
+    let mut events = vec![
+        midi1_cc(10, 7, 40),
+        midi1_cc(15, 39, 64),
+        midi1_cc(20, 10, 127),
+    ];
+    events.extend(route(40, 7));
+    events.extend(route(70, 10));
+    let streams = play([controller_signal(7), controller_signal(10)], events, 2);
+    let start = fraction_of_14_bits(100, 0);
+    // M2-115: a value below the centre is shifted. With its LSB (CC 39) it is the 14-bit pair.
+    let alone = full_scale_fraction(40 << 25);
+    let pair = fraction_of_14_bits(40, 64);
+    let volume = [(10, alone), (15, pair), (40, start)];
+    assert_stream(&streams[0], |n| stepped(&volume, start, n), 1e-12, "CC 7");
+    let pan = [(20, 1.0), (70, 0.0)];
+    assert_stream(&streams[1], |n| stepped(&pan, 0.0, n), 1e-12, "CC 10");
+}
+
+/// Control Change 88 is a part of the Note On that follows it (CA-031), and still moves its controller's output at its own frame, and a later
+/// message of another channel leaves it.
+#[test]
+fn a_part_of_a_sequence_is_of_its_own_channel() {
+    let midi1_cc = |frame, channel, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        let address = Address {
+            group: Group::MIN,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
+        timed(frame, midi1_ump(address, message))
+    };
+    // The High Resolution Velocity Prefix on the second channel, then volume on the first.
+    let events = [midi1_cc(10, 1, 88, 5), midi1_cc(40, 0, 7, 40)];
+    let streams = play([controller_signal(88)], events, 2);
+    let selected = [(10, full_scale_fraction(5 << 25))];
+    assert_stream(&streams[0], |n| stepped(&selected, 0.0, n), 1e-12, "CC 88");
+}
+
+/// The silence after Active Sensing lifts the damper and the sostenuto (MIDI 1.0 p.32), and their
+/// outputs follow at its frame. What it leaves stays.
+#[test]
+fn a_silent_input_lifts_the_pedals_outputs() {
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let events = [
+        timed(0, Message::System(Group::MIN, sensing).into()),
+        midi1_cc(1, 64, 127),
+        midi1_cc(2, 66, 127),
+        midi1_cc(3, 1, 127),
+    ];
+    let signals = [64, 66, 1].map(controller_signal);
+    let streams = play(signals, events, 260);
+    // The first frame more than 330 ms after the last message, at frame 3.
+    let timeout = 3 + 15_841;
+    for (stream, from) in streams.iter().zip([1, 2]) {
+        let pedal = [(from, 1.0), (timeout, 0.0)];
+        assert_stream(stream, |n| stepped(&pedal, 0.0, n), 1e-12, "a pedal");
+    }
+    assert_stream(&streams[2], |n| stepped(&[(3, 1.0)], 0.0, n), 1e-12, "CC 1");
+}
+
+/// A controller that was never sent is 0, whatever a routing or a change of zone does to the
+/// channel's settings: the start they hold for it is not a value anybody sent.
+#[test]
+fn a_controller_never_sent_stays_at_zero() {
+    let route = |frame, number| {
+        sysex(
+            frame,
+            &[0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, number, 2, 0x40, 0xF7],
+        )
+    };
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    // Routed elsewhere, routed itself, and left again; then CC 75 is sent and a Lower Zone of
+    // seven channels is configured (RPN 6), which clears its channels.
+    let mut events = route(10, 16);
+    events.extend(route(20, 74));
+    events.extend(route(30, 16));
+    events.push(midi1_cc(40, 75, 127));
+    events.extend([(101, 0), (100, 6), (6, 7)].map(|(number, value)| midi1_cc(50, number, value)));
+    let streams = play([controller_signal(74), controller_signal(75)], events, 2);
+    assert_stream(&streams[0], |_| 0.0, 1e-12, "CC 74");
+    let cleared = [(40, 1.0), (50, 0.0)];
+    assert_stream(&streams[1], |n| stepped(&cleared, 0.0, n), 1e-12, "CC 75");
 }

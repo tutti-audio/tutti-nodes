@@ -24,7 +24,11 @@ use crate::modulation::Modulation;
 pub struct VoiceChannel<'a> {
     /// The channel's pitch, and what its wheel and controllers are set to move.
     pub modulation: Modulation,
-    /// The channel's whole state.
+    /// The channel's whole state, as it acts.
+    ///
+    /// A Control Change that Controller Destination Setting routes, and its LSB, read as at the
+    /// channel's start: it does the work of its destinations alone (General MIDI 2 section
+    /// 4.6.2).
     ///
     /// That is every Control Change ([`controller`](ChannelSettings::controller)), Channel Pressure
     /// ([`pressure`](ChannelSettings::pressure)), the pitch wheel

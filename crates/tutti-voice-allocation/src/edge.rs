@@ -6,7 +6,7 @@ use tutti_midi1::system::{self, RealTime};
 use tutti_midi1::{Instant, MidiChannel};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Group, Message, Ump};
-use tutti_universal_sysex::universal::{Reader, Received};
+use tutti_universal_sysex::universal::{Packet, Reader};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
 /// What one packet means to an instrument.
@@ -105,9 +105,6 @@ pub struct ReadPacket<'a> {
 pub struct InputReader {
     group: Group,
     reader: Reader,
-    /// The last Universal System Exclusive message, which [`Input::Universal`] lends: it is
-    /// many times the size of any other packet's reading.
-    message: Option<Addressed>,
     /// The Active Sensing of the Group.
     active_sensing: Monitor,
 }
@@ -124,7 +121,6 @@ impl InputReader {
         Self {
             group,
             reader: Reader::new(group, device),
-            message: None,
             active_sensing: Monitor::new(),
         }
     }
@@ -137,8 +133,9 @@ impl InputReader {
         if ump.group() != Some(self.group) {
             return None;
         }
-        let decoded = ump.decode();
-        if let Ok(Message::System(_, system::Message::RealTime(RealTime::ActiveSensing))) = decoded
+        // Active Sensing is counted here alone: the reader takes every other packet.
+        if let Ok(Message::System(_, system::Message::RealTime(RealTime::ActiveSensing))) =
+            ump.decode()
         {
             return Some(ReadPacket {
                 timed_out: self.active_sensing.receive_active_sensing(now),
@@ -146,29 +143,15 @@ impl InputReader {
             });
         }
         let timed_out = self.active_sensing.receive_other(now);
-        // The reader takes every other packet: a message that is no part of a System Exclusive
-        // message ends an open one (M2-104 section 7.7.1).
-        if let Some(received) = self.reader.push(ump) {
-            let input = match received {
-                Received::Message(addressed) => Input::Universal(self.message.insert(addressed)),
-                // A Machine Control command in error: an instrument is no transport.
-                Received::CommandErrors { .. } => Input::Other,
-            };
-            return Some(ReadPacket { timed_out, input });
-        }
-        let input = match decoded {
-            Ok(Message::System(_, system::Message::RealTime(RealTime::Reset))) => {
-                self.reader.reset();
+        let input = match self.reader.read_packet(ump) {
+            Some(Packet::Universal(addressed)) => Input::Universal(addressed),
+            Some(Packet::SystemReset) => {
                 self.active_sensing = Monitor::new();
                 Input::SystemReset
             }
-            Ok(Message::Midi1ChannelVoice(address, message)) => {
-                Input::Midi1(address.channel, message)
-            }
-            Ok(Message::Midi2ChannelVoice(address, message)) => {
-                Input::Midi2(address.channel, message)
-            }
-            _ => Input::Other,
+            Some(Packet::Midi1(channel, message)) => Input::Midi1(channel, message),
+            Some(Packet::Midi2(channel, message)) => Input::Midi2(channel, message),
+            None => Input::Other,
         };
         Some(ReadPacket { timed_out, input })
     }

@@ -551,6 +551,11 @@ impl<N: Notes> Voice<N> {
         self.allocator.channel(channel)
     }
 
+    /// `channel`'s settings as they act: a routed controller reads its start.
+    pub(crate) fn acting_channel(&self, channel: MidiChannel) -> ChannelSettings {
+        self.allocator.acting_channel(channel)
+    }
+
     /// The value `controller` of `channel` acts at.
     pub(crate) fn acting_controller(
         &self,
@@ -572,12 +577,16 @@ impl<N: Notes> Voice<N> {
     }
 
     /// Turns the voices off if the input has been silent too long at output frame `frame`.
-    pub(crate) fn on_timeout(&mut self, frame: u64) {
-        if self.input.on_timeout(self.clock.instant(Frame::new(frame))) {
+    /// Whether the input has been silent too long at `frame`, which turns the voices off: the
+    /// first frame it is so, and then [`changes`](Self::changes) says what came up with them.
+    pub(crate) fn on_timeout(&mut self, frame: u64) -> bool {
+        let silent = self.input.on_timeout(self.clock.instant(Frame::new(frame)));
+        if silent {
             // A timeout releases voices and moves no per-note controller.
             let commands = self.allocator.turn_voices_off();
             self.notes.follow(commands, frame, &mut |_, _| {});
         }
+        silent
     }
 
     /// Reads one packet at output frame `frame`, telling `expression` what it did to the
@@ -606,8 +615,15 @@ impl<N: Notes> Voice<N> {
             }
             Input::Midi1(channel, message) if self.filter.reads(channel) => {
                 // The MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that
-                // is not complete: the allocator keeps the parameter each channel selected.
-                (channel, self.allocator.translate(channel, message)?)
+                // is not complete: the allocator keeps the parameter each channel selected. Such
+                // a part strikes no note, and may be a controller all the same.
+                let Some(message) = self.allocator.translate(channel, message) else {
+                    return Some(Heard::Message {
+                        channel,
+                        struck: None,
+                    });
+                };
+                (channel, message)
             }
             Input::Midi2(channel, message) if self.filter.reads(channel) => (channel, message),
             _ => return None,

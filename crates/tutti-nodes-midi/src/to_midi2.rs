@@ -12,7 +12,7 @@ use tutti_units::{Losses, Samples, Seconds};
 
 use crate::NOTES;
 use crate::events::each_event;
-use crate::sent::{keep_for, releases};
+use crate::sent::{keep_for, write_releases};
 use tutti_param::Controls;
 
 /// The channels of every Group: each keeps at most one Data Entry back.
@@ -230,10 +230,10 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        releases(&self.sent, &mut io.event_output(self.output));
+        write_releases(&self.sent, &mut io.event_output(self.output));
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
-        releases(&self.sent, events);
+        write_releases(&self.sent, events);
     }
 }

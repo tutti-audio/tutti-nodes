@@ -107,7 +107,7 @@ fn a_set_before_the_node_is_prepared_starts_nothing() {
                 <region> sample=c3.wav key=62 amp_veltrack=0 locc200=64";
     let (node, mut handle) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
     handle.set_controller(CC200, value(0.75)).expect("its own");
-    let mut rig = Rig::of(node, handle);
+    let mut rig = Rig::from_node(node, handle);
     near(rig.play(300, &[])[299], 0.0);
     near(rig.play(300, &[on(0, 62)])[299], level(0.3));
     rig.play(300, &[control(0, 120, 0)]);
@@ -165,4 +165,23 @@ fn only_a_changed_value_is_a_message() {
         .set_controller(CC200, value(0.8))
         .expect("its own");
     near(rig.play(900, &[])[899], 0.0);
+}
+
+/// The file says what each controller does, so a Controller Destination Setting (CA-022), whose
+/// response General MIDI 2 section 4.6 defines, moves nothing: CC 1 routed to Pitch Control
+/// still sets the amplitude, and leaves the pitch where it is.
+#[test]
+fn a_controller_destination_setting_leaves_a_controller_to_the_file() {
+    let mut rig = Rig::new(
+        "<region> sample=ramp.wav key=60 amp_veltrack=0 amplitude_oncc1=100",
+        config(8),
+    );
+    // CC 1 to Pitch Control at 4CH, an octave up at the controller's top.
+    let mut events = sysex(
+        0,
+        &[0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, 0x01, 0x00, 0x4C, 0xF7],
+    );
+    events.extend([control(0, 1, 127), on(0, 60)]);
+    let out = rig.play(1_000, &events);
+    near(out[999], level(999.0 / 100_000.0));
 }
