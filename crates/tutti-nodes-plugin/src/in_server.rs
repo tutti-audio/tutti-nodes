@@ -1442,7 +1442,9 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         }
         self.set_written_values(false);
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        if (self.shared.cells.has_writes() || is_woken)
+        // A mark is reached by a block or a flush: with no node, by a flush alone.
+        let is_waiting = self.shared.cells.has_writes() || !self.pending_marks.is_empty();
+        if (is_waiting || is_woken)
             && !self.shared.is_restoring.load(Ordering::Acquire)
             && self.is_unplayed()
         {
