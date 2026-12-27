@@ -86,15 +86,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Hz::new(0.5),
         Amplitude::new(0.2).ok_or("an amplitude")?,
     );
-    let (lfo_key, plugin_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [lfo_key, plugin_key, speaker] = [1, 2, 3].map(NodeKey::new);
     let [lfo_out] = graph.add(lfo_key, lfo)?.audio_outputs().indices()?;
-    let [plugin_out] = graph.add(plugin_key, node)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+    graph.add(plugin_key, node)?;
+    graph.add_output(speaker, ChannelMap::STEREO)?;
     graph.connect(Wire::audio(
         Port::new(lfo_key, lfo_out),
         Port::new(plugin_key, knob_input),
     ))?;
-    graph.connect(Wire::audio(Port::new(plugin_key, plugin_out), speaker))?;
+    graph.connect_audio(plugin_key, speaker)?;
     graph.commit()?;
 
     let audio = thread::spawn(move || {

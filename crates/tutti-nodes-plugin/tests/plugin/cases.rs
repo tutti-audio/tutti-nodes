@@ -63,7 +63,7 @@ pub(crate) mod word {
 }
 
 /// `Gain`, -12 to 0 dB; it can be modulated in CLAP.
-const GAIN: u32 = 0;
+pub(crate) const GAIN: u32 = 0;
 /// Its value, of 255, tells the plugin what to do.
 const SCRIPT: u32 = 4;
 /// Restored as its value, of 255, this makes the plugin ask for a restart.

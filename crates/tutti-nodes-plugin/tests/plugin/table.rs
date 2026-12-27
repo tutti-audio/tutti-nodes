@@ -5,7 +5,7 @@
 
 use libtest_mimic::Trial;
 use tutti_buffers::Float;
-use tutti_graph_node::RenderConfig;
+use tutti_graph_node::{AudioSink, RenderConfig};
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on, timed};
 use tutti_nodes_contract::{
     Instance, Shape, declaration_of, events_stay_within_the_declared_rate, f32_agrees_with_f64,
@@ -141,8 +141,31 @@ fn shape(app: &App, hosting: Hosting, word: u32) -> Shape {
 fn checks<F: Float>(app: &App, hosting: Hosting, word: u32, latency: usize) {
     let (config, shape) = (RenderConfig::default(), shape(app, hosting, word));
     let make = || instance::<F>(app, hosting, word);
-    let declared = declaration_of(make(), config).latency().get().get();
-    assert_eq!(declared, latency, "the declared latency");
+    let declared = declaration_of(make(), config);
+    assert_eq!(
+        declared.latency().get().get(),
+        latency,
+        "the declared latency"
+    );
+    // As the table of nodes checks each row: the main input is the first signal.
+    let first = declared.audio_inputs().iter().next();
+    assert_eq!(
+        declared.main_audio_input(),
+        first
+            .filter(|_| shape.signals > 0)
+            .map(|(port, _)| AudioSink::Input(port)),
+        "the main audio input"
+    );
+    // The input of a knob is a control input, which no graph wires a signal into unasked.
+    let mut with_knob = case(hosting, word);
+    let gain = hosting.param(crate::cases::GAIN);
+    with_knob.inputs = vec![(crate::cases::GAIN, 0.5)];
+    let made = app.make::<F>(&with_knob);
+    let knob = made.control_inputs[0];
+    assert!(app.find(made.plugin, gain).is_some());
+    let declared = declaration_of(Instance::new(made.node), config);
+    assert!(declared.is_control_input(knob));
+    assert_ne!(declared.main_audio_input(), Some(AudioSink::Input(knob)));
     impulse_arrives_at_latency(make, shape, config);
     writes_every_output_sample(make, shape, config);
     non_finite_input_does_not_latch(make, shape, config);
