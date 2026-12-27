@@ -6,8 +6,10 @@
 Runs a CLAP, VST 3 or Audio Unit plugin as a node of an audio graph.
 
 - Put effects and instruments that other people made into your program.
-- Run a plugin inside your program, or in a separate process so that its crash is not yours.
+- Run a plugin in a separate process, so that its crash is not yours, or inside your program.
+- Change its wires and settings while it plays: the plugin goes on, and no note is cut.
 - Move any of its knobs with a signal, pass on its MIDI, and tell it the tempo.
+- Set a plugin up yourself first, such as to use ARA (feature `ara`), and hand it over.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as this one, with wires and plays the result.
 
@@ -26,45 +28,57 @@ Load a synthesizer plugin, send it to a speaker, and let a slow wave turn one of
 
 ```rust,no_run
 use std::thread;
+use std::time::Duration;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
-use tutti_nodes_plugin::tutti_plugin::in_process::Plugin;
-use tutti_nodes_plugin::tutti_plugin::param::Param;
-use tutti_nodes_plugin::tutti_plugin::{Host, Layout, MainThreadMarker, Setup};
+use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
+use tutti_nodes_plugin::tutti_plugin::server::{Server, Timeouts};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-use tutti_nodes_plugin::{PluginNode, TransportPublisher};
+use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Before anything else: the server of the plugin is this program again.
+    let program = ChildProgram::init()?;
     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
     let parts = Graph::<f32>::builder().build()?;
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-    // Load the plugin, on the main thread.
-    let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+    // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
+    let queue = parts.work_queue;
+    let work = queue.clone();
+    thread::spawn(move || work.run(|_, error| eprintln!("{error}")));
+    let timeouts = Timeouts::new()
+        .with_spawn(Duration::from_secs(10))
+        // A plugin that hangs in a block is ended.
+        .with_block(Duration::from_secs(5));
+    let server = Server::spawn(program, timeouts).recv()?;
     let host = Host::new("my app", "1.0");
-    // A CLAP or VST 3 plugin is there at once. An Audio Unit comes later: ask again
-    // when your event loop has run.
-    let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_recv()?;
-    let knob = plugin.params()?.remove(0)?.id(); // its first parameter
-    let value = Param::new(plugin.value(knob)?);
+    let (plugin, events) = HostedPlugin::<f32>::load(
+        &server,
+        "Synth.clap",
+        &host,
+        HostedConfig::new(&config),
+        &queue,
+    )
+    .recv()?;
 
-    // Activate it: it now has a controller, for this thread, and a processor, for the node.
-    let layout = Layout::default_for(&plugin.ports()?);
-    let setup = Setup::new(config.sample_rate(), config.max_block(), layout);
-    let (mut controller, processor) = plugin.activate::<f32>(setup.clone())?;
+    // Its parameters are cells, found by name, and saved and shown like those of any node.
+    let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;
+    cutoff.store(tutti_nodes_plugin::tutti_units::Normalized::new(0.5).ok_or("a value")?);
+    let knob = plugin.controls().find_id("Cutoff").ok_or("no such parameter")?;
 
-    // Make the node. A plugin is told the tempo and the position of the song.
+    // Make a node. A plugin is told the tempo and the position of the song.
     let transport = TransportPublisher::new(Transport::new(
         TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
         Default::default(),
         config.sample_rate(),
         config.max_block().samples(),
     ));
-    let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
-    let knob_input = node.add_control(knob, &value)?;
+    let node = plugin.node(PluginNodeConfig::new(&transport).with_control_input(knob))?;
+    let knob_input = node.control_input(knob).ok_or("asked for above")?;
 
     // Add it, a slow wave and a speaker to the graph, and wire them.
     let (lfo, _) = Oscillator::<f32>::new(
@@ -72,32 +86,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Hz::new(0.5),
         Amplitude::new(0.2).ok_or("an amplitude")?,
     );
-    let (lfo_key, plugin_key) = (NodeKey::new(1), NodeKey::new(2));
+    let [lfo_key, plugin_key, speaker] = [1, 2, 3].map(NodeKey::new);
     let [lfo_out] = graph.add(lfo_key, lfo)?.audio_outputs().indices()?;
-    let [plugin_out] = graph.add(plugin_key, node)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+    graph.add(plugin_key, node)?;
+    graph.add_output(speaker, ChannelMap::STEREO)?;
     graph.connect(Wire::audio(
         Port::new(lfo_key, lfo_out),
         Port::new(plugin_key, knob_input),
     ))?;
-    graph.connect(Wire::audio(Port::new(plugin_key, plugin_out), speaker))?;
+    graph.connect_audio(plugin_key, speaker)?;
     graph.commit()?;
 
-    // Render on another thread, never the one that loaded the plugin.
     let audio = thread::spawn(move || {
         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
     });
-
-    // On the main thread, pass the plugin's notices to the node now and then.
-    for notice in controller.take_notices() {
-        controls.notice(&notice);
+    for event in events {
+        println!("{event:?}"); // until the plugin is dropped
     }
     audio.join().map_err(|_| "the audio thread panicked")?;
     Ok(())
 }
 ```
 
-The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-plugin/src/lib.rs) also restarts a plugin and plays the song. Build it with `cargo doc --open -p tutti-nodes-plugin`.
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-plugin/src/lib.rs) also says what to do when a plugin changes, and plays the song. Build it with `cargo doc --open -p tutti-nodes-plugin`.
 
 The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release. A browser runs no plugins, so on `wasm32` the crate is empty. Audio Units run on macOS only.
 

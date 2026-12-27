@@ -11,7 +11,7 @@ use tutti_units::{Bipolar, Normalized, Samples};
 use crate::hosted::Hosted;
 
 /// How many frames apart the control inputs are read.
-pub(crate) const GRID: usize = 16;
+pub(crate) const GRID_FRAMES: usize = 16;
 
 /// A parameter with a control input, and what the plugin was last given of it.
 #[derive(Debug)]
@@ -22,16 +22,24 @@ pub(crate) struct ParamControl {
     /// `None` when the plugin may not have it.
     value: Option<Normalized>,
     offset: Option<Bipolar>,
+    /// The app wrote the value, and it has not been pushed since.
+    pub(crate) is_written: bool,
+    /// The value pushed last had the control input's signal in it.
+    is_driven: bool,
 }
 
 impl ParamControl {
+    /// The control of the parameter `id`, whose value the plugin has now.
     pub(crate) fn new(id: ParamId, modulatable: bool, control: Control<Normalized>) -> Self {
+        let value = Some(Normalized::clamped(control.value()));
         Self {
             id,
             modulatable,
             control,
-            value: None,
+            value,
             offset: Some(Bipolar::default()),
+            is_written: false,
+            is_driven: false,
         }
     }
 
@@ -43,7 +51,7 @@ impl ParamControl {
 
     /// Whether the plugin was never given the value, or a block that had it was lost.
     pub(crate) fn is_unsent(&self) -> bool {
-        self.value.is_none()
+        self.value.is_none() || self.is_written
     }
 
     /// Forgets what the plugin was given, after a block that may have had it was lost.
@@ -68,8 +76,17 @@ impl ParamControl {
             self.control.value_at(inputs, frame)
         };
         let value = Normalized::clamped(value);
-        if self.value != Some(value) && plugin.param(Timed::new(at, ParamChange { id, value })) {
+        // The cell follows the plugin too: what it has then is not given back to it. So a value
+        // goes to the plugin when the app wrote it, when the signal moves it, or when the plugin
+        // may not have it.
+        let is_driven = !self.modulatable && !self.control.is_silent(inputs);
+        let is_moved = (is_driven || self.is_driven) && self.value != Some(value);
+        if (self.value.is_none() || self.is_written || is_moved)
+            && plugin.param(Timed::new(at, ParamChange { id, value }))
+        {
             self.value = Some(value);
+            self.is_written = false;
+            self.is_driven = is_driven;
         }
         if !self.modulatable {
             return;

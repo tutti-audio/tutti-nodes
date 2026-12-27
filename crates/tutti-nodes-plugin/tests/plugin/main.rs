@@ -4,10 +4,13 @@
 //! runs what the cases ask of it, and the cases run on threads of their own. It is also the server of the cases that
 //! need one.
 //!
-//! The library it loads is built first: `cargo build -p tutti-nodes-test-plugin`.
+//! The library it loads is built first: `cargo build -p tutti-nodes-test-plugin`. The ARA cases, with the feature
+//! `ara`, load another: `cargo build -p tutti-nodes-ara-test-plugin`.
 
 #[cfg(not(target_family = "wasm"))]
 mod app;
+#[cfg(all(not(target_family = "wasm"), feature = "ara"))]
+mod ara;
 #[cfg(all(not(target_family = "wasm"), target_os = "macos"))]
 #[path = "au/macos.rs"]
 mod au;
@@ -16,6 +19,8 @@ mod au;
 mod au;
 #[cfg(not(target_family = "wasm"))]
 mod cases;
+#[cfg(not(target_family = "wasm"))]
+mod replaced;
 #[cfg(not(target_family = "wasm"))]
 mod table;
 
@@ -28,6 +33,9 @@ fn main() {
     app::run(|app| {
         let mut trials = table::trials(app);
         trials.extend(cases::trials(app));
+        trials.extend(replaced::trials(app));
+        #[cfg(feature = "ara")]
+        trials.extend(ara::trials(app));
         trials
     });
 }

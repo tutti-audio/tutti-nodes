@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, EventOutput, EventWriter, Io, Processor};
 use tutti_param::{Param, ParamValue, Stepped};
+use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, Samples};
 
 use crate::Choice;
@@ -157,6 +158,10 @@ impl<F: Float, P: Processor<F>> Processor<F> for Woken<P> {
 
     fn release(&mut self, port: EventOutput, events: &mut EventWriter<'_>) {
         self.processor.release(port, events);
+    }
+
+    fn adopted(&mut self, generation: Generation) {
+        self.processor.adopted(generation);
     }
 
     fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {

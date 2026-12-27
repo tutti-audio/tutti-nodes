@@ -1,0 +1,246 @@
+//! The parameters of a plugin as cells: what the app writes, what goes to the plugin, and what
+//! comes back from it.
+
+use std::fmt;
+use std::sync::Arc;
+
+use tutti_param::{Controls, Param, ParamBank, ParamList, ParamWrites, Stamp, bank};
+use tutti_plugin::param::ParamId;
+use tutti_plugin_types::ParamInfo;
+use tutti_rt_lock::Mutex;
+use tutti_units::Normalized;
+
+/// How a written value gets to the plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriteRoute {
+    /// Pushed to a block, at its frame.
+    IntoBlock,
+    /// Set on the plugin, as one that takes no automation is.
+    ByController,
+    /// The plugin takes none.
+    NotTaken,
+}
+
+/// One parameter.
+#[derive(Debug)]
+pub(crate) struct Parameter {
+    pub(crate) id: ParamId,
+    name: Box<str>,
+    pub(crate) write_route: WriteRoute,
+}
+
+/// The cells of a plugin's parameters.
+pub(crate) struct ParamCells {
+    /// Sorted by id.
+    pub(crate) parameters: Box<[Parameter]>,
+    bank: ParamBank,
+    /// The reader of the cells' writes. The audio thread only tries it.
+    pub(crate) write_reader: Mutex<WriteReader>,
+}
+
+/// The one reader of the writes, and how far the plugin is known to have them.
+#[derive(Debug)]
+pub(crate) struct WriteReader {
+    pub(crate) writes: ParamWrites,
+    /// The last values given to the plugin in a block that ran.
+    pub(crate) sent_stamp: Stamp,
+    /// What the plugin is known to have: a value it gives unasked is newer than these.
+    pub(crate) processed_stamp: Stamp,
+}
+
+impl ParamCells {
+    /// The cells of `parameters`, each with its value now and how a write gets to the plugin.
+    pub(crate) fn new(mut parameters: Vec<(&ParamInfo, Normalized, WriteRoute)>) -> Self {
+        parameters.sort_by_key(|(info, ..)| info.id());
+        let (bank, writes) = bank(parameters.iter().map(|(_, value, _)| value.get()));
+        let parameters = parameters
+            .into_iter()
+            .map(|(info, _, write_route)| {
+                let mut name = String::new();
+                for group in info.group() {
+                    name.push_str(group);
+                    name.push('.');
+                }
+                name.push_str(info.name());
+                Parameter {
+                    id: info.id(),
+                    name: name.into(),
+                    write_route,
+                }
+            })
+            .collect();
+        let stamp = writes.stamp();
+        Self {
+            parameters,
+            bank,
+            write_reader: Mutex::new(WriteReader {
+                writes,
+                sent_stamp: stamp,
+                processed_stamp: stamp,
+            }),
+        }
+    }
+
+    pub(crate) fn find_index(&self, id: ParamId) -> Option<usize> {
+        self.parameters
+            .binary_search_by_key(&id, |parameter| parameter.id)
+            .ok()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.parameters.len()
+    }
+
+    /// The cell at `index`, which must be below [`len`](Self::len).
+    pub(crate) fn cell(&self, index: usize) -> Param<Normalized> {
+        self.bank.param(index).expect("an index of a parameter")
+    }
+
+    pub(crate) fn has_writes(&self) -> bool {
+        self.bank.has_writes()
+    }
+}
+
+impl WriteReader {
+    /// Puts into the cell `index` a value the plugin has, seen after all up to `since` had gone to
+    /// it. Returns `false` if the app's value wins.
+    pub(crate) fn follow(&mut self, index: usize, value: Normalized, since: Stamp) -> bool {
+        self.writes.follow(index, value.get(), since)
+    }
+}
+
+impl fmt::Debug for ParamCells {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ParamCells")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The parameters of a [`HostedPlugin`](crate::HostedPlugin), each a cell you read and write.
+///
+/// A *parameter* is one knob of the plugin. Its cell is a [`Param`] between 0 and 1, like the cell
+/// behind any other knob: write it to turn the knob, read it to draw the knob. A write reaches the
+/// plugin with the next block of its node. With no node it reaches the plugin by itself. While a
+/// node is in a graph that is not being rendered, it waits for the next block; a
+/// [`save`](crate::HostedPlugin::save) has it all the same. When your user turns the knob in
+/// the plugin's window, or the plugin loads a preset, the cell follows. A write to a parameter the
+/// plugin takes no value for is dropped, and the cell keeps what you wrote.
+///
+/// A clone is of the same cells. The names are those of the plugin when it was loaded, with its
+/// groups before them, such as `Filter.Cutoff`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_nodes_plugin::PluginControls;
+/// use tutti_units::Normalized;
+///
+/// fn open(controls: &PluginControls) -> Option<()> {
+///     let cutoff = controls.find("Filter.Cutoff")?;
+///     cutoff.store(Normalized::MAX);
+///     Some(())
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct PluginControls {
+    pub(crate) cells: Arc<ParamCells>,
+}
+
+impl PluginControls {
+    /// Returns the cell of the first parameter named `name`.
+    #[must_use]
+    pub fn find(&self, name: &str) -> Option<Param<Normalized>> {
+        let mut parameters = self.cells.parameters.iter();
+        let index = parameters.position(|parameter| &*parameter.name == name)?;
+        Some(self.cells.cell(index))
+    }
+
+    /// Returns the cell of the parameter `id`.
+    #[must_use]
+    pub fn find_by_id(&self, id: ParamId) -> Option<Param<Normalized>> {
+        self.cells
+            .find_index(id)
+            .map(|index| self.cells.cell(index))
+    }
+
+    /// Returns the id of the parameter called `name`.
+    #[must_use]
+    pub fn find_id(&self, name: &str) -> Option<ParamId> {
+        let mut parameters = self.cells.parameters.iter();
+        parameters
+            .find(|parameter| &*parameter.name == name)
+            .map(|parameter| parameter.id)
+    }
+
+    /// Returns the name of the parameter `id`.
+    #[must_use]
+    pub fn find_name(&self, id: ParamId) -> Option<&str> {
+        let index = self.cells.find_index(id)?;
+        Some(&self.cells.parameters[index].name)
+    }
+
+    /// Returns every parameter, in the order of their ids: its id, name and cell.
+    pub fn iter(&self) -> impl Iterator<Item = (ParamId, &str, Param<Normalized>)> {
+        let parameters = self.cells.parameters.iter().enumerate();
+        parameters
+            .map(|(index, parameter)| (parameter.id, &*parameter.name, self.cells.cell(index)))
+    }
+
+    /// Returns the number of parameters.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// Returns whether the plugin has no parameters.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cells.len() == 0
+    }
+}
+
+impl Controls for PluginControls {
+    fn list(&self, list: &mut ParamList) {
+        for (_, name, cell) in self.iter() {
+            list.field(name, &cell);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_plugin_types::{ParamFlags, ParamRange};
+
+    use super::*;
+
+    #[test]
+    fn a_value_written_after_the_plugins_was_asked_for_is_kept() {
+        let range = ParamRange::new(0.0..=1.0).expect("a range");
+        let info = ParamInfo::new(
+            ParamId::new(0),
+            "knob",
+            Vec::new(),
+            range,
+            0.0,
+            ParamFlags::AUTOMATABLE,
+        );
+        let info = info.expect("a parameter");
+        let cells = ParamCells::new(vec![(&info, Normalized::MIN, WriteRoute::IntoBlock)]);
+        let cell = cells.cell(0);
+        let (of_app, of_plugin) = (Normalized::clamped(0.25), Normalized::clamped(0.75));
+        let mut reader = cells.write_reader.lock();
+
+        // The plugin's value is asked for, and the app writes before it comes.
+        let since = reader.writes.stamp();
+        cell.store(of_app);
+        assert!(!reader.follow(0, of_plugin, since));
+        assert_eq!(cell.load(), of_app);
+
+        // Asked for after that write, the plugin's is the newer one.
+        reader.writes.drain(|_, _| true);
+        let since = reader.writes.stamp();
+        assert!(reader.follow(0, of_plugin, since));
+        assert_eq!(cell.load(), of_plugin);
+    }
+}

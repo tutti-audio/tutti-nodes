@@ -1,6 +1,6 @@
 //! A system with no Audio Units.
 
-use tutti_nodes_plugin::tutti_plugin::in_process::{Plugin, Reply};
+use tutti_nodes_plugin::tutti_plugin::in_process::Reply;
 use tutti_nodes_plugin::tutti_plugin::{Format, PluginSource};
 
 pub(crate) const FORMAT: Option<Format> = None;
@@ -12,7 +12,8 @@ pub(crate) fn source() -> PluginSource {
 }
 
 /// Every plugin here is loaded when the call returns.
-pub(crate) fn answer(reply: &Reply<Plugin>) -> Plugin {
+pub(crate) fn answer<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> T {
+    let reply = reply.borrow_mut();
     reply.try_recv().expect("it loads")
 }
 

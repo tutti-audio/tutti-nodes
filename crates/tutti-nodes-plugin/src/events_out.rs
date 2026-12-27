@@ -15,13 +15,13 @@ pub(crate) struct EventsOut {
     ports: Box<[EventOutput]>,
     /// The events a port takes in a block, which are the events a plugin can write in one call.
     room: usize,
-    sounding: Sounding,
+    sounding: SoundingNotes,
     refused: Losses,
 }
 
 /// A note the plugin started and has not released on the wires.
 #[derive(Clone, Copy, Debug)]
-struct Note {
+pub(crate) struct Note {
     port: u16,
     channel: u16,
     key: NoteNumber,
@@ -47,13 +47,13 @@ impl Note {
 
 /// The notes the plugin has sounding, as many as fit.
 #[derive(Debug)]
-struct Sounding {
+struct SoundingNotes {
     /// Never longer than `most`, which is allocated.
     notes: Vec<Note>,
     most: usize,
 }
 
-impl Sounding {
+impl SoundingNotes {
     fn new(most: usize) -> Self {
         Self {
             notes: Vec::with_capacity(most),
@@ -113,7 +113,7 @@ impl EventsOut {
         Self {
             ports,
             room: size(capacity.out_events),
-            sounding: Sounding::new(notes),
+            sounding: SoundingNotes::new(notes),
             refused: Losses::ZERO,
         }
     }
@@ -180,32 +180,51 @@ impl EventsOut {
         !self.sounding.notes.is_empty()
     }
 
-    /// Writes a note-off for each note of `port` that is sounding.
-    fn release_port(&self, port: u16, events: &mut EventWriter<'_>) {
-        for note in self.sounding.matching(port, None, None, None) {
-            for packet in note.off() {
-                // The final call has the room of every note.
-                let _ = events.push_at(Samples::ZERO, packet);
-            }
-        }
+    /// The notes sounding on the wires.
+    pub(crate) fn sounding(&self) -> &[Note] {
+        &self.sounding.notes
     }
 
-    pub(crate) fn release(&self, output: EventOutput, events: &mut EventWriter<'_>) {
-        if let Some((port, _)) = (0..).zip(&self.ports).find(|&(_, &port)| port == output) {
-            self.release_port(port, events);
-        }
+    /// Forgets the notes, which have been released on the wires.
+    pub(crate) fn forget(&mut self) {
+        self.sounding.notes.clear();
     }
 
-    pub(crate) fn release_all<F: Float>(&self, io: &mut Io<'_, '_, F>) {
-        for (port, &output) in (0..).zip(&self.ports) {
-            self.release_port(port, &mut io.event_output(output));
-        }
-    }
-
-    /// The events that did not fit, or have no message.
     pub(crate) fn losses(&self) -> Losses {
         self.refused
     }
+}
+
+/// Releases `note` on `events`, at `at`, and returns whether there was room.
+fn release_note(note: &Note, at: Samples, events: &mut EventWriter<'_>) -> bool {
+    note.off().all(|packet| events.push_at(at, packet).is_ok())
+}
+
+/// Releases those of `notes` that are on the wires of `output`, one of the node's event outputs
+/// `ports`. Those without room stay in `notes`.
+pub(crate) fn release_wire(
+    notes: &mut Vec<Note>,
+    ports: &[EventOutput],
+    output: EventOutput,
+    events: &mut EventWriter<'_>,
+) {
+    notes.retain(|note| {
+        ports.get(usize::from(note.port)) != Some(&output)
+            || !release_note(note, Samples::ZERO, events)
+    });
+}
+
+/// Releases `notes` on the node's event outputs `ports`, at `at`. Those without room stay.
+pub(crate) fn release_all<F: Float>(
+    notes: &mut Vec<Note>,
+    ports: &[EventOutput],
+    at: Samples,
+    io: &mut Io<'_, '_, F>,
+) {
+    notes.retain(|note| match ports.get(usize::from(note.port)) {
+        Some(&output) => !release_note(note, at, &mut io.event_output(output)),
+        None => false,
+    });
 }
 
 /// The plugin's port the event is of, or `None` for a kind of event this crate does not know.
@@ -222,7 +241,7 @@ fn port_of(event: &OutEvent<'_>) -> Option<u16> {
 
 /// Writes one event, all of it or nothing, and returns whether it did.
 fn write_event(
-    sounding: &mut Sounding,
+    sounding: &mut SoundingNotes,
     writer: &mut EventWriter<'_>,
     event: &Timed<OutEvent<'_>>,
     spare: &mut usize,

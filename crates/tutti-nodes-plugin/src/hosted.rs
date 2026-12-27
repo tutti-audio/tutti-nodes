@@ -7,7 +7,7 @@ use tutti_events::Timed;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{
     Event, Output, ParamChange, ParamModulation, Process, ProcessStatus, ProcessorCounts,
-    Transport, in_process, server,
+    PushErrorKind, Transport, in_process, server,
 };
 use tutti_units::{Frame, Samples};
 
@@ -15,6 +15,7 @@ mod sealed {
     pub trait Sealed {}
     impl<F: tutti_buffers::Float> Sealed for tutti_plugin::in_process::Processor<F> {}
     impl<F: tutti_buffers::Float> Sealed for tutti_plugin::server::Processor<F> {}
+    impl<P, Q> Sealed for crate::processor::PluginProcessor<P, Q> {}
 }
 
 /// The wait for a limit that no clock has room for, such as `Duration::MAX`.
@@ -46,15 +47,22 @@ pub enum BlockLost {
 /// It is implemented for [`in_process::Processor`] and [`server::Processor`], and cannot be
 /// implemented outside this crate.
 pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
-    /// Pushes an event for the next block; a refusal is in [`counts`](Self::counts).
+    /// Pushes an event for the next block, and returns `false` where there was no room for it in
+    /// this one. A refusal is in [`counts`](Self::counts).
     #[doc(hidden)]
-    fn event(&mut self, event: Timed<Event<'_>>);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool;
+    /// Ends everything the plugin has sounding, with no note-off.
+    #[doc(hidden)]
+    fn clear_sound(&mut self);
     /// Pushes a value for the next block, and returns whether it was taken.
     #[doc(hidden)]
     fn param(&mut self, change: Timed<ParamChange>) -> bool;
     /// Pushes a modulation for the next block, and returns whether it was taken.
     #[doc(hidden)]
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool;
+    /// Sets the value of a parameter that takes no automation, and returns whether it was taken.
+    #[doc(hidden)]
+    fn set(&mut self, change: ParamChange) -> bool;
     #[doc(hidden)]
     fn has_pending(&mut self) -> bool;
     #[doc(hidden)]
@@ -72,8 +80,15 @@ pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
 }
 
 impl<F: Float> Hosted<F> for in_process::Processor<F> {
-    fn event(&mut self, event: Timed<Event<'_>>) {
-        let _ = self.push_event(event);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool {
+        // Any other refusal would be given again.
+        let pushed = self.push_event(event);
+        !pushed.is_err_and(|refused| refused.kind() == PushErrorKind::Full)
+    }
+
+    fn clear_sound(&mut self) {
+        // A reset that fails leaves the plugin as it is.
+        let _ = self.reset();
     }
 
     fn param(&mut self, change: Timed<ParamChange>) -> bool {
@@ -82,6 +97,10 @@ impl<F: Float> Hosted<F> for in_process::Processor<F> {
 
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool {
         self.push_modulation(modulation).is_ok()
+    }
+
+    fn set(&mut self, change: ParamChange) -> bool {
+        self.set_value(change).is_ok()
     }
 
     fn has_pending(&mut self) -> bool {
@@ -114,8 +133,14 @@ impl<F: Float> Hosted<F> for in_process::Processor<F> {
 }
 
 impl<F: Float> Hosted<F> for server::Processor<F> {
-    fn event(&mut self, event: Timed<Event<'_>>) {
-        let _ = self.push_event(event);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool {
+        // Any other refusal would be given again.
+        let pushed = self.push_event(event);
+        !pushed.is_err_and(|refused| refused.kind() == PushErrorKind::Full)
+    }
+
+    fn clear_sound(&mut self) {
+        self.reset();
     }
 
     fn param(&mut self, change: Timed<ParamChange>) -> bool {
@@ -124,6 +149,11 @@ impl<F: Float> Hosted<F> for server::Processor<F> {
 
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool {
         self.push_modulation(modulation).is_ok()
+    }
+
+    /// Only its controller can: the plugin's background work does it.
+    fn set(&mut self, _: ParamChange) -> bool {
+        false
     }
 
     fn has_pending(&mut self) -> bool {
