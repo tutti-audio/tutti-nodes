@@ -411,6 +411,7 @@ impl App {
         })
     }
 
+    #[cfg(target_os = "linux")]
     /// Loads a plugin whose queue nobody serves yet, and returns that queue's graph.
     pub(crate) fn load_unserved<F: Float>(
         &self,
@@ -463,6 +464,7 @@ impl App {
         saved(&state)
     }
 
+    #[cfg(target_os = "linux")]
     /// Drops the `HostedPlugin`, whatever nodes it has.
     pub(crate) fn check_writable(&self, plugin: usize) {
         self.on_main(move |main| drop(main.plugin(plugin).check_writable()));
@@ -472,22 +474,26 @@ impl App {
         self.on_main(move |main| drop(main.plugins.remove(&plugin).expect("a loaded plugin")));
     }
 
+    #[cfg(target_os = "linux")]
     /// Ends the server of a plugin that has its own.
     /// Stops the process of the plugin's own server, as one that hangs, or lets it go on.
     pub(crate) fn signal_server(&self, plugin: usize, signal: &'static str) {
         send_signal(&self.server_process(plugin), signal);
     }
 
+    #[cfg(target_os = "linux")]
     /// The process of the plugin's own server.
     pub(crate) fn server_process(&self, plugin: usize) -> String {
         self.on_main(move |main| main.server_processes[&plugin].clone())
     }
 
+    #[cfg(target_os = "linux")]
     /// Asks for the plugin's state and does not wait for it.
     pub(crate) fn start_save(&self, plugin: usize) {
         self.on_main(move |main| drop(main.plugin(plugin).save()));
     }
 
+    #[cfg(target_os = "linux")]
     /// Makes the calls that answer at once, and a call whose answer nobody waits for.
     pub(crate) fn call_without_waiting(&self, plugin: usize) {
         self.on_main(move |main| {
@@ -503,6 +509,7 @@ impl App {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// Signals a process from the calling thread, whatever the main thread waits for.
 pub(crate) fn send_signal(process: &str, signal: &str) {
     let sent = std::process::Command::new("kill")
@@ -538,6 +545,7 @@ trait Loaded {
     fn controls(&self) -> PluginControls;
     fn losses(&self) -> PluginLosses;
     fn activation(&self) -> Activation;
+    #[cfg(target_os = "linux")]
     fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
     fn try_next_event(&mut self) -> Option<PluginEvent>;
     fn save(&self) -> Reply<State>;
@@ -590,6 +598,7 @@ macro_rules! loaded {
             self.0.losses()
         }
 
+        #[cfg(target_os = "linux")]
         fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
             self.0.check_writable()
         }

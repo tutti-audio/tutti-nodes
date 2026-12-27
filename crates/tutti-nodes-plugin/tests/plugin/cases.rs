@@ -29,7 +29,9 @@ use tutti_ump::sysex7;
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
-use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized, send_signal};
+#[cfg(target_os = "linux")]
+use crate::app::send_signal;
+use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized};
 
 /// The test plugin's scripts, as its `core::script` documents them.
 pub(crate) mod word {
