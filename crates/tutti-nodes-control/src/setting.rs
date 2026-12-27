@@ -306,13 +306,14 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         T::clone(&self.cell.current())
     }
 
-    /// Returns the number of the last value a processor has taken, and the first frame it used it
-    /// on.
+    /// Returns the number of the newest value any processor has taken, and the first frame one
+    /// used it on.
     ///
-    /// Your value is in use once the number [has reached](Generation::has_reached) the one
-    /// [`set`](Setting::set) returned, and heard once the frame is. A value that a newer one
-    /// replaced counts as running with the newer one. The number never goes back, also when the
-    /// graph prepares the node again.
+    /// Your value is in use by at least one processor once the number
+    /// [has reached](Generation::has_reached) the one [`set`](Setting::set) returned, and heard
+    /// there once the frame is. Where several nodes read one setting, the others may still be on
+    /// an older value. A value that a newer one replaced counts as running with the newer one.
+    /// The number never goes back, also when the graph prepares the node again.
     ///
     /// # Examples
     ///
