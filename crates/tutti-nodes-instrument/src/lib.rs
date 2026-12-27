@@ -132,7 +132,7 @@ mod voice;
 pub use channel::VoiceChannel;
 pub use effects::EffectSettings;
 pub use instrument::{
-    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, InstrumentReadings, MAX_LEVEL,
+    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, InstrumentLosses, MAX_LEVEL,
     REPLIES_PER_BLOCK,
 };
 pub use modulation::{Modulation, SoundControllers};

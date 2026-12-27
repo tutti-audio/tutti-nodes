@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** what an instrument has lost is read by `InstrumentControls::losses`, an `InstrumentLosses`; `InstrumentReadings` is gone. `missing` is in `Samples`.
 - `InstrumentPatch::take_work` lets a patch hand the graph background work, which the instrument returns from `Node::take_work`.
 - **Breaking:** `PatchReader::read` takes the block's first frame of the node's output, so that a reader can say since which frame it plays what it reads.
 - A voice reads a controller that is part of a MIDI 1.0 parameter sequence at its own frame.

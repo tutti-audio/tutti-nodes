@@ -14,22 +14,22 @@ use tutti_units::{Frame, Samples};
 
 use crate::TransportSource;
 use crate::notifier_list::NotifierList;
-use crate::transport_source::{Source, moves};
+use crate::transport_source::{TransportOrigin, count_locates};
 
 /// How long the past is kept unless [`Machine::set_history_length`] says otherwise, in seconds:
 /// longer than any sound card is behind.
-const HISTORY_SECONDS: usize = 60;
+const DEFAULT_HISTORY_SECONDS: usize = 60;
 
 /// A latency that replaces the present one once a later block has been rendered.
 #[derive(Clone, Copy, Debug)]
-struct LowerLatency {
+struct PendingLatencyDrop {
     latency: Samples,
     /// The first frame that was not rendered or being rendered when the graph was committed.
-    after: Frame,
+    first_unrendered_frame: Frame,
     /// How far ahead the nodes that run are taken to have computed: what they had before it if
     /// no frame was rendered while it was committed, as they cannot have taken it, and its own
     /// latency otherwise.
-    ahead: Samples,
+    computed_ahead: Samples,
 }
 
 /// Plays, stops and moves through a song, and hands every change to the nodes that follow it.
@@ -94,13 +94,13 @@ struct LowerLatency {
 pub struct TransportPublisher {
     machine: Machine,
     /// Holds what `machine.transport()` returned at the last change.
-    published: Publisher<Transport>,
+    publisher: Publisher<Transport>,
     /// The latency added to commands now.
     latency: Samples,
-    lower_latency: Option<LowerLatency>,
+    pending_latency_drop: Option<PendingLatencyDrop>,
     notifiers: NotifierList,
-    /// As in [`Source::Published`].
-    kept_moves: Arc<Mutex<u64>>,
+    /// As in [`TransportOrigin::Published`].
+    held_back_locates: Arc<Mutex<u64>>,
 }
 
 impl TransportPublisher {
@@ -113,17 +113,17 @@ impl TransportPublisher {
     /// See [`TransportPublisher`] for an example.
     #[must_use]
     pub fn new(transport: Transport) -> Self {
-        let history = transport.sample_rate().get() as usize * HISTORY_SECONDS;
+        let history = transport.sample_rate().get() as usize * DEFAULT_HISTORY_SECONDS;
         let mut machine = Machine::new(transport);
         machine.set_history_length(Samples::new(history));
-        let published = Publisher::new(machine.transport().clone());
+        let publisher = Publisher::new(machine.transport().clone());
         Self {
             machine,
-            published,
+            publisher,
             latency: Samples::ZERO,
-            lower_latency: None,
+            pending_latency_drop: None,
             notifiers: NotifierList::default(),
-            kept_moves: Arc::default(),
+            held_back_locates: Arc::default(),
         }
     }
 
@@ -132,10 +132,10 @@ impl TransportPublisher {
     /// See [`TransportPublisher`] for an example.
     #[must_use]
     pub fn source(&self) -> TransportSource {
-        TransportSource(Source::Published {
-            publisher: self.published.clone(),
+        TransportSource(TransportOrigin::Published {
+            publisher: self.publisher.clone(),
             notifiers: self.notifiers.clone(),
-            kept_moves: Arc::clone(&self.kept_moves),
+            held_back_locates: Arc::clone(&self.held_back_locates),
         })
     }
 
@@ -208,7 +208,7 @@ impl TransportPublisher {
         command: Command,
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
-        self.drop_old_latency(reachable);
+        self.apply_latency_drop(reachable);
         let id = self.machine.command(command, reachable + self.latency)?.id;
         self.publish_if_changed();
         Ok(id)
@@ -281,7 +281,7 @@ impl TransportPublisher {
         reachable: Frame,
         predicate: impl FnMut(CommandId, &Command) -> bool,
     ) -> Vec<WaitingCommand> {
-        self.drop_old_latency(reachable);
+        self.apply_latency_drop(reachable);
         let commands = self
             .machine
             .cancel_if(reachable + self.latency, predicate)
@@ -379,81 +379,85 @@ impl TransportPublisher {
         mut reachable: impl FnMut() -> Frame,
         commit: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let first = reachable();
-        self.drop_old_latency(first);
+        let reachable_before = reachable();
+        self.apply_latency_drop(reachable_before);
         // The latency of the graph committed last. The one that counts may still be longer.
-        let of_graph = self
-            .lower_latency
-            .map_or(self.latency, |lower| lower.latency);
+        let graph_latency = self
+            .pending_latency_drop
+            .map_or(self.latency, |pending| pending.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
         // sent, and nothing that waits may start in a frame that graph has passed. The nodes that
         // run have computed up to their own latency: what an older graph computed further ahead
         // is not heard.
-        let computed_ahead = self.lower_latency.map_or(self.latency, |lower| lower.ahead);
-        let held = (latency > of_graph).then(|| self.machine.hold(first + computed_ahead));
-        if let Some(held) = &held
-            && *self.published.current() != *held.transport()
+        let computed_ahead = self
+            .pending_latency_drop
+            .map_or(self.latency, |pending| pending.computed_ahead);
+        let held_commands =
+            (latency > graph_latency).then(|| self.machine.hold(reachable_before + computed_ahead));
+        if let Some(held_commands) = &held_commands
+            && *self.publisher.current() != *held_commands.transport()
         {
-            let mut kept_moves = self.kept_moves.lock();
-            *kept_moves = moves(&self.published.current()).get();
-            self.published.publish(held.transport().clone());
+            let mut held_back_locates = self.held_back_locates.lock();
+            *held_back_locates = count_locates(&self.publisher.current()).get();
+            self.publisher.publish(held_commands.transport().clone());
             // Unlocked first: who is notified may ask at once.
-            drop(kept_moves);
+            drop(held_back_locates);
             self.notifiers.notify();
         }
         // Caught so that a panic too gives the nodes the commands back; it goes on below.
-        let committed = panic::catch_unwind(AssertUnwindSafe(commit));
+        let commit_result = panic::catch_unwind(AssertUnwindSafe(commit));
         // Counted before `reachable` is asked again, which may panic. A commit that panicked
         // may or may not have changed the graph: the longer latency is safe for both.
-        let may_have_changed = match &committed {
+        let may_have_changed = match &commit_result {
             Ok(result) => result.is_ok(),
-            Err(_) => latency > of_graph,
+            Err(_) => latency > graph_latency,
         };
         if may_have_changed {
             self.latency = self.latency.max(latency);
-            self.lower_latency = None;
+            self.pending_latency_drop = None;
         }
-        let after = reachable();
-        if let Ok(Ok(_)) = &committed {
-            let ahead = if after == first {
+        let reachable_after = reachable();
+        if let Ok(Ok(_)) = &commit_result {
+            let ahead_now = if reachable_after == reachable_before {
                 computed_ahead
             } else {
                 latency
             };
-            self.lower_latency = (latency < self.latency).then_some(LowerLatency {
+            self.pending_latency_drop = (latency < self.latency).then_some(PendingLatencyDrop {
                 latency,
-                after,
-                ahead,
+                first_unrendered_frame: reachable_after,
+                computed_ahead: ahead_now,
             });
         }
-        let released = held.map(|held| held.release(after + self.latency));
-        if released.is_some() {
+        let released_commands = held_commands
+            .map(|held_commands| held_commands.release(reachable_after + self.latency));
+        if released_commands.is_some() {
             self.publish_if_changed();
         }
-        committed.unwrap_or_else(|panic| panic::resume_unwind(panic))
+        commit_result.unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 
     /// Hands the machine's transport to the nodes, if it is not the one they have. None of the
     /// commands kept from them is missing from it.
     fn publish_if_changed(&mut self) {
-        let is_changed = *self.published.current() != *self.machine.transport();
+        let is_changed = *self.publisher.current() != *self.machine.transport();
         if is_changed {
-            self.published.publish(self.machine.transport().clone());
+            self.publisher.publish(self.machine.transport().clone());
         }
-        let kept_moves = std::mem::take(&mut *self.kept_moves.lock());
+        let held_back_locates = std::mem::take(&mut *self.held_back_locates.lock());
         // After both: who is notified may ask at once.
-        if is_changed || kept_moves > 0 {
+        if is_changed || held_back_locates > 0 {
             self.notifiers.notify();
         }
     }
 
     /// Takes the lower latency once a block that began after its commit has been rendered.
-    fn drop_old_latency(&mut self, rendered: Frame) {
-        if let Some(lower) = self.lower_latency
-            && rendered > lower.after
+    fn apply_latency_drop(&mut self, rendered: Frame) {
+        if let Some(pending) = self.pending_latency_drop
+            && rendered > pending.first_unrendered_frame
         {
-            self.latency = lower.latency;
-            self.lower_latency = None;
+            self.latency = pending.latency;
+            self.pending_latency_drop = None;
         }
     }
 
@@ -498,7 +502,7 @@ impl TransportPublisher {
     /// # Ok::<(), tutti_timeline::CommandError>(())
     /// ```
     pub fn advance(&mut self, rendered: Frame) {
-        self.drop_old_latency(rendered);
+        self.apply_latency_drop(rendered);
         // The machine ends what is due on the frame it is given, or before.
         let Some(last) = rendered.get().checked_sub(1) else {
             return;
@@ -632,7 +636,7 @@ impl TransportPublisher {
         reachable: Frame,
         change: impl FnOnce(&mut Machine, Frame) -> R,
     ) -> R {
-        self.drop_old_latency(reachable);
+        self.apply_latency_drop(reachable);
         let result = change(&mut self.machine, reachable + self.latency);
         self.publish_if_changed();
         result

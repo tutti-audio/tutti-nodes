@@ -31,11 +31,11 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, Seconds};
 
 use crate::Published;
-use crate::running::{NOTHING, later};
+use crate::running::{NOTHING_RUN_YET, later_running};
 
 /// The longest a [`ReplacerWork`] with nothing to do waits to be asked again. What changes what it
 /// has to do notifies it.
-const IDLE: Duration = Duration::from_secs(5);
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The values a playing node can sound, each at a numbered *place*.
 ///
@@ -44,24 +44,29 @@ const IDLE: Duration = Duration::from_secs(5);
 ///
 /// See [`PlaceSource`] for an example.
 pub struct PlaceTable<T> {
-    number: Generation,
+    table_number: Generation,
     /// The number of the value new notes sound.
-    value: Generation,
+    value_number: Generation,
     current: usize,
     places: Box<[Option<Arc<T>>]>,
 }
 
 impl<T> PlaceTable<T> {
     /// A table of `places` places with `value` in the first, where new notes sound it.
-    fn new(number: Generation, numbered: Generation, value: Option<Arc<T>>, places: usize) -> Self {
+    fn new(
+        table_number: Generation,
+        numbered: Generation,
+        value: Option<Arc<T>>,
+        places: usize,
+    ) -> Self {
         let mut table: Box<[Option<Arc<T>>]> =
             core::iter::repeat_with(|| None).take(places).collect();
         if let Some(first) = table.first_mut() {
             *first = value;
         }
         Self {
-            number,
-            value: numbered,
+            table_number,
+            value_number: numbered,
             current: 0,
             places: table,
         }
@@ -85,125 +90,128 @@ impl<T> PlaceTable<T> {
 impl<T> fmt::Debug for PlaceTable<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlaceTable")
-            .field("number", &self.number)
+            .field("number", &self.table_number)
             .field("current", &self.current)
             .finish_non_exhaustive()
     }
 }
 
 /// What the two sides share. No audio thread of a graph that plays in real time takes the lock.
-struct Places<T> {
-    tables: Publisher<PlaceTable<T>>,
-    state: Mutex<PlacesState<T>>,
+struct ReplacerShared<T> {
+    table_publisher: Publisher<PlaceTable<T>>,
+    state: Mutex<ReplacerState<T>>,
 }
 
-struct PlacesState<T> {
+struct ReplacerState<T> {
     /// The number of the last table.
-    table: Generation,
+    table_number: Generation,
     /// The number of the value set last.
-    set: Generation,
+    newest_value_number: Generation,
     /// The number of the value new notes sound in the last table.
-    current: Generation,
+    current_value_number: Generation,
     /// The value set last, while the node cannot yet be given it.
-    waiting: Option<Arc<T>>,
+    waiting_value: Option<Arc<T>>,
     /// The values let go and not yet dropped.
-    gone: Vec<Arc<T>>,
+    values_to_drop: Vec<Arc<T>>,
     /// What the processor writes, once one has been made.
-    processor: Option<Reports>,
+    processor_reports: Option<ProcessorReports>,
     /// What processors before it ran.
-    past: Running,
+    earlier_running: Running,
     /// Told of what there is to do: the node's, since its last `prepare`.
     notifier: Option<Notifier>,
 }
 
 /// The control side's ends of what a processor writes.
-struct Reports {
+struct ProcessorReports {
     /// Upgrades while the processor lives.
-    alive: Weak<()>,
-    taken: Gauge<Generation>,
-    sounding: Box<[Gauge<u32>]>,
+    processor_alive: Weak<()>,
+    read_table_number: Gauge<Generation>,
+    voice_counts: Box<[Gauge<u32>]>,
     running: RunningReader,
 }
 
-impl<T> PlacesState<T> {
-    fn live(&self) -> Option<&Reports> {
-        self.processor
+impl<T> ReplacerState<T> {
+    fn live_reports(&self) -> Option<&ProcessorReports> {
+        self.processor_reports
             .as_ref()
-            .filter(|reports| reports.alive.strong_count() > 0)
+            .filter(|reports| reports.processor_alive.strong_count() > 0)
     }
 
     fn running(&self) -> Running {
-        let processor = self.processor.as_ref();
-        processor.map_or(self.past, |reports| later(self.past, reports.running.get()))
+        let processor = self.processor_reports.as_ref();
+        processor.map_or(self.earlier_running, |reports| {
+            later_running(self.earlier_running, reports.running.get())
+        })
     }
 
-    fn next_table(&mut self) -> Generation {
-        self.table = next(self.table);
-        self.table
+    fn take_next_table_number(&mut self) -> Generation {
+        self.table_number = next_generation(self.table_number);
+        self.table_number
     }
 
     /// Notes which values of `before` are in no place of `after`.
-    fn let_go(&mut self, before: &[Option<Arc<T>>], after: &[Option<Arc<T>>]) {
+    fn collect_dropped_values(&mut self, before: &[Option<Arc<T>>], after: &[Option<Arc<T>>]) {
         for value in before.iter().flatten() {
             let same = |other: &Arc<T>| Arc::ptr_eq(other, value);
-            if !after.iter().flatten().any(same) && !self.gone.iter().any(same) {
-                self.gone.push(Arc::clone(value));
+            if !after.iter().flatten().any(same) && !self.values_to_drop.iter().any(same) {
+                self.values_to_drop.push(Arc::clone(value));
             }
         }
     }
 }
 
 /// The number after `number`.
-fn next(number: Generation) -> Generation {
+fn next_generation(number: Generation) -> Generation {
     Generation::new(number.get().wrapping_add(1))
 }
 
-impl<T> Places<T> {
-    fn state(&self) -> MutexGuard<'_, PlacesState<T>> {
+impl<T> ReplacerShared<T> {
+    fn state(&self) -> MutexGuard<'_, ReplacerState<T>> {
         // Every field is whole between two statements, so a panic left nothing half done.
         self.state.lock()
     }
 }
 
-impl<T: Send + Sync + 'static> Places<T> {
+impl<T: Send + Sync + 'static> ReplacerShared<T> {
     /// Gives the node the waiting value if it can, and lets go of the values no place needs.
-    fn pass_on(&self, state: &mut PlacesState<T>) {
-        let tables = &self.tables;
-        let Some(reports) = state.live() else {
+    fn publish_changed_table(&self, state: &mut ReplacerState<T>) {
+        let publisher = &self.table_publisher;
+        let Some(reports) = state.live_reports() else {
             // No processor reads a table, so no note sounds any value.
-            let published = tables.current();
-            let stale = published.places.len() > 1;
-            let waiting = state.waiting.take();
-            if waiting.is_none() && !stale {
+            let published = publisher.current();
+            let has_extra_places = published.places.len() > 1;
+            let waiting = state.waiting_value.take();
+            if waiting.is_none() && !has_extra_places {
                 return;
             }
             if waiting.is_some() {
-                state.current = state.set;
+                state.current_value_number = state.newest_value_number;
             }
             let value = waiting.or_else(|| published.get(published.current).cloned());
-            let number = state.next_table();
-            let table = PlaceTable::new(number, state.current, value, 1);
-            state.let_go(&published.places, &table.places);
-            tables.publish(table);
+            let number = state.take_next_table_number();
+            let table = PlaceTable::new(number, state.current_value_number, value, 1);
+            state.collect_dropped_values(&published.places, &table.places);
+            publisher.publish(table);
             return;
         };
         // The number first, then the counts: see the module's handshake.
-        if reports.taken.get() != state.table {
+        if reports.read_table_number.get() != state.table_number {
             return;
         }
-        let published = tables.current();
+        let published = publisher.current();
         let mut places: Box<[Option<Arc<T>>]> = published
             .places
             .iter()
-            .zip(&reports.sounding)
+            .zip(&reports.voice_counts)
             .enumerate()
             .map(|(place, (value, sounding))| {
-                let kept = place == published.current || sounding.get() > 0;
-                value.clone().filter(|_| kept)
+                let is_kept = place == published.current || sounding.get() > 0;
+                value.clone().filter(|_| is_kept)
             })
             .collect();
-        let kept = |places: &[Option<Arc<T>>]| places.iter().flatten().count();
-        if state.waiting.is_none() && kept(&places) == kept(&published.places) {
+        let count_values = |places: &[Option<Arc<T>>]| places.iter().flatten().count();
+        if state.waiting_value.is_none() && count_values(&places) == count_values(&published.places)
+        {
             return;
         }
         let mut current = published.current;
@@ -214,37 +222,41 @@ impl<T: Send + Sync + 'static> Places<T> {
             .enumerate()
             .find(|(_, value)| value.is_none());
         if let Some((place, free)) = free
-            && let Some(value) = state.waiting.take()
+            && let Some(value) = state.waiting_value.take()
         {
             *free = Some(value);
             current = place;
-            state.current = state.set;
+            state.current_value_number = state.newest_value_number;
         }
-        let number = state.next_table();
-        state.let_go(&published.places, &places);
-        tables.publish(PlaceTable {
-            number,
-            value: state.current,
+        let number = state.take_next_table_number();
+        state.collect_dropped_values(&published.places, &places);
+        publisher.publish(PlaceTable {
+            table_number: number,
+            value_number: state.current_value_number,
             current,
             places,
         });
     }
 
-    /// Returns whether [`pass_on`](Self::pass_on) would change something, or values wait to be
+    /// Returns whether [`publish_changed_table`](Self::publish_changed_table) would change something, or values wait to be
     /// dropped.
-    fn has_work(&self, state: &PlacesState<T>) -> bool {
-        if !state.gone.is_empty() {
+    fn has_work(&self, state: &ReplacerState<T>) -> bool {
+        if !state.values_to_drop.is_empty() {
             return true;
         }
-        let published = self.tables.current();
-        let Some(reports) = state.live() else {
-            return state.waiting.is_some() || published.places.len() > 1;
+        let published = self.table_publisher.current();
+        let Some(reports) = state.live_reports() else {
+            return state.waiting_value.is_some() || published.places.len() > 1;
         };
-        if reports.taken.get() != state.table {
+        if reports.read_table_number.get() != state.table_number {
             return false;
         }
-        let mut places = published.places.iter().zip(&reports.sounding).enumerate();
-        state.waiting.is_some()
+        let mut places = published
+            .places
+            .iter()
+            .zip(&reports.voice_counts)
+            .enumerate();
+        state.waiting_value.is_some()
             || places.any(|(place, (value, sounding))| {
                 place != published.current && value.is_some() && sounding.get() == 0
             })
@@ -313,7 +325,7 @@ impl<T: Send + Sync + 'static> Places<T> {
 /// assert_eq!(Arc::strong_count(&piano), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct PlaceSource<T>(Arc<Places<T>>);
+pub struct PlaceSource<T>(Arc<ReplacerShared<T>>);
 
 impl<T> Clone for PlaceSource<T> {
     fn clone(&self) -> Self {
@@ -334,16 +346,16 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
     #[must_use]
     pub fn new(first: Arc<T>) -> (Self, Replacer<T>) {
         let number = Generation::new(0);
-        let places = Arc::new(Places {
-            tables: Publisher::new(PlaceTable::new(number, number, Some(first), 1)),
-            state: Mutex::new(PlacesState {
-                table: number,
-                set: number,
-                current: number,
-                waiting: None,
-                gone: Vec::new(),
-                processor: None,
-                past: NOTHING,
+        let places = Arc::new(ReplacerShared {
+            table_publisher: Publisher::new(PlaceTable::new(number, number, Some(first), 1)),
+            state: Mutex::new(ReplacerState {
+                table_number: number,
+                newest_value_number: number,
+                current_value_number: number,
+                waiting_value: None,
+                values_to_drop: Vec::new(),
+                processor_reports: None,
+                earlier_running: NOTHING_RUN_YET,
                 notifier: None,
             }),
         });
@@ -367,44 +379,48 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
     ) -> Result<PlaceReader<T>, ReaderInUse> {
         let shared = &self.0;
         let mut state = shared.state();
-        if state.live().is_some() {
+        if state.live_reports().is_some() {
             return Err(ReaderInUse);
         }
         // A place for the value of each voice, one for the value new notes sound, which may have
         // none, and one for the value that comes next.
-        let places = voices.get() + 2;
-        let published = shared.tables.current();
+        let place_count = voices.get() + 2;
+        let published = shared.table_publisher.current();
         let value = published.get(published.current).cloned();
-        shared
-            .tables
-            .publish(PlaceTable::new(state.table, state.current, value, places));
-        let tables = Published::new(&shared.tables, cx);
-        let (writers, sounding): (Vec<_>, Vec<_>) = (0..places).map(|_| gauge(0_u32)).unzip();
-        let (taken_writer, taken) = gauge(state.table);
+        shared.table_publisher.publish(PlaceTable::new(
+            state.table_number,
+            state.current_value_number,
+            value,
+            place_count,
+        ));
+        let table_reader = Published::new(&shared.table_publisher, cx);
+        let (count_writers, voice_counts): (Vec<_>, Vec<_>) =
+            (0..place_count).map(|_| gauge(0_u32)).unzip();
+        let (read_table_writer, read_table_number) = gauge(state.table_number);
         let (running_writer, running) = running_gauge();
         let alive = Arc::new(());
-        state.past = state.running();
-        state.processor = Some(Reports {
-            alive: Arc::downgrade(&alive),
-            taken,
-            sounding: sounding.into(),
+        state.earlier_running = state.running();
+        state.processor_reports = Some(ProcessorReports {
+            processor_alive: Arc::downgrade(&alive),
+            read_table_number,
+            voice_counts: voice_counts.into(),
             running,
         });
         let notifier = cx.notifier();
         state.notifier = Some(notifier.clone());
         let is_offline = cx.config().mode() == RenderMode::Offline;
         Ok(PlaceReader {
-            tables,
-            read: state.table,
-            reported: state.table,
-            current: 0,
-            counts: vec![0; places].into(),
-            reported_counts: vec![0; places].into(),
-            sounding: writers.into(),
-            taken: taken_writer,
+            table_reader,
+            read_table_number: state.table_number,
+            reported_table_number: state.table_number,
+            current_place: 0,
+            voices_per_place: vec![0; place_count].into(),
+            reported_voices_per_place: vec![0; place_count].into(),
+            voice_count_writers: count_writers.into(),
+            read_table_writer,
             running: running_writer,
             notifier,
-            offline: is_offline.then(|| Arc::clone(shared)),
+            offline_shared: is_offline.then(|| Arc::clone(shared)),
             _alive: alive,
         })
     }
@@ -434,7 +450,7 @@ pub struct ReaderInUse;
 /// alive until the next `Graph::reclaim`.
 ///
 /// See [`PlaceSource`] for an example.
-pub struct Replacer<T>(Arc<Places<T>>);
+pub struct Replacer<T>(Arc<ReplacerShared<T>>);
 
 impl<T> Clone for Replacer<T> {
     fn clone(&self) -> Self {
@@ -457,23 +473,29 @@ impl<T: Send + Sync + 'static> Replacer<T> {
     /// See [`PlaceSource`] for an example.
     pub fn set(&self, value: Arc<T>) -> Generation {
         let shared = &self.0;
-        let (number, gone, notifier) = {
+        let (number, dropped_values, notifier) = {
             let mut state = shared.state();
-            state.set = next(state.set);
+            state.newest_value_number = next_generation(state.newest_value_number);
             // A value let go and not yet dropped is kept again.
-            state.gone.retain(|gone| !Arc::ptr_eq(gone, &value));
-            if let Some(replaced) = state.waiting.replace(value) {
-                let mut kept = shared.tables.current().places.to_vec();
+            state
+                .values_to_drop
+                .retain(|gone| !Arc::ptr_eq(gone, &value));
+            if let Some(replaced) = state.waiting_value.replace(value) {
+                let mut still_kept = shared.table_publisher.current().places.to_vec();
                 // The one that waits now counts as kept too: it may be the same value.
-                kept.push(state.waiting.clone());
-                state.let_go(&[Some(replaced)], &kept);
+                still_kept.push(state.waiting_value.clone());
+                state.collect_dropped_values(&[Some(replaced)], &still_kept);
             }
-            shared.pass_on(&mut state);
-            let gone = std::mem::take(&mut state.gone);
-            (state.set, gone, state.notifier.clone())
+            shared.publish_changed_table(&mut state);
+            let dropped_values = std::mem::take(&mut state.values_to_drop);
+            (
+                state.newest_value_number,
+                dropped_values,
+                state.notifier.clone(),
+            )
         };
         // Outside the lock, as freeing may take long.
-        drop(gone);
+        drop(dropped_values);
         if let Some(notifier) = notifier {
             notifier.notify();
         }
@@ -510,7 +532,7 @@ impl<T: Send + Sync + 'static> Replacer<T> {
 /// [`due`](BackgroundWork::due) and [`step`](BackgroundWork::step).
 ///
 /// See [`PlaceSource`] for an example.
-pub struct ReplacerWork<T>(Arc<Places<T>>);
+pub struct ReplacerWork<T>(Arc<ReplacerShared<T>>);
 
 impl<T> fmt::Debug for ReplacerWork<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -539,9 +561,9 @@ impl<T: Send + Sync + 'static> ReplacerWork<T> {
     #[must_use]
     pub fn kept(&self) -> Vec<Arc<T>> {
         let state = self.0.state();
-        let published = self.0.tables.current();
+        let published = self.0.table_publisher.current();
         let places = published.places.iter().flatten();
-        places.chain(&state.waiting).cloned().collect()
+        places.chain(&state.waiting_value).cloned().collect()
     }
 
     /// Brings `list` up to [`kept`](Self::kept), and returns whether it changed.
@@ -591,19 +613,19 @@ impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {
             }
         } else {
             Due::After {
-                wait: IDLE,
+                wait: IDLE_CHECK_INTERVAL,
                 time_left: None,
             }
         }
     }
 
     fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
-        let gone = {
+        let dropped_values = {
             let mut state = self.0.state();
-            self.0.pass_on(&mut state);
-            std::mem::take(&mut state.gone)
+            self.0.publish_changed_table(&mut state);
+            std::mem::take(&mut state.values_to_drop)
         };
-        drop(gone);
+        drop(dropped_values);
         Ok(())
     }
 }
@@ -613,23 +635,23 @@ impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {
 /// Each block: [`read`](Self::read) the table, start and sound notes, then [`report`](Self::report)
 /// which places still sound.
 pub struct PlaceReader<T> {
-    tables: Published<PlaceTable<T>>,
+    table_reader: Published<PlaceTable<T>>,
     /// The number of the table the block read.
-    read: Generation,
+    read_table_number: Generation,
     /// The number of the table reported last.
-    reported: Generation,
+    reported_table_number: Generation,
     /// The place of the value new notes sound.
-    current: usize,
+    current_place: usize,
     /// The voices at each place, kept while they are counted.
-    counts: Box<[u32]>,
-    reported_counts: Box<[u32]>,
-    sounding: Box<[GaugeWriter<u32>]>,
-    taken: GaugeWriter<Generation>,
+    voices_per_place: Box<[u32]>,
+    reported_voices_per_place: Box<[u32]>,
+    voice_count_writers: Box<[GaugeWriter<u32>]>,
+    read_table_writer: GaugeWriter<Generation>,
     running: RunningWriter,
     /// Told when a value can be let in or dropped.
     notifier: Notifier,
-    /// Offline, the values are passed on by the processor itself.
-    offline: Option<Arc<Places<T>>>,
+    /// Offline, the processor publishes new tables itself.
+    offline_shared: Option<Arc<ReplacerShared<T>>>,
     /// What the [`Replacer`] tells a living processor by.
     _alive: Arc<()>,
 }
@@ -637,7 +659,7 @@ pub struct PlaceReader<T> {
 impl<T> fmt::Debug for PlaceReader<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlaceReader")
-            .field("read", &self.read)
+            .field("read", &self.read_table_number)
             .finish_non_exhaustive()
     }
 }
@@ -655,25 +677,25 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     ///
     /// See [`PlaceSource`] for an example.
     pub fn read<R>(&mut self, first: Frame, block: impl FnOnce(&PlaceTable<T>) -> R) -> R {
-        if let Some(shared) = &self.offline {
-            let gone = {
+        if let Some(shared) = &self.offline_shared {
+            let dropped_values = {
                 let mut state = shared.state();
-                shared.pass_on(&mut state);
-                std::mem::take(&mut state.gone)
+                shared.publish_changed_table(&mut state);
+                std::mem::take(&mut state.values_to_drop)
             };
-            drop(gone);
+            drop(dropped_values);
         }
         let Self {
-            tables,
-            read,
-            current,
+            table_reader,
+            read_table_number,
+            current_place,
             running,
             ..
         } = self;
-        tables.read(first, |table| {
-            *read = table.number;
-            *current = table.current;
-            running.set(table.value, first);
+        table_reader.read(first, |table| {
+            *read_table_number = table.table_number;
+            *current_place = table.current;
+            running.set(table.value_number, first);
             block(table)
         })
     }
@@ -705,7 +727,7 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn peek<R>(&mut self, with: impl FnOnce(&PlaceTable<T>) -> R) -> R {
-        self.tables.peek(with)
+        self.table_reader.peek(with)
     }
 
     /// Tells the other side which places still sound, `voices` being the place of each voice.
@@ -715,34 +737,39 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     ///
     /// See [`PlaceSource`] for an example.
     pub fn report(&mut self, voices: impl Iterator<Item = usize>) {
-        self.counts.fill(0);
+        self.voices_per_place.fill(0);
         for place in voices {
-            if let Some(count) = self.counts.get_mut(place) {
+            if let Some(count) = self.voices_per_place.get_mut(place) {
                 *count += 1;
             }
         }
-        for (gauge, &count) in self.sounding.iter_mut().zip(&self.counts) {
+        for (gauge, &count) in self
+            .voice_count_writers
+            .iter_mut()
+            .zip(&self.voices_per_place)
+        {
             gauge.set(count);
         }
-        self.taken.set(self.read);
-        let ended = self
-            .counts
+        self.read_table_writer.set(self.read_table_number);
+        let is_place_freed = self
+            .voices_per_place
             .iter()
-            .zip(&self.reported_counts)
+            .zip(&self.reported_voices_per_place)
             .enumerate()
-            .any(|(place, (&now, &before))| place != self.current && now == 0 && before > 0);
-        if ended || self.read != self.reported {
-            self.reported = self.read;
+            .any(|(place, (&now, &before))| place != self.current_place && now == 0 && before > 0);
+        if is_place_freed || self.read_table_number != self.reported_table_number {
+            self.reported_table_number = self.read_table_number;
             self.notifier.notify();
         }
-        self.reported_counts.copy_from_slice(&self.counts);
+        self.reported_voices_per_place
+            .copy_from_slice(&self.voices_per_place);
     }
 
     /// Returns whether a new table arrived since the last [`read`](Self::read).
     ///
     /// Return this from the processor's `wakes`, so that a sleeping node takes the change.
     pub fn written(&mut self) -> bool {
-        self.tables.written()
+        self.table_reader.written()
     }
 }
 

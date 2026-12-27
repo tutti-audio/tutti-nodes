@@ -1,4 +1,4 @@
-//! [`SfzNode`], the instrument, and [`SfzHandle`], what your program keeps of it.
+//! [`SfzNode`], the instrument, and [`SfzControls`], what your program keeps of it.
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -19,6 +19,7 @@ use tutti_nodes_control::{
 };
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{
     Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
 };
@@ -26,7 +27,7 @@ use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
 use tutti_ump::Group;
-use tutti_units::{Amplitude, Losses, Normalized};
+use tutti_units::{Amplitude, Losses, Normalized, Samples};
 use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
@@ -183,7 +184,7 @@ impl Default for SfzConfig {
 
 /// An SFZ instrument: MIDI notes in, stereo sound out.
 ///
-/// Make one with [`new`](Self::new) from a [`LoadedSfz`], and keep the [`SfzHandle`] it gives. What
+/// Make one with [`new`](Self::new) from a [`LoadedSfz`], and keep the [`SfzControls`] it gives. What
 /// a message starts, releases and turns off follows [`tutti_sfz::Selector`], and each voice is a
 /// [`tutti_sfz::Voice`].
 ///
@@ -237,7 +238,7 @@ impl Default for SfzConfig {
 /// # }
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let (mut node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+/// let (mut node, _controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
 /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
 /// let [midi] = rig.declaration().event_inputs().indices()?;
 /// let [notes, fx1, ..] = rig.declaration().audio_outputs().indices::<5>()?;
@@ -264,7 +265,7 @@ impl Default for SfzConfig {
 ///
 /// # Level, Master Volume and Balance
 ///
-/// The level ([`SfzHandle::level`] and its control input) is over every output, sends among them,
+/// The level ([`SfzControls::level`] and its control input) is over every output, sends among them,
 /// at most [`MAX_LEVEL`]. A new level is read at the next block and reached in a straight line, in
 /// linear gain, over [`GAIN_RAMP`](crate::GAIN_RAMP), so it does not click. With no note sounding
 /// it is there at once, as it is at the first block. The control input is added to the level on its
@@ -282,7 +283,7 @@ impl Default for SfzConfig {
 /// [`SfzConfig::tuning`]. The MIDI Tuning Standard's messages change it while it plays.
 ///
 /// The configured table is tuning program 0 of bank 0, and every `prepare` stores it anew. An
-/// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork).
+/// instrument set later plays it too, and so does a [`fork`](SfzControls::fork).
 ///
 /// - A System Reset puts the table there again and has every channel play it.
 /// - A message that stores into program 0 replaces the table like any other.
@@ -356,7 +357,7 @@ impl Default for SfzConfig {
 /// # Voices
 ///
 /// A message starts at most [`SfzConfig::voices`] regions; the rest are counted
-/// ([`SfzReadings::unvoiced`]) and are as if the file did not have them, so they turn nothing off
+/// ([`SfzLosses::unvoiced`]) and are as if the file did not have them, so they turn nothing off
 /// and count against no limit.
 ///
 /// The file's `polyphony`, `note_polyphony` and `note_selfmask` choose the voices that give way
@@ -367,14 +368,14 @@ impl Default for SfzConfig {
 /// longer counts against the voices; 16 more are made for those. A new voice that finds the
 /// node's voices all sounding takes one of an earlier message: a released one before one that
 /// is not, then the quietest, then the oldest. That voice is cut with a fade of
-/// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzReadings::stolen`]), as is one of the
+/// [`CUT_FADE`](crate::CUT_FADE) frames and counted ([`SfzLosses::stolen`]), as is one of the
 /// fading voices cut short when all 16 more are busy.
 ///
 /// # A new file
 ///
-/// [`SfzHandle::set`] has the node play another instrument while it plays: new notes take the
+/// [`SfzControls::set`] has the node play another instrument while it plays: new notes take the
 /// new one, and those that sound go on with theirs. A node has one processor at a time, so a
-/// second `prepare` fails while the first one's lives; [`SfzHandle::fork`] is another node for
+/// second `prepare` fails while the first one's lives; [`SfzControls::fork`] is another node for
 /// a second render.
 ///
 /// # Time
@@ -398,44 +399,68 @@ pub struct SfzNode<F> {
     /// The number of voices playing; each processor writes it through its own writer.
     sounding: Gauge<u32>,
     counters: SfzCounters,
-    /// What the handle and the work share.
+    /// What the controls and the work share.
     stream: VoiceReadingHandle,
     /// The work of the processor made last, until it is taken.
     work: Option<Box<dyn BackgroundWork>>,
 }
 
-/// What an [`SfzNode`] has counted.
+/// What an [`SfzNode`] says of itself. What it has lost is [`SfzControls::losses`].
 ///
-/// Each count starts when the node is made, and a clone reads the same counts.
+/// A clone reads the same figures.
 #[derive(Debug, Clone)]
 pub struct SfzReadings {
     /// The voices that sounded at the end of the node's last block, those turned off and still
     /// fading among them.
     pub sounding: Gauge<u32>,
-    /// The regions a message would have started that no voice sounded, counted as `refused`.
-    pub unvoiced: SharedCounter<Losses>,
-    /// The voices cut for another when the node had no voice left, counted as `evicted`.
-    pub stolen: SharedCounter<Losses>,
-    /// The released keys that found no place to wait for their pedal and ended at once
-    /// ([`tutti_sfz::Selector::overflows`]).
-    pub overflows: SharedCounter<Losses>,
-    /// The transport changes published after the node rendered their frame (`lost`), and those at
-    /// another sample rate than the graph's, which the node did not follow (`refused`):
-    /// [`SyncedTransport`].
-    pub transport_losses: SharedCounter<Losses>,
-    /// The output frames a voice of a streamed instrument played without its recording because a
-    /// page was late: those it faded out over, and silence, counted as `lost`.
-    pub missing: SharedCounter<Losses>,
 }
 
-/// What a processor adds to: the writers behind the counts of a [`SfzReadings`].
+/// What an [`SfzNode`] has been short of or has left out, since it was made.
+///
+/// The counts only grow.
+///
+/// # Examples
+///
+/// See [`SfzControls::losses`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SfzLosses {
+    /// Frames the voices of a streamed instrument played without their recording because a page
+    /// was late: those they faded out over, and silence.
+    pub missing: Samples,
+    /// Regions a message would have started that no voice sounded, counted as `refused`.
+    pub unvoiced: Losses,
+    /// Voices cut for another when the node had no voice left, a fading one among them, counted as
+    /// `evicted`. The node took them on purpose, and they are here all the same: what they would
+    /// have sounded is gone for want of [`SfzConfig::voices`].
+    pub stolen: Losses,
+    /// Released keys that found no place to wait for their pedal and ended at once
+    /// ([`tutti_sfz::Selector::overflows`]).
+    pub overflows: Losses,
+    /// Transport changes published after the node rendered their frame (`lost`), and those at
+    /// another sample rate than the graph's, which the node did not follow (`refused`):
+    /// [`SyncedTransport`].
+    pub transport: Losses,
+}
+
+/// The readers of what an [`SfzNode`] has lost.
+#[derive(Debug, Clone)]
+struct LossReaders {
+    missing: SharedCounter<Samples>,
+    unvoiced: SharedCounter<Losses>,
+    stolen: SharedCounter<Losses>,
+    overflows: SharedCounter<Losses>,
+    transport: SharedCounter<Losses>,
+}
+
+/// What a processor adds to: the writers behind the counts of an [`SfzLosses`].
 #[derive(Debug, Clone)]
 pub(crate) struct SfzCounters {
     pub(crate) unvoiced: SharedCounterWriter<Losses>,
     pub(crate) stolen: SharedCounterWriter<Losses>,
     pub(crate) overflows: SharedCounterWriter<Losses>,
     pub(crate) transport_losses: SharedCounterWriter<Losses>,
-    pub(crate) missing: SharedCounterWriter<Losses>,
+    pub(crate) missing: SharedCounterWriter<Samples>,
 }
 
 impl<F> fmt::Debug for SfzNode<F> {
@@ -449,10 +474,11 @@ impl<F> fmt::Debug for SfzNode<F> {
 /// The controls of an [`SfzNode`]: its level, its counts, the instrument's own controllers and the
 /// instrument it plays.
 ///
-/// Keep it when the node goes into the graph. See [`set`](Self::set) and
+/// Keep them when the node goes into the graph. Clones control the same node, so any thread but the
+/// audio thread can have one. See [`set`](Self::set) and
 /// [`set_controller`](Self::set_controller) for examples.
 #[derive(Controls)]
-pub struct SfzHandle<F> {
+pub struct SfzControls<F> {
     /// The volume of every output, sends among them, as a linear gain: 1 to start with.
     ///
     /// The node's control input adds to it in decibels.
@@ -461,48 +487,72 @@ pub struct SfzHandle<F> {
     #[controls(skip)]
     pub readings: SfzReadings,
     #[controls(skip)]
+    loss_readers: LossReaders,
+    #[controls(skip)]
     config: SfzConfig,
     #[controls(skip)]
     replacer: Replacer<Version<F>>,
-    /// Says which versions a voice may still sound, for the controllers set on them.
+    /// What the controls have set on the node, shared by the clones.
+    ///
+    /// Only the controls lock it, and the audio thread has no use for it: the processor takes its
+    /// instrument from the places it reads, a controller's value from that value's own cell and
+    /// the count of sets from a gauge. The node's work has places of its own and never locks this,
+    /// so whoever has this lock may take the places' and never the other way round.
     #[controls(skip)]
-    work: ReplacerWork<Version<F>>,
-    /// What new notes sound, set last.
-    #[controls(skip)]
-    version: Arc<Version<F>>,
-    /// The instrument set last.
-    #[controls(skip)]
-    loaded: Arc<LoadedSfz<F>>,
-    /// What the app has set of instruments' own controllers, whatever file it set it for.
-    #[controls(skip)]
-    set: Vec<(SourceNumber, Normalized)>,
-    #[controls(skip)]
-    sets: GaugeWriter<u64>,
-    /// How many sets there have been.
-    #[controls(skip)]
-    count: u64,
+    state: Arc<Mutex<ControlState<F>>>,
     #[controls(skip)]
     stream: VoiceReadingHandle,
 }
 
-impl<F> fmt::Debug for SfzHandle<F> {
+/// What an [`SfzControls`] and its clones have set on the node.
+struct ControlState<F> {
+    /// Says which versions a voice may still sound, for the controllers set on them.
+    work: ReplacerWork<Version<F>>,
+    /// What new notes sound, set last.
+    version: Arc<Version<F>>,
+    /// The instrument set last.
+    loaded: Arc<LoadedSfz<F>>,
+    /// What the app has set of instruments' own controllers, whatever file it set it for.
+    controller_values: Vec<(SourceNumber, Normalized)>,
+    /// The writer of the node's gauge of `controller_set_count`.
+    controller_set_gauge: GaugeWriter<u64>,
+    /// How many sets of a controller there have been.
+    controller_set_count: u64,
+}
+
+impl<F> Clone for SfzControls<F> {
+    fn clone(&self) -> Self {
+        Self {
+            level: self.level.clone(),
+            readings: self.readings.clone(),
+            loss_readers: self.loss_readers.clone(),
+            config: self.config,
+            replacer: self.replacer.clone(),
+            state: Arc::clone(&self.state),
+            stream: self.stream.clone(),
+        }
+    }
+}
+
+impl<F> fmt::Debug for SfzControls<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SfzHandle")
+        f.debug_struct("SfzControls")
             .field("level", &self.level)
-            .field("loaded", &self.loaded)
+            .field("loaded", &self.state.lock().loaded)
             .field("readings", &self.readings)
+            .field("losses", &self.loss_readers)
             .finish_non_exhaustive()
     }
 }
 
 impl<F: Float> SfzNode<F> {
-    /// Creates a node that plays `loaded`, and its handle.
+    /// Creates a node that plays `loaded`, and its controls.
     ///
     /// # Examples
     ///
     /// See [`SfzNode`](SfzNode#examples), which plays a note through one.
     #[must_use]
-    pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzHandle<F>) {
+    pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzControls<F>) {
         Self::build(loaded, config, Amplitude::UNITY, Vec::new())
     }
 
@@ -511,7 +561,7 @@ impl<F: Float> SfzNode<F> {
         config: SfzConfig,
         level: Amplitude,
         set: Vec<(SourceNumber, Normalized)>,
-    ) -> (Self, SfzHandle<F>) {
+    ) -> (Self, SfzControls<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
         let (unvoiced_writer, unvoiced) = shared_counter();
@@ -526,30 +576,34 @@ impl<F: Float> SfzNode<F> {
             transport_losses: transport_losses_writer,
             missing: missing_writer,
         };
-        let readings = SfzReadings {
-            sounding,
+        let readings = SfzReadings { sounding };
+        let loss_readers = LossReaders {
+            missing,
             unvoiced,
             stolen,
             overflows,
-            transport_losses,
-            missing,
+            transport: transport_losses,
         };
         let level = Param::new(level);
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
         let stream = VoiceReadingHandle::default();
-        let handle = SfzHandle {
-            level: level.clone(),
-            config,
-            replacer,
+        let state = ControlState {
             work: source.work(),
             version,
             loaded,
-            set,
-            sets,
-            count: 0,
+            controller_values: set,
+            controller_set_gauge: sets,
+            controller_set_count: 0,
+        };
+        let controls = SfzControls {
+            level: level.clone(),
             readings: readings.clone(),
+            loss_readers,
+            config,
+            replacer,
+            state: Arc::new(Mutex::new(state)),
             stream: stream.clone(),
         };
         let node = Self {
@@ -563,7 +617,7 @@ impl<F: Float> SfzNode<F> {
             stream,
             work: None,
         };
-        (node, handle)
+        (node, controls)
     }
 
     /// Returns the node reading the tempo and the song position of `transport`.
@@ -597,7 +651,7 @@ impl<F: Float> SfzNode<F> {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
     /// let host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
-    /// let (node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// let (node, _controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
     /// let node = node.with_transport(host.source());
     /// # let _ = node;
     /// # Ok(())
@@ -610,7 +664,7 @@ impl<F: Float> SfzNode<F> {
     }
 }
 
-impl<F: Float> SfzHandle<F> {
+impl<F: Float> SfzControls<F> {
     /// Makes the node play `loaded` from the start of its next block.
     ///
     /// New notes sound the new instrument, and a note that sounds goes on with the one it started
@@ -619,8 +673,9 @@ impl<F: Float> SfzHandle<F> {
     /// render hands it over; a newer one takes the place of one that waits, which the node then
     /// never gets.
     ///
-    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
-    /// the audio thread.
+    /// Returns the number to compare [`running`](Self::running) with. It allocates and locks, so
+    /// call it off the audio thread. Of two clones that call it at once, one comes last, and its
+    /// instrument is the one new notes sound and [`loaded`](Self::loaded) returns.
     ///
     /// # What the old file still hears
     ///
@@ -663,7 +718,7 @@ impl<F: Float> SfzHandle<F> {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
     /// let first = load("<region> sample=*sine")?;
-    /// let (mut node, mut handle) = SfzNode::new(first.clone(), SfzConfig::default());
+    /// let (mut node, controls) = SfzNode::new(first.clone(), SfzConfig::default());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = node.take_work().ok_or("a node rendered live has work")?;
@@ -671,11 +726,11 @@ impl<F: Float> SfzHandle<F> {
     /// # let (notifier, _listener) = notifiers.notifier();
     /// # let mut cx = WorkContext::new(Frame::ZERO, &notifier);
     ///
-    /// let generation = handle.set(load("<region> sample=*saw")?);
-    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
+    /// let generation = controls.set(load("<region> sample=*saw")?);
+    /// assert!(!controls.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.running().generation.has_reached(generation));
+    /// assert!(controls.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first instrument, so the work lets it go.
     /// work.step(&mut cx)?;
@@ -685,10 +740,16 @@ impl<F: Float> SfzHandle<F> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
-        let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
-        self.loaded = loaded;
-        self.version = Arc::clone(&version);
+    pub fn set(&self, loaded: Arc<LoadedSfz<F>>) -> Generation {
+        // One lock over the whole of it, so that the node and `loaded` agree on the last.
+        let mut state = self.state.lock();
+        let version = Version::new(
+            Arc::clone(&loaded),
+            self.config.seed,
+            &state.controller_values,
+        );
+        state.loaded = loaded;
+        state.version = Arc::clone(&version);
         self.replacer.set(version)
     }
 
@@ -724,15 +785,15 @@ impl<F: Float> SfzHandle<F> {
         self.stream.page_bytes()
     }
 
-    /// Returns another node with what this handle has set now, for a render of its own.
+    /// Returns another node with what these controls have set now, for a render of its own.
     ///
     /// Use it for a *bounce* (a render to a file) while this node plays. A node has one processor
     /// at a time, so a second `prepare` of the same node fails while the first one's lives.
     ///
     /// It copies the instrument set last, the config, the level and the instrument's own
-    /// controllers. It has heard no message, and a later call on either handle does not reach the
-    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); its handle
-    /// has background work of its own.
+    /// controllers. It has heard no message, and a later call on either set of controls does not reach the
+    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); it has
+    /// background work of its own.
     ///
     /// # Examples
     ///
@@ -756,24 +817,23 @@ impl<F: Float> SfzHandle<F> {
     /// # }
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
-    /// let (_node, handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
-    /// handle.level.store(Amplitude::clamped(0.5));
-    /// let (_bounce, other) = handle.fork();
+    /// let (_node, controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// controls.level.store(Amplitude::clamped(0.5));
+    /// let (_bounce, other) = controls.fork();
     /// assert_eq!(other.level.load(), Amplitude::clamped(0.5));
     ///
-    /// handle.level.store(Amplitude::UNITY);
+    /// controls.level.store(Amplitude::UNITY);
     /// assert_eq!(other.level.load(), Amplitude::clamped(0.5)); // its own
     /// # Ok(())
     /// # }
     /// ```
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
-        SfzNode::build(
-            Arc::clone(&self.loaded),
-            self.config,
-            self.level.load(),
-            self.set.clone(),
-        )
+        let (loaded, values) = {
+            let state = self.state.lock();
+            (Arc::clone(&state.loaded), state.controller_values.clone())
+        };
+        SfzNode::build(loaded, self.config, self.level.load(), values)
     }
 
     /// Sets one of the instrument's own controllers.
@@ -817,35 +877,43 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// // Controller 200 is the file's own: it turns the volume up to 6 dB.
     /// let text = "<region> sample=*sine volume_oncc200=6";
-    /// let (_node, mut handle) = SfzNode::new(load(text)?, SfzConfig::default());
+    /// let (_node, controls) = SfzNode::new(load(text)?, SfzConfig::default());
     /// let (own, midi) = (SourceNumber::new(200), SourceNumber::new(7));
     /// let half = Normalized::new(0.5).unwrap();
     ///
-    /// handle.set_controller(own, half)?;
-    /// assert_eq!(handle.controller(own), Ok(half));
+    /// controls.set_controller(own, half)?;
+    /// assert_eq!(controls.controller(own), Ok(half));
     /// // CC 7 is MIDI's, not the file's own.
-    /// assert_eq!(handle.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
+    /// assert_eq!(controls.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
     /// # Ok(())
     /// # }
     /// ```
     pub fn set_controller(
-        &mut self,
+        &self,
         number: SourceNumber,
         value: Normalized,
     ) -> Result<(), ControllerError> {
-        self.cell(number)?;
+        let mut state = self.state.lock();
+        if state.version.cell(number).is_none() {
+            return Err(ControllerError::Unknown(number));
+        }
         // Every instrument a voice may still sound, and the one that waits.
-        for version in self.work.kept() {
+        for version in state.work.kept() {
             if let Some(cell) = version.cell(number) {
                 cell.store(value);
             }
         }
-        match self.set.iter_mut().find(|(set, _)| *set == number) {
+        match state
+            .controller_values
+            .iter_mut()
+            .find(|(set, _)| *set == number)
+        {
             Some((_, set)) => *set = value,
-            None => self.set.push((number, value)),
+            None => state.controller_values.push((number, value)),
         }
-        self.count += 1;
-        self.sets.set(self.count);
+        state.controller_set_count += 1;
+        let count = state.controller_set_count;
+        state.controller_set_gauge.set(count);
         Ok(())
     }
 
@@ -858,19 +926,56 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// As [`set_controller`](Self::set_controller).
     pub fn controller(&self, number: SourceNumber) -> Result<Normalized, ControllerError> {
-        Ok(self.cell(number)?.load())
+        let state = self.state.lock();
+        let cell = state.version.cell(number);
+        Ok(cell.ok_or(ControllerError::Unknown(number))?.load())
     }
 
-    /// The cell of `number` in the instrument set last.
-    fn cell(&self, number: SourceNumber) -> Result<&Param<Normalized>, ControllerError> {
-        self.version
-            .cell(number)
-            .ok_or(ControllerError::Unknown(number))
+    /// Returns what the node has been short of or has left out, since it was made.
+    ///
+    /// Read it from any thread. A [`fork`](Self::fork) counts from zero on its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::{SfzConfig, SfzLosses, SfzNode};
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///
+    /// let (_node, controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// // Nothing has played, so nothing is lost.
+    /// assert_eq!(controls.losses(), SfzLosses::default());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn losses(&self) -> SfzLosses {
+        SfzLosses {
+            missing: self.loss_readers.missing.get(),
+            unvoiced: self.loss_readers.unvoiced.get(),
+            stolen: self.loss_readers.stolen.get(),
+            overflows: self.loss_readers.overflows.get(),
+            transport: self.loss_readers.transport.get(),
+        }
     }
 
     /// Returns the instrument set last, applied or not.
-    pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
-        &self.loaded
+    pub fn loaded(&self) -> Arc<LoadedSfz<F>> {
+        Arc::clone(&self.state.lock().loaded)
     }
 }
 

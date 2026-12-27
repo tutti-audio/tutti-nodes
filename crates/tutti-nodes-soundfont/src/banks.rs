@@ -1,4 +1,4 @@
-//! [`SoundFontHandle`], what your program keeps of an instrument and gives it banks through, and
+//! [`SoundFontControls`], what your program keeps of an instrument and gives it banks through, and
 //! the audio thread's side of the banks, [`BankReader`].
 
 use core::fmt;
@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
+use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
-use tutti_units::{Amplitude, Frame};
+use tutti_units::{Amplitude, Frame, Losses, Samples};
 use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 
 use crate::patch::voices;
@@ -49,7 +49,7 @@ pub(crate) struct Source {
 
 impl Source {
     /// The source of a patch whose new notes sound `bank`, what gives it another, and what the
-    /// handle shares with the work.
+    /// controls share with the work.
     pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
         let (places, replacer) = PlaceSource::new(bank);
         let stream = VoiceReadingHandle::default();
@@ -95,7 +95,7 @@ impl Source {
 
 /// The error where a second processor is asked of a SoundFont patch whose first one is still alive.
 ///
-/// A [`SoundFontHandle`] hears one processor. Make another instrument for a second render, such as
+/// An instrument's [`SoundFontControls`] hear one processor. Make another instrument for a second render, such as
 /// a bounce.
 #[derive(Debug, thiserror::Error)]
 #[error("the SoundFont patch's banks are in use by a processor that lives")]
@@ -104,7 +104,8 @@ pub struct BanksInUse;
 /// The controls of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
 /// and its bank.
 ///
-/// Keep it when the node goes into the graph.
+/// Keep them when the node goes into the graph. Clones control the same node, so any thread but
+/// the audio thread can have one.
 ///
 /// New notes sound the bank last [`set`](Self::set), from the start of a block. A note that sounds
 /// keeps the bank it started with until it ends, and so does a released or pedaled one. The
@@ -131,31 +132,30 @@ pub struct BanksInUse;
 ///
 /// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A `set`
 /// wakes a sleeping node.
-#[derive(Debug, Controls)]
-pub struct SoundFontHandle {
+#[derive(Clone, Debug, Controls)]
+pub struct SoundFontControls {
     /// The volume of the whole output, as a linear gain: 1 changes nothing.
     ///
     /// It is [`InstrumentControls::level`].
     pub level: Param<Amplitude>,
-    /// What the instrument has counted.
+    /// The controls of the instrument, for what it has lost.
     #[controls(skip)]
-    pub readings: InstrumentReadings,
+    instrument: InstrumentControls,
     #[controls(skip)]
     places: Replacer<Bank>,
     #[controls(skip)]
     stream: VoiceReadingHandle,
 }
 
-impl SoundFontHandle {
+impl SoundFontControls {
     pub(crate) fn new(
-        controls: InstrumentControls,
+        instrument: InstrumentControls,
         places: Replacer<Bank>,
         stream: VoiceReadingHandle,
     ) -> Self {
-        let InstrumentControls { level, readings } = controls;
         Self {
-            level,
-            readings,
+            level: instrument.level.clone(),
+            instrument,
             places,
             stream,
         }
@@ -167,8 +167,9 @@ impl SoundFontHandle {
     /// node's work or an offline render. The newest bank wins: one that waits is dropped for it,
     /// and the node never gets it.
     ///
-    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
-    /// the audio thread.
+    /// Returns the number to compare [`running`](Self::running) with. It allocates and locks, so
+    /// call it off the audio thread. Of two clones that call it at once, one comes last, and its
+    /// bank is the one new notes sound.
     ///
     /// # Examples
     ///
@@ -229,7 +230,7 @@ impl SoundFontHandle {
     ///     Ok(Arc::new(BankLoader::new(square_wave_file()?).run()?))
     /// };
     /// let first = load()?;
-    /// let (mut node, mut handle) = soundfont_instrument(VoiceConfig::default(), first.clone());
+    /// let (mut node, controls) = soundfont_instrument(VoiceConfig::default(), first.clone());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = Node::<f32>::take_work(&mut node).ok_or("a node rendered live has work")?;
@@ -237,11 +238,11 @@ impl SoundFontHandle {
     /// # let (notifier, _listener) = notifiers.notifier();
     /// # let mut cx = WorkContext::new(Frame::ZERO, &notifier);
     ///
-    /// let generation = handle.set(load()?);
-    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
+    /// let generation = controls.set(load()?);
+    /// assert!(!controls.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.running().generation.has_reached(generation));
+    /// assert!(controls.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first bank, so the work lets it go.
     /// work.step(&mut cx)?;
@@ -251,7 +252,7 @@ impl SoundFontHandle {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set(&mut self, bank: Arc<Bank>) -> Generation {
+    pub fn set(&self, bank: Arc<Bank>) -> Generation {
         self.places.set(bank)
     }
 
@@ -266,6 +267,31 @@ impl SoundFontHandle {
     #[must_use]
     pub fn running(&self) -> Running {
         self.places.running()
+    }
+
+    /// Returns what the instrument has been short of or has left out, since it was made.
+    ///
+    /// Read it from any thread.
+    ///
+    /// # Examples
+    ///
+    /// See the [crate page](crate#examples) for a bank that loads.
+    ///
+    /// ```
+    /// use tutti_nodes_soundfont::{SoundFontControls, SoundFontLosses};
+    ///
+    /// /// Whether the instrument has sounded everything it was asked to.
+    /// fn whole(controls: &SoundFontControls) -> bool {
+    ///     controls.losses() == SoundFontLosses::default()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn losses(&self) -> SoundFontLosses {
+        let losses = self.instrument.losses();
+        SoundFontLosses {
+            unsent_replies: losses.unsent_replies,
+            missing: losses.missing,
+        }
     }
 
     /// Has the node's work open again the samples that failed to read.
@@ -285,6 +311,24 @@ impl SoundFontHandle {
     pub fn page_bytes(&self) -> usize {
         self.stream.page_bytes()
     }
+}
+
+/// What a SoundFont instrument has been short of or has left out, since it was made.
+///
+/// The counts only grow.
+///
+/// # Examples
+///
+/// See [`SoundFontControls::losses`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SoundFontLosses {
+    /// Replies not sent because
+    /// [`REPLIES_PER_BLOCK`](tutti_nodes_instrument::REPLIES_PER_BLOCK) had gone out, counted as
+    /// `refused`.
+    pub unsent_replies: Losses,
+    /// Frames the voices played without their sample because a page was late.
+    pub missing: Samples,
 }
 
 /// The audio thread's side of a SoundFont instrument's banks.

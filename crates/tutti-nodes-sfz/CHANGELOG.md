@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- **Breaking:** the node hands the graph one background work, from `Node::take_work`, which lets a newly set instrument in, lets go of one no note sounds and reads the pages of streamed recordings. `SfzHandle::collect`, `SfzHandle::feeder` and `SfzFeeder` are gone, with the re-exports of `FeedError`, `SourcePanicked` and `VoiceFilled`. Run the graph's work. A recording that fails to read is reported once, as a `WorkError` with its path; `SfzHandle::retry` opens it again, and `SfzHandle::page_bytes` says what the pages take.
-- **Breaking:** `running()` replaces `applied()` on the handle. It returns a `Running`: the number of the instrument new notes sound, and the first frame a block ran with it. Nothing is running before a block has.
+- **Breaking:** `SfzHandle` is `SfzControls`.
+- **Breaking:** what the node has lost is read by `SfzControls::losses`, an `SfzLosses`; `SfzReadings` keeps `sounding` alone. `missing` is in `Samples`, and `transport_losses` is `transport`.
+- `SfzControls` is `Clone`, and every method takes `&self`: a clone controls the same node. **Breaking:** `loaded()` returns the `Arc` by value.
+- **Breaking:** the node hands the graph one background work, from `Node::take_work`, which lets a newly set instrument in, lets go of one no note sounds and reads the pages of streamed recordings. `SfzHandle::collect`, `SfzHandle::feeder` and `SfzFeeder` are gone, with the re-exports of `FeedError`, `SourcePanicked` and `VoiceFilled`. Run the graph's work. A recording that fails to read is reported once, as a `WorkError` with its path; `SfzControls::retry` opens it again, and `SfzControls::page_bytes` says what the pages take.
+- **Breaking:** `running()` replaces `applied()` on the controls. It returns a `Running`: the number of the instrument new notes sound, and the first frame a block ran with it. Nothing is running before a block has.
 - **Breaking:** Controller Destination Setting (CA-022) is ignored, since the file says what each controller does. A controller or a pressure routed to Pitch Control no longer moves the pitch, and a controller routed elsewhere no longer reads 0.
 - A Control Change 74 of a Manager Channel at the centre takes the place of the file's own value, as one of a Member Channel does.
 - A channel that joins or leaves an MPE zone is read as it now stands, for every controller and not only CC 64, 66 and 69: a repeat of what it reads starts no `on_loccN` region and presses no pedal, and a press after it is one.

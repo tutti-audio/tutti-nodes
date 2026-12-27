@@ -73,9 +73,9 @@ fn a_cut_fades_every_bus() {
 #[test]
 fn the_level_is_over_every_output_and_send() {
     let mut rig = Rig::new(SENDING, outputs(2));
-    rig.handle.level.store(Amplitude::clamped(0.5));
+    rig.controls.level.store(Amplitude::clamped(0.5));
     sends_at(&rig.buses(300, &[on(0, 60)]), 299, 0.5);
-    rig.handle.level.store(Amplitude::clamped(1.0e9));
+    rig.controls.level.store(Amplitude::clamped(1.0e9));
     let buses = rig.buses(300, &[]);
     near(buses[1][0][299] / MAX_LEVEL, level(0.5));
 }
@@ -87,7 +87,7 @@ fn a_new_level_glides_over_every_output_and_send() {
     for block in [1, 7, 256] {
         let mut rig = Rig::new(SENDING, outputs(2));
         rig.buses_in(block, 300, &[on(0, 60)]);
-        rig.handle.level.store(Amplitude::clamped(0.25));
+        rig.controls.level.store(Amplitude::clamped(0.25));
         let buses = rig.buses_in(block, 512, &[]);
         for frame in 0..512 {
             let line = 1.0 - 0.75 * ((frame + 1).min(240) as f64 / 240.0);
@@ -104,7 +104,7 @@ fn a_glide_of_the_level_goes_on_past_the_end_of_its_notes() {
         let mut rig = Rig::new(SENDING, outputs(2));
         rig.honour_idle();
         rig.buses_in(block, 300, &[on(0, 60)]);
-        rig.handle.level.store(Amplitude::clamped(0.25));
+        rig.controls.level.store(Amplitude::clamped(0.25));
         // All Sound Off: the voice fades over 64 frames.
         rig.buses_in(block, 128, &[control(0, 120, 0)]);
         let buses = rig.buses_in(block, 200, &[on(16, 60)]);
@@ -120,7 +120,7 @@ fn a_glide_of_the_level_goes_on_past_the_end_of_its_notes() {
 fn a_level_set_with_nothing_sounding_has_no_glide() {
     let mut rig = Rig::new(SENDING, outputs(2));
     rig.play(300, &[]);
-    rig.handle.level.store(Amplitude::clamped(0.25));
+    rig.controls.level.store(Amplitude::clamped(0.25));
     sends_at(&rig.buses(64, &[on(0, 60)]), 0, 0.25);
 }
 
@@ -128,7 +128,7 @@ fn a_level_set_with_nothing_sounding_has_no_glide() {
 #[test]
 fn the_level_input_is_an_offset_in_decibels() {
     let mut rig = Rig::new(SENDING, outputs(2));
-    rig.handle.level.store(Amplitude::clamped(0.5));
+    rig.controls.level.store(Amplitude::clamped(0.5));
     rig.offset = Some(|frame| if frame < 150 { -20.0 } else { 0.0 });
     let buses = rig.buses(300, &[on(0, 60)]);
     sends_at(&buses, 149, 0.05);

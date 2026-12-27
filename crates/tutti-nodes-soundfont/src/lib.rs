@@ -74,7 +74,7 @@
 //!
 //! // The inlet brings your messages into the graph. The instrument plays them.
 //! let (inlet, mut midi) = EventInlet::new(16);
-//! let (instrument, _handle) = soundfont_instrument(VoiceConfig::default(), bank);
+//! let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
 //!
 //! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
 //! graph.add(inlet_key, inlet)?;
@@ -104,7 +104,7 @@
 //! # What do you want to do?
 //!
 //! - To make the node, call [`soundfont_instrument`].
-//! - To change the volume or the bank while it plays, keep its [`SoundFontHandle`].
+//! - To change the volume or the bank while it plays, keep its [`SoundFontControls`].
 //! - To play a large file from disk, load it with `BankLoader::streamed`.
 //! - To find which preset a channel plays, use [`preset`].
 //! - To build your own instrument from the parts, use [`SoundFontPatch`] and [`SoundFontVoice`]
@@ -189,7 +189,7 @@
 //! let worker = std::thread::spawn(move || work_queue.run(|key, error| eprintln!("{key:?}: {error}")));
 //!
 //! let mut graph = parts.graph;
-//! let (instrument, _handle) = soundfont_instrument(VoiceConfig::default(), bank);
+//! let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
 //! graph.add(NodeKey::new(1), instrument)?;
 //! graph.commit()?;
 //! # drop(graph);
@@ -215,12 +215,12 @@
 //!
 //! A page that is late fades its voice to silence over 64 frames, and back once it arrives; the
 //! voice keeps its time.
-//! [`InstrumentReadings::missing`](tutti_nodes_instrument::InstrumentReadings::missing) counts the
+//! [`SoundFontLosses::missing`] counts the
 //! frames. With the work never run, notes sound what is in memory and then silence.
 //!
 //! A file that fails silences only the voices that read it past memory. The work reports it once,
 //! as a `WorkError` with the sample's name, whose source is a [`Fault`], and opens it again when
-//! [`SoundFontHandle::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a
+//! [`SoundFontControls::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a
 //! bounce has no work to run and is never late. A compressed (SF3) bank is loaded whole.
 //!
 //! # Types from other crates
@@ -261,7 +261,7 @@ use tutti_nodes_instrument::Instrument;
 use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
-pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
+pub use banks::{BankReader, BankTable, BanksInUse, SoundFontControls, SoundFontLosses};
 pub use patch::{SoundFontPatch, preset};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
@@ -298,9 +298,9 @@ pub use voice::SoundFontVoice;
 /// See the [crate page](crate#examples) for an example, and [`Instrument`] for its ports.
 pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 
-/// Creates a node that plays `bank`, and its handle.
+/// Creates a node that plays `bank`, and its controls.
 ///
-/// The handle moves the node's level and gives it another bank while it plays. `rules` says how
+/// The controls move the node's level and give it another bank while it plays. `rules` says how
 /// many notes can sound at once, among other things.
 ///
 /// It is [`Instrument::new`] with a [`SoundFontPatch`] of the bank and a [`SoundFontVoice`], with
@@ -317,14 +317,14 @@ pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 pub fn soundfont_instrument(
     rules: VoiceConfig,
     bank: Arc<Bank>,
-) -> (SoundFontInstrument, SoundFontHandle) {
+) -> (SoundFontInstrument, SoundFontControls) {
     let (patch, places, stream) = SoundFontPatch::new(bank);
-    let (node, controls) = Instrument::new(
+    let (node, instrument) = Instrument::new(
         rules.with_exclusive_groups(true),
         patch,
         SoundFontVoice::new(),
     );
-    (node, SoundFontHandle::new(controls, places, stream))
+    (node, SoundFontControls::new(instrument, places, stream))
 }
 
 #[cfg(doctest)]

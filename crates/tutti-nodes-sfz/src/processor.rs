@@ -42,7 +42,7 @@ pub const CUT_FADE: Samples = Samples::new(64);
 /// The time over which a change of Master Volume or Balance reaches what sounds, 5 ms.
 pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
 
-/// The highest [`level`](crate::SfzHandle::level) that is used, a linear gain of one million (120
+/// The highest [`level`](crate::SfzControls::level) that is used, a linear gain of one million (120
 /// dB).
 ///
 /// A larger value counts as this one, so the output of an `f32` graph stays finite.
@@ -1096,8 +1096,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         for slot in &mut self.voices.pool.slots {
             let missing = slot.voice.missing().get();
             if missing > slot.counted {
-                let late = (missing - slot.counted) as u64;
-                self.counters.missing.add(Losses::lost(late));
+                let late = Samples::new(missing - slot.counted);
+                self.counters.missing.add(late);
                 slot.counted = missing;
             }
         }

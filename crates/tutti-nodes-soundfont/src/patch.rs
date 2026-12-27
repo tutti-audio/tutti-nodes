@@ -125,7 +125,7 @@ fn select(bank: &Bank, program: Program, role: Role) -> Option<(PresetId, u32)> 
 ///
 /// A note starts one voice for each region (a recording with its settings) of its channel's
 /// [`preset`] that sounds for its key at its velocity, up to the allocator's 32. The bank is the
-/// one [set](crate::SoundFontHandle::set) last.
+/// one [set](crate::SoundFontControls::set) last.
 /// [`soundfont_instrument`](crate::soundfont_instrument) makes one for you.
 ///
 /// A voice's `tag` is its region, its `group` the region's exclusive class and its `scope` the
@@ -145,7 +145,7 @@ impl core::fmt::Debug for SoundFontPatch {
 }
 
 impl SoundFontPatch {
-    /// The patch of `bank`, what gives it another, and what the handle shares with the work.
+    /// The patch of `bank`, what gives it another, and what the controls share with the work.
     pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
         let (banks, places, stream) = Source::new(bank);
         (Self { banks }, places, stream)

@@ -34,13 +34,15 @@ or in the controls of a part of the node, such as the rule of the `Denoiser`. A 
 session keeps the controls of every node, and asks that of them (*owner*).
 
 - The exceptions return a handle with one owner, such as one end of a queue: the inlets, the taps, the streams, the
-  clips, and the SoundFont and SFZ players. `FollowingInlet` returns its writer and its readings, because the writer goes to another thread.
+  clips. `FollowingInlet` returns its writer and its readings, because the writer goes to another thread.
 - What goes to another thread and can be cloned is no exception, such as the profile of the `Denoiser` and the
   response of a convolver.
 - `PluginControls` is one value too, but does not derive `Controls`, as said above.
 - A bare count of everything a node lost is `losses`, a count of one kind of thing is `<things>_lost`, and a name
   that says which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
 - A node whose one count is `transport_losses` shares `TransportReadings` (`tutti-nodes-control`).
+- An instrument's losses are one value, `losses()` on its controls, with a field for each count and never a total:
+  frames in `Samples`, events in `Losses`. `readings` keeps what is no loss.
 - Content is replaced by `set`, and the newest wins. `set` answers a `Generation`, and `running` says when the node
   has taken it: a clip, a convolution response, a SoundFont bank and an SFZ file alike. Where voices keep what they
   sound, `collect` stays: it installs a value that waits and gives back those let go.
@@ -455,7 +457,7 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 - It is part of construction (`Instrument::with_tuning`, `SfzConfig::tuning`), stored as program 0 of bank 0 at every
   `prepare`. A tuning dump alone would be lost at each new rate or device, and a render without it would play equal
-  temperament without a word; `SfzHandle::fork` carries it for the same reason, so a bounce plays it.
+  temperament without a word; `SfzControls::fork` carries it for the same reason, so a bounce plays it.
 - A System Reset returns to it, as MIDI 1.0 returns a device to its power-up status. A General MIDI System message
   gives equal temperament, General MIDI 2's initial status, with the table kept in program 0.
 - A message that returns program 0 to equal temperament replaces the table: a receiver cannot tell it from a dump.

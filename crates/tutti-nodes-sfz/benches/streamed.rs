@@ -16,7 +16,7 @@ use tutti_graph_node::{
     WorkContext,
 };
 use tutti_nodes_contract::midi::{midi2_ump, note_number, timed};
-use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode, StreamSettings};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzControls, SfzNode, StreamSettings};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::midi1::MidiChannel;
@@ -67,7 +67,7 @@ struct Played {
     rig: NodeRig<f32>,
     events: EventInput,
     frame: u64,
-    handle: SfzHandle<f32>,
+    controls: SfzControls<f32>,
     work: Option<Box<dyn BackgroundWork>>,
 }
 
@@ -77,7 +77,7 @@ impl Played {
             voices: NonZeroUsize::new(VOICES).expect("some voices"),
             ..SfzConfig::default()
         };
-        let (mut node, handle) = SfzNode::new(loaded, config);
+        let (mut node, controls) = SfzNode::new(loaded, config);
         let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("prepares");
         let [events] = rig
             .declaration()
@@ -88,7 +88,7 @@ impl Played {
             rig,
             events,
             frame: 0,
-            handle,
+            controls,
             work: node.take_work(),
         }
     }
@@ -120,11 +120,11 @@ impl Played {
     }
 
     fn sounding(&self) -> u32 {
-        self.handle.readings.sounding.get()
+        self.controls.readings.sounding.get()
     }
 
     fn missing(&self) -> u64 {
-        self.handle.readings.missing.get().lost
+        self.controls.losses().missing.get() as u64
     }
 }
 

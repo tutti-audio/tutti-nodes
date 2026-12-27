@@ -3,29 +3,17 @@
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::midi::timed;
 use tutti_nodes_contract::{
     Instance, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_soundfont_file_testing::amount;
-use tutti_ump::{Group, Ump, sysex7};
+use tutti_ump::Ump;
 
 use crate::support::{
-    BLOCK, EXCLUSIVE_CLASS, HALF, SHAPE, SINE, control, node, off, on, one, zone,
+    BLOCK, EXCLUSIVE_CLASS, HALF, SHAPE, SINE, control, node, off, on, one, request, zone,
 };
-
-/// A Bulk Tuning Dump Request of program 0 to all devices.
-const REQUEST: [u8; 7] = [0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7];
-
-/// The packets of [`REQUEST`] at `frame`.
-fn request(frame: u64) -> impl Iterator<Item = Timed<Ump>> {
-    let message = sysex7::Message::try_from(&REQUEST[..]).expect("a System Exclusive message");
-    message
-        .packets(Group::MIN)
-        .map(move |packet| timed(frame, packet))
-}
 
 /// Notes and controllers every 700 frames, past the frames any check reads.
 fn phrase() -> Vec<Timed<Ump>> {

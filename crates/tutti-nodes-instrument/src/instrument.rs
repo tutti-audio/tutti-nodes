@@ -82,25 +82,58 @@ pub struct InstrumentControls {
     /// the first block. A signal on the node's control input is added to the value on its way, in
     /// decibels, at every frame, with no glide of its own; a NaN or an infinity there is ignored.
     pub level: Param<Amplitude>,
-    /// What the instrument has counted.
     #[controls(skip)]
-    pub readings: InstrumentReadings,
+    loss_readers: LossReaders,
 }
 
-/// What an [`Instrument`] has counted.
-///
-/// Each count starts at zero when the node is made and only grows. A clone reads the same counts.
-#[derive(Clone, Debug)]
-pub struct InstrumentReadings {
-    /// The replies not sent because [`REPLIES_PER_BLOCK`] had gone out, counted as `refused`.
-    pub unsent_replies: SharedCounter<Losses>,
-    /// The frames the voices played without their data, counted as `lost`.
+impl InstrumentControls {
+    /// Returns what the instrument has been short of or has left out, since it was made.
     ///
-    /// The sum of [`InstrumentVoice::missing`] over the voices. A streamed sample whose page was
-    /// late is one cause.
-    pub missing: SharedCounter<Losses>,
+    /// Read it from any thread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{Instrument, InstrumentLosses, MelodicPatch, SynthVoice};
+    /// use tutti_voice_allocation::VoiceConfig;
+    ///
+    /// let (voice, _sound) = SynthVoice::new();
+    /// let (_node, controls) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
+    /// // Nothing has played, so nothing is lost.
+    /// assert_eq!(controls.losses(), InstrumentLosses::default());
+    /// ```
+    #[must_use]
+    pub fn losses(&self) -> InstrumentLosses {
+        InstrumentLosses {
+            unsent_replies: self.loss_readers.unsent_replies.get(),
+            missing: self.loss_readers.missing.get(),
+        }
+    }
 }
 
+/// What an [`Instrument`] has been short of or has left out, since it was made.
+///
+/// The counts only grow.
+///
+/// # Examples
+///
+/// See [`InstrumentControls::losses`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InstrumentLosses {
+    /// Replies not sent because [`REPLIES_PER_BLOCK`] had gone out, counted as `refused`.
+    pub unsent_replies: Losses,
+    /// Frames the voices played without their data: the sum of [`InstrumentVoice::missing`] over
+    /// the voices. A streamed sample whose page was late is one cause.
+    pub missing: Samples,
+}
+
+/// The readers of what an [`Instrument`] has lost.
+#[derive(Clone, Debug)]
+struct LossReaders {
+    unsent_replies: SharedCounter<Losses>,
+    missing: SharedCounter<Samples>,
+}
 /// An instrument: MIDI notes in, stereo sound out.
 ///
 /// It also gives the stereo feeds of a reverb and a chorus (the *sends*) and the signals that set
@@ -233,7 +266,7 @@ pub struct InstrumentReadings {
 /// left half sent when the next request arrives.
 ///
 /// At most [`REPLIES_PER_BLOCK`] replies go out in any such span. A request past that is not
-/// answered and is counted in [`InstrumentReadings::unsent_replies`].
+/// answered and is counted in [`InstrumentLosses::unsent_replies`].
 ///
 /// # Stealing and cuts
 ///
@@ -307,7 +340,7 @@ pub struct Instrument<V, P> {
     channel: Option<MidiChannel>,
     tuning: Option<KeyTable>,
     unsent_replies: SharedCounterWriter<Losses>,
-    missing: SharedCounterWriter<Losses>,
+    missing: SharedCounterWriter<Samples>,
 }
 
 impl<V, P> fmt::Debug for Instrument<V, P> {
@@ -339,7 +372,7 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     /// let (voice, _sound) = SynthVoice::new();
     /// let (_node, volume) = Instrument::new(rules, MelodicPatch, voice);
     /// volume.level.store(Amplitude::clamped(0.5));
-    /// assert_eq!(volume.readings.unsent_replies.get().total(), 0);
+    /// assert_eq!(volume.losses().unsent_replies.total(), 0);
     /// ```
     #[must_use]
     pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
@@ -347,7 +380,7 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
         let (missing_writer, missing) = shared_counter();
         let controls = InstrumentControls {
             level: Param::new(Amplitude::UNITY),
-            readings: InstrumentReadings {
+            loss_readers: LossReaders {
                 unsent_replies,
                 missing,
             },
@@ -562,7 +595,7 @@ struct Core<F, V: InstrumentVoice> {
     window: u64,
     group: Group,
     unsent_replies: SharedCounterWriter<Losses>,
-    missing: SharedCounterWriter<Losses>,
+    missing: SharedCounterWriter<Samples>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -802,8 +835,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             let planes = render_voice(&mut played.voice, &channel, context, note, frames, feed);
             let now = played.voice.missing();
             if now > played.missing {
-                let late = (now.get() - played.missing.get()) as u64;
-                missing.add(Losses::lost(late));
+                missing.add(Samples::new(now.get() - played.missing.get()));
                 played.missing = now;
             }
             let master = played

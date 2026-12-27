@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The inlet brings your messages into the graph. The instrument plays them.
     let (inlet, mut midi) = EventInlet::new(16);
-    let (instrument, _handle) = soundfont_instrument(VoiceConfig::default(), bank);
+    let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
     let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
     graph.add(inlet_key, inlet)?;
     graph.add(instrument_key, instrument)?;

@@ -20,7 +20,7 @@ use tutti_graph_node::{
     OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_soundfont::{
-    Fault, OpenSampleError, SoundFontHandle, SoundFontInstrument, StreamSettings,
+    Fault, OpenSampleError, SoundFontControls, SoundFontInstrument, StreamSettings,
     soundfont_instrument,
 };
 use tutti_soundfont::{Bank, BankLoader};
@@ -146,7 +146,7 @@ struct Played<F: Float> {
     events: EventInput,
     level: AudioInput,
     notes: AudioOutput,
-    handle: SoundFontHandle,
+    controls: SoundFontControls,
     work: Option<Box<dyn BackgroundWork>>,
     /// What failed in the work.
     failures: Vec<WorkError>,
@@ -157,12 +157,12 @@ struct Played<F: Float> {
 type Planes = [Vec<f64>; 2];
 
 impl<F: Float + Into<f64>> Played<F> {
-    fn over(node: &mut SoundFontInstrument, handle: SoundFontHandle, mode: RenderMode) -> Self {
+    fn over(node: &mut SoundFontInstrument, controls: SoundFontControls, mode: RenderMode) -> Self {
         let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
-        Self::on(rig, handle, mode)
+        Self::on(rig, controls, mode)
     }
 
-    fn on(rig: NodeRig<F>, handle: SoundFontHandle, mode: RenderMode) -> Self {
+    fn on(rig: NodeRig<F>, controls: SoundFontControls, mode: RenderMode) -> Self {
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
         let [level] = declaration.audio_inputs().indices().expect("one input");
@@ -177,7 +177,7 @@ impl<F: Float + Into<f64>> Played<F> {
             events,
             level,
             notes,
-            handle,
+            controls,
             work: None,
             failures: Vec::new(),
             offline: mode == RenderMode::Offline,
@@ -187,15 +187,15 @@ impl<F: Float + Into<f64>> Played<F> {
 
     fn new(bank: Arc<Bank>, voices: usize) -> Self {
         let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
-        let (mut node, handle) = soundfont_instrument(rules, bank);
-        Self::over(&mut node, handle, RenderMode::Realtime)
+        let (mut node, controls) = soundfont_instrument(rules, bank);
+        Self::over(&mut node, controls, RenderMode::Realtime)
     }
 
     /// With the node's work, which is then run before each block.
     fn fed(bank: Arc<Bank>, voices: usize) -> Self {
         let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
-        let (mut node, handle) = soundfont_instrument(rules, bank);
-        let mut played = Self::over(&mut node, handle, RenderMode::Realtime);
+        let (mut node, controls) = soundfont_instrument(rules, bank);
+        let mut played = Self::over(&mut node, controls, RenderMode::Realtime);
         played.work = Node::<F>::take_work(&mut node);
         assert!(played.work.is_some());
         assert!(
@@ -274,7 +274,7 @@ impl<F: Float + Into<f64>> Played<F> {
     }
 
     fn missing(&self) -> u64 {
-        self.handle.readings.missing.get().lost
+        self.controls.losses().missing.get() as u64
     }
 }
 
@@ -428,8 +428,8 @@ fn an_old_note_outlives_a_set() {
     let mut reference = Played::<f64>::new(first.whole(), 8);
     live.play(256, 2 * LEAD, &events);
     reference.play(256, 2 * LEAD, &events);
-    live.handle.set(second.streamed());
-    reference.handle.set(second.whole());
+    live.controls.set(second.streamed());
+    reference.controls.set(second.whole());
     same(
         &live.play(256, 8 * LEAD, &events),
         &reference.play(256, 8 * LEAD, &events),
@@ -463,8 +463,8 @@ fn an_offline_render_is_never_late() {
     let events = [on(100, 84, 100), off(30_000, 84), on(33_000, 60, 100)];
     let offline = |bank| {
         let rules = VoiceConfig::poly(4.try_into().expect("voices"));
-        let (mut node, handle) = soundfont_instrument(rules, bank);
-        Played::<f64>::over(&mut node, handle, RenderMode::Offline)
+        let (mut node, controls) = soundfont_instrument(rules, bank);
+        Played::<f64>::over(&mut node, controls, RenderMode::Offline)
     };
     let mut live = offline(first.streamed());
     let mut reference = offline(first.whole());
@@ -481,8 +481,8 @@ fn an_offline_render_is_never_late() {
         same(&a, &b, what);
     };
     rendered(&mut live, &mut reference, "offline");
-    live.handle.set(second.streamed());
-    reference.handle.set(second.whole());
+    live.controls.set(second.streamed());
+    reference.controls.set(second.whole());
     rendered(&mut live, &mut reference, "offline, set again");
     assert_eq!(live.missing(), 0);
 }
@@ -496,13 +496,13 @@ fn a_dropped_processor_leaves_the_work_nothing() {
     let old = first.streamed();
     let mut live = Played::<f64>::fed(Arc::clone(&old), 8);
     live.play(256, 2 * LEAD, &[on(0, 67, 100)]);
-    live.handle.set(second.streamed());
+    live.controls.set(second.streamed());
     live.play(256, 512, &[]);
     assert!(Arc::strong_count(&old) > 1, "a voice sounds it");
-    assert!(live.handle.page_bytes() > 0);
+    assert!(live.controls.page_bytes() > 0);
 
     let mut work = live.work.take().expect("a work");
-    let handle = live.handle;
+    let controls = live.controls;
     drop(live.rig);
     let (notifiers, _tick) = Notifiers::new();
     let (notifier, _listener) = notifiers.notifier();
@@ -515,7 +515,7 @@ fn a_dropped_processor_leaves_the_work_nothing() {
     }
     assert_eq!(work.due(&mut cx), Due::Done);
     assert_eq!(Arc::strong_count(&old), 1);
-    assert_eq!(handle.page_bytes(), 0);
+    assert_eq!(controls.page_bytes(), 0);
 }
 
 /// Two banks sounding, a side each: the file of one no longer opens, so its note is named and
@@ -530,8 +530,8 @@ fn a_bad_file_silences_only_its_own_voices() {
     bad.gone.store(true, Ordering::Relaxed);
     let mut a = live.block(256, &events);
     let mut b = reference.block(256, &events);
-    live.handle.set(good.streamed());
-    reference.handle.set(good.whole());
+    live.controls.set(good.streamed());
+    reference.controls.set(good.whole());
     for (all, part) in a.iter_mut().zip(live.play(256, 40_000, &events)) {
         all.extend(part);
     }
@@ -563,7 +563,7 @@ fn a_bad_file_silences_only_its_own_voices() {
 
     // Asked to, the work opens it again, and it fails and is named once more.
     live.failures.clear();
-    live.handle.retry();
+    live.controls.retry();
     live.feed();
     live.play(256, 512, &events);
     assert_eq!(faults(&live.failures), [(name, true)]);
@@ -579,7 +579,7 @@ fn an_idle_node_gives_its_pages_back() {
     live.rig.honour_idle(true);
     // A zone over every key keeps four leads of the start in memory.
     live.play(256, 8 * LEAD, &events);
-    let bytes = |live: &Played<f64>| live.handle.page_bytes();
+    let bytes = |live: &Played<f64>| live.controls.page_bytes();
     assert!(bytes(&live) > 0);
     // The note ends and the node goes to sleep before the work looks again.
     live.play_unfed(256, 2 * LEAD, &events);
@@ -641,7 +641,7 @@ fn woken(listener: &mut Listener) -> bool {
     pin!(listener.notified()).poll(&mut cx).is_ready()
 }
 
-/// The node wakes its work when a note starts to read and when its handle asks for a retry, and
+/// The node wakes its work when a note starts to read and when its controls ask for a retry, and
 /// the work then says it is due at once, within the lead. With all read it waits to be woken,
 /// and once the processor is gone it is done.
 #[test]
@@ -650,7 +650,7 @@ fn the_work_is_due_when_it_is_woken() {
     let (notifiers, _tick) = Notifiers::new();
     let set = notifiers.handle();
     let rules = VoiceConfig::poly(8.try_into().expect("voices"));
-    let (mut node, handle) = soundfont_instrument(rules, disk.streamed());
+    let (mut node, controls) = soundfont_instrument(rules, disk.streamed());
     let config = render(RenderMode::Realtime);
     let mut collector = Collector::new();
     let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&set);
@@ -658,7 +658,7 @@ fn the_work_is_due_when_it_is_woken() {
     let (declaration, processor) = prepared.expect("the node prepares");
     let (_, mut listener) = cx.into_notifier().expect("the node asks for its notifier");
     let rig = NodeRig::new(declaration, processor, config).expect("a rig");
-    let mut live = Played::<f64>::on(rig, handle, RenderMode::Realtime);
+    let mut live = Played::<f64>::on(rig, controls, RenderMode::Realtime);
     let mut work = Node::<f64>::take_work(&mut node).expect("a work");
 
     let (notifier, _other) = set.notifier();
@@ -685,7 +685,7 @@ fn the_work_is_due_when_it_is_woken() {
     ));
 
     woken(&mut listener);
-    live.handle.retry();
+    live.controls.retry();
     assert!(woken(&mut listener), "a retry");
     // All is read, so the pages last the lead.
     assert_eq!(work.due(&mut cx), at_once(0.1));
