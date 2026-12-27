@@ -39,11 +39,11 @@ pub(crate) trait Stepped: Send + 'static {
     fn is_idle(&self, timing: StepTiming<'_>) -> bool;
     fn counts(&self) -> Counts;
     /// The Note Offs of what sounds, leaving it as it is.
-    fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool);
+    fn for_each_release(&self, emit: &mut dyn FnMut(Ump) -> bool);
     /// The room of an output beside one message for each packet read, over a window of
     /// `frames`.
     fn max_output(&self, frames: Samples) -> usize;
-    /// The most messages [`releases`](Self::releases) gives.
+    /// The most messages [`for_each_release`](Self::for_each_release) gives.
     fn max_releases(&self) -> usize;
 }
 
@@ -66,7 +66,7 @@ pub(crate) fn prepare<F: Float, E: Stepped>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(rate).with_term(input, 1));
-    ports.set_final_call(releases(effect.max_releases()));
+    ports.set_final_call(final_call_rate(effect.max_releases()));
     let processor = Steps {
         input,
         output,
@@ -88,7 +88,7 @@ struct Steps<E> {
 }
 
 /// The room of a final call that releases at most `most` messages.
-pub(crate) fn releases(most: usize) -> FixedRate {
+pub(crate) fn final_call_rate(most: usize) -> FixedRate {
     u32::try_from(most.min(MOST_NOTES))
         .ok()
         .and_then(FixedRate::new)
@@ -154,12 +154,12 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.effect
-            .releases(&mut |packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(&mut |packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.effect
-            .releases(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(&mut |packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {

@@ -13,7 +13,7 @@ use tutti_units::{Frame, Losses, Samples};
 
 use crate::NOTES;
 use crate::events::each_event;
-use crate::sent::{keep_for, releases};
+use crate::sent::{keep_for, write_releases};
 use tutti_nodes_control::{Published, Setting};
 
 /// Changes how hard every Note On says its key was struck.
@@ -199,11 +199,11 @@ impl<F: Float> Processor<F> for VelocityProcessor {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        releases(&self.sent, &mut io.event_output(self.output));
+        write_releases(&self.sent, &mut io.event_output(self.output));
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
-        releases(&self.sent, events);
+        write_releases(&self.sent, events);
     }
 
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {

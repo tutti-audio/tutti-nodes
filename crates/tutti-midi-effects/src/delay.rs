@@ -398,13 +398,13 @@ impl MidiDelay {
     /// use tutti_midi_effects::MidiDelay;
     ///
     /// let mut ends = 0;
-    /// MidiDelay::new(16, 256).releases(|_| {
+    /// MidiDelay::new(16, 256).for_each_release(|_| {
     ///     ends += 1;
     ///     true
     /// });
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
-    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
+    pub fn for_each_release(&self, mut emit: impl FnMut(Ump) -> bool) {
         // The echoes have no pedal: what goes through does, and its lifts come last.
         self.echoes.for_each_release(&mut emit);
         self.through.for_each_release(emit);
@@ -432,7 +432,7 @@ impl MidiDelay {
             .saturating_add(self.through.capacity())
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.through.max_releases() + self.echoes.max_releases()

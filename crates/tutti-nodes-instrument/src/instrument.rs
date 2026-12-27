@@ -562,9 +562,9 @@ struct Core<F, V: InstrumentVoice> {
 }
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
-    /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects
-    /// have, and keeps what each key is now for a fade to render with.
-    fn aim(&mut self) {
+    /// Retargets each note to the Master Volume and Balance, and the control outputs to what the
+    /// effects have, and keeps what each key is now for a fade to render with.
+    fn retarget(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         for channel in MidiChannel::all() {
@@ -574,7 +574,9 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         }
         self.table.retain(|played, allocator| {
             let volume = master::gain(allocator.master()).get();
-            played.aim(master::side_gains(allocator.master()).map(|side| volume * side.get()));
+            played.retarget_master(
+                master::side_gains(allocator.master()).map(|side| volume * side.get()),
+            );
             played.key_controls = allocator.key_controls(played.channel, played.key);
             played.key_pan = allocator.key_pan(played.channel, played.key);
             true
@@ -702,7 +704,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                         false,
                     );
                 }
-                self.aim();
+                self.retarget();
                 start = at;
             }
         }
@@ -796,7 +798,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
 }
 
 /// Reads again what each channel that the allocator's last call changed does to its notes, or
-/// every channel for `all`, and marks it in `stale` for the next aim.
+/// every channel for `all`, and marks it in `stale` for the next retarget.
 fn refresh(
     allocator: &VoiceAllocator,
     sounding: &mut [Modulation; CHANNELS],
@@ -940,7 +942,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                         self.take_reply(reply, Samples::new(range.start), frame);
                     }
                 }
-                self.aim();
+                self.retarget();
             }
             self.render(first, range, context, feed);
         }

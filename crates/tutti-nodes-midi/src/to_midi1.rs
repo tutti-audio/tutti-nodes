@@ -13,7 +13,7 @@ use tutti_units::Losses;
 
 use crate::NOTES;
 use crate::events::each_event;
-use crate::sent::{keep_for, releases};
+use crate::sent::{keep_for, write_releases};
 use tutti_param::Controls;
 
 /// Translates MIDI 2.0 messages to MIDI 1.0, for gear that only speaks the older version.
@@ -218,10 +218,10 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        releases(&self.sent, &mut io.event_output(self.output));
+        write_releases(&self.sent, &mut io.event_output(self.output));
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
-        releases(&self.sent, events);
+        write_releases(&self.sent, events);
     }
 }

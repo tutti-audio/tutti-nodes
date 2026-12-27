@@ -314,7 +314,7 @@ impl CellRamps {
         }
     }
 
-    fn aim<S>(&mut self, read: &Settings<S>) {
+    fn retarget<S>(&mut self, read: &Settings<S>) {
         self.pulse_width_1.retarget(read.pulse_width_1);
         self.pulse_width_2.retarget(read.pulse_width_2);
         self.tune_2.retarget(read.tune_2);
@@ -816,7 +816,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         self.fresh = true;
     }
 
-    /// Reads the cells and the channel for a note that is sounding, and aims it at them.
+    /// Reads the cells and the channel for a note that is sounding, and retargets it to them.
     fn follow(&mut self, modulation: &Modulation) {
         let sound = modulation.sound;
         let read = self.controls.read(&self.read);
@@ -828,7 +828,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         if read != self.read || times != self.times {
             self.read = read;
             self.times = times;
-            self.cells.aim(&read);
+            self.cells.retarget(&read);
             self.amplitude
                 .follow(read.amplitude.design(times, self.rate), self.fresh);
             self.contour
@@ -962,7 +962,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                     width: PulseWidth::new(Normalized::clamped(width)),
                 };
                 oscillator.change(waves[i], fade);
-                oscillator.aim(&target, first);
+                oscillator.retarget(&target, first);
             }
             let next = Point { wave, filter };
             let last = self.points.map_or(next, |[_, last]| last);

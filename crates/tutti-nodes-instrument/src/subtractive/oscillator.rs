@@ -112,7 +112,7 @@ impl VoiceOscillator {
     }
 
     /// Moves to `target` over the grid that starts, or is there at the note's `first`.
-    pub(crate) fn aim(&mut self, target: &UnisonTarget, first: bool) {
+    pub(crate) fn retarget(&mut self, target: &UnisonTarget, first: bool) {
         if first {
             self.bank.set(target);
         } else {

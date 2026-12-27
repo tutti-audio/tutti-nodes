@@ -243,14 +243,14 @@ impl Arpeggiator {
     /// use tutti_ump::Group;
     ///
     /// let mut ends = 0;
-    /// Arpeggiator::new(Group::MIN, 16, 1).releases(|_| {
+    /// Arpeggiator::new(Group::MIN, 16, 1).for_each_release(|_| {
     ///     ends += 1;
     ///     true
     /// });
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
-    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.stepper.releases(&mut emit);
+    pub fn for_each_release(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.stepper.for_each_release(&mut emit);
     }
 
     /// Returns the room an output needs beside one message for each packet read, over a window
@@ -273,7 +273,7 @@ impl Arpeggiator {
         self.stepper.max_output(frames, 1)
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.stepper.max_releases()

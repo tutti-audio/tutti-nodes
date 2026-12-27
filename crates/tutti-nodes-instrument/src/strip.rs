@@ -104,7 +104,7 @@ impl ChannelStrip {
     /// [`InstrumentVoice`](crate::InstrumentVoice) for an example.
     pub fn apply<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: &mut VoiceOutputs<'_, F>) {
         let frames = out.len();
-        self.aim(channel, frames);
+        self.retarget_gains(channel, frames);
         let [left, right, reverb, chorus] = self
             .gains
             .each_mut()
@@ -161,7 +161,7 @@ impl ChannelStrip {
         out: &mut VoiceOutputs<'_, F>,
     ) {
         let frames = out.len();
-        self.aim(channel, frames);
+        self.retarget_gains(channel, frames);
         let [left, right, reverb, chorus] = self
             .gains
             .each_mut()
@@ -197,9 +197,9 @@ impl ChannelStrip {
         }
     }
 
-    /// Aims the gains at what `channel` gives, at once for a note that has given no frame, and
+    /// Retargets the gains to what `channel` gives, at once for a note that has given no frame, and
     /// counts the `frames` about to be written.
-    fn aim(&mut self, channel: &VoiceChannel<'_>, frames: usize) {
+    fn retarget_gains(&mut self, channel: &VoiceChannel<'_>, frames: usize) {
         for (ramp, target) in self.gains.iter_mut().zip(targets(channel)) {
             ramp.retarget(target);
             if self.fresh {

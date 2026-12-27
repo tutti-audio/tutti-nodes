@@ -295,17 +295,17 @@ impl ClipPlayer {
     /// use tutti_midi_effects::ClipPlayer;
     ///
     /// let mut ends = 0;
-    /// ClipPlayer::new(128).releases(|_| {
+    /// ClipPlayer::new(128).for_each_release(|_| {
     ///     ends += 1;
     ///     true
     /// });
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
-    pub fn releases(&self, emit: impl FnMut(Ump) -> bool) {
+    pub fn for_each_release(&self, emit: impl FnMut(Ump) -> bool) {
         self.sender.for_each_release(emit);
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.sender.max_releases()

@@ -12,7 +12,7 @@ use tutti_param::Controls;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
-use crate::stepped::{releases, write};
+use crate::stepped::{final_call_rate, write};
 use crate::{CLIP_EVENTS, NOTES};
 use tutti_nodes_control::{Published, Setting, SyncedTransport, TransportSource};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
@@ -327,7 +327,7 @@ impl<F: Float> Node<F> for ClipPlayer {
         if let Some(modes) = self.modes {
             effect = effect.with_modes(modes);
         }
-        ports.set_final_call(releases(effect.max_releases()));
+        ports.set_final_call(final_call_rate(effect.max_releases()));
         let processor = ClipPlayerProcessor {
             output,
             effect,
@@ -387,12 +387,12 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.effect
-            .releases(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(|packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.effect
-            .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {

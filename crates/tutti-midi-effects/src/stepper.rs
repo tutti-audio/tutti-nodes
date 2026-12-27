@@ -188,7 +188,7 @@ impl Stepper {
     }
 
     /// What ends everything sounding: the notes made and the notes passed through, then the pedals.
-    pub(crate) fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+    pub(crate) fn for_each_release(&self, emit: &mut dyn FnMut(Ump) -> bool) {
         // The notes made have no pedal: what goes through does, and its lifts come last.
         self.made.for_each_release(&mut *emit);
         self.through.for_each_release(emit);
@@ -212,7 +212,7 @@ impl Stepper {
             .saturating_add(self.through.capacity())
     }
 
-    /// The most messages [`releases`](Self::releases) gives.
+    /// The most messages [`for_each_release`](Self::for_each_release) gives.
     pub(crate) fn max_releases(&self) -> usize {
         self.made.max_releases() + self.through.max_releases()
     }
