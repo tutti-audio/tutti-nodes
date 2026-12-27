@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::convert::Infallible;
 use std::future::Future;
+use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
@@ -720,4 +721,26 @@ fn a_move_kept_back_during_a_commit_is_still_counted() {
     // The count follows what is taken back afterwards.
     let _ = transport.cancel_if(Frame::ZERO, |_, _| true);
     assert_eq!(source.locates().get(), 0);
+}
+
+/// A commit that panics leaves the nodes with the Play that was kept from them, behind the longer
+/// latency: the graph may have changed before the panic.
+#[test]
+fn a_commit_that_panics_gives_the_waiting_commands_back() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let at = At::Frame(Frame::new(BLOCK));
+    transport.command(play(at), Frame::ZERO).unwrap();
+    let commit = || -> Result<(), Infallible> {
+        assert!(source.current().next_change().is_none(), "kept back");
+        panic!("in the commit");
+    };
+    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+        transport.change_latency(Samples::new(4_800), || Frame::ZERO, commit)
+    }));
+    assert!(caught.is_err(), "the panic goes on");
+    assert!(source.current().next_change().is_some(), "given back");
+    assert_eq!(transport.latency(), Samples::new(4_800));
+    assert!(!plays_on(&transport, 4_799));
+    assert!(plays_on(&transport, 4_800));
 }

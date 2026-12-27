@@ -1,6 +1,7 @@
 //! The song's transport as your program changes it and the synced nodes read it.
 
 use core::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
 use arc_lend::Publisher;
@@ -328,6 +329,12 @@ impl TransportPublisher {
     /// that wait, except one whose frame was rendered while `commit` ran: it takes effect as
     /// soon as it can.
     ///
+    /// # Panics
+    ///
+    /// If `commit` panics, the commands kept from the nodes are given back to them and the panic
+    /// goes on. The graph may or may not have changed by then, so the longer of the two latencies
+    /// counts, until a later call here succeeds.
+    ///
     /// # Examples
     ///
     /// A play that waits is moved behind the latency of the new graph:
@@ -363,7 +370,6 @@ impl TransportPublisher {
         let first = reachable();
         self.drop_old_latency(first);
         // The latency of the graph as it runs. The one that counts may still be longer.
-        // The latency of the graph as it runs. The one that counts may still be longer.
         let of_graph = self
             .lower_latency
             .map_or(self.latency, |lower| lower.latency);
@@ -379,19 +385,28 @@ impl TransportPublisher {
             *kept_moves = moves(&self.published.current()).get();
             self.published.publish(held.transport().clone());
         }
-        let committed = commit();
+        // Caught so that a panic too gives the nodes the commands back; it goes on below.
+        let committed = panic::catch_unwind(AssertUnwindSafe(commit));
         let after = reachable();
-        if committed.is_ok() {
-            self.latency = self.latency.max(latency);
-            self.lower_latency =
-                (latency < self.latency).then_some(LowerLatency { latency, after });
+        match &committed {
+            Ok(Ok(_)) => {
+                self.latency = self.latency.max(latency);
+                self.lower_latency =
+                    (latency < self.latency).then_some(LowerLatency { latency, after });
+            }
+            // The graph may or may not have changed: the longer latency is safe for both.
+            Err(_) if latency > of_graph => {
+                self.latency = self.latency.max(latency);
+                self.lower_latency = None;
+            }
+            Ok(Err(_)) | Err(_) => {}
         }
         let released = held.map(|held| held.release(after + self.latency));
         if released.is_some() {
             self.publish_if_changed();
             *self.kept_moves.lock() = 0;
         }
-        committed
+        committed.unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 
     /// Hands the machine's transport to the nodes, if it is not the one they have.
