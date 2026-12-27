@@ -192,15 +192,6 @@ struct Note {
     own_pitch: bool,
 }
 
-/// How a strike is placed on a Mono channel.
-#[derive(Debug, Clone, Copy)]
-struct Takeover {
-    /// The receiver's note that had the sound, when it moves with no new attack.
-    moving_from: Option<NoteId>,
-    /// The Portamento Control's source key, which moves a releasing voice too.
-    source: Option<NoteNumber>,
-}
-
 /// Decides which voices to start, release and move for each MIDI message.
 ///
 /// It reads one channel message at a time and returns [`VoiceCommand`]s. It makes no sound and

@@ -45,9 +45,6 @@ impl<L: Layout> VoiceAllocator<L> {
         self.strike += 1;
         self.strike_note = id;
         self.reconcile(levels);
-        // The receiver glides from it and uses it up; a Mono channel also needs
-        // it, to know which releasing voice it moves.
-        let source = self.channel_notes().portamento_source(channel);
         self.feed_receiver(channel, message, id, |_| None);
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
@@ -59,26 +56,14 @@ impl<L: Layout> VoiceAllocator<L> {
                 }
             };
             match event {
-                channel_notes::Event::Start(struck) if mono => {
-                    let takeover = Takeover {
-                        moving_from: None,
-                        source,
-                    };
-                    self.play_mono(struck, takeover, patch, levels);
-                }
-                channel_notes::Event::Retrigger { to, .. } if mono => {
-                    let takeover = Takeover {
-                        moving_from: None,
-                        source,
-                    };
-                    self.play_mono(to, takeover, patch, levels);
+                channel_notes::Event::Start(struck)
+                | channel_notes::Event::Retrigger { to: struck, .. }
+                    if mono =>
+                {
+                    self.play_mono(struck, None, patch, levels);
                 }
                 channel_notes::Event::Retarget { from, to } if mono => {
-                    let takeover = Takeover {
-                        moving_from: Some(from),
-                        source,
-                    };
-                    self.play_mono(to, takeover, patch, levels);
+                    self.play_mono(to, Some(from), patch, levels);
                 }
                 channel_notes::Event::Start(struck)
                 | channel_notes::Event::Retrigger { to: struck, .. } => {

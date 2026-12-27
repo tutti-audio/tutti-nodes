@@ -286,6 +286,23 @@ fn a_mono_takeover_still_ends_its_exclusive_class() {
     );
 }
 
+/// A Portamento Control that names a releasing key moves that voice to the new
+/// key, with no new attack (MIDI 1.0 p.16).
+#[test]
+fn a_portamento_control_moves_a_releasing_voice_of_its_source() {
+    let mut s = Sim::new(MONO);
+    s.note_on(0, 60);
+    s.note_off(0, 60);
+    s.control_change(0, 84, 60);
+    let c = s.note_on(0, 64);
+    assert!(
+        c.iter()
+            .any(|x| matches!(x, VoiceCommand::Retarget { id, .. } if *id == voice_id(1))),
+        "{c:?}"
+    );
+    assert_eq!(starts(&c), [], "{c:?}");
+}
+
 /// A glide takes the time of the channel's Portamento Time: at CC 5 = 0, the
 /// fastest rate of GM2 section 3.3.3's figure (1,000 cent/msec), 400 cents
 /// take 0.4 ms.
