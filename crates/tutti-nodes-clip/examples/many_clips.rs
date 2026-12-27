@@ -178,7 +178,8 @@ impl App {
     /// The stretches of the song playback can reach from here within `ahead` frames: around the
     /// playhead, and from every place it can jump to.
     fn places(&self, behind: usize, ahead: usize) -> Vec<(usize, usize)> {
-        let transport = self.transport.transport();
+        // A command given for the next block waits for it, so take the song as it is there.
+        let transport = self.transport.transport().at(Frame::new(self.now as u64));
         let playhead = frame_of(transport.position_at(Frame::new(self.now as u64)).beat);
         let mut places = vec![(playhead.saturating_sub(behind), playhead + ahead)];
         let mut jump_to = |frame: usize| places.push((frame, frame + ahead));
@@ -323,7 +324,8 @@ impl App {
                     at: At::NextBlock,
                 })?;
                 self.advance();
-                let count = self.transport.transport().locates();
+                // The seek waits for the next block, and is counted as it waits.
+                let count = self.transport.source().locates();
                 let now = Frame::new(self.now as u64);
                 // The bound is for a source that never delivers; these are all in memory.
                 let bound = Some(Samples::new(RATE));
