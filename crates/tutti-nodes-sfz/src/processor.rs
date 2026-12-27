@@ -801,11 +801,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                     // One message: each selector is told of everything it returned at once. The
                     // controllers, the wheel and the pressure are at most these many.
                     let mut moved = ArrayVec::<SourceNumber, { 128 + 2 }>::new();
-                    moved.extend(
-                        returned
-                            .iter()
-                            .map(|number| SourceNumber::new(u16::from(number.get()))),
-                    );
+                    moved.extend(returned.iter().map(SourceNumber::from));
                     moved.extend([SourceNumber::PITCH_WHEEL, SourceNumber::CHANNEL_PRESSURE]);
                     self.moved(files, frame, channel, reached, &moved);
                 }
@@ -813,7 +809,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 None => {}
             },
             Action::Control(number) => {
-                let number = SourceNumber::new(u16::from(number.get()));
+                let number = SourceNumber::from(number);
                 self.moved(files, frame, channel, reached, &[number]);
             }
             Action::Pressure => {
@@ -869,7 +865,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             (ControllerNumber::SOSTENUTO, lifted.sostenuto),
         ];
         for (pedal, channels) in pedals {
-            let number = SourceNumber::new(u16::from(pedal.get()));
+            let number = SourceNumber::from(pedal);
             for channel in channels {
                 let reached = self.device.zone_of(channel);
                 self.moved(files, frame, channel, reached, &[number]);
