@@ -183,6 +183,10 @@ impl ClipPlayer {
     /// its output goes to ([`tutti_midi_effects::ClipPlayer::with_modes`], which also says which
     /// to give). Without this it is a General MIDI 2 device and nothing else.
     ///
+    /// An instrument says its own modes, and an app passes them on: `VoiceConfig::modes()` of
+    /// `tutti-voice-allocation`, for the synthesizers, the SoundFont and the CV instruments, and
+    /// `SfzConfig::MODES` of `tutti-nodes-sfz`.
+    ///
     /// The clip the node has is made for `modes` again, in this call. Make a clip set later
     /// with the same ([`ClipTimeline::with_modes`]).
     ///

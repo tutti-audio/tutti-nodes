@@ -210,8 +210,11 @@ impl ClipPlayer {
     /// Returns the player reading its clip as a device of `modes` does. It allocates.
     ///
     /// Give the modes of the receiver the output goes to: a chase tells it what such a receiver
-    /// keeps of the clip before the position. Without this it is a General MIDI 2 device and
-    /// nothing else ([`Modes::GeneralMidi`]), to which GM2 System On in a clip is a reset.
+    /// keeps of the clip before the position. An instrument says its own, and an app passes that
+    /// on: `VoiceConfig::modes()` of `tutti-voice-allocation`, for the synthesizers, the
+    /// SoundFont and the CV instruments, and `SfzConfig::MODES` of `tutti-nodes-sfz`.
+    /// Without this it is a General MIDI 2 device and nothing else ([`Modes::GeneralMidi`]), to
+    /// which GM2 System On in a clip is a reset.
     ///
     /// | The instrument | Its modes |
     /// |---|---|
