@@ -19,10 +19,13 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
-use tutti_nodes_plugin::tutti_plugin::{Direction, Format, Notice, ProcessMode};
+use tutti_nodes_plugin::tutti_plugin::param::ParamId;
+use tutti_nodes_plugin::tutti_plugin::{
+    Direction, Format, Notice, PortConfigId, ProcessMode, State,
+};
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
-use tutti_nodes_plugin::{NodeError, PluginEvent};
+use tutti_nodes_plugin::{HostedConfig, NodeError, PluginEvent};
 use tutti_param::Param;
 #[cfg(target_os = "linux")]
 use tutti_rt_seqlock::Generation;
@@ -96,6 +99,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let every_hosting = cases![
         a_note_off_past_the_plugins_room_comes_in_the_next_block,
         a_count_of_the_nodes_is_not_counted_again_after_a_restart,
+        a_plugin_that_is_not_taken_is_handed_back,
+        a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
         a_control_input_moves_its_parameter,
@@ -2051,5 +2056,31 @@ fn the_kept_events_of_a_server_that_ended_are_counted(app: &App, hosting: Hostin
         losses.input.get().total(),
         1,
         "the Note Off that was dropped"
+    );
+}
+
+/// A state the plugin refuses, and a port configuration it lacks.
+fn a_plugin_that_is_not_taken_is_handed_back(app: &App, hosting: Hosting) {
+    let render = RenderConfig::default();
+    let mut not_a_state = State::default();
+    not_a_state.component = b"not a state".to_vec();
+    let unusable = vec![
+        HostedConfig::new(&render).with_state(not_a_state),
+        HostedConfig::new(&render).with_port_config(PortConfigId::new(987_654)),
+    ];
+    let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
+    assert_eq!(failures.len(), 2);
+}
+
+/// As `restore` leaves it out, so does a load.
+fn a_value_the_plugin_no_longer_has_is_left_out(app: &App, hosting: Hosting) {
+    let render = RenderConfig::default();
+    let made = app.make::<f32>(&case(hosting, word::LEVEL));
+    let mut state = app.save(made.plugin);
+    state.pending.push((ParamId::new(987_654), normalized(0.5)));
+    let config = HostedConfig::new(&render).with_state(state);
+    assert_eq!(
+        app.hand_over_until_it_is_taken(hosting, Vec::new(), config),
+        []
     );
 }

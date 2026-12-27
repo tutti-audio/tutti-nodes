@@ -15,12 +15,10 @@ use libtest_mimic::{Arguments, Trial};
 use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
-#[cfg(feature = "ara")]
-use tutti_nodes_plugin::tutti_plugin::ErrorKind;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
-use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts};
+use tutti_nodes_plugin::tutti_plugin::server::{RecvTimeoutError, Reply, Server, Timeouts};
 use tutti_nodes_plugin::tutti_plugin::{
-    Activation, Capacity, ChildProgram, Error, Format, Host, Layout, MainThreadMarker,
+    Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
     PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
@@ -307,6 +305,54 @@ impl App {
             assert!(Instant::now() < end, "the event does not come");
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Hands over a plugin with `config`s that cannot be activated, each time what the failure
+    /// before handed back, then with a good one. Returns why each failed.
+    pub(crate) fn hand_over_until_it_is_taken(
+        &self,
+        hosting: Hosting,
+        unusable: Vec<HostedConfig>,
+        usable: HostedConfig,
+    ) -> Vec<ErrorKind> {
+        self.on_main(move |main| {
+            let source = main.source(hosting.format);
+            let host = Host::new("tutti-nodes-plugin", "1");
+            let mut failures = Vec::new();
+            if hosting.in_server {
+                let server = main.new_server();
+                let mut loading = server.load(source, &host);
+                let (mut plugin, mut reports) = loading.recv_timeout(LIMIT).expect("it loads");
+                for config in unusable {
+                    let queue = &main.work.queue;
+                    let mut reply =
+                        HostedPlugin::<f32>::from_plugin(plugin, reports, config, queue);
+                    let Err(RecvTimeoutError::Failed(failed)) = reply.recv_timeout(LIMIT) else {
+                        panic!("it is refused");
+                    };
+                    failures.push(failed.error().kind());
+                    (plugin, reports) = failed.into_inner().expect("the server is there");
+                }
+                let queue = &main.work.queue;
+                let mut reply = HostedPlugin::<f32>::from_plugin(plugin, reports, usable, queue);
+                reply.recv_timeout(LIMIT).expect("it is taken");
+            } else {
+                let mut loading = in_process::Plugin::load(source, &host, main.marker);
+                let mut plugin = au::answer(&mut loading);
+                for config in unusable {
+                    let reply =
+                        HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
+                    let Err(failed) = reply.recv() else {
+                        panic!("it is refused");
+                    };
+                    failures.push(failed.error().kind());
+                    plugin = failed.into_inner().expect("an answer");
+                }
+                let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, usable);
+                reply.recv().expect("it is taken");
+            }
+            failures
+        })
     }
 
     /// The plugin's state.

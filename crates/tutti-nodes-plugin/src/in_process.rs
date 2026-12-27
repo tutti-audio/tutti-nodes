@@ -10,7 +10,7 @@ use tutti_buffers::Float;
 use tutti_param::{ParamId, Stamp};
 use tutti_plugin::in_process::{self, Controller, Editor, Plugin, then_on_this_thread};
 use tutti_plugin::{
-    Deactivated, Error, ErrorKind, Host, Layout, MainThreadMarker, NoteName, PluginSource,
+    Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName, PluginSource,
     PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
@@ -256,15 +256,20 @@ fn build_hosted<F: Float>(
     mut plugin: Plugin,
     origin: Origin,
     mut config: HostedConfig,
-) -> Result<HostedPlugin<F, InProcess>, Error> {
+) -> Result<HostedPlugin<F, InProcess>, Failed<Plugin>> {
     let state = config.state.take();
-    if let Some(state) = &state {
-        plugin.restore(state, StatePurpose::Project)?;
+    if let Some(state) = &state
+        && let Err(error) = plugin.restore(state, StatePurpose::Project)
+    {
+        return Err(Failed::new(plugin, error));
     }
-    let infos = plugin.params()?;
+    let infos = match plugin.params() {
+        Ok(infos) => infos,
+        Err(error) => return Err(Failed::new(plugin, error)),
+    };
     let identity = (plugin.plugin_id(), plugin.name().to_owned());
     let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice());
-    let mut activated = activated.map_err(|(_, error)| error)?;
+    let mut activated = activated.map_err(|(plugin, error)| Failed::new(plugin, error))?;
     set_pending_values(&mut activated.controller, state.as_ref());
     let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
     let cells = Arc::new(cells);
@@ -468,7 +473,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let source = source.into();
         let loading = Plugin::load(source.clone(), host, main);
         let origin = Some((source, host.clone()));
-        then_on_this_thread(loading, move |plugin| build_hosted(plugin?, origin, config))
+        then_on_this_thread(loading, move |plugin| {
+            Ok(build_hosted(plugin?, origin, config)?)
+        })
     }
 
     /// Takes a plugin you loaded in your own process yourself, activates it and goes on as
@@ -486,7 +493,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     ///
     /// # Errors
     ///
-    /// Those of activating a plugin.
+    /// Those of restoring the state of `config` and of activating a plugin. The error hands back
+    /// the plugin, to set right what failed and call this again with what you had set up still in
+    /// place: [`into_inner`](Failed::into_inner). It holds `None` only where no answer came,
+    /// which a reply that is answered when it returns never does.
     ///
     /// # Examples
     ///
@@ -505,8 +515,12 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     ///     Ok(())
     /// }
     /// ```
-    pub fn from_plugin_in_process(plugin: Plugin, config: HostedConfig) -> Reply<Self> {
-        Reply::ready(build_hosted(plugin, None, config))
+    pub fn from_plugin_in_process(
+        plugin: Plugin,
+        config: HostedConfig,
+    ) -> Reply<Self, Failed<Option<Plugin>>> {
+        let built = build_hosted(plugin, None, config);
+        Reply::ready(built.map_err(|failed| failed.map(Some)))
     }
 
     /// Does what the plugin asked for and what it could not do by itself, and returns the next

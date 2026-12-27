@@ -18,8 +18,8 @@ use tutti_plugin::server::{
     self, Controller, Editor, Plugin, Reply, Report, Reports, Server, ValueMark,
 };
 use tutti_plugin::{
-    Deactivated, EditorSize, Error, ErrorKind, Host, Layout, NoteName, Output, PluginSource,
-    PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Deactivated, EditorSize, Error, ErrorKind, Failed, Host, Layout, NoteName, Output,
+    PluginSource, PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
@@ -246,11 +246,11 @@ impl<F: Float> InServerData<F> {
 }
 
 /// Sets the values of a saved state that had not reached the plugin: it takes them once active.
-fn set_pending_values(controller: &mut Controller, state: Option<&State>) -> Result<(), Error> {
+fn set_pending_values(controller: &mut Controller, state: Option<&State>) {
     for &(id, value) in state.iter().flat_map(|state| &state.pending) {
-        controller.set(id, value)?;
+        // One the plugin no longer has is left out, as `restore` leaves it out.
+        let _ = controller.set(id, value);
     }
-    Ok(())
 }
 
 /// A plugin that was just activated.
@@ -316,6 +316,10 @@ async fn activate_or_fall_back<F: Float>(
     }
 }
 
+/// What a failure to make a plugin a node hands back: the plugin and its reports, unless they are
+/// gone with their server.
+type Unused = Option<(Plugin, Reports)>;
+
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
     loading: Reply<(Plugin, Reports)>,
@@ -329,98 +333,122 @@ fn build_when_loaded<F: Float>(
         if let Some(saving) = saving {
             config.state = Some(saving.await?);
         }
-        let (mut plugin, mut reports) = loading.await?;
-        let state = config.state.take();
-        if let Some(state) = &state {
-            plugin.restore(state, StatePurpose::Project).await?;
-        }
-        let infos = plugin.params().await?;
-        let identity = (plugin.plugin_id(), plugin.name().to_owned());
-        let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice()).await;
-        let NewActivation {
-            mut controller,
-            processor,
-            setup,
-            port_configs,
-        } = activated.map_err(|(_, error)| error)?;
-        set_pending_values(&mut controller, state.as_ref())?;
-        let asked = controller.read_values()?;
-        let mut earlier = VecDeque::new();
-        let values = loop {
-            let report = poll_fn(|cx| Pin::new(&mut reports).poll_next(cx)).await;
-            match report {
-                Some(Report::ValuesRead { at, values }) if at == asked => break values,
-                Some(Report::Ended(_)) | None => return Err(gone_error("load")),
-                Some(report) => earlier.push_back(report),
-            }
-        };
-        let cells = Arc::new(parameter_cells(
-            &mut controller,
-            &processor,
-            &infos,
-            &values,
-        ));
-        let description = ActivatedPlugin {
-            format: controller.plugin_id().format(),
-            activation: controller.activation().clone(),
-            accepts: processor.accepts().clone(),
-            setup,
-            port_configs,
-            is_converted: matches!(processor, PluginProcessor::Converted(_)),
-            ports_and_latency_version: 0,
-        };
-        let flush_output = Output::new(&description.setup.capacity);
-        let answers = ActivationAnswers::new(&mut controller);
-        let losses = PluginLosses::new();
-        let shared = shared_plugin(processor, &config, description, identity, cells, losses);
-        let (events, app_events) = EventQueue::new(shared.counters.events.clone());
-        let shared_with_work = Arc::new(SharedWithWork {
-            controller: Mutex::new(ControllerSlot::Here(controller)),
-            activation_answers: Mutex::new(answers),
-            requests: Mutex::new(Some(VecDeque::new())),
-            events,
-            is_closed: AtomicBool::new(false),
-        });
-        let marked = shared.cells.write_reader.lock().sent_stamp;
-        let work = queue.add(Box::new(PluginWork {
-            shared: Arc::clone(&shared),
-            shared_with_work: Arc::clone(&shared_with_work),
-            reports,
-            is_listening: false,
-            unhandled_reports: earlier,
-            follower: ValueFollower::default(),
-            pending_value_marks: VecDeque::new(),
-            value_marked_stamp: marked,
-            values_request: None,
-            is_values_read_wanted: false,
-            flush_output,
-            config: config.clone(),
-            last_state: state,
-        }));
-        let _ = shared.work_notifier.set(work.notifier().clone());
-        // A write wakes the work, which gives it to the plugin if no block does.
-        let _ = shared
-            .cells
-            .write_reader
-            .lock()
-            .writes
-            .set_notifier(work.notifier().clone());
-        let hosting_data = InServerData {
-            shared_with_work,
-            work,
-            origin,
-            _sample: std::marker::PhantomData,
-        };
-        Ok((
-            HostedPlugin {
-                shared,
-                config,
-                hosting_data,
-            },
-            app_events,
-        ))
+        let (plugin, reports) = loading.await?;
+        let built = build_hosted(plugin, reports, origin, config, queue).await;
+        built.map_err(Error::from)
     });
     hosting::from_poll(move |cx| loading.as_mut().poll(cx))
+}
+
+/// Activates a loaded plugin and gives its work to `queue`.
+async fn build_hosted<F: Float>(
+    mut plugin: Plugin,
+    mut reports: Reports,
+    origin: Origin,
+    mut config: HostedConfig,
+    queue: WorkQueue,
+) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<Unused>> {
+    let state = config.state.take();
+    if let Some(state) = &state
+        && let Err(error) = plugin.restore(state, StatePurpose::Project).await
+    {
+        return Err(Failed::new(Some((plugin, reports)), error));
+    }
+    let infos = match plugin.params().await {
+        Ok(infos) => infos,
+        Err(error) => return Err(Failed::new(Some((plugin, reports)), error)),
+    };
+    let identity = (plugin.plugin_id(), plugin.name().to_owned());
+    let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice()).await;
+    let NewActivation {
+        mut controller,
+        processor,
+        setup,
+        port_configs,
+    } = match activated {
+        Ok(activated) => activated,
+        Err((plugin, error)) => {
+            return Err(Failed::new(plugin.map(|plugin| (plugin, reports)), error));
+        }
+    };
+    // From here on, only a server that has ended makes this fail.
+    let lost = |error| Failed::new(None, error);
+    set_pending_values(&mut controller, state.as_ref());
+    let asked = controller.read_values().map_err(lost)?;
+    let mut earlier = VecDeque::new();
+    let values = loop {
+        let report = poll_fn(|cx| Pin::new(&mut reports).poll_next(cx)).await;
+        match report {
+            Some(Report::ValuesRead { at, values }) if at == asked => break values,
+            Some(Report::Ended(_)) | None => return Err(lost(gone_error("load"))),
+            Some(report) => earlier.push_back(report),
+        }
+    };
+    let cells = Arc::new(parameter_cells(
+        &mut controller,
+        &processor,
+        &infos,
+        &values,
+    ));
+    let description = ActivatedPlugin {
+        format: controller.plugin_id().format(),
+        activation: controller.activation().clone(),
+        accepts: processor.accepts().clone(),
+        setup,
+        port_configs,
+        is_converted: matches!(processor, PluginProcessor::Converted(_)),
+        ports_and_latency_version: 0,
+    };
+    let flush_output = Output::new(&description.setup.capacity);
+    let answers = ActivationAnswers::new(&mut controller);
+    let losses = PluginLosses::new();
+    let shared = shared_plugin(processor, &config, description, identity, cells, losses);
+    let (events, app_events) = EventQueue::new(shared.counters.events.clone());
+    let shared_with_work = Arc::new(SharedWithWork {
+        controller: Mutex::new(ControllerSlot::Here(controller)),
+        activation_answers: Mutex::new(answers),
+        requests: Mutex::new(Some(VecDeque::new())),
+        events,
+        is_closed: AtomicBool::new(false),
+    });
+    let marked = shared.cells.write_reader.lock().sent_stamp;
+    let work = queue.add(Box::new(PluginWork {
+        shared: Arc::clone(&shared),
+        shared_with_work: Arc::clone(&shared_with_work),
+        reports,
+        is_listening: false,
+        unhandled_reports: earlier,
+        follower: ValueFollower::default(),
+        pending_value_marks: VecDeque::new(),
+        value_marked_stamp: marked,
+        values_request: None,
+        is_values_read_wanted: false,
+        flush_output,
+        config: config.clone(),
+        last_state: state,
+    }));
+    let _ = shared.work_notifier.set(work.notifier().clone());
+    // A write wakes the work, which gives it to the plugin if no block does.
+    let _ = shared
+        .cells
+        .write_reader
+        .lock()
+        .writes
+        .set_notifier(work.notifier().clone());
+    let hosting_data = InServerData {
+        shared_with_work,
+        work,
+        origin,
+        _sample: std::marker::PhantomData,
+    };
+    Ok((
+        HostedPlugin {
+            shared,
+            config,
+            hosting_data,
+        },
+        app_events,
+    ))
 }
 
 /// The cells of the parameters of an active plugin.
@@ -511,9 +539,17 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
     /// plugin's own state, which does not hold an ARA document.
     ///
+    /// Dropping the `HostedPlugin` closes the plugin in its server a moment later, not at once.
+    /// Until then an edit of an ARA document that removes what the plugin plays answers
+    /// [`ErrorKind::Busy`]: try it again. The bound instance's calls answer [`ErrorKind::Gone`]
+    /// once it is closed.
+    ///
     /// # Errors
     ///
-    /// Those of activating a plugin, and [`ErrorKind::Gone`] if the server ends.
+    /// Those of restoring the state of `config` and of activating a plugin. The error hands back
+    /// the plugin and its reports, to set right what failed and call this again with what you had
+    /// set up still in place: [`into_inner`](Failed::into_inner). It holds `None` where the
+    /// server has ended, which takes the plugin with it.
     ///
     /// # Examples
     ///
@@ -537,14 +573,18 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///     Ok(())
     /// }
     /// ```
+    #[expect(
+        clippy::type_complexity,
+        reason = "the reply of `load`, with the plugin in its error"
+    )]
     pub fn from_plugin(
         plugin: Plugin,
         reports: Reports,
         config: HostedConfig,
         queue: &WorkQueue,
-    ) -> Reply<(Self, PluginEvents)> {
-        let loading = Reply::ready(Ok((plugin, reports)));
-        build_when_loaded(loading, None, config, None, queue.clone())
+    ) -> Reply<(Self, PluginEvents), Failed<Option<(Plugin, Reports)>>> {
+        let mut building = Box::pin(build_hosted(plugin, reports, None, config, queue.clone()));
+        hosting::from_poll(move |cx| building.as_mut().poll(cx))
     }
 
     /// Starts a call of the controller. While the plugin restarts, the call waits for it.
@@ -1356,7 +1396,7 @@ impl<F: Float> PluginWork<F> {
         let default = PortChoice::default();
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
-        set_pending_values(&mut activated.controller, state.as_ref())?;
+        set_pending_values(&mut activated.controller, state.as_ref());
         let old_processor = self.take_processor(Absence::Restarting);
         if let (ControllerSlot::Here(old), Some(processor)) =
             (self.take_controller(), old_processor)
