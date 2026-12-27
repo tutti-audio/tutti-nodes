@@ -516,3 +516,15 @@ fn every_wrap_inside_a_block_ends_the_note_at_the_wrap() {
     assert_eq!(ons(&out), steps);
     assert_eq!(offs(&out), wraps);
 }
+
+/// Hold 2 is for whatever hold function the instrument has, so it is not taken as a pedal of the
+/// keys.
+#[test]
+fn hold_2_goes_through_and_leaves_the_key_set_alone() {
+    let mut arp = arp(ArpSettings::default());
+    let events = [(0, control(69, 127)), (0, on(60)), (10, off(60))];
+    let out = render(&mut arp, &Timing::Rate(100.0), &events, 3_000);
+    assert_eq!(out.first(), Some(&(0, control(69, 127))));
+    assert_eq!(ons(&out), [(0, 60)]);
+    no_stuck_note(&out);
+}

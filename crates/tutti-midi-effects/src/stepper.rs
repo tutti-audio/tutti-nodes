@@ -267,7 +267,7 @@ impl Stepper {
             _ => None,
         };
         match change {
-            // The pedals keep keys in the set; sent on, they would keep the steps' notes too.
+            // The two pedals MIDI defines to sustain keep keys in the set; Hold 2 goes through.
             Some((controller, value))
                 if controller == ControllerNumber::DAMPER_PEDAL
                     || controller == ControllerNumber::SOSTENUTO =>
