@@ -151,8 +151,7 @@ impl ControllersToCv {
         for &signal in &signals {
             match signal {
                 Signal::Controller(number)
-                    if is_ignored_by_midi2_receivers(number)
-                        || number.get() >= ControllerNumber::ALL_SOUND_OFF.get() =>
+                    if is_ignored_by_midi2_receivers(number) || number.is_channel_mode() =>
                 {
                     return Err(SignalError::NotAValue(number));
                 }
