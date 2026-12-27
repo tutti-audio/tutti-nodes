@@ -152,7 +152,8 @@ fn run(seed: u64) {
     let mut transport = TransportPublisher::new(stopped());
     let source = transport.source();
     let graph = RefCell::new(Graph::new());
-    // The frames rendered when a lower latency was committed with blocks rendered meanwhile.
+    // After a lowering that rendered blocks, and any lowerings since with none in between: the
+    // frames rendered then, and the last latency.
     let mut unsure_at = None;
     for _ in 0..STEPS {
         let rendered = graph.borrow().rendered;
@@ -185,8 +186,9 @@ fn run(seed: u64) {
             }
             _ => {
                 let latency = LATENCIES[random.below(LATENCIES.len() as u64) as usize];
-                // The one case the publisher cannot tell, as `change_latency` says: whether the
-                // lower graph has run. That change is left out.
+                // What `change_latency` says it cannot tell: whether the renderer took a graph
+                // committed with blocks rendered. A raise before any further block, also after
+                // later lowerings, is left out.
                 if unsure_at.is_some_and(|(at, lower)| at == rendered && latency > lower) {
                     continue;
                 }

@@ -826,3 +826,25 @@ fn a_latency_that_was_committed_counts_when_the_frame_counter_panics() {
     transport.advance(Frame::new(BLOCK));
     assert_eq!(transport.latency(), Samples::new(12_000));
 }
+
+/// The graph with 4800 ran and computed to frame 13312, and the one with 512 did not: the Play on
+/// frame 9600 was computed and stays there.
+#[test]
+fn a_latency_that_ran_counts_for_more_than_a_lower_one_that_did_not() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    let rendered = Cell::new(8_000);
+    let commit = || {
+        rendered.set(8_512);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || Frame::new(rendered.get());
+    transport
+        .change_latency(Samples::new(4_800), reachable, commit)
+        .unwrap();
+    change_latency(&mut transport, 512, 8_512);
+    change_latency(&mut transport, 9_600, 8_512);
+    assert!(!plays_on(&transport, 9_599));
+    assert!(plays_on(&transport, 9_600));
+}
