@@ -193,9 +193,7 @@ mod phaser;
 mod swept;
 mod vibrato;
 
-pub use feedback::{
-    FeedbackDelay, FeedbackDelayControls, FeedbackDelayError, GRID, SyncedFeedbackDelayControls,
-};
+pub use feedback::{FeedbackDelay, FeedbackDelayControls, GRID, SyncedFeedbackDelayControls};
 pub use phaser::{Phaser, PhaserControls, SyncedPhaserControls};
 pub use swept::{SweptDelay, SweptDelayControls, SyncedSweep, SyncedSweptDelayControls};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
@@ -205,7 +203,7 @@ pub use tutti_dsp_delay_line;
 /// The note lengths a [`NoteTimes`] is made of, re-exported.
 pub use tutti_dsp_delay_line::tutti_music;
 /// A delay time, in seconds or as note lengths.
-pub use tutti_dsp_delay_line::{DelayTime, NoteTimes};
+pub use tutti_dsp_delay_line::{DelayLayoutError, DelayTime, NoteTimes};
 /// The sweep settings of the chorus, flanger and phaser, re-exported.
 pub use tutti_dsp_time_varying_delay;
 /// How far a swept delay or a phaser moves.

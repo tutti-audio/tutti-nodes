@@ -9,8 +9,8 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_general_midi::master;
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
-    PrepareError, Processor, RelativeRate,
+    AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
+    PrepareContext, PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
@@ -510,6 +510,10 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         };
         Ok(ports.finish(InstrumentProcessor { patch, core }))
     }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        self.patch.take_work()
+    }
 }
 
 struct InstrumentProcessor<F, V: InstrumentVoice, R> {
@@ -919,7 +923,10 @@ impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
 {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let Self { patch, core } = self;
-        patch.read(|patch, context, feed| core.process(io, patch, context, feed));
+        let first = io.output_frame();
+        patch.read(first, |patch, context, feed| {
+            core.process(io, patch, context, feed);
+        });
         patch.report(core.table.iter().map(|played| &played.voice));
     }
 

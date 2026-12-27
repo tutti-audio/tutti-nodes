@@ -68,6 +68,8 @@ tutti-soundfont-file-testing.workspace = true
 # `Timed`, an event at a frame.
 tutti-events.workspace = true
 tutti-universal-sysex.workspace = true
+# Keeps what a test prepares a node with by hand.
+arc-lend.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
 # The examples play a note through a graph.

@@ -1,5 +1,5 @@
 //! A block of 64 frames of 80 looped stereo voices: of an instrument loaded whole, of the same
-//! streamed with every voice's pages in, and streamed with no feeder, so that every voice is
+//! streamed with every voice's pages in, and streamed with no work run, so that every voice is
 //! past what is in memory and late.
 
 use core::num::NonZeroUsize;
@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use criterion::{Criterion, criterion_group, criterion_main};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, EventInput, OutputFrame, RenderConfig};
-use tutti_nodes_contract::midi::{midi2_ump, note_number, timed};
-use tutti_nodes_sfz::{
-    LoadSfz, LoadedSfz, SfzConfig, SfzFeeder, SfzHandle, SfzNode, StreamSettings, VoiceFilled,
+use tutti_graph_node::tutti_rt_notify::Notifiers;
+use tutti_graph_node::{
+    Alignment, Arrival, BackgroundWork, Due, EventInput, Node, OutputFrame, RenderConfig,
+    WorkContext,
 };
+use tutti_nodes_contract::midi::{midi2_ump, note_number, timed};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode, StreamSettings};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::midi1::MidiChannel;
@@ -66,6 +68,7 @@ struct Played {
     events: EventInput,
     frame: u64,
     handle: SfzHandle<f32>,
+    work: Option<Box<dyn BackgroundWork>>,
 }
 
 impl Played {
@@ -86,6 +89,7 @@ impl Played {
             events,
             frame: 0,
             handle,
+            work: node.take_work(),
         }
     }
 
@@ -134,25 +138,30 @@ fn loaded(streamed: bool) -> Arc<LoadedSfz<f32>> {
     load.run().expect("an instrument")
 }
 
-fn run_dry(feeder: &mut SfzFeeder) {
-    while matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {}
+fn run_dry(work: &mut dyn BackgroundWork) {
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, _listener) = notifiers.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    while matches!(work.due(&mut cx), Due::Now { .. }) {
+        work.step(&mut cx).expect("files that read");
+    }
 }
 
-/// 80 voices sounding and past the frames in memory, with their pages where `feeder` reads for
-/// them.
-fn playing(streamed: bool, fed: bool) -> (Played, Option<SfzFeeder>) {
+/// 80 voices sounding and past the frames in memory, with their pages where the node's work
+/// reads for them.
+fn playing(streamed: bool, fed: bool) -> (Played, Option<Box<dyn BackgroundWork>>) {
     let mut played = Played::new(loaded(streamed));
-    let mut feeder = played.handle.feeder().filter(|_| fed);
+    let mut work = played.work.take().filter(|_| fed);
     played.block(true);
     // Past the head and into the loop.
     for _ in 0..1_000 {
-        if let Some(feeder) = &mut feeder {
-            run_dry(feeder);
+        if let Some(work) = &mut work {
+            run_dry(work.as_mut());
         }
         played.block(false);
     }
     assert_eq!(played.sounding(), VOICES as u32);
-    (played, feeder)
+    (played, work)
 }
 
 fn blocks(c: &mut Criterion) {
@@ -161,15 +170,15 @@ fn blocks(c: &mut Criterion) {
         ("paged", true, true),
         ("late", true, false),
     ] {
-        let (mut played, mut feeder) = playing(streamed, fed);
+        let (mut played, mut work) = playing(streamed, fed);
         let missing = played.missing();
-        // The block is timed, and the feeder's steps between two blocks are not.
+        // The block is timed, and the work's steps between two blocks are not.
         c.bench_function(&format!("80 voices, {name}"), |b| {
             b.iter_custom(|blocks| {
                 let mut taken = Duration::ZERO;
                 for _ in 0..blocks {
-                    if let Some(feeder) = &mut feeder {
-                        run_dry(feeder);
+                    if let Some(work) = &mut work {
+                        run_dry(work.as_mut());
                     }
                     let from = Instant::now();
                     played.block(false);
@@ -179,8 +188,8 @@ fn blocks(c: &mut Criterion) {
             });
         });
         // Only the late voices miss frames.
-        if let Some(feeder) = &mut feeder {
-            run_dry(feeder);
+        if let Some(work) = &mut work {
+            run_dry(work.as_mut());
         }
         played.block(false);
         assert_eq!(played.missing() > missing, streamed && !fed, "{name}");

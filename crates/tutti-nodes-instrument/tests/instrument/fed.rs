@@ -5,14 +5,16 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_graph_node::{
+    BackgroundWork, Due, Node, PrepareContext, PrepareError, WorkContext, WorkError,
+};
 use tutti_nodes_contract::Instance;
 use tutti_nodes_instrument::{
     Instrument, InstrumentControls, InstrumentPatch, InstrumentVoice, PatchReader, VoiceChannel,
     VoiceFeed, VoiceOutputs,
 };
 use tutti_ump::midi2::{ControlValue, Velocity};
-use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
+use tutti_units::{Amplitude, Frame, SampleRate, Samples, Semitones};
 use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, Patch, VoicePitch};
 
 use crate::support::{Level, One, on, rules, streams};
@@ -31,6 +33,8 @@ struct Fed {
 /// What the voices and their feed saw.
 #[derive(Default)]
 struct Seen {
+    /// The first frame the reader was given last.
+    first: AtomicUsize,
     /// A bit for each voice number one call of `before` was given.
     numbers: AtomicUsize,
     /// The calls of `before` that were not given every voice.
@@ -147,7 +151,15 @@ impl InstrumentPatch<Fed> for Feed {
 }
 
 impl PatchReader<Fed> for Feed {
-    fn read<R>(&mut self, block: impl FnOnce(&dyn Patch, &(), &mut dyn VoiceFeed<Fed>) -> R) -> R {
+    fn read<R>(
+        &mut self,
+        first: Frame,
+        block: impl FnOnce(&dyn Patch, &(), &mut dyn VoiceFeed<Fed>) -> R,
+    ) -> R {
+        // A test's frames are far within `usize`.
+        self.seen
+            .first
+            .store(first.get() as usize, Ordering::Relaxed);
         block(&One, &(), self)
     }
 }
@@ -200,6 +212,51 @@ fn a_block_renders_in_the_pieces_the_feed_asks_for() {
     assert_eq!(feed.seen.longest.load(Ordering::Relaxed), 7);
     // Three blocks of 64 frames, ten pieces each.
     assert_eq!(feed.seen.calls.load(Ordering::Relaxed), 30);
+}
+
+/// The reader is given the first frame of each block, from which it says what it plays.
+#[test]
+fn the_reader_is_given_the_blocks_first_frame() {
+    let feed = feed(1, 0);
+    streams::<f64>(Instance::new(fed(&feed).0), 3);
+    // Three blocks of 64 frames.
+    assert_eq!(feed.seen.first.load(Ordering::Relaxed), 128);
+}
+
+/// A [`Feed`] with work of its own.
+struct Working(Feed);
+
+/// Work with nothing to do, ever.
+struct Over;
+
+impl BackgroundWork for Over {
+    fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
+        Due::Done
+    }
+
+    fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
+        Ok(())
+    }
+}
+
+impl InstrumentPatch<Fed> for Working {
+    type Reader = Feed;
+
+    fn reader(&self, _: &mut PrepareContext<'_>, _: NonZeroUsize) -> Result<Feed, PrepareError> {
+        Ok(self.0.clone())
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        Some(Box::new(Over))
+    }
+}
+
+#[test]
+fn the_node_hands_on_the_patchs_work() {
+    let (mut node, _) = Instrument::new(rules(1), Working(feed(1, 0)), Fed::default());
+    assert!(Node::<f32>::take_work(&mut node).is_some());
+    let mut without = fed(&feed(1, 0)).0;
+    assert!(Node::<f32>::take_work(&mut without).is_none());
 }
 
 /// The frames a voice gives without what it reads are counted on the node.

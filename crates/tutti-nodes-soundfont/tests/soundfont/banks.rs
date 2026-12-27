@@ -8,7 +8,9 @@ use std::sync::{Arc, Weak};
 use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, OutputFrame, PrepareError, RenderConfig};
+use tutti_graph_node::{
+    Alignment, Arrival, BackgroundWork, Node, OutputFrame, PrepareError, RenderConfig,
+};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, timed};
 use tutti_nodes_soundfont::{
     BanksInUse, SoundFontHandle, SoundFontInstrument, soundfont_instrument,
@@ -19,7 +21,7 @@ use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, Samples};
 
 use crate::support::{
-    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, rules, zone,
+    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, rules, serve, zone,
 };
 
 /// The blocks by which every gain has arrived and a released note has ended.
@@ -38,20 +40,36 @@ struct Played {
     node: SoundFontInstrument,
     handle: SoundFontHandle,
     rig: NodeRig<f64>,
+    /// The node's work, which [`serve`](Self::serve) runs as a graph would.
+    work: Box<dyn BackgroundWork>,
     frame: u64,
 }
 
 impl Played {
     fn new(bank: Arc<Bank>) -> Self {
-        let (mut node, handle) = soundfont_instrument(rules(), bank);
-        let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
-        rig.honour_idle(true);
+        let (node, handle) = soundfont_instrument(rules(), bank);
+        let mut played = Self::over(node, handle, 0);
+        played.rig.honour_idle(true);
+        played
+    }
+
+    /// Prepares `node`, whose first block here is at `frame`.
+    fn over(mut node: SoundFontInstrument, handle: SoundFontHandle, frame: u64) -> Self {
+        let rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+        let work = Node::<f64>::take_work(&mut node).expect("a node rendered live has work");
         Self {
             node,
             handle,
             rig,
-            frame: 0,
+            work,
+            frame,
         }
+    }
+
+    /// Runs the node's work until it has nothing to do at once.
+    fn work(&mut self) {
+        let failures = serve(self.work.as_mut());
+        assert!(failures.is_empty(), "{failures:?}");
     }
 
     /// Runs a block with `events` at its first frame, and returns its last frame's left sample.
@@ -120,12 +138,12 @@ impl Played {
         weak
     }
 
-    /// Collects twice with a block between: the second frees what the first let go of, which the
-    /// block before it may have borrowed.
-    fn collect(&mut self) {
-        self.handle.collect();
+    /// Runs the work twice with a block between: the second frees what the first let go of, which
+    /// the block before it may have borrowed.
+    fn let_go(&mut self) {
+        self.work();
         self.block(&[]);
-        self.handle.collect();
+        self.work();
     }
 }
 
@@ -161,12 +179,12 @@ fn a_bank_is_let_go_after_its_last_note_and_not_before() {
     let mut played = Played::new(first);
     let note = played.steady(&[on(0, 60, 127)]);
     let second = played.set(quarter());
-    played.collect();
+    played.let_go();
     assert!(weak.upgrade().is_some(), "its note sounds");
     near(played.steady(&[]), note, "the note");
 
     near(played.steady(&[off(0, 60)]), 0.0, "released");
-    played.collect();
+    played.let_go();
     assert!(weak.upgrade().is_none(), "no note sounds it");
     assert!(second.upgrade().is_some(), "new notes sound it");
 }
@@ -182,13 +200,13 @@ fn a_pedalled_note_keeps_its_own_bank_and_no_later_one() {
     let second = played.set(quarter());
     played.block(&[]);
     let third = played.set(quarter());
-    played.collect();
+    played.let_go();
     assert!(weak.upgrade().is_some(), "the pedalled note's");
     assert!(second.upgrade().is_none(), "no note sounded it");
     assert!(third.upgrade().is_some(), "new notes sound it");
 
     near(played.steady(&[control(0, 64, 0)]), 0.0, "the pedal is up");
-    played.collect();
+    played.let_go();
     assert!(weak.upgrade().is_none());
 }
 
@@ -201,26 +219,48 @@ fn a_bank_set_before_the_node_has_run_waits_and_the_latest_wins() {
     played.handle.set(Arc::clone(&waiting));
     let latest = quarter();
     let set = played.handle.set(Arc::clone(&latest));
-    let back = played.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &waiting));
-    // The test's, the handle's and the one that waits.
-    assert_eq!(Arc::strong_count(&latest), 3, "still waiting");
+    // The latest took its place, and nothing else keeps it.
+    assert_eq!(Arc::strong_count(&waiting), 1);
+    // The test's and the one that waits.
+    assert_eq!(Arc::strong_count(&latest), 2, "still waiting");
 
-    // Nothing but `collect` installs it.
+    // Nothing but the work installs it.
     played.block(&[]);
     near(
         played.steady(&[on(0, 60, 127)]),
         one_note(),
         "the bank before",
     );
-    assert!(!played.handle.applied().has_reached(set));
-    played.handle.collect();
+    assert!(!played.handle.running().generation.has_reached(set));
+    played.work();
     near(
         played.steady(&[on(0, 62, 127)]),
         1.5 * one_note(),
         "and now the latest",
     );
-    assert!(played.handle.applied().has_reached(set));
+    assert!(played.handle.running().generation.has_reached(set));
+}
+
+/// A bank is running once a block ran with it, not when the node is prepared, and stays running
+/// since that block when the node is prepared again.
+#[test]
+fn a_bank_runs_since_the_first_block_that_ran_with_it() {
+    let (node, mut handle) = soundfont_instrument(rules(), half());
+    let set = handle.set(quarter());
+    let mut played = Played::over(node, handle, 1_000);
+    assert!(!played.handle.running().generation.has_reached(set));
+    played.block(&[]);
+    let running = played.handle.running();
+    assert!(running.generation.has_reached(set));
+    assert_eq!(running.since, Frame::new(1_000));
+
+    let Played {
+        node, handle, rig, ..
+    } = played;
+    drop(rig);
+    let mut played = Played::over(node, handle, 5_000);
+    played.block(&[]);
+    assert_eq!(played.handle.running(), running);
 }
 
 #[test]
@@ -235,7 +275,7 @@ fn a_sleeping_node_takes_a_bank_set_meanwhile() {
     // It took that table, so the next does not wait: one more block has it.
     let next = played.handle.set(quarter());
     played.block(&[]);
-    assert!(played.handle.applied().has_reached(next));
+    assert!(played.handle.running().generation.has_reached(next));
 }
 
 #[test]
@@ -280,7 +320,7 @@ fn a_second_processor_is_refused_by_name() {
     assert!(reason.is::<BanksInUse>(), "{reason}");
 
     let Played {
-        mut node,
+        node,
         mut handle,
         rig,
         ..
@@ -290,13 +330,7 @@ fn a_second_processor_is_refused_by_name() {
     let second = quarter();
     handle.set(Arc::clone(&second));
     handle.set(Arc::clone(&second));
-    let rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
-    let mut played = Played {
-        node,
-        handle,
-        rig,
-        frame: 0,
-    };
+    let mut played = Played::over(node, handle, 0);
     near(
         played.steady(&[on(0, 60, 127)]),
         0.5 * one_note(),

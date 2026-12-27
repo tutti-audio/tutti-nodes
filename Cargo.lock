@@ -2576,7 +2576,6 @@ dependencies = [
  "assert_no_alloc",
  "serde",
  "serde_json",
- "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -3050,6 +3049,7 @@ dependencies = [
 name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "bytemuck",
  "thiserror",
@@ -3138,6 +3138,7 @@ dependencies = [
  "tutti-dsp-paging",
  "tutti-dsp-sample",
  "tutti-flac",
+ "tutti-graph-node",
  "tutti-mp3",
  "tutti-rt-lock",
  "tutti-rt-panic",
