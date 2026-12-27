@@ -10,7 +10,7 @@ use core::num::NonZeroUsize;
 use tutti_general_midi::mpe::{Changes, Receiver};
 use tutti_general_midi::receiver::Config;
 use tutti_midi_receiver::{
-    ChannelSettings, Event, NoteControl, NoteEvent, Receiver as ChannelVoices,
+    ChannelSettings, Event, LiftedPedals, NoteControl, NoteEvent, Receiver as ChannelVoices,
 };
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::{self, NoteNumber};
@@ -297,22 +297,11 @@ impl Device {
         let _ = self.heard();
     }
 
-    /// Releases every note, as for an input that went quiet. Returns the damper and the
-    /// sostenuto, each with the channels it came up on.
-    pub(crate) fn turn_voices_off(&mut self) -> [(ControllerNumber, Set<MidiChannel>); 2] {
-        let pedals = [ControllerNumber::DAMPER_PEDAL, ControllerNumber::SOSTENUTO];
-        let down = pedals.map(|pedal| (pedal, self.down(pedal)));
-        self.receiver.turn_voices_off();
+    /// Releases every note, as for an input that went quiet. Returns the pedals that came up.
+    pub(crate) fn turn_voices_off(&mut self) -> LiftedPedals {
+        let lifted = self.receiver.turn_voices_off();
         let _ = self.heard();
-        down.map(|(pedal, down)| (pedal, down.difference(self.down(pedal))))
-    }
-
-    /// The channels whose settings read `pedal` on.
-    fn down(&self, pedal: ControllerNumber) -> Set<MidiChannel> {
-        let channels = self.channels();
-        MidiChannel::all()
-            .filter(|&each| channels.channel(each).controller(pedal).to_u7().is_on())
-            .collect()
+        lifted
     }
 
     /// The power-up state: the stored tuning programs are kept, but program 0 of bank 0 holds

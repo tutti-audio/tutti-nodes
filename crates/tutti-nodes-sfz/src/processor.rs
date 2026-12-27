@@ -864,7 +864,11 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         let lifted = self.device.turn_voices_off();
         self.release_keys(files, frame, MidiChannel::all().collect());
         // Its pedals come up with it, which is a move of each to what reads it.
-        for (pedal, channels) in lifted {
+        let pedals = [
+            (ControllerNumber::DAMPER_PEDAL, lifted.damper),
+            (ControllerNumber::SOSTENUTO, lifted.sostenuto),
+        ];
+        for (pedal, channels) in pedals {
             let number = SourceNumber::new(u16::from(pedal.get()));
             for channel in channels {
                 let reached = self.device.zone_of(channel);
