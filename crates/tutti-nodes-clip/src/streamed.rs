@@ -406,6 +406,7 @@ impl<F: Float> StreamedClip<F> {
             values: shared.values.clone(),
             cues: cues.clone(),
             at: at.clone(),
+            rendered: Frame::ZERO,
             window,
             rate: session,
             spans: Vec::new(),
@@ -516,7 +517,8 @@ pub enum Filled {
 /// Your program runs it. It starts no thread, and each [`fill`](Self::fill) is one bounded step, at
 /// most one page read. It reads the transport and the value the node reads, and where the node is,
 /// so you need not tell it of a seek or a `set`. It plans again only when one of these changes, so
-/// the calls between two blocks plan once.
+/// the calls between two blocks plan once. A frame given to [`advance_to`](Self::advance_to) counts
+/// as where the node is.
 ///
 /// # Examples
 ///
@@ -574,7 +576,8 @@ pub enum Filled {
 ///
 /// # Exporting to a file
 ///
-/// An offline render fills until [`Filled::Ready`] before each block. It has succeeded only if no
+/// An offline render [advances](Self::advance_to) and fills until [`Filled::Ready`] before each
+/// block. It has succeeded only if no
 /// feeder faulted and [`StreamedClipReadings::missing`](crate::StreamedClipReadings::missing) did
 /// not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
@@ -584,6 +587,8 @@ pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     cues: Publisher<Cues>,
     /// Where the node is: see [`Paged`].
     at: Gauge<u64>,
+    /// The frame of the last [`advance_to`](ClipFeeder::advance_to).
+    rendered: Frame,
     /// The output frames planned ahead.
     window: u64,
     rate: SampleRate,
@@ -766,7 +771,41 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
 
     /// The output frame the node is at.
     fn node(&self) -> Frame {
-        Frame::new(self.at.get().saturating_sub(1))
+        Frame::new(self.at.get().saturating_sub(1)).max(self.rendered)
+    }
+
+    /// Says that the graph has rendered all frames before `frame`, so that nothing before it is
+    /// loaded.
+    ///
+    /// The node says itself how far it is, but only when it renders: a new one and one that rests
+    /// between two sounds do not. Call this before [`fill`](Self::fill) if you add a clip, or move
+    /// one, while the transport plays. Otherwise its first frames there are silent, until it has
+    /// rendered a block and more pages are filled.
+    ///
+    /// Count the frames that come out of the graph, with the same `frame` until it has rendered
+    /// more. In a graph with latency, every clip is ahead of that by the latency, which the feeder
+    /// knows once the node has rendered. So if the latency is about as long as the lookahead, the
+    /// first blocks of a new clip can still miss frames.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+    /// use tutti_nodes_clip::{ClipFeeder, FeedError, Filled};
+    /// use tutti_units::Frame;
+    ///
+    /// /// Loads all that the next block of an offline render needs.
+    /// fn load(
+    ///     feeder: &mut ClipFeeder<f32, MemorySource>,
+    ///     frames_rendered: u64,
+    /// ) -> Result<(), FeedError> {
+    ///     feeder.advance_to(Frame::new(frames_rendered));
+    ///     while matches!(feeder.fill()?, Filled::Read { .. }) {}
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn advance_to(&mut self, frame: Frame) {
+        self.rendered = frame;
     }
 
     /// Loads one step of what the lookahead reads: at most one page read and sent.

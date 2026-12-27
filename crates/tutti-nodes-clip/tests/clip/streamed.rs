@@ -921,3 +921,48 @@ fn every_segment_of_a_long_map_is_loaded() {
     }
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
+
+/// The first channel of the block of `frames` frames at output frame `at`.
+fn block_at(rig: &mut NodeRig<f32>, at: usize, frames: usize) -> Vec<f32> {
+    let output = OutputFrame::new(Frame::new(at as u64), Alignment::ZERO, Arrival::ZERO);
+    rig.run(Samples::new(frames), output).unwrap();
+    let [port] = rig.declaration().audio_outputs().indices().unwrap();
+    rig.audio_output(port).plane(0).to_vec()
+}
+
+/// A clip that comes, or is moved, under a transport that has played for long has its first pages
+/// there, once the feeder knows how far the graph is.
+#[test]
+fn a_clip_that_comes_while_it_plays_misses_nothing() {
+    const NOW: usize = 200_000;
+    let take = take(480_000);
+    let layout = SampleLayout::new(Samples::new(480_000)).unwrap();
+    let config = RenderConfig::default();
+    let transport = Publisher::new(playing(0, 0.0));
+    let (mut memory, mut memory_handle) = Clip::new(&config, ChannelMap::STEREO, &transport);
+    let audio = ClipAudio::Float(Arc::clone(&take));
+    let value = ClipValue::new(audio, layout, Beat::ZERO);
+    memory_handle.set(value).unwrap();
+    let mut memory = NodeRig::prepare(&mut memory, config).unwrap();
+    let expected = block_at(&mut memory, NOW, 512);
+    assert!(expected.iter().any(|x| x.abs() > 0.1));
+
+    for is_moved in [false, true] {
+        let source = MemorySource::new(Arc::clone(&take));
+        let at = playing(0, 0.0);
+        let mut streamed = streaming(ChannelMap::STEREO, source, 1_024, at);
+        let mut rig = NodeRig::prepare(&mut streamed.node, config).unwrap();
+        if is_moved {
+            let far = ClipValue::streamed(layout, Beat::new(1_000.0));
+            streamed.handle.set(far).unwrap();
+            load(&mut streamed.feeder);
+            assert_eq!(block_at(&mut rig, 0, 512), [0.0; 512]);
+        }
+        let now = ClipValue::streamed(layout, Beat::ZERO);
+        streamed.handle.set(now).unwrap();
+        streamed.feeder.advance_to(Frame::new(NOW as u64));
+        load(&mut streamed.feeder);
+        assert_eq!(block_at(&mut rig, NOW, 512), expected, "moved: {is_moved}");
+        assert_eq!(streamed.handle.readings.missing.get().lost, 0);
+    }
+}
