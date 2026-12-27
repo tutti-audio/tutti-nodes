@@ -1,10 +1,10 @@
 //! A voice's pitch in semitones, MIDI note numbers and fractions of them: the note's
-//! ([`NotePitch`]) and a glide.
+//! ([`VoicePitch`]) and a glide.
 
 use tutti_dsp_interpolation::Ramp;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_units::{SampleRate, Samples, Semitones};
-use tutti_voice_allocation::{Glide, NotePitch};
+use tutti_voice_allocation::{Glide, VoicePitch};
 
 /// The frequency in hertz of `pitch` in equal temperament with A4 (note 69) at 440 Hz.
 pub(crate) fn hertz(pitch: f64) -> f64 {
@@ -14,7 +14,7 @@ pub(crate) fn hertz(pitch: f64) -> f64 {
 /// A note's pitch and the glide towards it.
 #[derive(Clone, Debug)]
 pub(crate) struct GlidingPitch {
-    note: NotePitch,
+    note: VoicePitch,
     /// The glide, and the rate, of a note no frame of which has been rendered: where it starts
     /// follows what the note is told.
     pending_glide: Option<(Glide, SampleRate)>,
@@ -28,7 +28,7 @@ impl GlidingPitch {
         // A4 is note 69.
         let a4 = NoteNumber::masked(69);
         Self {
-            note: NotePitch::new(a4, Semitones::new(0.0)),
+            note: VoicePitch::new(a4, Semitones::new(0.0)),
             pending_glide: None,
             glide: Ramp::new(0.0),
         }
@@ -43,7 +43,7 @@ impl GlidingPitch {
         glide: Option<Glide>,
         rate: SampleRate,
     ) {
-        self.note = NotePitch::new(key, tune);
+        self.note = VoicePitch::new(key, tune);
         self.pending_glide = glide.map(|glide| (glide, rate));
         self.glide = Ramp::new(0.0);
         self.restart_glide();

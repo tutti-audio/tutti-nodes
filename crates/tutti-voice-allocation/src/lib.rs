@@ -101,7 +101,7 @@ mod voicing;
 pub use edge::{FrameClock, Input, InputReader, ReadPacket};
 pub use note_id::NoteId;
 pub use phase::Phase;
-pub use pitch::NotePitch;
+pub use pitch::VoicePitch;
 pub use table::{NoteStart, NoteVoice, VoiceTable};
 /// The General MIDI settings, such as programs and controllers, re-exported.
 pub use tutti_general_midi;

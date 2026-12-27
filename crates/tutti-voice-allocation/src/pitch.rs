@@ -1,4 +1,4 @@
-//! [`NotePitch`], the pitch of one note.
+//! [`VoicePitch`], the pitch of one note.
 
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Semitones;
@@ -17,11 +17,11 @@ use crate::Glide;
 /// ```
 /// use tutti_midi1::channel_voice::NoteNumber;
 /// use tutti_units::Semitones;
-/// use tutti_voice_allocation::{Glide, NotePitch};
+/// use tutti_voice_allocation::{Glide, VoicePitch};
 ///
 /// let key = |number| NoteNumber::new(number).unwrap();
 /// // A note a quarter tone above middle C.
-/// let mut pitch = NotePitch::new(key(60), Semitones::new(0.5));
+/// let mut pitch = VoicePitch::new(key(60), Semitones::new(0.5));
 /// assert_eq!(pitch.pitch(), Semitones::new(60.5));
 ///
 /// // A glide from the C below starts 12.5 semitones under it.
@@ -37,17 +37,17 @@ use crate::Glide;
 /// assert_eq!(pitch.pitch(), Semitones::new(60.0));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NotePitch {
+pub struct VoicePitch {
     key: NoteNumber,
     tune: Semitones,
     own_pitch: Option<Semitones>,
 }
 
-impl NotePitch {
+impl VoicePitch {
     /// Creates the pitch of a note of `key`, `tune` away from equal temperament, told no pitch of
     /// its own.
     ///
-    /// See [`NotePitch`] for an example.
+    /// See [`VoicePitch`] for an example.
     #[must_use]
     pub const fn new(key: NoteNumber, tune: Semitones) -> Self {
         Self {

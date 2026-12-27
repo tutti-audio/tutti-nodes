@@ -14,8 +14,8 @@ use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, NotePitch, Patch,
-    ReadPacket, ReleasedOrder, Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
+    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, ReadPacket,
+    ReleasedOrder, Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoicePitch,
     VoiceSpec,
 };
 
@@ -62,7 +62,7 @@ impl Default for Filter {
 pub(crate) struct Current {
     id: VoiceId,
     pub(crate) channel: MidiChannel,
-    pitch: NotePitch,
+    pitch: VoicePitch,
     pub(crate) released: bool,
 }
 
@@ -196,7 +196,7 @@ fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
     let note = Current {
         id,
         channel,
-        pitch: NotePitch::new(key, tune),
+        pitch: VoicePitch::new(key, tune),
         released: false,
     };
     let struck = Struck {
@@ -243,7 +243,7 @@ fn apply(
             glide,
             ..
         } => {
-            note.pitch = NotePitch::new(key, tune);
+            note.pitch = VoicePitch::new(key, tune);
             // A releasing voice that is moved leaves its release.
             note.released = false;
             expression(voice, Expression::Clear);
@@ -281,7 +281,7 @@ fn apply(
 impl Current {
     /// The note at its key's own pitch, as [`VoiceCommand::ResetPitches`] leaves it.
     fn reset_pitch(&mut self) {
-        self.pitch = NotePitch::new(self.pitch.key(), Semitones::new(0.0));
+        self.pitch = VoicePitch::new(self.pitch.key(), Semitones::new(0.0));
     }
 }
 

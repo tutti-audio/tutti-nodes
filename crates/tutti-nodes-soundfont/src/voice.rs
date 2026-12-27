@@ -15,7 +15,7 @@ use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
 use tutti_voice_allocation::{
-    self as allocation, ControllerState, NoteControl, NotePitch, NoteStart, NoteVoice,
+    self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice, VoicePitch,
 };
 
 use crate::banks::BankTable;
@@ -81,7 +81,7 @@ fn unrouted<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> Unrouted<'a> {
 /// What of the note the voice is told, which its [`Voice`] reads when it starts.
 #[derive(Clone, Copy, Debug)]
 struct Note {
-    pitch: NotePitch,
+    pitch: VoicePitch,
     velocity: U7,
     pressure: U7,
     released: bool,
@@ -262,7 +262,7 @@ impl SoundFontVoice {
             voice: Voice::new(VoiceSettings { sample_rate: rate }),
             rate,
             note: Note {
-                pitch: NotePitch::new(NoteNumber::MIN, Semitones::new(0.0)),
+                pitch: VoicePitch::new(NoteNumber::MIN, Semitones::new(0.0)),
                 velocity: U7::MIN,
                 pressure: U7::MIN,
                 released: false,
@@ -423,7 +423,7 @@ impl NoteVoice for SoundFontVoice {
     fn start(&mut self, note: &NoteStart, banks: &BankTable) {
         self.silence();
         self.note = Note {
-            pitch: NotePitch::new(note.key, note.tune),
+            pitch: VoicePitch::new(note.key, note.tune),
             velocity: note.velocity.to_note_on_u7(),
             pressure: U7::MIN,
             released: false,
@@ -445,7 +445,7 @@ impl NoteVoice for SoundFontVoice {
         velocity: Velocity,
         glide: Option<allocation::Glide>,
     ) {
-        self.note.pitch = NotePitch::new(key, tune);
+        self.note.pitch = VoicePitch::new(key, tune);
         self.note.velocity = velocity.to_note_on_u7();
         self.note.released = false;
         if self.waiting.is_some() {
