@@ -54,6 +54,11 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     /// as in an offline render.
     fn load(&mut self, _from: Frame) {}
 
+    /// Whether nothing can sound until someone asks for it anew, so that the node may sleep.
+    fn is_lost(&self) -> bool {
+        false
+    }
+
     /// Says that `frames` frames of a block were silent for want of pages.
     fn missed(&mut self, _frames: usize) {}
 
@@ -226,6 +231,10 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
             .as_slice()
             .iter()
             .all(|span| present(self.pages.slots(), page, span))
+    }
+
+    fn is_lost(&self) -> bool {
+        self.state.is_lost()
     }
 
     fn ready(&mut self, transport: &Transport, value: u64, stopped: bool, starved: bool) -> bool {

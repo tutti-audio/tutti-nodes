@@ -460,7 +460,8 @@ impl Node<f32> for Counted {
     }
 }
 
-/// The blocks of a failed clip that miss their frames do not wake its work.
+/// A failed clip with nothing loaded costs nothing: its node is not called, so it counts no more
+/// frames, and no block of it wakes its work.
 #[test]
 fn a_failed_clip_is_not_woken_by_its_blocks() {
     let mut app = App::new(RenderMode::Realtime);
@@ -480,7 +481,7 @@ fn a_failed_clip_is_not_woken_by_its_blocks() {
     let before = asked.load(SeqCst);
     let starved = controls.losses().starved;
     app.run(100);
-    assert!(controls.losses().starved.get() >= starved.get() + 90 * BLOCK);
+    assert_eq!(controls.losses().starved, starved, "the node was called");
     let asks = asked.load(SeqCst) - before;
     assert!(asks <= 2, "asked {asks} times over 100 blocks");
 }

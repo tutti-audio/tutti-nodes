@@ -805,7 +805,13 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Playing<F, M, E> {
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sound` says. A clip that is not prepared yet goes on
         // looking for its pages.
-        if ready && self.voice.quiet >= AHEAD {
+        if self.material.is_lost() && self.voice.quiet >= AHEAD {
+            // A failed clip with nothing loaded costs nothing until a retry sends it pages, or
+            // a new transport or config is heard of.
+            self.sleep = Sleep::UNTIL_NEWS;
+            self.voice.clear();
+            io.report_idle();
+        } else if ready && self.voice.quiet >= AHEAD {
             let lead = self.material.lead();
             let sleep = Sleep::after(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {

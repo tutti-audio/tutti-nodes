@@ -334,9 +334,11 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Returns why the clip's source cannot be read, or `None` while it can.
     ///
     /// A clip that has failed plays what it had loaded, then silence, and costs the graph no work
-    /// until [`retry`](Self::retry). Its graph reports the same error once, as it happens, among
-    /// the failures of the nodes' work; this is the state now, and also what an offline render
-    /// has.
+    /// until [`retry`](Self::retry). One that failed before it had loaded anything is not called
+    /// by the graph either, and counts nothing as starved.
+    ///
+    /// Its graph reports the same error once, as it happens, among the failures of the nodes' work;
+    /// this is the state now, and also what an offline render has.
     #[must_use]
     pub fn fault(&self) -> Option<WorkError> {
         let stream = &self.controls.stream;

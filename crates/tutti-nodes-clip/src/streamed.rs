@@ -49,6 +49,11 @@ pub(crate) struct StreamState {
 
 impl StreamState {
     /// For the audio thread, which does not wake the work of a clip that has failed.
+    /// Whether nothing can sound until a retry: failed, with no page held.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.is_failed() && !self.is_retrying() && self.memory.load(Ordering::Relaxed) == 0
+    }
+
     pub(crate) fn is_failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
