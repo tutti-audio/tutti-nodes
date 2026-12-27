@@ -15,7 +15,7 @@
 //! sounds, and on the frame of the jump they change places. A head reads only its own side of a
 //! jump: it goes on along its line past one, which is the side that fades.
 
-use crate::check::Prepared;
+use crate::check::PreparedConfig;
 use crate::material::Material;
 use crate::place::{State, next_sound, place, place_from};
 use crate::processor::{AHEAD, Block, Engine, Roll, Side};
@@ -127,7 +127,7 @@ fn faded(at: i64, from: i64) -> f64 {
 /// The place of one frame of the path, as the clip and the transport give it.
 struct Path<'a, F: Float, A> {
     transport: &'a Transport,
-    clip: &'a Prepared<F, A>,
+    clip: &'a PreparedConfig<F, A>,
     anchor: Anchor,
 }
 
@@ -237,8 +237,9 @@ pub(crate) struct Vocoded<F: Float + FftFloat> {
 }
 
 /// Whether the transients of `clip` are looked for.
-fn detects<F: Float, A>(clip: &Prepared<F, A>) -> bool {
-    clip.reach.is_some_and(|reach| reach.detects)
+fn detects<F: Float, A>(clip: &PreparedConfig<F, A>) -> bool {
+    clip.vocoder_read_range
+        .is_some_and(|read_range| read_range.has_transient_detector)
 }
 
 /// Whether frames `hop` apart, of `length` frames, follow a path moved under them by `moved` source
@@ -310,7 +311,7 @@ struct Scout {
 const SCOUTED: usize = 4;
 
 /// Whether the time map of `clip` has more than one segment, between which it may jump.
-fn warps<F: Float, A>(clip: &Prepared<F, A>) -> bool {
+fn warps<F: Float, A>(clip: &PreparedConfig<F, A>) -> bool {
     match &clip.map {
         None => false,
         Some(ClipMap::Seconds(map)) => map.segments().len() > 1,
@@ -406,7 +407,7 @@ impl<F: Float + FftFloat> Head<F> {
         rate: SampleRate,
         offset: HopOffset,
     ) -> Self {
-        let geometry = settings.geometry(rate);
+        let geometry = settings.geometry_at(rate);
         let length = geometry.geometry().length().get();
         let hop = geometry.geometry().hop().get();
         let capacity = (2 * AHEAD + 2 * hop).next_power_of_two();
@@ -853,7 +854,7 @@ impl<F: Float + FftFloat> Head<F> {
 
     /// Forgets the transients ahead where a change moved the path they were given for, though not
     /// what is read now: the detector looks again.
-    fn check_ahead<A>(&mut self, transport: &Transport, clip: &Prepared<F, A>) {
+    fn check_ahead<A>(&mut self, transport: &Transport, clip: &PreparedConfig<F, A>) {
         if self.stage != Stage::Primed {
             return;
         }
@@ -898,7 +899,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         offset: HopOffset,
         late: CounterWriter<Losses>,
     ) -> Self {
-        let geometry = settings.geometry(rate);
+        let geometry = settings.geometry_at(rate);
         let length = geometry.geometry().length().get();
         let hop = geometry.geometry().hop().get();
         // The frames over the first output composed ahead, `BRIDGE_STEPS` a hop.
@@ -911,7 +912,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
             switched: None,
             prepared: None,
             scout: None,
-            ahead: settings.reach(true).lead as u64 + 2 * hop as u64,
+            ahead: settings.read_range(true).priming_frames as u64 + 2 * hop as u64,
             moved: false,
             hint: 0,
             length,
@@ -1022,7 +1023,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         }
         let clip = source.path.clip;
         let reader = if side.run_on {
-            &clip.run_on
+            &clip.reader_to_file_end
         } else {
             &clip.reader
         };
@@ -1048,7 +1049,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         &mut self,
         material: &mut M,
         block: &Block<'_, F, M::Audio>,
-        clip: &Prepared<F, M::Audio>,
+        clip: &PreparedConfig<F, M::Audio>,
     ) -> bool {
         let next = block.from + block.frames;
         let now = block.transport.at(next);
@@ -1131,7 +1132,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
     fn queued_jump<A>(
         &mut self,
         block: &Block<'_, F, A>,
-        clip: &Prepared<F, A>,
+        clip: &PreparedConfig<F, A>,
         roll: Roll,
         frames: Range<Frame>,
     ) -> Option<(Anchor, i64)> {
@@ -1231,7 +1232,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
     /// from there.
     fn target<A>(
         transport: &Transport,
-        clip: &Prepared<F, A>,
+        clip: &PreparedConfig<F, A>,
         after: Frame,
     ) -> Option<(Anchor, i64)> {
         if let Some((sounds, now)) = next_sound(transport, clip, after) {
@@ -1280,7 +1281,7 @@ where
     fn changed(
         &mut self,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         then: &State,
         now: &State,

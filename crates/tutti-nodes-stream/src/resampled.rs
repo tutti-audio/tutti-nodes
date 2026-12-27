@@ -38,7 +38,7 @@ use crate::{ClipSource, ConversionError};
 /// assert_eq!(read, Samples::new(1_000));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct Resampled<F: Float + rubato::Sample, S> {
+pub struct ResampledSource<F: Float + rubato::Sample, S> {
     source: S,
     rate: SampleRate,
     position: Frame,
@@ -54,17 +54,17 @@ struct Converter<F: Float + rubato::Sample> {
     input: Box<[F]>,
     output: Box<[F]>,
     /// The frames of one block of the source, and of the converted audio.
-    block: Blocks,
-    delay: usize,
+    block_sizes: Blocks,
+    resampler_delay: usize,
     /// The block that `output` holds.
-    cached: Option<usize>,
+    cached_block: Option<usize>,
     /// The block that the resampler's state leads into.
-    next: Option<usize>,
+    next_block: Option<usize>,
     /// The frames there are, where the source ended before the length it states.
-    ended: Option<usize>,
+    early_end_frames: Option<usize>,
 }
 
-impl<F: Float + rubato::Sample, S: ClipSource<F>> Resampled<F, S> {
+impl<F: Float + rubato::Sample, S: ClipSource<F>> ResampledSource<F, S> {
     /// Creates a source that reads `source` at `rate`.
     ///
     /// # Errors
@@ -107,17 +107,17 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> Resampled<F, S> {
                 return Err(ConversionError::TooLong);
             }
             Some(Converter {
-                delay: resampler.output_delay(),
+                resampler_delay: resampler.output_delay(),
                 resampler,
                 channels,
                 up,
                 down,
                 input: vec![F::default(); block.input * channels.count()].into(),
                 output: vec![F::default(); block.output * channels.count()].into(),
-                block,
-                cached: None,
-                next: None,
-                ended: None,
+                block_sizes: block,
+                cached_block: None,
+                next_block: None,
+                early_end_frames: None,
             })
         };
         Ok(Self {
@@ -143,17 +143,21 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> Resampled<F, S> {
 
 impl<F: Float + rubato::Sample> Converter<F> {
     /// The frames that `source_frames` frames of the source become.
-    fn converted(&self, source_frames: usize) -> usize {
+    fn converted_frames(&self, source_frames: usize) -> usize {
         let frames = (source_frames as u128 * self.up as u128).div_ceil(self.down as u128);
         usize::try_from(frames).unwrap_or(usize::MAX)
     }
 
     /// Puts block `index` of the source through the resampler into `output`.
-    fn process<S: ClipSource<F>>(&mut self, source: &mut S, index: usize) -> Result<(), S::Error> {
+    fn resample_block<S: ClipSource<F>>(
+        &mut self,
+        source: &mut S,
+        index: usize,
+    ) -> Result<(), S::Error> {
         let width = self.channels.count();
         let length = source.frames().get();
-        let start = index.saturating_mul(self.block.input);
-        let want = self.block.input.min(length.saturating_sub(start));
+        let start = index.saturating_mul(self.block_sizes.input);
+        let want = self.block_sizes.input.min(length.saturating_sub(start));
         if want > 0 && source.position() != Frame::new(start as u64) {
             source.seek(Frame::new(start as u64))?;
         }
@@ -166,8 +170,9 @@ impl<F: Float + rubato::Sample> Converter<F> {
             if read == 0 {
                 // The block after the one the source ended in starts past the end and reads
                 // nothing: the least of the two is the end.
-                let end = self.converted(start + got);
-                self.ended = Some(self.ended.map_or(end, |least| least.min(end)));
+                let end = self.converted_frames(start + got);
+                self.early_end_frames =
+                    Some(self.early_end_frames.map_or(end, |least| least.min(end)));
                 break;
             }
             got += read;
@@ -184,26 +189,30 @@ impl<F: Float + rubato::Sample> Converter<F> {
     }
 
     /// Makes `output` hold block `index` of what comes out of the resampler.
-    fn load<S: ClipSource<F>>(&mut self, source: &mut S, index: usize) -> Result<(), S::Error> {
-        if self.cached == Some(index) {
+    fn load_output_block<S: ClipSource<F>>(
+        &mut self,
+        source: &mut S,
+        index: usize,
+    ) -> Result<(), S::Error> {
+        if self.cached_block == Some(index) {
             return Ok(());
         }
-        self.cached = None;
+        self.cached_block = None;
         // A block sounds into the next one, so after a jump the one before goes through first.
-        if self.next.take() != Some(index) {
+        if self.next_block.take() != Some(index) {
             self.resampler.reset();
             if index > 0 {
-                self.process(source, index - 1)?;
+                self.resample_block(source, index - 1)?;
             }
         }
-        self.process(source, index)?;
-        self.cached = Some(index);
-        self.next = Some(index + 1);
+        self.resample_block(source, index)?;
+        self.cached_block = Some(index);
+        self.next_block = Some(index + 1);
         Ok(())
     }
 }
 
-impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F, S> {
+impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for ResampledSource<F, S> {
     type Error = S::Error;
 
     fn spec(&self) -> SignalSpec {
@@ -215,7 +224,7 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
 
     fn frames(&self) -> Samples {
         match &self.converter {
-            Some(converter) => Samples::new(converter.converted(self.source.frames().get())),
+            Some(converter) => Samples::new(converter.converted_frames(self.source.frames().get())),
             None => self.source.frames(),
         }
     }
@@ -233,9 +242,9 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
         };
         // The source is moved by the read that needs it. A source that ended early is tried again,
         // and the block kept from it, silence past the end, goes with what was known of it.
-        if converter.ended.take().is_some() {
-            converter.cached = None;
-            converter.next = None;
+        if converter.early_end_frames.take().is_some() {
+            converter.cached_block = None;
+            converter.next_block = None;
         }
         self.position = frame;
         Ok(())
@@ -256,16 +265,16 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
         let wanted = out.frames().get().min(length - start);
         let mut done = 0;
         while done < wanted {
-            let at = start + done + converter.delay;
-            let index = at / converter.block.output;
-            if let Err(error) = converter.load(&mut self.source, index) {
+            let at = start + done + converter.resampler_delay;
+            let index = at / converter.block_sizes.output;
+            if let Err(error) = converter.load_output_block(&mut self.source, index) {
                 // The frames already in `out` count, as `ClipSource::read` promises.
                 self.position = Frame::new((start + done) as u64);
                 return Err(error);
             }
-            let available = converter.ended.unwrap_or(length);
-            let offset = at % converter.block.output;
-            let take = (converter.block.output - offset)
+            let available = converter.early_end_frames.unwrap_or(length);
+            let offset = at % converter.block_sizes.output;
+            let take = (converter.block_sizes.output - offset)
                 .min(wanted - done)
                 .min(available.saturating_sub(start + done));
             if take == 0 {
@@ -284,7 +293,7 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
     }
 }
 
-impl<F: Float + rubato::Sample, S: fmt::Debug> fmt::Debug for Resampled<F, S> {
+impl<F: Float + rubato::Sample, S: fmt::Debug> fmt::Debug for ResampledSource<F, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Resampled")
             .field("source", &self.source)

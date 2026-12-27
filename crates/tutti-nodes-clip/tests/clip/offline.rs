@@ -89,7 +89,7 @@ fn render_blocks(
         rig.run(Samples::new(block), start).unwrap();
         out.extend_from_slice(rig.audio_output(port).plane(0));
     }
-    (out, controls.losses().starved)
+    (out, controls.losses().not_loaded)
 }
 
 #[track_caller]

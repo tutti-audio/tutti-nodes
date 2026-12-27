@@ -3,11 +3,11 @@
 //! Both are read by the same [`read_along`](SampleReader::read_along) through the same processor,
 //! so a clip over pages with every page in renders what a clip over memory renders.
 
-use crate::check::{Prepared, Sound};
+use crate::check::{LoadedAudio, PreparedConfig};
 use crate::config::ClipFloat;
 use crate::place::{State, path_rate};
 use crate::processor::AHEAD;
-use crate::streamed::{Needed, StreamState};
+use crate::streamed::{StoppedNeeds, StreamState};
 use crate::work::ClipWork;
 use arc_lend::Reader;
 use core::ops::Range;
@@ -48,7 +48,7 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
 
     /// Makes silent, as absent, each of `states` whose frames, with those its path runs on to,
     /// are not all there to read.
-    fn mark(&mut self, _clip: &Prepared<F, Self::Audio>, _states: &mut [State]) {}
+    fn mark(&mut self, _clip: &PreparedConfig<F, Self::Audio>, _states: &mut [State]) {}
 
     /// Reads what the block at the output frame `from` needs, for a node that reads for itself,
     /// as in an offline render.
@@ -90,7 +90,7 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     /// Whether all that a priming at the source position `first` reads is there, at `rate` source
     /// frames a frame.
     #[cfg(feature = "fft")]
-    fn has(&mut self, _clip: &Prepared<F, Self::Audio>, _first: i128, _rate: f64) -> bool {
+    fn has(&mut self, _clip: &PreparedConfig<F, Self::Audio>, _first: i128, _rate: f64) -> bool {
         true
     }
 
@@ -114,7 +114,7 @@ impl Drain for Memory {
 }
 
 impl<F: Float + SamplePoint<F>> Material<F> for Memory {
-    type Audio = Sound<F>;
+    type Audio = LoadedAudio<F>;
 
     fn arrived(&mut self) -> bool {
         false
@@ -122,7 +122,7 @@ impl<F: Float + SamplePoint<F>> Material<F> for Memory {
 
     fn read_along(
         &mut self,
-        audio: &Sound<F>,
+        audio: &LoadedAudio<F>,
         reader: &SampleReader,
         interpolation: Interpolation<'_, F>,
         positions: &[PlaybackPosition],
@@ -156,7 +156,7 @@ pub(crate) struct Paged<F: ClipFloat> {
     /// The work itself, for a node that reads for itself.
     pub(crate) work: Option<Box<ClipWork<F>>>,
     /// What the work says a stopped transport needs loaded.
-    pub(crate) needed: Reader<Option<Needed>>,
+    pub(crate) needed: Reader<Option<StoppedNeeds>>,
 }
 
 impl<F: ClipFloat> Paged<F> {
@@ -176,21 +176,21 @@ impl<F: ClipFloat> Drain for Paged<F> {
 }
 
 impl<F: ClipFloat> Material<F> for Paged<F> {
-    type Audio = Sound<F>;
+    type Audio = LoadedAudio<F>;
 
-    fn mark(&mut self, clip: &Prepared<F, Sound<F>>, states: &mut [State]) {
+    fn mark(&mut self, clip: &PreparedConfig<F, LoadedAudio<F>>, states: &mut [State]) {
         let page = self.page;
         let pages = &self.pages;
         let there = |from: i128, to: i128, step: f64| {
             // The windows of a vocoder read about the path, not on it alone.
-            let about = clip.reach.map_or(0, |reach| {
-                reach.windows(step / ReadPosition::COUNTS_PER_FRAME)
+            let about = clip.vocoder_read_range.map_or(0, |read_range| {
+                read_range.frames_each_side(step / ReadPosition::COUNTS_PER_FRAME)
             });
             let path = PlaybackPosition::new(from.min(to) - about)
                 ..=PlaybackPosition::new(from.max(to) + about);
-            let spans = clip
-                .run_on
-                .touched(path, clip.interpolation(), path_rate(step));
+            let spans =
+                clip.reader_to_file_end
+                    .touched(path, clip.interpolation(), path_rate(step));
             spans
                 .as_slice()
                 .iter()
@@ -218,14 +218,16 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
     }
 
     #[cfg(feature = "fft")]
-    fn has(&mut self, clip: &Prepared<F, Sound<F>>, first: i128, rate: f64) -> bool {
-        let Some(reach) = clip.reach else {
+    fn has(&mut self, clip: &PreparedConfig<F, LoadedAudio<F>>, first: i128, rate: f64) -> bool {
+        let Some(read_range) = clip.vocoder_read_range else {
             return true;
         };
-        let path = PlaybackPosition::new(first - reach.behind(rate))
-            ..=PlaybackPosition::new(first + reach.ahead(rate));
+        let path = PlaybackPosition::new(first - read_range.frames_before(rate))
+            ..=PlaybackPosition::new(first + read_range.frames_after(rate));
         let step = path_rate(rate * ReadPosition::COUNTS_PER_FRAME);
-        let spans = clip.run_on.touched(path, clip.interpolation(), step);
+        let spans = clip
+            .reader_to_file_end
+            .touched(path, clip.interpolation(), step);
         let page = self.page;
         spans
             .as_slice()
@@ -234,7 +236,7 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
     }
 
     fn is_lost(&self) -> bool {
-        self.state.is_lost()
+        self.state.is_silent_until_retry()
     }
 
     fn ready(&mut self, transport: &Transport, value: u64, stopped: bool, starved: bool) -> bool {
@@ -261,7 +263,7 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
 
     fn load(&mut self, from: Frame) {
         if let Some(mut work) = self.work.take() {
-            work.read_all(from, || self.drain());
+            work.read_all_needed(from, || self.drain());
             self.work = Some(work);
         }
     }
@@ -281,7 +283,7 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
 
     fn read_along(
         &mut self,
-        _: &Sound<F>,
+        _: &LoadedAudio<F>,
         reader: &SampleReader,
         interpolation: Interpolation<'_, F>,
         positions: &[PlaybackPosition],

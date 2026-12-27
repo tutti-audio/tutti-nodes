@@ -17,7 +17,7 @@
 mod feeder;
 
 use arc_lend::Publisher;
-use feeder::{Feeder, fed};
+use feeder::{ClipFeeder, split_for_hand_feeding};
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -151,7 +151,7 @@ fn main() {
     };
 
     let before = resident();
-    let mut feeders: Vec<Feeder> = Vec::new();
+    let mut feeders: Vec<ClipFeeder> = Vec::new();
     for index in 0..clips {
         let key = NodeKey::new(1 + u64::from(index));
         let sound = if memory {
@@ -170,7 +170,7 @@ fn main() {
         let config = ClipConfig::new(sound, start)
             .with_map(map.clone())
             .with_pitch(pitch);
-        let (node, feeder) = fed(Clip::new(&transport, config).expect("a clip"));
+        let (node, feeder) = split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
         feeders.push(feeder);
         let declaration = graph
             .add(key, node)
@@ -187,7 +187,7 @@ fn main() {
     for block in 0..8 * RATE / BLOCK {
         // The feeders run about every 10 ms of audio.
         if block % 8 == 0 {
-            feeders.iter_mut().for_each(Feeder::fill);
+            feeders.iter_mut().for_each(ClipFeeder::fill);
         }
         let now = Instant::now();
         renderer.render(Samples::new(BLOCK), |_, _, planes| {
@@ -233,7 +233,7 @@ fn main() {
         }
         for block in first..first + 200 * every {
             if block % 8 == 0 {
-                feeders.iter_mut().for_each(Feeder::fill);
+                feeders.iter_mut().for_each(ClipFeeder::fill);
             }
             let now = Frame::new((block * BLOCK) as u64);
             if jumps != Some("loop") && block % every == 0 {
@@ -303,8 +303,8 @@ fn main() {
     let (missing, late) = feeders.iter().fold((0, 0), |sum, feeder| {
         let losses = feeder.controls.losses();
         (
-            sum.0 + losses.starved.get(),
-            sum.1 + losses.late_primings.lost,
+            sum.0 + losses.not_loaded.get(),
+            sum.1 + losses.unprepared_starts.lost,
         )
     });
     println!("  missing {missing} frames, late primings {late}");

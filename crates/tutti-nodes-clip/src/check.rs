@@ -8,12 +8,12 @@ use tutti_dsp_sample::{
     BandLimit, Direction, Interpolation, LoopMode, ReadRate, SampleLayout, SampleReader,
 };
 use tutti_dsp_window::CosineWindow;
-use tutti_nodes_stream::{ClipSource, Resampled};
+use tutti_nodes_stream::{ClipSource, ResampledSource};
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
 use tutti_timeline::{TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
 
-use crate::config::{ClipConfig, ClipPitch, ClipSound, SoundKind, rescale};
+use crate::config::{ClipConfig, ClipPitch, ClipSound, SoundKind, rescale_layout};
 use crate::error::ClipError;
 use crate::level::Level;
 use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
@@ -21,86 +21,87 @@ use crate::processor::AHEAD;
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
 
 /// What a processor reads from: loaded audio, or `None` for the pages of a source.
-pub(crate) type Sound<F> = Option<ClipAudio<F>>;
+pub(crate) type LoadedAudio<F> = Option<ClipAudio<F>>;
 
-const HALF_WIDTH: f64 = 8.0;
+const SINC_HALF_WIDTH: f64 = 8.0;
 
 /// The rates a sinc is built between.
-const BAND_RATES: (f64, f64) = (2.0, 512.0);
+const SINC_MAX_RATE_RANGE: (f64, f64) = (2.0, 512.0);
 
 /// The value published to the node.
-pub(crate) struct Stored<F: Float, A = Sound<F>> {
+pub(crate) struct PublishedConfig<F: Float, A = LoadedAudio<F>> {
     /// Counts the values published, from 0.
-    pub(crate) number: u64,
+    pub(crate) config_version: u64,
     /// Moves when the audio, the layout or the interpolation does.
-    pub(crate) content: u64,
+    pub(crate) audio_version: u64,
     /// Moves when the clip's start or time map does: what is read where on the timeline.
-    pub(crate) place: u64,
-    pub(crate) clip: Option<Prepared<F, A>>,
+    pub(crate) placement_version: u64,
+    pub(crate) clip: Option<PreparedConfig<F, A>>,
 }
 
 /// The source a vocoder over a clip reads beside the clip's path: its windows, the frames that
 /// prime it and what its transient detector looks ahead at.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Reach {
+pub(crate) struct VocoderReadRange {
     pub(crate) window: usize,
     pub(crate) hop: usize,
     /// Whether it looks for transients.
-    pub(crate) detects: bool,
+    pub(crate) has_transient_detector: bool,
     /// The output frames its priming takes, in blocks of one frame.
-    pub(crate) lead: usize,
+    pub(crate) priming_frames: usize,
 }
 
-impl Reach {
+impl VocoderReadRange {
     /// `frames` source frames as a count of `2^-32` of one.
-    fn counts(frames: f64) -> i128 {
+    fn to_fixed_point(frames: f64) -> i128 {
         (frames.ceil() as i128) << 32
     }
 
     /// The source each side of the path of an output frame that the windows over it read, at
     /// `rate` source frames a frame.
-    pub(crate) fn windows(self, rate: f64) -> i128 {
-        Self::counts((rate + 1.0) * (self.window / 2) as f64)
+    pub(crate) fn frames_each_side(self, rate: f64) -> i128 {
+        Self::to_fixed_point((rate + 1.0) * (self.window / 2) as f64)
     }
 
     /// The source behind the path of the first frame sounded that a priming reads.
-    pub(crate) fn behind(self, rate: f64) -> i128 {
-        let looks = if self.detects {
+    pub(crate) fn frames_before(self, rate: f64) -> i128 {
+        let looks = if self.has_transient_detector {
             self.window / 2 + self.hop
         } else {
             0
         };
-        self.windows(rate) + Self::counts(rate * (self.window / 2) as f64 + looks as f64)
+        self.frames_each_side(rate)
+            + Self::to_fixed_point(rate * (self.window / 2) as f64 + looks as f64)
     }
 
     /// The source past the path of a frame that is read before it sounds.
-    pub(crate) fn ahead(self, rate: f64) -> i128 {
-        if !self.detects {
-            return self.windows(rate) + Self::counts(rate * AHEAD as f64);
+    pub(crate) fn frames_after(self, rate: f64) -> i128 {
+        if !self.has_transient_detector {
+            return self.frames_each_side(rate) + Self::to_fixed_point(rate * AHEAD as f64);
         }
         let margin = self.window + 2 * self.hop;
         let past = (AHEAD + self.window / 2 + margin) as f64;
-        Self::counts(rate * past + 2.0 * self.hop as f64)
+        Self::to_fixed_point(rate * past + 2.0 * self.hop as f64)
     }
 }
 
 /// How a node reads a value: the speeds it takes, and what its vocoder reads.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Reading {
+pub(crate) struct ReadRequirements {
     pub(crate) speeds: (f64, f64),
-    pub(crate) reach: Option<Reach>,
+    pub(crate) vocoder_read_range: Option<VocoderReadRange>,
 }
 
-impl Reading {
+impl ReadRequirements {
     /// The source read along the path, at any speed [`ReadRate`] holds.
-    pub(crate) const DIRECT: Self = Self {
+    pub(crate) const WITHOUT_VOCODER: Self = Self {
         speeds: (0.0, f64::MAX),
-        reach: None,
+        vocoder_read_range: None,
     };
 }
 
 /// Whether two values' time maps are one: the same points, shared.
-fn same_map(a: Option<&ClipMap>, b: Option<&ClipMap>) -> bool {
+fn is_same_time_map(a: Option<&ClipMap>, b: Option<&ClipMap>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(ClipMap::Seconds(a)), Some(ClipMap::Seconds(b))) => Arc::ptr_eq(a, b),
@@ -110,34 +111,34 @@ fn same_map(a: Option<&ClipMap>, b: Option<&ClipMap>) -> bool {
 }
 
 /// A config with what the control side builds from it.
-pub(crate) struct Prepared<F: Float, A = Sound<F>> {
+pub(crate) struct PreparedConfig<F: Float, A = LoadedAudio<F>> {
     pub(crate) audio: A,
     pub(crate) reader: SampleReader,
     /// The reader with its region run on to the file's end: what the old side of a jump is read
     /// by, so that an end of the region fades as an end of the clip does.
-    pub(crate) run_on: SampleReader,
+    pub(crate) reader_to_file_end: SampleReader,
     pub(crate) start: Beat,
     pub(crate) length: Option<BeatDuration>,
     pub(crate) map: Option<ClipMap>,
     /// The source time of the region's start, which a clip with no map starts at.
     pub(crate) origin: f64,
-    pub(crate) band: Option<Arc<BandLimit<F>>>,
+    pub(crate) band_limit: Option<Arc<BandLimit<F>>>,
     pub(crate) level: Level,
     /// The slowest and fastest speeds the node reads at.
     pub(crate) speeds: (f64, f64),
     /// What a vocoder over the clip reads beside its path, `None` for a clip read directly.
-    pub(crate) reach: Option<Reach>,
+    pub(crate) vocoder_read_range: Option<VocoderReadRange>,
 }
 
-impl<F: Float, A> Prepared<F, A> {
+impl<F: Float, A> PreparedConfig<F, A> {
     /// Whether the node reads at `speed` source frames an output frame.
-    pub(crate) fn reads_at(&self, speed: f64) -> bool {
+    pub(crate) fn can_read_at_speed(&self, speed: f64) -> bool {
         ReadRate::new(speed).is_some() && self.speeds.0 <= speed && speed <= self.speeds.1
     }
 
     /// What the clip is read by.
     pub(crate) fn interpolation(&self) -> Interpolation<'_, F> {
-        match &self.band {
+        match &self.band_limit {
             Some(band) => Interpolation::Sinc(band),
             None => Interpolation::CubicHermite,
         }
@@ -145,16 +146,16 @@ impl<F: Float, A> Prepared<F, A> {
 }
 
 /// A config that can be played.
-pub(crate) struct Checked<F: Float> {
+pub(crate) struct CheckedConfig<F: Float> {
     /// The layout in the frames the clip reads.
     pub(crate) layout: SampleLayout,
-    pub(crate) reading: Reading,
-    pub(crate) band: Option<Arc<BandLimit<F>>>,
+    pub(crate) requirements: ReadRequirements,
+    pub(crate) band_limit: Option<Arc<BandLimit<F>>>,
 }
 
 /// The frames that a sound of `frames` at `from` has when read at `to`, as
 /// [`Resampled`] counts them.
-pub(crate) fn frames_at(frames: Samples, from: SampleRate, to: SampleRate) -> Samples {
+pub(crate) fn frames_at_rate(frames: Samples, from: SampleRate, to: SampleRate) -> Samples {
     if from == to {
         return frames;
     }
@@ -165,9 +166,9 @@ pub(crate) fn frames_at(frames: Samples, from: SampleRate, to: SampleRate) -> Sa
 }
 
 /// A source with the form of a sound and no audio, to ask [`Resampled`] whether it converts.
-struct Form(SignalSpec, Samples);
+struct EmptySource(SignalSpec, Samples);
 
-impl ClipSource<f32> for Form {
+impl ClipSource<f32> for EmptySource {
     type Error = std::convert::Infallible;
 
     fn spec(&self) -> SignalSpec {
@@ -208,7 +209,7 @@ pub(crate) fn check_sound<F: Float>(
     if !(margin.get().is_finite() && margin.get() >= 0.0) {
         return Err(ClipError::Margin { margin });
     }
-    if Resampled::<f32, _>::new(Form(source.spec, source.frames), session).is_err() {
+    if ResampledSource::<f32, _>::new(EmptySource(source.spec, source.frames), session).is_err() {
         return Err(ClipError::Rate {
             audio: source.spec.sample_rate,
             session,
@@ -217,11 +218,13 @@ pub(crate) fn check_sound<F: Float>(
     Ok(())
 }
 
-fn reading(pitch: ClipPitch) -> (ClipInterpolation, Reading) {
+fn read_requirements(pitch: ClipPitch) -> (ClipInterpolation, ReadRequirements) {
     match pitch {
-        ClipPitch::FollowsSpeed(interpolation) => (interpolation, Reading::DIRECT),
+        ClipPitch::FollowsSpeed(interpolation) => {
+            (interpolation, ReadRequirements::WITHOUT_VOCODER)
+        }
         #[cfg(feature = "fft")]
-        ClipPitch::Kept(settings) => (ClipInterpolation::Cubic, settings.reading()),
+        ClipPitch::Kept(settings) => (ClipInterpolation::Cubic, settings.read_requirements()),
     }
 }
 
@@ -232,7 +235,7 @@ pub(crate) fn check<F: Float>(
     session: SampleRate,
     transport: &Transport,
     band: Option<&Arc<BandLimit<F>>>,
-) -> Result<Checked<F>, ClipError> {
+) -> Result<CheckedConfig<F>, ClipError> {
     if transport.sample_rate() != session {
         return Err(ClipError::TransportRate {
             transport: transport.sample_rate(),
@@ -259,7 +262,7 @@ pub(crate) fn check<F: Float>(
     let layout = if rate == session {
         layout
     } else {
-        rescale(layout, frames_at(frames, rate, session))?
+        rescale_layout(layout, frames_at_rate(frames, rate, session))?
     };
     if matches!(layout.loop_mode(), LoopMode::UntilRelease(_)) {
         return Err(ClipError::UntilRelease);
@@ -284,7 +287,7 @@ pub(crate) fn check<F: Float>(
     if config.fade_out.is_some() && config.length.is_none() {
         return Err(ClipError::FadeOutWithoutEnd);
     }
-    let (interpolation, reading) = reading(config.pitch);
+    let (interpolation, reading) = read_requirements(config.pitch);
     let fastest = fastest_speed(config, transport, reading.speeds)?;
     if let SoundKind::Streamed(_, capacity) = &config.sound.kind
         && fastest > capacity.max_speed.get()
@@ -296,22 +299,22 @@ pub(crate) fn check<F: Float>(
     }
     let band = match interpolation {
         ClipInterpolation::Cubic => None,
-        ClipInterpolation::Sinc => Some(sinc(band, fastest)?),
+        ClipInterpolation::Sinc => Some(build_sinc_filter(band, fastest)?),
     };
-    Ok(Checked {
+    Ok(CheckedConfig {
         layout,
-        reading,
-        band,
+        requirements: reading,
+        band_limit: band,
     })
 }
 
 /// What the processor plays for `config`, with `audio` as what it reads from.
-pub(crate) fn prepared<F: Float, A>(
+pub(crate) fn prepare_config<F: Float, A>(
     config: &ClipConfig<F>,
-    checked: &Checked<F>,
+    checked: &CheckedConfig<F>,
     audio: A,
     session: SampleRate,
-) -> Prepared<F, A> {
+) -> PreparedConfig<F, A> {
     let layout = checked.layout;
     let region = layout.region();
     // Past the loop the old sound goes on to the end of the sample.
@@ -324,39 +327,39 @@ pub(crate) fn prepared<F: Float, A>(
         Direction::Forward => region.start.get(),
         Direction::Reverse => layout.frames().get() - region.end.get(),
     };
-    Prepared {
+    PreparedConfig {
         audio,
         reader: SampleReader::new(layout),
-        run_on: SampleReader::new(run_on),
+        reader_to_file_end: SampleReader::new(run_on),
         start: config.start,
         length: config.length,
         map: config.map.clone(),
         origin: first as f64 / session.get(),
-        band: checked.band.clone(),
+        band_limit: checked.band_limit.clone(),
         level: Level::new(config.gain, config.fade_in, config.fade_out, session.get()),
-        speeds: checked.reading.speeds,
-        reach: checked.reading.reach,
+        speeds: checked.requirements.speeds,
+        vocoder_read_range: checked.requirements.vocoder_read_range,
     }
 }
 
-fn sinc<F: Float>(
+fn build_sinc_filter<F: Float>(
     built: Option<&Arc<BandLimit<F>>>,
     fastest: f64,
 ) -> Result<Arc<BandLimit<F>>, ClipError> {
-    let (least, most) = BAND_RATES;
+    let (least, most) = SINC_MAX_RATE_RANGE;
     let step = fastest.clamp(least, most).ceil() as u32;
     let max = ReadRate::clamped(f64::from(step.next_power_of_two()));
     if let Some(band) = built.filter(|band| band.max_rate() == max) {
         return Ok(Arc::clone(band));
     }
-    let kernel = WindowedSinc::new(1.0, HALF_WIDTH, CosineWindow::BLACKMAN_HARRIS)
+    let kernel = WindowedSinc::new(1.0, SINC_HALF_WIDTH, CosineWindow::BLACKMAN_HARRIS)
         .expect("a kernel of cutoff 1 and half-width 8");
     Ok(Arc::new(BandLimit::new(&kernel, max)?))
 }
 
 /// Returns whether two configs put their clip at another place.
-pub(crate) fn is_placed_elsewhere<F: Float>(old: &ClipConfig<F>, new: &ClipConfig<F>) -> bool {
-    old.start != new.start || !same_map(old.map.as_ref(), new.map.as_ref())
+pub(crate) fn is_clip_moved<F: Float>(old: &ClipConfig<F>, new: &ClipConfig<F>) -> bool {
+    old.start != new.start || !is_same_time_map(old.map.as_ref(), new.map.as_ref())
 }
 
 /// The fastest a segment of `value` reads under `transport`, refusing a segment out of range or

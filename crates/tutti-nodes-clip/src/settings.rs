@@ -1,6 +1,6 @@
 //! [`VocoderSettings`]: how a stretched clip's vocoder is built.
 
-use crate::check::{Reach, Reading};
+use crate::check::{ReadRequirements, VocoderReadRange};
 use crate::error::ClipError;
 use crate::processor::AHEAD;
 use tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, Transients, WindowLength};
@@ -14,7 +14,7 @@ const HOP: usize = 256;
 pub(crate) const FASTEST: usize = 4;
 
 /// The speeds a vocoder reads at, in source frames a frame.
-const SPEEDS: (f64, f64) = (0.25, 4.0);
+const VOCODER_SPEED_RANGE: (f64, f64) = (0.25, 4.0);
 
 /// The source frames the detector reads in a priming at a speed of `speed`: what the frames over
 /// the first output composed ahead reach, a margin past them, and a window and three hops more.
@@ -198,20 +198,20 @@ impl VocoderSettings {
 
     /// Returns what was given to [`with_geometry`](Self::with_geometry).
     #[must_use]
-    pub fn geometry_set(&self) -> Option<ColaGeometry> {
+    pub fn geometry(&self) -> Option<ColaGeometry> {
         self.geometry
     }
 
     /// How a clip reads with these settings.
-    pub(crate) fn reading(&self) -> Reading {
-        Reading {
-            speeds: SPEEDS,
-            reach: Some(self.reach(self.transients == Transients::Preserve)),
+    pub(crate) fn read_requirements(&self) -> ReadRequirements {
+        ReadRequirements {
+            speeds: VOCODER_SPEED_RANGE,
+            vocoder_read_range: Some(self.read_range(self.transients == Transients::Preserve)),
         }
     }
 
     /// Returns the same settings if both build the same vocoder.
-    pub(crate) fn builds_as(&self, other: &Self) -> bool {
+    pub(crate) fn builds_same_vocoder(&self, other: &Self) -> bool {
         self.geometry == other.geometry
     }
 
@@ -253,18 +253,18 @@ impl VocoderSettings {
     }
 
     /// What a vocoder built so reads beside a clip's path, looking for transients or not.
-    pub(crate) fn reach(&self, detects: bool) -> Reach {
+    pub(crate) fn read_range(&self, detects: bool) -> VocoderReadRange {
         let (window, hop) = self.shape();
-        Reach {
+        VocoderReadRange {
             window,
             hop,
-            detects,
-            lead: self.lead(Samples::ZERO).get(),
+            has_transient_detector: detects,
+            priming_frames: self.lead(Samples::ZERO).get(),
         }
     }
 
     /// The geometry at `rate`.
-    pub(crate) fn geometry(&self, rate: SampleRate) -> ColaGeometry {
+    pub(crate) fn geometry_at(&self, rate: SampleRate) -> ColaGeometry {
         self.geometry.unwrap_or_else(|| {
             let window = WindowLength::new(Samples::new(WINDOW));
             let shape = StftGeometry::new(

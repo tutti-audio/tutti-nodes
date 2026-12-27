@@ -10,17 +10,17 @@ use tutti_graph_node::{
     Readiness, RenderMode,
 };
 use tutti_nodes_control::{SyncedTransport, TransportSource};
-use tutti_nodes_stream::{Feeder, Resampled};
+use tutti_nodes_stream::{Feeder, ResampledSource};
 use tutti_rt_metrics::gauge;
 
-use crate::check::Sound;
+use crate::check::LoadedAudio;
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
-use crate::controls::{ClipControls, ClipReadiness, Controls, controls};
+use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_controls_cell};
 use crate::error::ClipError;
 use crate::material::{Material, Memory, Paged};
 use crate::processor::{ClipProcessor, Direct, Engine, Playing, Sleep, Voice};
-use crate::streamed::{BEYOND, StreamCapacity};
-use crate::work::{ClipWork, WorkParts};
+use crate::streamed::{READ_MARGIN_FRAMES, StreamCapacity};
+use crate::work::{ClipWork, ClipWorkParts};
 
 /// A piece of audio placed on the timeline: loaded, or read from a source while it plays.
 ///
@@ -127,7 +127,7 @@ use crate::work::{ClipWork, WorkParts};
 /// says nothing ahead, so a jump is known when it happens: a streamed clip is silent from there
 /// until it has read the new place.
 pub struct Clip<F: Float = f32> {
-    controls: Arc<Controls<F>>,
+    controls: Arc<ClipControlsCell<F>>,
     /// The work of the last `prepare`, until the graph takes it.
     work: Option<Box<dyn BackgroundWork>>,
 }
@@ -156,7 +156,7 @@ impl<F: ClipFloat> Clip<F> {
         transport: impl Into<TransportSource>,
         config: ClipConfig<F>,
     ) -> Result<(Self, ClipControls<F>), ClipError> {
-        let controls = controls(transport.into(), config)?;
+        let controls = new_controls_cell(transport.into(), config)?;
         let node = Self {
             controls: Arc::clone(&controls),
             work: None,
@@ -173,14 +173,14 @@ impl<F: ClipFloat> Clip<F> {
         material: M,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError>
     where
-        M: Material<F, Audio = Sound<F>>,
+        M: Material<F, Audio = LoadedAudio<F>>,
         E: Engine<F, M>,
     {
         let controls = &*self.controls;
         let in_use = || PrepareError::failed(ClipError::InUse);
         let out_of_range = controls.out_of_range.reopen().ok_or_else(in_use)?;
         let other_rate = controls.other_rate.reopen().ok_or_else(in_use)?;
-        let mut prepared = controls.prepared.reopen().ok_or_else(in_use)?;
+        let mut prepared = controls.ready_locate_count.reopen().ok_or_else(in_use)?;
         // A processor that has not rendered is prepared for nothing, whatever the one before
         // was.
         prepared.set(0);
@@ -190,8 +190,8 @@ impl<F: ClipFloat> Clip<F> {
         let losses = controls.transport_losses.0.clone();
         let transport = SyncedTransport::new(controls.transport.clone(), losses, cx)
             .map_err(PrepareError::failed)?;
-        let mut values = controls.values.reader(cx);
-        let (content, place) = values.peek(|value| (value.content, value.place));
+        let mut values = controls.published_configs.reader(cx);
+        let (content, place) = values.peek(|value| (value.audio_version, value.placement_version));
         let processor = ClipProcessor {
             values,
             transport,
@@ -209,14 +209,14 @@ impl<F: ClipFloat> Clip<F> {
             },
         };
         controls
-            .built
+            .has_processor
             .store(true, std::sync::atomic::Ordering::Release);
         Ok((declaration, Box::new(processor)))
     }
 
     /// The pages of a streamed sound and the work that fills them, which the node keeps for
     /// itself in an offline render.
-    fn paged(
+    fn paged_material(
         &mut self,
         cx: &mut PrepareContext<'_>,
         config: &ClipConfig<F>,
@@ -228,34 +228,40 @@ impl<F: ClipFloat> Clip<F> {
         let session = controls.session;
         let max_block = cx.config().max_block().get();
         let offline = cx.config().mode() == RenderMode::Offline;
-        let reach = reach(config.pitch);
-        let layout = StreamLayout::new(*capacity, session.get(), max_block, reach);
-        let source = Resampled::new(sound.source(), session).map_err(PrepareError::failed)?;
-        let (feeder, pages) = Feeder::new(source, capacity.page, layout.slots, layout.pinned)
-            .map_err(|error| PrepareError::failed(ClipError::from(error)))?;
+        let read_range = widest_read_range(config.pitch);
+        let layout = StreamBufferSizes::new(*capacity, session.get(), max_block, read_range);
+        let source = ResampledSource::new(sound.reopening_source(), session)
+            .map_err(PrepareError::failed)?;
+        let (feeder, pages) = Feeder::new(
+            source,
+            capacity.page,
+            layout.playing_slots,
+            layout.jump_target_slots,
+        )
+        .map_err(|error| PrepareError::failed(ClipError::from(error)))?;
         let in_use = || PrepareError::failed(ClipError::InUse);
-        let starved = controls.starved.reopen().ok_or_else(in_use)?;
+        let starved = controls.not_loaded.reopen().ok_or_else(in_use)?;
         let (at, seen) = gauge(0);
         let needed = Publisher::new(None);
         let notifier = (!offline).then(|| cx.notifier());
-        let number = controls.stream.reset(notifier.clone());
+        let number = controls.stream_state.start_new_work(notifier.clone());
         let page = capacity.page.get();
         let width = controls.channels.channels().count();
-        let work = Box::new(ClipWork::new(WorkParts {
+        let work = Box::new(ClipWork::new(ClipWorkParts {
             feeder,
             transport: controls.transport.clone(),
-            values: controls.values.reader(cx),
+            values: controls.published_configs.reader(cx),
             cues: controls.cues.reader(cx),
-            at: seen,
-            needed: needed.clone(),
-            state: Arc::clone(&controls.stream),
-            missing: controls.starved.clone(),
+            node_position: seen,
+            stopped_needs: needed.clone(),
+            stream_state: Arc::clone(&controls.stream_state),
+            frames_not_loaded: controls.not_loaded.clone(),
             name: config.sound.shared_name(),
             rate: session,
-            window: layout.window,
-            kept: capacity.kept(session.get()),
+            lookahead_frames: layout.lookahead_frames,
+            jump_margin_frames: capacity.jump_margin_frames(session.get()),
             page_bytes: page * width * size_of::<F>(),
-            number,
+            work_number: number,
         }));
         let kept = if offline {
             Some(work)
@@ -267,10 +273,10 @@ impl<F: ClipFloat> Clip<F> {
             pages,
             at,
             page,
-            window: layout.window,
+            window: layout.lookahead_frames,
             missing: starved,
             notify: notifier,
-            state: Arc::clone(&controls.stream),
+            state: Arc::clone(&controls.stream_state),
             work: kept,
             needed: cx.reader(&needed),
         })
@@ -278,50 +284,55 @@ impl<F: ClipFloat> Clip<F> {
 }
 
 /// How many pages a streamed clip has, and for how far ahead.
-struct StreamLayout {
+struct StreamBufferSizes {
     /// The output frames planned ahead.
-    window: u64,
-    slots: std::num::NonZeroUsize,
-    pinned: usize,
+    lookahead_frames: u64,
+    playing_slots: std::num::NonZeroUsize,
+    jump_target_slots: usize,
 }
 
 /// What a vocoder reads beside the clip's path, at the most.
 #[cfg(feature = "fft")]
-fn reach(pitch: ClipPitch) -> Option<crate::check::Reach> {
+fn widest_read_range(pitch: ClipPitch) -> Option<crate::check::VocoderReadRange> {
     match pitch {
         ClipPitch::FollowsSpeed(_) => None,
         // With transients looked for, which a `set` may turn on.
-        ClipPitch::Kept(settings) => Some(settings.reach(true)),
+        ClipPitch::Kept(settings) => Some(settings.read_range(true)),
     }
 }
 
 #[cfg(not(feature = "fft"))]
-fn reach(_: ClipPitch) -> Option<crate::check::Reach> {
+fn widest_read_range(_: ClipPitch) -> Option<crate::check::VocoderReadRange> {
     None
 }
 
-impl StreamLayout {
+impl StreamBufferSizes {
     fn new(
         capacity: StreamCapacity,
         rate: f64,
         max_block: usize,
-        reach: Option<crate::check::Reach>,
+        read_range: Option<crate::check::VocoderReadRange>,
     ) -> Self {
-        let beside = reach.map_or(0, |reach| {
+        let vocoder_frames = read_range.map_or(0, |read_range| {
             let fastest = capacity.max_speed.get();
-            let counts = reach.behind(fastest) + reach.ahead(fastest);
+            let counts = read_range.frames_before(fastest) + read_range.frames_after(fastest);
             usize::try_from(counts >> 32).unwrap_or(usize::MAX)
         });
         // A vocoder's priming waits for its pages, so they are planned as far ahead as it takes.
-        let primes = reach.map_or(0, |reach| (reach.lead + max_block) as u64 + BEYOND);
+        let priming_window = read_range.map_or(0, |read_range| {
+            (read_range.priming_frames + max_block) as u64 + READ_MARGIN_FRAMES
+        });
         // All of a block is read before it renders, so it is planned whole, with what a node
         // composes past it, whatever the lookahead says.
-        let block = max_block as u64 + BEYOND;
-        let window = capacity.window(rate).max(block).max(primes);
+        let block_window = max_block as u64 + READ_MARGIN_FRAMES;
+        let lookahead_frames = capacity
+            .lookahead_frames(rate)
+            .max(block_window)
+            .max(priming_window);
         Self {
-            window,
-            slots: capacity.slots(window, beside),
-            pinned: capacity.pinned(rate, beside),
+            lookahead_frames,
+            playing_slots: capacity.playing_slot_count(lookahead_frames, vocoder_frames),
+            jump_target_slots: capacity.jump_target_slot_count(rate, vocoder_frames),
         }
     }
 }
@@ -343,18 +354,18 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
         match (config.pitch, config.sound.is_streamed()) {
             (ClipPitch::FollowsSpeed(_), false) => self.build(cx, Direct, Memory),
             (ClipPitch::FollowsSpeed(_), true) => {
-                let paged = self.paged(cx, &config)?;
+                let paged = self.paged_material(cx, &config)?;
                 self.build(cx, Direct, paged)
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), false) => {
-                let engine = self.vocoder(cx, &settings)?;
+                let engine = self.new_vocoder(cx, &settings)?;
                 self.build(cx, engine, Memory)
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {
-                let engine = self.vocoder(cx, &settings)?;
-                let paged = self.paged(cx, &config)?;
+                let engine = self.new_vocoder(cx, &settings)?;
+                let paged = self.paged_material(cx, &config)?;
                 self.build(cx, engine, paged)
             }
         }
@@ -371,12 +382,12 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
 
 #[cfg(feature = "fft")]
 impl<F: ClipFloat> Clip<F> {
-    fn vocoder(
+    fn new_vocoder(
         &self,
         cx: &mut PrepareContext<'_>,
         settings: &crate::settings::VocoderSettings,
     ) -> Result<crate::vocoded::Vocoded<F>, PrepareError> {
-        let Some(late) = self.controls.late_primings.reopen() else {
+        let Some(late) = self.controls.unprepared_starts.reopen() else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
         Ok(crate::vocoded::Vocoded::new(
@@ -407,7 +418,7 @@ mod tests {
     use tutti_units::Samples;
 
     /// The most of 256 nodes whose work falls in one of 16 parts of a hop of 256 frames.
-    fn most(keys: impl Iterator<Item = u64>) -> usize {
+    fn largest_bucket_count(keys: impl Iterator<Item = u64>) -> usize {
         let mut parts = [0_usize; 16];
         for key in keys {
             let at = hop_offset(Some(key)).frames(Samples::new(256)).get();
@@ -427,12 +438,24 @@ mod tests {
             Some(hash)
         });
         for (kind, most) in [
-            ("counting", most(1..=256)),
-            ("steps of 256", most((1..=256).map(|key| key * 256))),
-            ("steps of 512", most((1..=256).map(|key| key * 512))),
-            ("steps of 768", most((1..=256).map(|key| key * 768))),
-            ("high halves", most((1..=256).map(|key| key << 32))),
-            ("random", most(random.take(256))),
+            ("counting", largest_bucket_count(1..=256)),
+            (
+                "steps of 256",
+                largest_bucket_count((1..=256).map(|key| key * 256)),
+            ),
+            (
+                "steps of 512",
+                largest_bucket_count((1..=256).map(|key| key * 512)),
+            ),
+            (
+                "steps of 768",
+                largest_bucket_count((1..=256).map(|key| key * 768)),
+            ),
+            (
+                "high halves",
+                largest_bucket_count((1..=256).map(|key| key << 32)),
+            ),
+            ("random", largest_bucket_count(random.take(256))),
         ] {
             assert!(most <= 32, "{kind}: {most} of 256 in one sixteenth");
         }

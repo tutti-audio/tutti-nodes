@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut, SignalSpec};
-use tutti_nodes_stream::{ClipSource, MemorySource, Resampled};
+use tutti_nodes_stream::{ClipSource, MemorySource, ResampledSource};
 use tutti_units::{Frame, Samples};
 
 use crate::support::{Script, convert, mono, rate, sine};
@@ -33,7 +33,7 @@ fn reading_it_through_gives_what_a_conversion_of_the_whole_source_gives() {
     let samples = sine(440.0, 44_100, 30_000);
     let converted = convert::<f32>(&samples, 44_100, 48_000);
     let source = MemorySource::new(mono::<f32>(&samples, 44_100));
-    let mut resampled = Resampled::new(source, rate(48_000)).unwrap();
+    let mut resampled = ResampledSource::new(source, rate(48_000)).unwrap();
     assert_eq!(resampled.frames().get(), converted.len());
     assert_eq!(resampled.spec().sample_rate, rate(48_000));
     let all: Vec<f64> = read(&mut resampled, 1_000, usize::MAX)
@@ -48,7 +48,7 @@ fn reading_it_through_gives_what_a_conversion_of_the_whole_source_gives() {
 fn a_read_after_a_seek_is_bit_for_bit_what_reading_from_the_start_gives() {
     let samples = sine(997.0, 48_000, 40_000);
     let source = MemorySource::new(mono::<f32>(&samples, 48_000));
-    let mut resampled = Resampled::new(source, rate(44_100)).unwrap();
+    let mut resampled = ResampledSource::new(source, rate(44_100)).unwrap();
     let all = read(&mut resampled, 4_096, usize::MAX);
     // Backward, forward, into the middle of a block, onto its first frame and to the end.
     for at in [20_000, 0, 1, 8_000, 3_675, 36_700, 100] {
@@ -103,7 +103,7 @@ fn a_source_that_ends_early_ends_the_read_there_and_reading_through_never_seeks_
         stated: 20_000,
         seeks: Rc::clone(&seeks),
     };
-    let mut resampled = Resampled::new(source, rate(48_000)).unwrap();
+    let mut resampled = ResampledSource::new(source, rate(48_000)).unwrap();
     assert_eq!(resampled.frames(), Samples::new(40_000));
     assert_eq!(read(&mut resampled, 512, usize::MAX).len(), 20_000);
     assert_eq!(seeks.get(), 0, "reading through never seeks the source");
@@ -138,14 +138,14 @@ fn a_source_that_ends_early_reads_like_one_of_its_real_length_wherever_it_is_rea
         let stated = held + random.below(40_000);
         let samples = sine(997.0, from, held);
         let whole = MemorySource::new(mono::<f32>(&samples, from));
-        let mut whole = Resampled::new(whole, rate(to)).unwrap();
+        let mut whole = ResampledSource::new(whole, rate(to)).unwrap();
         let truth = read(&mut whole, 4_096, usize::MAX);
         let source = Short {
             inner: MemorySource::new(mono::<f32>(&samples, from)),
             stated,
             seeks: Rc::default(),
         };
-        let mut short = Resampled::new(source, rate(to)).unwrap();
+        let mut short = ResampledSource::new(source, rate(to)).unwrap();
         let block = 1 + random.below(10_000);
         let mut at = 0;
         for step in 0..12 {
@@ -177,7 +177,7 @@ fn a_source_error_leaves_the_position_after_the_frames_written() {
     let samples = sine(440.0, 44_100, 40_000);
     let mut source = Script::new(&samples, 44_100);
     source.breaks_at = Some(20_000);
-    let mut resampled = Resampled::new(source, rate(48_000)).unwrap();
+    let mut resampled = ResampledSource::new(source, rate(48_000)).unwrap();
     let mut buffer = vec![-1.0f32; 30_000];
     let out = InterleavedMut::new(&mut buffer, ChannelCount::MONO).unwrap();
     assert!(resampled.read(out).is_err());

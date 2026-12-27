@@ -167,11 +167,11 @@ impl Readings {
             of,
         };
         Self {
-            missing: count(|c| c.losses().starved.get() as u64),
+            missing: count(|c| c.losses().not_loaded.get() as u64),
             out_of_range: count(|c| c.losses().out_of_range.get() as u64),
             other_rate: count(|c| c.losses().other_rate.get() as u64),
             late_primings: count(|c| {
-                let late: Losses = c.losses().late_primings;
+                let late: Losses = c.losses().unprepared_starts;
                 late.lost
             }),
         }
@@ -248,7 +248,7 @@ impl<A: Audio + Clone> ClipHandle<A> {
     }
 
     pub(crate) fn places_refused(&self) -> usize {
-        self.controls.losses().places_refused
+        self.controls.losses().jump_targets_without_room
     }
 }
 

@@ -280,7 +280,7 @@ impl App {
             for index in gone {
                 self.graph.remove(NodeKey::new(index as u64))?;
                 if let Some(clip) = self.live.remove(&index) {
-                    self.lost += clip.controls.losses().starved.get() as u64;
+                    self.lost += clip.controls.losses().not_loaded.get() as u64;
                 }
             }
         }
@@ -380,7 +380,7 @@ impl App {
             + self
                 .live
                 .values()
-                .map(|clip| clip.controls.losses().starved.get() as u64)
+                .map(|clip| clip.controls.losses().not_loaded.get() as u64)
                 .sum::<u64>()
     }
 }

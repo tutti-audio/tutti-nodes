@@ -142,7 +142,7 @@ pub use memory::MemorySource;
 #[cfg(feature = "mp3")]
 pub use mp3::Mp3Source;
 pub use open::OpenError;
-pub use resampled::Resampled;
+pub use resampled::ResampledSource;
 pub use sink::ClipSink;
 pub use source::ClipSource;
 pub use voice::{VoiceFeeder, VoiceFilled, VoicePages, VoiceSource};

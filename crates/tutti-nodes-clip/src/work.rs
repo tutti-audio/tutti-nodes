@@ -9,31 +9,31 @@ use std::time::Duration;
 use arc_lend::Publisher;
 use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_nodes_control::{Published, TransportSource};
-use tutti_nodes_stream::{Fault, FeedError, Feeder, Filled, Resampled, Wanted};
+use tutti_nodes_stream::{Fault, FeedError, Feeder, Filled, ResampledSource, Wanted};
 use tutti_rt_metrics::{Counter, Gauge};
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
-use crate::check::{Prepared, Sound, Stored};
+use crate::check::{LoadedAudio, PreparedConfig, PublishedConfig};
 use crate::config::ClipFloat;
 use crate::processor::{Roll, prepares_for};
-use crate::reopening::Reopening;
-use crate::streamed::{BEYOND, Needed, StreamState};
+use crate::reopening::ReopeningSource;
+use crate::streamed::{READ_MARGIN_FRAMES, StoppedNeeds, StreamState};
 use crate::wanted::wanted;
 
 /// What a streamed clip reads: its source at the graph's rate.
-pub(crate) type Stream<F> = Resampled<F, Reopening<F>>;
+pub(crate) type ResampledClipSource<F> = ResampledSource<F, ReopeningSource<F>>;
 
 /// How long after finding no room for a page the work is asked again: the node gives pages back
 /// as it renders.
-const SOON: Duration = Duration::from_millis(10);
+const NO_ROOM_INTERVAL: Duration = Duration::from_millis(10);
 /// How often a clip with all it needs looks again while the song plays.
-const WHILE_PLAYING: Duration = Duration::from_millis(250);
+const CHECK_INTERVAL_PLAYING: Duration = Duration::from_millis(250);
 /// And while it is stopped, where a change wakes it.
-const WHILE_STOPPED: Duration = Duration::from_secs(5);
+const CHECK_INTERVAL_STOPPED: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Next {
+enum NextStep {
     Now,
     Soon,
     Later,
@@ -41,88 +41,88 @@ enum Next {
 
 #[derive(Debug, thiserror::Error)]
 #[error("the source ended at frame {}, before the length it states", .0.get())]
-struct EndedEarly(Frame);
+struct SourceEndedEarly(Frame);
 
 /// What a [`ClipWork`] planned from last.
-struct Planned {
+struct LastPlan {
     transport: Arc<Transport>,
     /// Whether it was stopped where the node was.
     stopped: bool,
     /// The changes of the transport that had come where the node was.
-    changes: u64,
-    value: u64,
-    cues: u32,
+    change_count: u64,
+    config_version: u64,
+    cues_generation: u32,
 }
 
-impl Planned {
-    fn follows(&self, transport: &Arc<Transport>) -> bool {
+impl LastPlan {
+    fn is_of_transport(&self, transport: &Arc<Transport>) -> bool {
         // A host's transport is a new one each time it is asked for.
         Arc::ptr_eq(&self.transport, transport) || self.transport == *transport
     }
 }
 
 /// What a [`ClipWork`] is made of.
-pub(crate) struct WorkParts<F: ClipFloat> {
-    pub(crate) feeder: Feeder<F, Stream<F>>,
+pub(crate) struct ClipWorkParts<F: ClipFloat> {
+    pub(crate) feeder: Feeder<F, ResampledClipSource<F>>,
     pub(crate) transport: TransportSource,
-    pub(crate) values: Published<Stored<F>>,
+    pub(crate) values: Published<PublishedConfig<F>>,
     pub(crate) cues: Published<Box<[Beat]>>,
     /// Where the node is: see [`Paged`](crate::material::Paged).
-    pub(crate) at: Gauge<u64>,
+    pub(crate) node_position: Gauge<u64>,
     /// What a stopped node needs to be prepared.
-    pub(crate) needed: Publisher<Option<Needed>>,
-    pub(crate) state: Arc<StreamState>,
+    pub(crate) stopped_needs: Publisher<Option<StoppedNeeds>>,
+    pub(crate) stream_state: Arc<StreamState>,
     /// The frames the node has been short of.
-    pub(crate) missing: Counter<Samples>,
+    pub(crate) frames_not_loaded: Counter<Samples>,
     pub(crate) name: Option<Arc<str>>,
     pub(crate) rate: SampleRate,
     /// The output frames planned ahead.
-    pub(crate) window: u64,
+    pub(crate) lookahead_frames: u64,
     /// The output frames kept from a target on.
-    pub(crate) kept: u64,
+    pub(crate) jump_margin_frames: u64,
     /// The bytes of one page.
     pub(crate) page_bytes: usize,
     /// The number [`StreamState::reset`] gave this work.
-    pub(crate) number: usize,
+    pub(crate) work_number: usize,
 }
 
 pub(crate) struct ClipWork<F: ClipFloat> {
-    parts: WorkParts<F>,
+    parts: ClipWorkParts<F>,
     /// The last frame the graph says it has rendered.
-    rendered: Frame,
+    rendered_frame: Frame,
     /// The source frames of the plan made last, in the order they are needed.
-    spans: Vec<Range<Samples>>,
+    planned_spans: Vec<Range<Samples>>,
     /// The frame that plan starts at, where its spans depend on it, and how far it got from
     /// there.
-    window_of_spans: (Option<u64>, u64),
+    planned_extent: (Option<u64>, u64),
     /// The spans of the plan that a stopped node needs: the first ones.
-    first: usize,
+    stopped_span_count: usize,
     /// The source frames each place playback can jump to reads.
-    targets: Vec<Vec<Range<Samples>>>,
-    planned: Option<Planned>,
+    jump_target_spans: Vec<Vec<Range<Samples>>>,
+    last_plan: Option<LastPlan>,
     /// The output frame up to which everything wanted has been sent, under `planned`.
-    covered: Option<u64>,
-    next: Next,
+    sent_until: Option<u64>,
+    next_step: NextStep,
     /// The frames the node had missed when it was last filled.
-    missed: usize,
+    not_loaded_seen: usize,
     /// Whether the processor is gone.
-    is_over: bool,
+    is_processor_gone: bool,
 }
 
 /// What is planned from.
-struct Aim<'a> {
+struct PlanInput<'a> {
     transport: &'a Transport,
     rate: SampleRate,
-    window: u64,
-    kept: u64,
+    lookahead_frames: u64,
+    jump_margin_frames: u64,
 }
 
-impl Aim<'_> {
+impl PlanInput<'_> {
     /// Lists the source frames read from each place playback can jump to, the most urgent first:
     /// the loop's start, the queued jump and the cues.
-    fn targets<F: ClipFloat>(
+    fn jump_targets<F: ClipFloat>(
         &self,
-        clip: Option<&Prepared<F, Sound<F>>>,
+        clip: Option<&PreparedConfig<F, LoadedAudio<F>>>,
         cues: &[Beat],
         from: Frame,
         targets: &mut Vec<Vec<Range<Samples>>>,
@@ -150,7 +150,7 @@ impl Aim<'_> {
             };
             let mut spans = Vec::new();
             if let Ok(there) = then.clone().with_playback(playing) {
-                wanted(&there, clip, 0..self.kept, &mut spans);
+                wanted(&there, clip, 0..self.jump_margin_frames, &mut spans);
             }
             targets.push(spans);
         }
@@ -158,15 +158,15 @@ impl Aim<'_> {
 
     /// Fills `spans` with what the node reads from the output frame `from` on. Returns the frame
     /// the plan got to, and how many of the first spans a stopped node needs.
-    fn plan<F: ClipFloat>(
+    fn plan_reads<F: ClipFloat>(
         &self,
-        clip: Option<&Prepared<F, Sound<F>>>,
+        clip: Option<&PreparedConfig<F, LoadedAudio<F>>>,
         from: u64,
         spans: &mut Vec<Range<Samples>>,
     ) -> (u64, usize) {
         let transport = self.transport;
         spans.clear();
-        let to = from.saturating_add(self.window);
+        let to = from.saturating_add(self.lookahead_frames);
         let Some(clip) = clip.filter(|_| transport.sample_rate() == self.rate) else {
             return (to, 0);
         };
@@ -184,7 +184,8 @@ impl Aim<'_> {
             let since = next
                 .roll_frame()
                 .map_or(from, |frame| frame.get().max(from));
-            let first = since..since.saturating_add(self.kept.min(self.window));
+            let first =
+                since..since.saturating_add(self.jump_margin_frames.min(self.lookahead_frames));
             match next.roll_frame() {
                 Some(_) => wanted(next, clip, first, spans),
                 None => play(next, Frame::new(from))
@@ -212,59 +213,62 @@ impl Aim<'_> {
 }
 
 impl<F: ClipFloat> ClipWork<F> {
-    pub(crate) fn new(parts: WorkParts<F>) -> Self {
-        parts.state.memory.store(0, Relaxed);
-        parts.state.refused.store(0, Relaxed);
+    pub(crate) fn new(parts: ClipWorkParts<F>) -> Self {
+        parts.stream_state.memory_bytes.store(0, Relaxed);
+        parts
+            .stream_state
+            .jump_targets_without_room
+            .store(0, Relaxed);
         Self {
             parts,
-            rendered: Frame::ZERO,
-            spans: Vec::new(),
-            window_of_spans: (None, 0),
-            first: 0,
-            targets: Vec::new(),
-            planned: None,
-            covered: None,
-            next: Next::Now,
-            missed: 0,
-            is_over: false,
+            rendered_frame: Frame::ZERO,
+            planned_spans: Vec::new(),
+            planned_extent: (None, 0),
+            stopped_span_count: 0,
+            jump_target_spans: Vec::new(),
+            last_plan: None,
+            sent_until: None,
+            next_step: NextStep::Now,
+            not_loaded_seen: 0,
+            is_processor_gone: false,
         }
     }
 
     /// The output frame the node is at.
-    fn node(&self) -> Frame {
-        Frame::new(self.parts.at.get().saturating_sub(1)).max(self.rendered)
+    fn node_frame(&self) -> Frame {
+        Frame::new(self.parts.node_position.get().saturating_sub(1)).max(self.rendered_frame)
     }
 
     /// The time until the node runs out of what has been sent.
-    fn runs_out(&self) -> Seconds {
-        let from = self.node().get();
-        let left = self.covered.map_or(0, |end| end.saturating_sub(from));
+    fn time_until_empty(&self) -> Seconds {
+        let from = self.node_frame().get();
+        let left = self.sent_until.map_or(0, |end| end.saturating_sub(from));
         Seconds::new(left as f64 / self.parts.rate.get())
     }
 
     /// Returns whether something has changed that the last plan did not know.
-    fn is_changed(&mut self) -> bool {
-        let Some(planned) = &self.planned else {
+    fn is_plan_outdated(&mut self) -> bool {
+        let Some(planned) = &self.last_plan else {
             return true;
         };
         let parts = &mut self.parts;
-        !planned.follows(&parts.transport.current())
-            || parts.values.peek(|value| value.number) != planned.value
+        !planned.is_of_transport(&parts.transport.current())
+            || parts.values.peek(|value| value.config_version) != planned.config_version
             || parts
                 .cues
                 .peek_with_generation(|_, generation| generation.get())
-                != planned.cues
-            || parts.missing.get().get() != self.missed
+                != planned.cues_generation
+            || parts.frames_not_loaded.get().get() != self.not_loaded_seen
     }
 
     /// Takes one step of what the node reads ahead: at most one page read and sent.
     fn fill(&mut self) -> Result<Filled, FeedError> {
         let transport = self.parts.transport.current();
-        let node = self.node();
+        let node = self.node_frame();
         let now = transport.at(node);
         let stopped = now.roll_frame().is_none();
         let changes = now.change_count();
-        self.missed = self.parts.missing.get().get();
+        self.not_loaded_seen = self.parts.frames_not_loaded.get().get();
         // While the transport rolls the node says where it is.
         let from = match now.playback() {
             Playback::Playing { since, .. } => node.max(since).get(),
@@ -273,23 +277,23 @@ impl<F: ClipFloat> ClipWork<F> {
         // The plan is kept while the transport, the value and the window stay. Stopped with
         // nothing queued, it reads the same from any frame.
         let start = (!stopped || now.next_change().is_some()).then_some(from);
-        let aim = Aim {
+        let aim = PlanInput {
             transport: &transport,
             rate: self.parts.rate,
-            window: self.parts.window,
-            kept: self.parts.kept,
+            lookahead_frames: self.parts.lookahead_frames,
+            jump_margin_frames: self.parts.jump_margin_frames,
         };
         let cues = &mut self.parts.cues;
-        let needed = &self.parts.needed;
-        let (planned, covered) = (&self.planned, &mut self.covered);
-        let (spans, targets) = (&mut self.spans, &mut self.targets);
-        let (window_of_spans, first) = (&mut self.window_of_spans, &mut self.first);
+        let needed = &self.parts.stopped_needs;
+        let (planned, covered) = (&self.last_plan, &mut self.sent_until);
+        let (spans, targets) = (&mut self.planned_spans, &mut self.jump_target_spans);
+        let (window_of_spans, first) = (&mut self.planned_extent, &mut self.stopped_span_count);
         let (number, cue_generation) = self.parts.values.peek(|value| {
             cues.peek_with_generation(|cues, generation| {
                 let generation = generation.get();
                 let same = planned.as_ref().is_some_and(|planned| {
-                    planned.follows(&transport)
-                        && planned.value == value.number
+                    planned.is_of_transport(&transport)
+                        && planned.config_version == value.config_version
                         && planned.stopped == stopped
                 });
                 if !same {
@@ -299,53 +303,56 @@ impl<F: ClipFloat> ClipWork<F> {
                 // what is about to sound.
                 let aimed = same
                     && planned.as_ref().is_some_and(|planned| {
-                        planned.cues == generation && planned.changes == changes
+                        planned.cues_generation == generation && planned.change_count == changes
                     });
                 let clip = value.clip.as_ref();
                 if !aimed {
-                    aim.targets(clip, cues, node, targets);
+                    aim.jump_targets(clip, cues, node, targets);
                 }
                 if !same || window_of_spans.0 != start {
-                    let (to, needs) = aim.plan(clip, from, spans);
+                    let (to, needs) = aim.plan_reads(clip, from, spans);
                     *window_of_spans = (start, to - from);
                     *first = needs;
                 }
                 if !same && stopped {
-                    needed.publish(Some(Needed {
+                    needed.publish(Some(StoppedNeeds {
                         transport: Arc::clone(&transport),
-                        value: value.number,
+                        value: value.config_version,
                         spans: spans[..*first].into(),
                     }));
                 }
-                (value.number, generation)
+                (value.config_version, generation)
             })
         });
-        let to = from.saturating_add(self.window_of_spans.1);
-        self.planned = Some(Planned {
+        let to = from.saturating_add(self.planned_extent.1);
+        self.last_plan = Some(LastPlan {
             transport,
             stopped,
-            changes,
-            value: number,
-            cues: cue_generation,
+            change_count: changes,
+            config_version: number,
+            cues_generation: cue_generation,
         });
-        let mut ahead = Wanted::new(&self.spans);
+        let mut ahead = Wanted::new(&self.planned_spans);
         let mut targets: Vec<_> = self
-            .targets
+            .jump_target_spans
             .iter()
             .map(|spans| Wanted::new(spans))
             .collect();
         let filled = self.parts.feeder.fill(&mut ahead, &mut targets);
         let memory = self.parts.feeder.buffers() * self.parts.page_bytes;
-        self.parts.state.memory.store(memory, Relaxed);
+        self.parts.stream_state.memory_bytes.store(memory, Relaxed);
         let filled = filled?;
         let refused = targets
             .iter()
             .filter(|target| target.refused.is_some())
             .count();
-        self.parts.state.refused.store(refused, Relaxed);
+        self.parts
+            .stream_state
+            .jump_targets_without_room
+            .store(refused, Relaxed);
         if filled == Filled::Ready && ahead.refused.is_none() {
             // The last of the window is what a node is past its block by.
-            self.covered = Some(to.saturating_sub(BEYOND));
+            self.sent_until = Some(to.saturating_sub(READ_MARGIN_FRAMES));
         }
         Ok(filled)
     }
@@ -353,7 +360,7 @@ impl<F: ClipFloat> ClipWork<F> {
     fn error(&self) -> WorkError {
         let error = match self.parts.feeder.fault() {
             Some(Fault::Source(error)) => error.clone(),
-            Some(Fault::EndedEarly { frame }) => WorkError::new(EndedEarly(*frame)),
+            Some(Fault::EndedEarly { frame }) => WorkError::new(SourceEndedEarly(*frame)),
             Some(fault) => WorkError::new(fault.to_string()),
             None => WorkError::new(FeedError::Faulted),
         };
@@ -365,24 +372,24 @@ impl<F: ClipFloat> ClipWork<F> {
 
     /// One step, with a retry that was asked for taken first. A failure is returned once, when
     /// it happens.
-    fn advance(&mut self) -> Result<(), WorkError> {
-        if self.parts.state.take_retry() {
+    fn take_step(&mut self) -> Result<(), WorkError> {
+        if self.parts.stream_state.take_retry() {
             // A panic of a source is caught by `Reopening`, so this is not refused.
             let _ = self.parts.feeder.retry();
-            self.planned = None;
+            self.last_plan = None;
         }
-        if self.parts.state.is_failed() {
-            self.next = Next::Later;
+        if self.parts.stream_state.is_failed() {
+            self.next_step = NextStep::Later;
             return Ok(());
         }
         match self.fill() {
-            Ok(Filled::More) => self.next = Next::Now,
-            Ok(Filled::Waiting) => self.next = Next::Soon,
-            Ok(Filled::Ready) => self.next = Next::Later,
-            Err(FeedError::Detached) => self.is_over = true,
+            Ok(Filled::More) => self.next_step = NextStep::Now,
+            Ok(Filled::Waiting) => self.next_step = NextStep::Soon,
+            Ok(Filled::Ready) => self.next_step = NextStep::Later,
+            Err(FeedError::Detached) => self.is_processor_gone = true,
             Err(FeedError::Faulted) => {
                 let error = self.error();
-                self.parts.state.fail(error.clone());
+                self.parts.stream_state.set_failed(error.clone());
                 return Err(error);
             }
         }
@@ -391,19 +398,22 @@ impl<F: ClipFloat> ClipWork<F> {
 
     /// Reads all that a node at `frame` needs, for one that reads for itself: it may block and
     /// allocate. `install` takes in the pages sent.
-    pub(crate) fn read_all(&mut self, frame: Frame, mut install: impl FnMut()) {
-        self.rendered = frame;
+    pub(crate) fn read_all_needed(&mut self, frame: Frame, mut install: impl FnMut()) {
+        self.rendered_frame = frame;
         let mut waited = 0;
         loop {
-            if self.advance().is_err() || self.parts.state.is_failed() || self.is_over {
+            if self.take_step().is_err()
+                || self.parts.stream_state.is_failed()
+                || self.is_processor_gone
+            {
                 break;
             }
             install();
-            match self.next {
-                Next::Now => waited = 0,
+            match self.next_step {
+                NextStep::Now => waited = 0,
                 // What was just installed is answered for on the next step.
-                Next::Soon if waited < 2 => waited += 1,
-                Next::Soon | Next::Later => break,
+                NextStep::Soon if waited < 2 => waited += 1,
+                NextStep::Soon | NextStep::Later => break,
             }
         }
     }
@@ -411,50 +421,52 @@ impl<F: ClipFloat> ClipWork<F> {
 
 impl<F: ClipFloat> Drop for ClipWork<F> {
     fn drop(&mut self) {
-        self.parts.state.end(self.parts.number);
+        self.parts
+            .stream_state
+            .mark_work_dropped(self.parts.work_number);
     }
 }
 
 impl<F: ClipFloat> BackgroundWork for ClipWork<F> {
     fn due(&mut self, cx: &mut WorkContext<'_>) -> Due {
-        self.rendered = cx.rendered();
-        if self.is_over {
+        self.rendered_frame = cx.rendered();
+        if self.is_processor_gone {
             return Due::Done;
         }
-        if self.parts.state.is_failed() {
-            return if self.parts.state.is_retrying() {
+        if self.parts.stream_state.is_failed() {
+            return if self.parts.stream_state.is_retrying() {
                 Due::Now {
                     runs_out: Seconds::ZERO,
                 }
             } else {
                 Due::After {
-                    wait: WHILE_STOPPED,
+                    wait: CHECK_INTERVAL_STOPPED,
                     runs_out: None,
                 }
             };
         }
-        if self.next == Next::Now || self.is_changed() {
+        if self.next_step == NextStep::Now || self.is_plan_outdated() {
             return Due::Now {
-                runs_out: self.runs_out(),
+                runs_out: self.time_until_empty(),
             };
         }
         let playing = self
-            .planned
+            .last_plan
             .as_ref()
             .is_some_and(|planned| !planned.stopped);
-        let wait = match self.next {
-            Next::Soon => SOON,
-            _ if playing => WHILE_PLAYING,
-            _ => WHILE_STOPPED,
+        let wait = match self.next_step {
+            NextStep::Soon => NO_ROOM_INTERVAL,
+            _ if playing => CHECK_INTERVAL_PLAYING,
+            _ => CHECK_INTERVAL_STOPPED,
         };
         Due::After {
             wait,
-            runs_out: playing.then(|| self.runs_out()),
+            runs_out: playing.then(|| self.time_until_empty()),
         }
     }
 
     fn step(&mut self, cx: &mut WorkContext<'_>) -> Result<(), WorkError> {
-        self.rendered = cx.rendered();
-        self.advance()
+        self.rendered_frame = cx.rendered();
+        self.take_step()
     }
 }

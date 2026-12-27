@@ -1,7 +1,7 @@
 //! Where a clip is in its source at each output frame: a pure function of the transport and the
 //! clip, so that what a frame reads does not depend on where blocks are cut.
 
-use crate::check::Prepared;
+use crate::check::PreparedConfig;
 use crate::processor::Roll;
 use crate::value::ClipMap;
 use tutti_buffers::Float;
@@ -124,7 +124,7 @@ impl State {
 /// its queued changes taken as they come. `None` where it never does.
 pub(crate) fn next_sound<'a, F: Float, A>(
     transport: &'a Transport,
-    clip: &Prepared<F, A>,
+    clip: &PreparedConfig<F, A>,
     at: Frame,
 ) -> Option<(Frame, &'a Transport)> {
     transport
@@ -141,7 +141,7 @@ pub(crate) fn next_sound<'a, F: Float, A>(
 /// next gets into the window, at the clip's start or by a loop's wrap onto a beat inside it.
 fn next_sound_under<F: Float, A>(
     transport: &Transport,
-    clip: &Prepared<F, A>,
+    clip: &PreparedConfig<F, A>,
     at: Frame,
 ) -> Option<Frame> {
     let end = clip.length.map(|length| clip.start + length);
@@ -163,7 +163,7 @@ fn next_sound_under<F: Float, A>(
 /// Whether the audio of `clip` has run out at `at` for as long as playback goes on from there: it
 /// is past its end on the line that lasts, the only one of a clip without a time map or the last
 /// segment of a map that does not turn back.
-fn spent<F: Float, A>(transport: &Transport, clip: &Prepared<F, A>, at: Frame) -> bool {
+fn spent<F: Float, A>(transport: &Transport, clip: &PreparedConfig<F, A>, at: Frame) -> bool {
     let mut state = [State::default()];
     place_under(transport, Some(clip), at, &mut state, &mut 0);
     let [state] = state;
@@ -223,7 +223,7 @@ where
 /// there.
 pub(crate) fn place<F: Float, A>(
     transport: &Transport,
-    clip: Option<&Prepared<F, A>>,
+    clip: Option<&PreparedConfig<F, A>>,
     from: Frame,
     states: &mut [State],
     hint: &mut usize,
@@ -244,7 +244,7 @@ pub(crate) fn place<F: Float, A>(
 /// [`place`] under `transport` as if nothing were queued.
 fn place_under<F: Float, A>(
     transport: &Transport,
-    clip: Option<&Prepared<F, A>>,
+    clip: Option<&PreparedConfig<F, A>>,
     from: Frame,
     states: &mut [State],
     hint: &mut usize,
@@ -328,7 +328,7 @@ impl Clock<'_> {
 fn place_stretch<F: Float, A>(
     view: &mut TempoView<'_>,
     clock: &Clock<'_>,
-    clip: Option<&Prepared<F, A>>,
+    clip: Option<&PreparedConfig<F, A>>,
     begin: u64,
     states: &mut [State],
     hint: &mut usize,
@@ -386,7 +386,7 @@ fn place_stretch<F: Float, A>(
                         short
                     }
                 };
-                if short || !clip.reads_at(rate_of(slope, per_frame, rate)) {
+                if short || !clip.can_read_at_speed(rate_of(slope, per_frame, rate)) {
                     state.refused = true;
                     continue;
                 }
@@ -413,7 +413,7 @@ fn place_stretch<F: Float, A>(
 #[cfg(feature = "fft")]
 pub(crate) fn place_from<F: Float, A>(
     transport: &Transport,
-    clip: &Prepared<F, A>,
+    clip: &PreparedConfig<F, A>,
     beat: Beat,
     from: u64,
     states: &mut [State],
@@ -436,7 +436,7 @@ pub(crate) fn place_from<F: Float, A>(
 pub(crate) fn next_cut<F: Float, A>(
     view: &mut TempoView<'_>,
     run: &Run,
-    clip: &Prepared<F, A>,
+    clip: &PreparedConfig<F, A>,
     at: u64,
 ) -> u64 {
     let frames = run.frames();

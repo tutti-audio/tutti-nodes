@@ -21,12 +21,12 @@ const RATE: usize = 48_000;
 const BLOCK: usize = 512;
 const CLIPS: usize = 100;
 /// The seconds measured.
-const SECONDS: usize = 10;
+const MEASURED_SECONDS: usize = 10;
 
 /// A source whose every read fails.
-struct Failing(MemorySource<f32>);
+struct FailingSource(MemorySource<f32>);
 
-impl ClipSource<f32> for Failing {
+impl ClipSource<f32> for FailingSource {
     type Error = io::Error;
 
     fn spec(&self) -> SignalSpec {
@@ -51,7 +51,7 @@ impl ClipSource<f32> for Failing {
 }
 
 /// The resident memory of this process, in MiB.
-fn resident() -> f64 {
+fn resident_mib() -> f64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     status
         .lines()
@@ -73,7 +73,7 @@ fn main() {
         SampleRate::HZ_48000,
         Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
     ));
-    let before = resident();
+    let before = resident_mib();
 
     let parts = Graph::<f32>::builder()
         .max_block(MaxBlock::new(Samples::new(BLOCK)).expect("a block"))
@@ -96,7 +96,7 @@ fn main() {
             let audio = Arc::clone(&audio);
             let sound = if is_failed {
                 ClipSound::streamed(move || {
-                    Ok::<_, Infallible>(Failing(MemorySource::new(Arc::clone(&audio))))
+                    Ok::<_, Infallible>(FailingSource(MemorySource::new(Arc::clone(&audio))))
                 })
             } else {
                 ClipSound::streamed(move || {
@@ -126,7 +126,7 @@ fn main() {
     let mut failures = 0;
     // A second to read and, where they play, to get going.
     let warm = RATE;
-    while now < warm + SECONDS * RATE {
+    while now < warm + MEASURED_SECONDS * RATE {
         let due = Duration::from_secs_f64(now as f64 / RATE as f64);
         std::thread::sleep(due.saturating_sub(start.elapsed()));
         if design != "idle" && now == warm / 2 / BLOCK * BLOCK {
@@ -148,11 +148,11 @@ fn main() {
         transport.advance(Frame::new(now as u64));
     }
 
-    let a_second = |time: Duration| time.as_secs_f64() * 1e3 / SECONDS as f64;
+    let a_second = |time: Duration| time.as_secs_f64() * 1e3 / MEASURED_SECONDS as f64;
     let held: usize = clips.iter().map(|controls| controls.memory_used()).sum();
     let starved: usize = clips
         .iter()
-        .map(|controls| controls.losses().starved.get())
+        .map(|controls| controls.losses().not_loaded.get())
         .sum();
     println!(
         "{CLIPS} {design} clips: {:.2} ms of each second rendering, {:.2} ms reading; \
@@ -160,6 +160,6 @@ fn main() {
         a_second(rendering),
         a_second(reading),
         held as f64 / 1_048_576.0,
-        resident() - before,
+        resident_mib() - before,
     );
 }

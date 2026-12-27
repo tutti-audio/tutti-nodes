@@ -404,7 +404,7 @@ impl<F: Float> Clone for ClipConfig<F> {
 
 /// `layout`, which counts frames at one rate, in the frames that the sound has when it is read at
 /// another: `to` frames of `frames`.
-pub(crate) fn rescale(
+pub(crate) fn rescale_layout(
     layout: SampleLayout,
     to: Samples,
 ) -> Result<SampleLayout, tutti_dsp_sample::LayoutError> {

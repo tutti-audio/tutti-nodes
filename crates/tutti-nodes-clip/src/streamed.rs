@@ -17,14 +17,14 @@ use crate::processor::AHEAD;
 
 /// Source frames beyond what was asked for that a read may touch: the frames composed ahead, at
 /// the highest speed a fade reads at.
-pub(crate) const BEYOND: u64 = 3 * AHEAD as u64;
+pub(crate) const READ_MARGIN_FRAMES: u64 = 3 * AHEAD as u64;
 
 /// The places a streamed clip keeps loaded besides the cues.
-pub(crate) const TARGETS: usize = 2;
+pub(crate) const LOOP_AND_SEEK_TARGETS: usize = 2;
 
 /// What a node needs in its slots to be prepared for a stopped transport.
 #[derive(Debug)]
-pub(crate) struct Needed {
+pub(crate) struct StoppedNeeds {
     pub(crate) transport: Arc<Transport>,
     /// The number of the value.
     pub(crate) value: u64,
@@ -42,20 +42,20 @@ pub(crate) struct StreamState {
     /// Who to tell of a retry: the node's work.
     notifier: Mutex<Option<Notifier>>,
     /// The bytes of the pages alive.
-    pub(crate) memory: AtomicUsize,
+    pub(crate) memory_bytes: AtomicUsize,
     /// The number of the work of the node's last `prepare`, and the latest of those that were
     /// dropped. The first is 1.
-    works: AtomicUsize,
-    ended: AtomicUsize,
+    last_work_number: AtomicUsize,
+    last_dropped_work_number: AtomicUsize,
     /// The places playback can jump to whose pages found no room, as of the last step.
-    pub(crate) refused: AtomicUsize,
+    pub(crate) jump_targets_without_room: AtomicUsize,
 }
 
 impl StreamState {
     /// For the audio thread, which does not wake the work of a clip that has failed.
     /// Whether nothing can sound until a retry: failed, with no page held.
-    pub(crate) fn is_lost(&self) -> bool {
-        self.is_failed() && !self.is_retrying() && self.memory.load(Ordering::Relaxed) == 0
+    pub(crate) fn is_silent_until_retry(&self) -> bool {
+        self.is_failed() && !self.is_retrying() && self.memory_bytes.load(Ordering::Relaxed) == 0
     }
 
     pub(crate) fn is_failed(&self) -> bool {
@@ -70,7 +70,7 @@ impl StreamState {
         self.fault.lock().clone()
     }
 
-    pub(crate) fn fail(&self, error: WorkError) {
+    pub(crate) fn set_failed(&self, error: WorkError) {
         *self.fault.lock() = Some(error);
         self.failed.store(true, Ordering::Release);
     }
@@ -89,36 +89,39 @@ impl StreamState {
     pub(crate) fn take_retry(&self) -> bool {
         let retrying = self.retrying.swap(false, Ordering::AcqRel);
         if retrying {
-            self.clear();
+            self.clear_failure();
         }
         retrying
     }
 
-    fn clear(&self) {
+    fn clear_failure(&self) {
         *self.fault.lock() = None;
         self.failed.store(false, Ordering::Release);
     }
 
     /// Whether nothing reads for the clip any more.
-    pub(crate) fn is_gone(&self) -> bool {
-        let ended = self.ended.load(Ordering::Acquire);
-        ended != 0 && ended == self.works.load(Ordering::Acquire)
+    pub(crate) fn has_no_work(&self) -> bool {
+        let ended = self.last_dropped_work_number.load(Ordering::Acquire);
+        ended != 0 && ended == self.last_work_number.load(Ordering::Acquire)
     }
 
     /// Says that the work numbered `work` was dropped, with the pages it kept.
-    pub(crate) fn end(&self, work: usize) {
+    pub(crate) fn mark_work_dropped(&self, work: usize) {
         // In one step, as the work of an earlier `prepare` may be dropped after the next has
         // begun, on another thread.
-        self.ended.fetch_max(work, Ordering::AcqRel);
+        self.last_dropped_work_number
+            .fetch_max(work, Ordering::AcqRel);
     }
 
     /// Starts over, for a new work that is told of retries through `notifier`, and returns its
     /// number.
-    pub(crate) fn reset(&self, notifier: Option<Notifier>) -> usize {
+    pub(crate) fn start_new_work(&self, notifier: Option<Notifier>) -> usize {
         *self.notifier.lock() = notifier;
         self.retrying.store(false, Ordering::Release);
-        self.clear();
-        self.works.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+        self.clear_failure();
+        self.last_work_number
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
     }
 }
 
@@ -194,33 +197,37 @@ impl Default for StreamCapacity {
 impl StreamCapacity {
     /// The output frames planned ahead at `rate` output frames a second: the lookahead, the frames
     /// a node composes past its block and those it runs on past a jump.
-    pub(crate) fn window(&self, rate: f64) -> u64 {
+    pub(crate) fn lookahead_frames(&self, rate: f64) -> u64 {
         let ahead = self.lookahead.get() * rate;
-        (ahead.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(BEYOND)
+        (ahead.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(READ_MARGIN_FRAMES)
     }
 
     /// The output frames kept loaded from a target on: the margin, and the frames a node
     /// composes past the jump there and runs on past its block.
-    pub(crate) fn kept(&self, rate: f64) -> u64 {
+    pub(crate) fn jump_margin_frames(&self, rate: f64) -> u64 {
         let margin = self.margin.get() * rate;
-        (margin.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(BEYOND)
+        (margin.min(f64::from(u32::MAX)).ceil() as u64).saturating_add(READ_MARGIN_FRAMES)
     }
 
     /// The slots kept for the targets: each has the pages its margin reads at the fastest speed,
     /// and one at each end for where it starts and what an interpolation reaches.
-    pub(crate) fn pinned(&self, rate: f64, beside: usize) -> usize {
-        let frames = (self.kept(rate) as f64 * self.max_speed.get()).ceil() as usize;
-        let frames = frames.saturating_add(beside);
+    pub(crate) fn jump_target_slot_count(&self, rate: f64, vocoder_frames: usize) -> usize {
+        let frames = (self.jump_margin_frames(rate) as f64 * self.max_speed.get()).ceil() as usize;
+        let frames = frames.saturating_add(vocoder_frames);
         frames
             .div_ceil(self.page.get())
             .saturating_add(2)
-            .saturating_mul(TARGETS.saturating_add(self.cues))
+            .saturating_mul(LOOP_AND_SEEK_TARGETS.saturating_add(self.cues))
     }
 
     /// The slots of the pages about to sound, for a `window` of output frames planned ahead.
-    pub(crate) fn slots(&self, window: u64, beside: usize) -> NonZeroUsize {
-        let frames = (window as f64 * self.max_speed.get()).ceil() as usize;
-        let frames = frames.saturating_add(beside);
+    pub(crate) fn playing_slot_count(
+        &self,
+        lookahead_frames: u64,
+        vocoder_frames: usize,
+    ) -> NonZeroUsize {
+        let frames = (lookahead_frames as f64 * self.max_speed.get()).ceil() as usize;
+        let frames = frames.saturating_add(vocoder_frames);
         // A loop's blend reads a second place of the sound beside the first, at the most as long
         // as the window.
         let frames = frames.saturating_mul(2);

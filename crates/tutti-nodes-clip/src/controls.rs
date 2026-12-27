@@ -15,7 +15,7 @@ use tutti_rt_metrics::{
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Beat, Losses, SampleRate, Samples};
 
-use crate::check::{Checked, Stored, check, is_placed_elsewhere, prepared};
+use crate::check::{CheckedConfig, PublishedConfig, check, is_clip_moved, prepare_config};
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
 use crate::error::ClipError;
 use crate::node::Clip;
@@ -23,51 +23,51 @@ use crate::streamed::StreamState;
 use crate::value::ClipAudio;
 
 /// What the clip, its controls and its readiness share.
-pub(crate) struct Controls<F: Float> {
+pub(crate) struct ClipControlsCell<F: Float> {
     /// The rate the clip was made for.
     pub(crate) session: SampleRate,
     /// The channels of the clip's output, fixed by its first sound.
     pub(crate) channels: ChannelMap,
     pub(crate) transport: TransportSource,
-    pub(crate) values: Setting<Stored<F>>,
-    current: Mutex<Current<F>>,
+    pub(crate) published_configs: Setting<PublishedConfig<F>>,
+    current: Mutex<CurrentConfig<F>>,
     pub(crate) cues: Setting<Box<[Beat]>>,
-    pub(crate) stream: Arc<StreamState>,
+    pub(crate) stream_state: Arc<StreamState>,
     pub(crate) out_of_range: Counter<Samples>,
     pub(crate) other_rate: Counter<Samples>,
-    pub(crate) starved: Counter<Samples>,
-    pub(crate) late_primings: Counter<Losses>,
+    pub(crate) not_loaded: Counter<Samples>,
+    pub(crate) unprepared_starts: Counter<Losses>,
     pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
-    pub(crate) prepared: Gauge<u64>,
+    pub(crate) ready_locate_count: Gauge<u64>,
     /// Whether the node has had a processor.
-    pub(crate) built: AtomicBool,
+    pub(crate) has_processor: AtomicBool,
 }
 
 /// The config in force and what its number was counted from.
-struct Current<F: Float> {
+struct CurrentConfig<F: Float> {
     config: ClipConfig<F>,
-    checked_band: Option<Arc<tutti_dsp_sample::BandLimit<F>>>,
-    number: u64,
-    content: u64,
-    place: u64,
+    last_band_limit: Option<Arc<tutti_dsp_sample::BandLimit<F>>>,
+    config_version: u64,
+    audio_version: u64,
+    placement_version: u64,
 }
 
-impl<F: ClipFloat> Controls<F> {
-    fn stored(
+impl<F: ClipFloat> ClipControlsCell<F> {
+    fn published_config(
         config: &ClipConfig<F>,
-        checked: &Checked<F>,
+        checked: &CheckedConfig<F>,
         session: SampleRate,
         (number, content, place): (u64, u64, u64),
-    ) -> Stored<F> {
+    ) -> PublishedConfig<F> {
         let audio = match &config.sound.kind {
             SoundKind::Loaded(audio) => Some(ClipAudio::clone(audio)),
             SoundKind::Streamed(..) => None,
         };
-        Stored {
-            number,
-            content,
-            place,
-            clip: Some(prepared(config, checked, audio, session)),
+        PublishedConfig {
+            config_version: number,
+            audio_version: content,
+            placement_version: place,
+            clip: Some(prepare_config(config, checked, audio, session)),
         }
     }
 
@@ -76,14 +76,18 @@ impl<F: ClipFloat> Controls<F> {
     }
 
     /// Why `new` cannot be played by the node built for `old`.
-    fn check_node(&self, old: &ClipConfig<F>, new: &ClipConfig<F>) -> Result<(), ClipError> {
+    fn check_node_can_play(
+        &self,
+        old: &ClipConfig<F>,
+        new: &ClipConfig<F>,
+    ) -> Result<(), ClipError> {
         let sound = |config: &ClipConfig<F>| config.sound.clone();
         let is_other_stream =
             (old.sound.is_streamed() || new.sound.is_streamed()) && sound(old) != sound(new);
         let is_other_pitch = match (old.pitch, new.pitch) {
             (ClipPitch::FollowsSpeed(_), ClipPitch::FollowsSpeed(_)) => false,
             #[cfg(feature = "fft")]
-            (ClipPitch::Kept(a), ClipPitch::Kept(b)) => !a.builds_as(&b),
+            (ClipPitch::Kept(a), ClipPitch::Kept(b)) => !a.builds_same_vocoder(&b),
             #[cfg(feature = "fft")]
             _ => true,
         };
@@ -94,81 +98,85 @@ impl<F: ClipFloat> Controls<F> {
         Ok(())
     }
 
-    fn check(&self, current: &Current<F>, config: &ClipConfig<F>) -> Result<Checked<F>, ClipError> {
-        self.check_node(&current.config, config)?;
+    fn check(
+        &self,
+        current: &CurrentConfig<F>,
+        config: &ClipConfig<F>,
+    ) -> Result<CheckedConfig<F>, ClipError> {
+        self.check_node_can_play(&current.config, config)?;
         let transport = self.transport.current();
         check(
             config,
             self.session,
             &transport,
-            current.checked_band.as_ref(),
+            current.last_band_limit.as_ref(),
         )
     }
 
     pub(crate) fn is_ready(&self) -> bool {
         // Out of its graph, or with nothing to read for it, it will not be more ready: the graph
         // answers so too.
-        let is_removed = self.built.load(Acquire) && self.prepared.is_closed();
-        if is_removed || self.stream.is_gone() {
+        let is_removed = self.has_processor.load(Acquire) && self.ready_locate_count.is_closed();
+        if is_removed || self.stream_state.has_no_work() {
             return true;
         }
         if !self
-            .values
+            .published_configs
             .running()
             .generation
-            .has_reached(self.values.generation())
+            .has_reached(self.published_configs.generation())
         {
             return false;
         }
         // A clip that has failed has nothing left to wait for.
-        if self.stream.is_failed() && !self.stream.is_retrying() {
+        if self.stream_state.is_failed() && !self.stream_state.is_retrying() {
             return true;
         }
-        self.prepared.get() == self.transport.locates().get().wrapping_add(1)
+        self.ready_locate_count.get() == self.transport.locates().get().wrapping_add(1)
     }
 }
 
 /// Checks `config` and makes what the parts of a clip share.
-pub(crate) fn controls<F: ClipFloat>(
+pub(crate) fn new_controls_cell<F: ClipFloat>(
     transport: TransportSource,
     config: ClipConfig<F>,
-) -> Result<Arc<Controls<F>>, ClipError> {
+) -> Result<Arc<ClipControlsCell<F>>, ClipError> {
     let now = transport.current();
     let session = now.sample_rate();
     crate::check::check_sound(&config.sound, session)?;
     let checked = check(&config, session, &now, None)?;
-    let stored = Controls::stored(&config, &checked, session, (0, 0, 0));
+    let stored = ClipControlsCell::published_config(&config, &checked, session, (0, 0, 0));
     let (_, out_of_range) = counter();
     let (_, other_rate) = counter();
     let (_, starved) = counter();
     let (_, late_primings) = counter();
     let (_, prepared) = gauge(0);
-    Ok(Arc::new(Controls {
+    Ok(Arc::new(ClipControlsCell {
         session,
         channels: config.sound.channels(),
         transport,
-        values: Setting::new(stored),
-        current: Mutex::new(Current {
+        published_configs: Setting::new(stored),
+        current: Mutex::new(CurrentConfig {
             config,
-            checked_band: checked.band,
-            number: 0,
-            content: 0,
-            place: 0,
+            last_band_limit: checked.band_limit,
+            config_version: 0,
+            audio_version: 0,
+            placement_version: 0,
         }),
         cues: Setting::new(Box::default()),
-        stream: Arc::default(),
+        stream_state: Arc::default(),
         out_of_range,
         other_rate,
-        starved,
-        late_primings,
+        not_loaded: starved,
+        unprepared_starts: late_primings,
         transport_losses: shared_counter(),
-        prepared,
-        built: AtomicBool::new(false),
+        ready_locate_count: prepared,
+        has_processor: AtomicBool::new(false),
     }))
 }
 
 /// Answers for a graph whether a clip can start where the song has moved to.
-pub(crate) struct ClipReadiness<F: Float>(pub(crate) Arc<Controls<F>>);
+pub(crate) struct ClipReadiness<F: Float>(pub(crate) Arc<ClipControlsCell<F>>);
 
 impl<F: ClipFloat> Readiness for ClipReadiness<F> {
     fn is_ready(&self) -> bool {
@@ -183,7 +191,7 @@ impl<F: ClipFloat> Readiness for ClipReadiness<F> {
 #[non_exhaustive]
 pub struct ClipLosses {
     /// Frames silent because a streamed sound had not been read yet.
-    pub starved: Samples,
+    pub not_loaded: Samples,
     /// Frames silent because the tempo gives a segment of the time map a speed the clip does not
     /// read at, or too few frames.
     pub out_of_range: Samples,
@@ -191,12 +199,12 @@ pub struct ClipLosses {
     pub other_rate: Samples,
     /// Starts of a clip that keeps its pitch that were not prepared in time, so that their first
     /// attack is soft.
-    pub late_primings: Losses,
+    pub unprepared_starts: Losses,
     /// Changes of the transport that came after the clip had rendered their frame.
     pub transport: Losses,
     /// How many places playback can jump to (the loop's start, a queued jump and the
     /// [cues](ClipControls::set_cues)) there is no room to keep loaded, as of the last reading.
-    pub places_refused: usize,
+    pub jump_targets_without_room: usize,
 }
 
 /// The controls of a [`Clip`]: sets what it plays, and tells how it is doing.
@@ -228,7 +236,7 @@ pub struct ClipLosses {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct ClipControls<F: Float = f32> {
-    pub(crate) controls: Arc<Controls<F>>,
+    pub(crate) controls: Arc<ClipControlsCell<F>>,
 }
 
 impl<F: Float> Clone for ClipControls<F> {
@@ -282,14 +290,19 @@ impl<F: ClipFloat> ClipControls<F> {
         let old = &current.config;
         let is_other =
             old.sound != config.sound || old.layout != config.layout || old.pitch != config.pitch;
-        current.content += u64::from(is_other);
-        current.place += u64::from(is_placed_elsewhere(&current.config, &config));
-        current.number += 1;
-        let numbers = (current.number, current.content, current.place);
-        let stored = Controls::stored(&config, &checked, controls.session, numbers);
-        current.checked_band = checked.band;
+        current.audio_version += u64::from(is_other);
+        current.placement_version += u64::from(is_clip_moved(&current.config, &config));
+        current.config_version += 1;
+        let numbers = (
+            current.config_version,
+            current.audio_version,
+            current.placement_version,
+        );
+        let stored =
+            ClipControlsCell::published_config(&config, &checked, controls.session, numbers);
+        current.last_band_limit = checked.band_limit;
         current.config = config;
-        Ok(controls.values.set(stored))
+        Ok(controls.published_configs.set(stored))
     }
 
     /// Returns whether [`set`](Self::set) would take `config`.
@@ -311,7 +324,7 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Returns the config the clip plays, by its generation, and the first frame it played it.
     #[must_use]
     pub fn running(&self) -> Running {
-        self.controls.values.running()
+        self.controls.published_configs.running()
     }
 
     /// Sets the beats that playback may jump to at any time, so that a streamed sound is kept
@@ -351,13 +364,13 @@ impl<F: ClipFloat> ClipControls<F> {
     /// this is the state now, and also what an offline render has.
     #[must_use]
     pub fn fault(&self) -> Option<WorkError> {
-        let stream = &self.controls.stream;
+        let stream = &self.controls.stream_state;
         (!stream.is_retrying()).then(|| stream.fault()).flatten()
     }
 
     /// Has a clip that failed open its source again. It does nothing to one that has not.
     pub fn retry(&self) {
-        self.controls.stream.retry();
+        self.controls.stream_state.retry();
     }
 
     /// Returns what the clip has been short of.
@@ -365,12 +378,15 @@ impl<F: ClipFloat> ClipControls<F> {
     pub fn losses(&self) -> ClipLosses {
         let controls = &*self.controls;
         ClipLosses {
-            starved: controls.starved.get(),
+            not_loaded: controls.not_loaded.get(),
             out_of_range: controls.out_of_range.get(),
             other_rate: controls.other_rate.get(),
-            late_primings: controls.late_primings.get(),
+            unprepared_starts: controls.unprepared_starts.get(),
             transport: controls.transport_losses.1.get(),
-            places_refused: controls.stream.refused.load(Relaxed),
+            jump_targets_without_room: controls
+                .stream_state
+                .jump_targets_without_room
+                .load(Relaxed),
         }
     }
 
@@ -380,11 +396,11 @@ impl<F: ClipFloat> ClipControls<F> {
     /// A loaded sound is the program's, which may share it between clips, and is not counted.
     #[must_use]
     pub fn memory_used(&self) -> usize {
-        let stream = &self.controls.stream;
-        if stream.is_gone() {
+        let stream = &self.controls.stream_state;
+        if stream.has_no_work() {
             return 0;
         }
-        stream.memory.load(Relaxed)
+        stream.memory_bytes.load(Relaxed)
     }
 
     /// Returns whether the clip has what a play from where the song is, or is going, starts with.

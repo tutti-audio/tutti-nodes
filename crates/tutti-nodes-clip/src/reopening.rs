@@ -12,15 +12,15 @@ use tutti_units::{Frame, Samples};
 
 pub(crate) type BoxSource<F> = Box<dyn ClipSource<F, Error = WorkError> + Send>;
 
-type Open<F> = Box<dyn Fn() -> Result<BoxSource<F>, WorkError> + Send + Sync>;
+type OpenSource<F> = Box<dyn Fn() -> Result<BoxSource<F>, WorkError> + Send + Sync>;
 
 /// What the clips of one streamed sound share.
 pub(crate) struct StreamedSound<F: Float> {
     pub(crate) spec: SignalSpec,
     pub(crate) frames: Samples,
-    open: Open<F>,
+    open: OpenSource<F>,
     /// The source opened to learn the spec, until a clip takes it.
-    first: Mutex<Option<BoxSource<F>>>,
+    first_source: Mutex<Option<BoxSource<F>>>,
 }
 
 impl<F: Float> StreamedSound<F> {
@@ -36,19 +36,19 @@ impl<F: Float> StreamedSound<F> {
         let (spec, frames) = (first.spec(), first.frames());
         let open = move || -> Result<BoxSource<F>, WorkError> {
             let source = open().map_err(WorkError::new)?;
-            Ok(Box::new(Erased(source)))
+            Ok(Box::new(AnySource(source)))
         };
         Ok(Self {
             spec,
             frames,
             open: Box::new(open),
-            first: Mutex::new(Some(Box::new(Erased(first)))),
+            first_source: Mutex::new(Some(Box::new(AnySource(first)))),
         })
     }
 
     /// Returns a source of its own for one reader of the sound.
-    pub(crate) fn source(self: &Arc<Self>) -> Reopening<F> {
-        Reopening {
+    pub(crate) fn reopening_source(self: &Arc<Self>) -> ReopeningSource<F> {
+        ReopeningSource {
             sound: Arc::clone(self),
             source: None,
             position: Frame::ZERO,
@@ -56,9 +56,9 @@ impl<F: Float> StreamedSound<F> {
     }
 }
 
-struct Erased<S>(S);
+struct AnySource<S>(S);
 
-impl<F: Float, S> ClipSource<F> for Erased<S>
+impl<F: Float, S> ClipSource<F> for AnySource<S>
 where
     S: ClipSource<F>,
     S::Error: Send + Sync,
@@ -89,23 +89,23 @@ where
 /// Why a source opened again is not the one the sound was made with.
 #[derive(Debug, thiserror::Error)]
 #[error("the source has {frames:?} frames of {spec:?}, not the ones it was opened with")]
-struct Changed {
+struct SourceChanged {
     spec: SignalSpec,
     frames: Samples,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("the source panicked: {0}")]
-struct Panicked(String);
+struct SourcePanicked(String);
 
 /// One reader's source. After a failure the source is closed, and the next call opens it again.
-pub(crate) struct Reopening<F: Float> {
+pub(crate) struct ReopeningSource<F: Float> {
     sound: Arc<StreamedSound<F>>,
     source: Option<BoxSource<F>>,
     position: Frame,
 }
 
-impl<F: Float> Reopening<F> {
+impl<F: Float> ReopeningSource<F> {
     fn with_source<R>(
         &mut self,
         call: impl FnOnce(&mut BoxSource<F>) -> Result<R, WorkError>,
@@ -116,13 +116,13 @@ impl<F: Float> Reopening<F> {
             let open = match source {
                 Some(source) => source,
                 None => {
-                    let mut opened = match sound.first.lock().take() {
+                    let mut opened = match sound.first_source.lock().take() {
                         Some(first) => first,
                         None => (sound.open)()?,
                     };
                     let (spec, frames) = (opened.spec(), opened.frames());
                     if (spec, frames) != (sound.spec, sound.frames) {
-                        return Err(WorkError::new(Changed { spec, frames }));
+                        return Err(WorkError::new(SourceChanged { spec, frames }));
                     }
                     if opened.position() != position {
                         opened.seek(position)?;
@@ -132,8 +132,9 @@ impl<F: Float> Reopening<F> {
             };
             call(open)
         });
-        let result =
-            ran.unwrap_or_else(|panic| Err(WorkError::new(Panicked(panic.message().to_owned()))));
+        let result = ran.unwrap_or_else(|panic| {
+            Err(WorkError::new(SourcePanicked(panic.message().to_owned())))
+        });
         match &result {
             Ok(_) => {
                 if let Some(source) = &self.source {
@@ -150,7 +151,7 @@ impl<F: Float> Reopening<F> {
     }
 }
 
-impl<F: Float> ClipSource<F> for Reopening<F> {
+impl<F: Float> ClipSource<F> for ReopeningSource<F> {
     type Error = WorkError;
 
     fn spec(&self) -> SignalSpec {

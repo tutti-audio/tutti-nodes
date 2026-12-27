@@ -298,7 +298,7 @@ fn stopped_a_seek_is_read_at_once() {
     // The first block fades in.
     app.run(2);
     app.last_block_is(8 * BEAT + BLOCK);
-    assert_eq!(controls.losses().starved, Samples::ZERO);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
 /// A seek taken back before its frame leaves the clip ready where it is, once it has rendered.
@@ -316,7 +316,7 @@ fn a_seek_that_is_cancelled_leaves_the_clip_ready() {
     app.run(2);
     assert!(controls.is_ready(), "taken back");
     app.last_block_is(app.out.len() - BLOCK - started);
-    assert_eq!(controls.losses().starved, Samples::ZERO);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
 /// Under a plug-in host nothing is told ahead: a jump is heard of in its block, the clip is silent
@@ -369,7 +369,7 @@ fn it_follows_a_hosts_transport() {
     }
     app.last_block_is(8 * BEAT + 3 * BLOCK);
     assert!(controls.is_ready(), "after the jump");
-    let starved = controls.losses().starved;
+    let starved = controls.losses().not_loaded;
     assert!(
         starved.get() > 0 && starved.get() <= 2 * BLOCK,
         "{starved:?}"
@@ -382,7 +382,7 @@ fn it_follows_a_hosts_transport() {
     block(&mut app, true, 4.0);
     block(&mut app, true, 4.0 + a_block);
     app.last_block_is(4 * BEAT + BLOCK);
-    assert_eq!(controls.losses().starved, starved);
+    assert_eq!(controls.losses().not_loaded, starved);
 }
 
 /// A value set while stopped is read at once, and what it changes is heard from the first block.
@@ -401,7 +401,7 @@ fn stopped_a_value_that_is_set_is_read_at_once() {
     app.send(&mut transport, play());
     app.run(2);
     app.last_block_is(100_000 + BLOCK);
-    assert_eq!(controls.losses().starved, Samples::ZERO);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
 /// A clip whose source fails says why, is reported once under its key, and is ready, since there
@@ -497,9 +497,9 @@ fn a_failed_clip_is_not_woken_by_its_blocks() {
     app.run(2);
     assert!(controls.fault().is_some());
     let before = asked.load(SeqCst);
-    let starved = controls.losses().starved;
+    let starved = controls.losses().not_loaded;
     app.run(100);
-    assert_eq!(controls.losses().starved, starved, "the node was called");
+    assert_eq!(controls.losses().not_loaded, starved, "the node was called");
     let asks = asked.load(SeqCst) - before;
     assert!(asks <= 2, "asked {asks} times over 100 blocks");
 }
@@ -520,7 +520,7 @@ fn offline_it_reads_for_itself() {
     }
     let expected: Vec<f32> = (0..400 * BLOCK).map(ramp).collect();
     assert_eq!(app.out[started..], expected);
-    assert_eq!(controls.losses().starved, Samples::ZERO);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
 /// A config that would build another node is refused: another width, a loaded sound in place of a
@@ -590,8 +590,8 @@ fn beside_a_slow_source_a_clip_loses_nothing() {
             (start + block * (n + 1)).saturating_duration_since(std::time::Instant::now()),
         );
     }
-    assert_eq!(healthy.losses().starved, Samples::ZERO);
-    assert!(slow.losses().starved.get() > 0, "the slow one kept up");
+    assert_eq!(healthy.losses().not_loaded, Samples::ZERO);
+    assert!(slow.losses().not_loaded.get() > 0, "the slow one kept up");
 
     app.work.close();
     for thread in threads {
@@ -776,7 +776,7 @@ fn a_seek_held_back_during_a_commit_is_read_and_heard_whole() {
         .map(|n| ramp(8 * BEAT + n - seek_at))
         .collect();
     assert_eq!(app.out[from..], expected);
-    assert_eq!(controls.losses().starved, Samples::ZERO);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
 /// A silent source that declares a latency.

@@ -1,5 +1,6 @@
 //! The oscillator node.
 
+use crate::SmoothedWave;
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use std::sync::Arc;
@@ -87,19 +88,10 @@ pub struct OscillatorControls {
 /// a click.
 #[derive(Debug)]
 pub struct Oscillator<F> {
-    wave: Smoothed,
+    wave: SmoothedWave,
     frequency: Param<Hz>,
     amplitude: Param<Amplitude>,
     float: PhantomData<fn() -> F>,
-}
-
-/// A wave and how its corners are rounded.
-#[derive(Debug)]
-enum Smoothed {
-    /// By a short polynomial at each corner.
-    Polynomial(dsp::OscillatorWave),
-    /// By a stored step at each jump.
-    Table(dsp::MinBlepWave, Arc<dsp::MinBlepTable>),
 }
 
 impl<F: Float> Oscillator<F> {
@@ -124,7 +116,7 @@ impl<F: Float> Oscillator<F> {
         frequency: Hz,
         amplitude: Amplitude,
     ) -> (Self, OscillatorControls) {
-        Self::smoothed(Smoothed::Polynomial(wave), frequency, amplitude)
+        Self::from_smoothed_wave(SmoothedWave::Polynomial(wave), frequency, amplitude)
     }
 
     /// Creates a saw or square whose jumps are smoothed with `table`, and the knobs that move it.
@@ -176,10 +168,14 @@ impl<F: Float> Oscillator<F> {
         frequency: Hz,
         amplitude: Amplitude,
     ) -> (Self, OscillatorControls) {
-        Self::smoothed(Smoothed::Table(wave, table), frequency, amplitude)
+        Self::from_smoothed_wave(SmoothedWave::Table(wave, table), frequency, amplitude)
     }
 
-    fn smoothed(wave: Smoothed, frequency: Hz, amplitude: Amplitude) -> (Self, OscillatorControls) {
+    fn from_smoothed_wave(
+        wave: SmoothedWave,
+        frequency: Hz,
+        amplitude: Amplitude,
+    ) -> (Self, OscillatorControls) {
         let controls = OscillatorControls {
             frequency: Param::new(frequency),
             amplitude: Param::new(amplitude),
@@ -210,14 +206,14 @@ impl<F: Float> Node<F> for Oscillator<F> {
         let out = ports.audio_output(ChannelMap::MONO);
         let rate = cx.config().sample_rate();
         Ok(match &self.wave {
-            Smoothed::Polynomial(wave) => ports.finish(PitchedProcessor {
+            SmoothedWave::Polynomial(wave) => ports.finish(PitchedProcessor {
                 wave: dsp::Oscillator::new(*wave),
                 rate,
                 frequency,
                 amplitude,
                 out,
             }),
-            Smoothed::Table(wave, table) => ports.finish(PitchedProcessor {
+            SmoothedWave::Table(wave, table) => ports.finish(PitchedProcessor {
                 wave: dsp::MinBlepOscillator::new(*wave, Arc::clone(table)),
                 rate,
                 frequency,

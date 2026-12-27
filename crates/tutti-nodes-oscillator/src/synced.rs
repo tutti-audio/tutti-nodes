@@ -1,5 +1,6 @@
 //! The hard-synced oscillator nodes.
 
+use crate::SmoothedWave;
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use std::sync::Arc;
@@ -72,15 +73,6 @@ impl SyncedControls {
         };
         ports.finish(processor)
     }
-}
-
-/// A wave and how its jumps are rounded.
-#[derive(Debug)]
-enum Smoothed {
-    /// By a short polynomial at each jump and corner.
-    Polynomial(dsp::OscillatorWave),
-    /// By a stored step at each jump.
-    Table(dsp::MinBlepWave, Arc<dsp::MinBlepTable>),
 }
 
 /// A hard-synced oscillator that plays one sample for the steps of its master and its slave.
@@ -209,7 +201,7 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
 /// It rests at an amplitude of zero, as [every source does](crate#latency-and-silence).
 #[derive(Debug)]
 pub struct SyncedOscillator<F> {
-    wave: Smoothed,
+    wave: SmoothedWave,
     controls: SyncedControls,
     float: PhantomData<fn() -> F>,
 }
@@ -225,7 +217,7 @@ impl<F: Float> SyncedOscillator<F> {
         slave: Hz,
         amplitude: Amplitude,
     ) -> (Self, SyncedControls) {
-        Self::smoothed(Smoothed::Polynomial(wave), master, slave, amplitude)
+        Self::from_smoothed_wave(SmoothedWave::Polynomial(wave), master, slave, amplitude)
     }
 
     /// Creates a synced saw or square whose jumps are smoothed with `table`, and the knobs that
@@ -275,11 +267,11 @@ impl<F: Float> SyncedOscillator<F> {
         slave: Hz,
         amplitude: Amplitude,
     ) -> (Self, SyncedControls) {
-        Self::smoothed(Smoothed::Table(wave, table), master, slave, amplitude)
+        Self::from_smoothed_wave(SmoothedWave::Table(wave, table), master, slave, amplitude)
     }
 
-    fn smoothed(
-        wave: Smoothed,
+    fn from_smoothed_wave(
+        wave: SmoothedWave,
         master: Hz,
         slave: Hz,
         amplitude: Amplitude,
@@ -300,10 +292,10 @@ impl<F: Float> Node<F> for SyncedOscillator<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         Ok(match &self.wave {
-            Smoothed::Polynomial(wave) => self
+            SmoothedWave::Polynomial(wave) => self
                 .controls
                 .prepare(cx.config(), dsp::SyncedOscillator::new(*wave)),
-            Smoothed::Table(wave, table) => self.controls.prepare(
+            SmoothedWave::Table(wave, table) => self.controls.prepare(
                 cx.config(),
                 dsp::MinBlepSynced::new(*wave, Arc::clone(table)),
             ),

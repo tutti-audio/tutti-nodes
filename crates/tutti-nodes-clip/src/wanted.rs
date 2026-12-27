@@ -5,8 +5,8 @@
 //! clip opens and where its map goes on to another segment. Between two cuts the position moves on
 //! a line, so one place of the clip states the interval the whole piece reads.
 
-use crate::check::Prepared;
-use crate::check::Sound;
+use crate::check::LoadedAudio;
+use crate::check::PreparedConfig;
 use crate::place::{State, next_cut, path_rate, place};
 use crate::processor::AHEAD;
 use core::ops::Range;
@@ -25,7 +25,7 @@ const PIECES: usize = 8192;
 /// where they are cut into more than [`PIECES`] pieces.
 pub(crate) fn wanted<F: Float>(
     transport: &Transport,
-    clip: &Prepared<F, Sound<F>>,
+    clip: &PreparedConfig<F, LoadedAudio<F>>,
     frames: Range<u64>,
     spans: &mut Vec<Range<Samples>>,
 ) -> u64 {
@@ -65,7 +65,7 @@ pub(crate) fn wanted<F: Float>(
 /// The frames read by a piece of `frames` output frames that starts at `state`, and by the run on
 /// from its last.
 fn piece<F: Float>(
-    clip: &Prepared<F, Sound<F>>,
+    clip: &PreparedConfig<F, LoadedAudio<F>>,
     state: &State,
     frames: u64,
     spans: &mut Vec<Range<Samples>>,
@@ -78,17 +78,20 @@ fn piece<F: Float>(
     };
     // What a vocoder reads behind a frame and ahead of it.
     let rate = state.step.abs() / ReadPosition::COUNTS_PER_FRAME;
-    let (behind, ahead) = clip
-        .reach
-        .map_or((0, 0), |reach| (reach.behind(rate), reach.ahead(rate)));
+    let (behind, ahead) = clip.vocoder_read_range.map_or((0, 0), |read_range| {
+        (
+            read_range.frames_before(rate),
+            read_range.frames_after(rate),
+        )
+    });
     let shifted = |position: PlaybackPosition, by: i128| {
         PlaybackPosition::new(position.get().saturating_add(by))
     };
     // A step each side, for what rounding moves. The reader that runs on reads all that the
     // clip's does, and on past the region's end.
     let path = shifted(at(-1.0), -behind)..=shifted(at(frames as f64 + AHEAD as f64), ahead);
-    let touched = clip
-        .run_on
-        .touched(path, clip.interpolation(), path_rate(state.step));
+    let touched =
+        clip.reader_to_file_end
+            .touched(path, clip.interpolation(), path_rate(state.step));
     spans.extend_from_slice(touched.as_slice());
 }

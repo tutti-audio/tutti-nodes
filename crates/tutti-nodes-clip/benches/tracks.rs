@@ -16,7 +16,7 @@
 mod feeder;
 
 use arc_lend::Publisher;
-use feeder::{Feeder, fed};
+use feeder::{ClipFeeder, split_for_hand_feeding};
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -85,7 +85,7 @@ struct Session {
     renderer: Renderer<f32>,
     speaker: Port<AudioInput>,
     transport: Publisher<Transport>,
-    nodes: Vec<Feeder>,
+    nodes: Vec<ClipFeeder>,
     reads: Arc<Reads>,
 }
 
@@ -135,7 +135,7 @@ impl Session {
     }
 
     /// Adds a clip of `source` that starts `seconds` into the song, and wires it to the output.
-    fn add(&mut self, key: NodeKey, source: &Arc<AudioBuf<f32>>, seconds: f64) -> Feeder {
+    fn add(&mut self, key: NodeKey, source: &Arc<AudioBuf<f32>>, seconds: f64) -> ClipFeeder {
         let (audio, reads) = (Arc::clone(source), Arc::clone(&self.reads));
         let frames = audio.frames();
         let sound = ClipSound::streamed(move || {
@@ -146,7 +146,8 @@ impl Session {
         // Two beats a second.
         let config = ClipConfig::new(sound, Beat::new(2.0 * seconds))
             .with_length(BeatDuration::new(2.0 * (frames.get() / RATE) as f64));
-        let (node, feeder) = fed(Clip::new(&self.transport, config).expect("a clip"));
+        let (node, feeder) =
+            split_for_hand_feeding(Clip::new(&self.transport, config).expect("a clip"));
         let declaration = self
             .graph
             .add(key, node)
@@ -161,7 +162,7 @@ impl Session {
 
     /// Fills every feeder until it has nothing to read.
     fn feed(&mut self) {
-        self.nodes.iter_mut().for_each(Feeder::fill);
+        self.nodes.iter_mut().for_each(ClipFeeder::fill);
     }
 
     /// Renders one block and returns how long it took, in nanoseconds.
@@ -175,7 +176,7 @@ impl Session {
     }
 
     /// The MiB the clips hold of their sounds.
-    fn held(&self) -> f64 {
+    fn memory_used_mib(&self) -> f64 {
         let bytes: usize = self
             .nodes
             .iter()
@@ -184,10 +185,10 @@ impl Session {
         bytes as f64 / 1_048_576.0
     }
 
-    fn missing(&self) -> u64 {
+    fn frames_not_loaded(&self) -> u64 {
         self.nodes
             .iter()
-            .map(|feeder| feeder.controls.losses().starved.get() as u64)
+            .map(|feeder| feeder.controls.losses().not_loaded.get() as u64)
             .sum()
     }
 }
@@ -281,7 +282,7 @@ fn main() {
     println!(
         "resident {:.1} MiB more, {:.1} MiB of pages",
         resident() - before,
-        session.held()
+        session.memory_used_mib()
     );
 
     for frames in [64, 256] {
@@ -294,7 +295,7 @@ fn main() {
             session.reads.reads.load(Ordering::Relaxed),
             session.reads.frames.load(Ordering::Relaxed),
         );
-        let missing = session.missing();
+        let missing = session.frames_not_loaded();
         let mut most = 0.0_f64;
         for block in 0..blocks {
             times.push(session.render(frames));
@@ -302,7 +303,7 @@ fn main() {
                 let start = Instant::now();
                 session.feed();
                 passes.push(start.elapsed().as_nanos() as u64);
-                most = most.max(session.held());
+                most = most.max(session.memory_used_mib());
             }
         }
         let seconds = (blocks * frames) as f64 / RATE as f64;
@@ -314,7 +315,7 @@ fn main() {
             (session.reads.frames.load(Ordering::Relaxed) - read) as f64 * 8.0
                 / 1_048_576.0
                 / seconds,
-            session.missing() - missing,
+            session.frames_not_loaded() - missing,
         );
     }
     println!("resident {:.1} MiB more", resident() - before);

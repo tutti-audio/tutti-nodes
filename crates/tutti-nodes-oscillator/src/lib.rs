@@ -193,6 +193,18 @@ pub use tutti_rt_metrics;
 pub use tutti_units;
 pub use wavetable::{WavetableControls, WavetableOscillator};
 
+/// A wave and how its jumps and corners are rounded.
+#[derive(Debug)]
+pub(crate) enum SmoothedWave {
+    /// By a short polynomial at each jump and corner.
+    Polynomial(tutti_dsp_oscillator::OscillatorWave),
+    /// By a stored step at each jump.
+    Table(
+        tutti_dsp_oscillator::MinBlepWave,
+        std::sync::Arc<tutti_dsp_oscillator::MinBlepTable>,
+    ),
+}
+
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

@@ -11,15 +11,15 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Notifier, Notifiers};
 use tutti_units::Frame;
 
-type Work = Arc<Mutex<Option<Box<dyn BackgroundWork>>>>;
+type SharedWork = Arc<Mutex<Option<Box<dyn BackgroundWork>>>>;
 
 /// A clip whose work goes to a [`Feeder`] in place of the graph.
-pub(crate) struct Fed {
+pub(crate) struct HandFedClip {
     clip: Clip,
-    work: Work,
+    work: SharedWork,
 }
 
-impl Node<f32> for Fed {
+impl Node<f32> for HandFedClip {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -35,13 +35,13 @@ impl Node<f32> for Fed {
 }
 
 /// The reading of one clip.
-pub(crate) struct Feeder {
-    work: Work,
+pub(crate) struct ClipFeeder {
+    work: SharedWork,
     pub(crate) controls: ClipControls,
     notifier: Notifier,
 }
 
-impl Feeder {
+impl ClipFeeder {
     /// Reads until the clip's work has nothing to do at once. A loaded clip has none.
     pub(crate) fn fill(&mut self) {
         let mut work = self.work.lock();
@@ -59,13 +59,15 @@ impl Feeder {
 }
 
 /// Splits a new clip into the node and its reading.
-pub(crate) fn fed((clip, controls): (Clip, ClipControls)) -> (Fed, Feeder) {
-    let work = Work::default();
+pub(crate) fn split_for_hand_feeding(
+    (clip, controls): (Clip, ClipControls),
+) -> (HandFedClip, ClipFeeder) {
+    let work = SharedWork::default();
     let (notifiers, _) = Notifiers::new();
-    let feeder = Feeder {
+    let feeder = ClipFeeder {
         work: Arc::clone(&work),
         controls,
         notifier: notifiers.notifier().0,
     };
-    (Fed { clip, work }, feeder)
+    (HandFedClip { clip, work }, feeder)
 }

@@ -1,6 +1,6 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
-use crate::check::{Prepared, Stored};
+use crate::check::{PreparedConfig, PublishedConfig};
 use crate::material::{Drain, Material, drain_then_borrow};
 use crate::place::{State, next_sound, place};
 use crate::value::ClipMap;
@@ -33,7 +33,7 @@ pub(crate) trait Engine<F: Float, M: Material<F>>: Send + 'static {
     fn changed(
         &mut self,
         _transport: &Transport,
-        _clip: Option<&Prepared<F, M::Audio>>,
+        _clip: Option<&PreparedConfig<F, M::Audio>>,
         _from: Frame,
         _then: &State,
         _now: &State,
@@ -104,7 +104,7 @@ pub(crate) struct Side<'a, F: Float, A> {
     pub(crate) transport: &'a Transport,
     /// The roll its frames are of: for the old side of a jump, the one before it.
     pub(crate) roll: Option<Roll>,
-    pub(crate) clip: &'a Prepared<F, A>,
+    pub(crate) clip: &'a PreparedConfig<F, A>,
     /// Whether it is the old side of a jump, run on past the clip's window and region.
     pub(crate) run_on: bool,
     /// Whether the voice crossfades onto it from its first frame on. Where it does not, its frames
@@ -123,7 +123,7 @@ pub(crate) struct Side<'a, F: Float, A> {
 )]
 pub(crate) struct Block<'a, F: Float, A> {
     pub(crate) transport: &'a Transport,
-    pub(crate) clip: Option<&'a Prepared<F, A>>,
+    pub(crate) clip: Option<&'a PreparedConfig<F, A>>,
     pub(crate) from: Frame,
     pub(crate) frames: Samples,
     /// Whether the frames composed are done with what was rendered for them: silent, with no old
@@ -151,7 +151,7 @@ impl<F: Float, M: Material<F>> Engine<F, M> for Direct {
         missing: &mut [bool],
     ) {
         let reader = if side.run_on {
-            &side.clip.run_on
+            &side.clip.reader_to_file_end
         } else {
             &side.clip.reader
         };
@@ -215,7 +215,7 @@ pub(crate) struct Voice<F: Float> {
 /// Reads `positions.len() - 1` frames of `clip` through `reader` into `out`.
 fn read<F: Float, M: Material<F>>(
     material: &mut M,
-    clip: &Prepared<F, M::Audio>,
+    clip: &PreparedConfig<F, M::Audio>,
     reader: &SampleReader,
     positions: &[PlaybackPosition],
     channels: ChannelCount,
@@ -289,7 +289,7 @@ impl<F: Float> Voice<F> {
         material: &mut M,
         engine: &mut E,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         replaced: bool,
     ) {
@@ -380,7 +380,7 @@ impl<F: Float> Voice<F> {
         material: &mut M,
         engine: &mut E,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         frames: usize,
     ) {
@@ -450,7 +450,7 @@ impl<F: Float> Voice<F> {
         material: &mut M,
         engine: &mut E,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         span: std::ops::Range<usize>,
         frames: usize,
@@ -513,7 +513,7 @@ impl<F: Float> Voice<F> {
         material: &mut M,
         engine: &mut E,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
     ) {
         let prior = self.prior;
@@ -555,7 +555,7 @@ impl<F: Float> Voice<F> {
         material: &mut M,
         engine: &mut E,
         transport: &Transport,
-        clip: Option<&Prepared<F, M::Audio>>,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         out: &mut PlanesMut<'_, F>,
     ) -> Silenced {
@@ -651,7 +651,7 @@ impl Sleep {
     /// sound.
     fn after<F: Float, A>(
         transport: &Transport,
-        clip: Option<&Prepared<F, A>>,
+        clip: Option<&PreparedConfig<F, A>>,
         lead: u64,
         from: Frame,
         frames: Samples,
@@ -688,7 +688,7 @@ pub(crate) fn prepares_for(transport: &Transport, frame: Frame) -> &Transport {
 
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: Material<F>, E: Engine<F, M> = Direct> {
-    pub(crate) values: Published<Stored<F, M::Audio>>,
+    pub(crate) values: Published<PublishedConfig<F, M::Audio>>,
     pub(crate) transport: SyncedTransport,
     pub(crate) node: Playing<F, M, E>,
 }
@@ -723,7 +723,7 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Playing<F, M, E> {
     fn process(
         &mut self,
         io: &mut Io<'_, '_, F>,
-        value: &Stored<F, M::Audio>,
+        value: &PublishedConfig<F, M::Audio>,
         transport: Option<&Transport>,
         (moved, set): (bool, bool),
     ) {
@@ -747,13 +747,13 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Playing<F, M, E> {
         let published = moved || set;
         let stopped = transport.at(next).roll_frame().is_none();
         let clip = value.clip.as_ref();
-        let replaced = value.content != self.content;
-        self.content = value.content;
+        let replaced = value.audio_version != self.content;
+        self.content = value.audio_version;
         if replaced {
             self.engine.replaced();
         }
-        if value.place != self.place {
-            self.place = value.place;
+        if value.placement_version != self.place {
+            self.place = value.placement_version;
             self.engine.relaid();
         }
         if published || !follows || self.voice.starved() {
@@ -797,7 +797,7 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Playing<F, M, E> {
             && (clip.is_none()
                 || self
                     .material
-                    .ready(transport, value.number, stopped, starved));
+                    .ready(transport, value.config_version, stopped, starved));
         let count = prepares_for(transport, next).locates().get();
         self.prepared
             .set(if ready { count.wrapping_add(1) } else { 0 });

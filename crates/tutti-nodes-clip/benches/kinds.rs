@@ -7,7 +7,7 @@ mod feeder;
 
 use arc_lend::Publisher;
 use criterion::{Criterion, criterion_group, criterion_main};
-use feeder::{Feeder, fed};
+use feeder::{ClipFeeder, split_for_hand_feeding};
 use std::convert::Infallible;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ const CLIPS: usize = 32;
 const FILE: usize = 480_000;
 const BLOCK: usize = 256;
 
-fn take() -> Arc<AudioBuf<f32>> {
+fn source_audio() -> Arc<AudioBuf<f32>> {
     let samples: Vec<f32> = (0..2 * FILE).map(|n| (n as f32 * 0.01).sin()).collect();
     Arc::new(AudioBuf::from_planes(
         SampleRate::HZ_48000,
@@ -34,13 +34,13 @@ fn take() -> Arc<AudioBuf<f32>> {
     ))
 }
 
-struct Clips {
+struct ClipRigs {
     nodes: Vec<NodeRig<f32>>,
-    readings: Vec<Feeder>,
+    feeders: Vec<ClipFeeder>,
     block: u64,
 }
 
-impl Clips {
+impl ClipRigs {
     fn new(is_streamed: bool, pitch: ClipPitch) -> Self {
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).expect("a tempo")),
@@ -54,7 +54,7 @@ impl Clips {
         })
         .expect("a beat");
         let transport = Publisher::new(transport);
-        let take = take();
+        let take = source_audio();
         let looped = Loop::new(Samples::ZERO..Samples::new(FILE)).expect("a loop");
         let layout = SampleLayout::new(take.frames())
             .and_then(|layout| layout.with_loop(LoopMode::Continuous(looped)))
@@ -80,14 +80,15 @@ impl Clips {
                     .with_layout(layout)
                     .with_map(map.clone())
                     .with_pitch(pitch);
-                let (mut node, reading) = fed(Clip::new(&transport, config).expect("a clip"));
+                let (mut node, reading) =
+                    split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
                 let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("a node");
                 (rig, reading)
             })
             .unzip();
         let mut clips = Self {
             nodes,
-            readings,
+            feeders: readings,
             block: 0,
         };
         // Past the start, primings and all.
@@ -101,7 +102,7 @@ impl Clips {
     /// returns how long that took.
     fn render(&mut self) -> Duration {
         if self.block.is_multiple_of(2) {
-            self.readings.iter_mut().for_each(Feeder::fill);
+            self.feeders.iter_mut().for_each(ClipFeeder::fill);
         }
         let start = Frame::new(self.block * BLOCK as u64);
         let output = OutputFrame::new(start, Alignment::ZERO, Arrival::ZERO)
@@ -115,15 +116,15 @@ impl Clips {
         timed.elapsed()
     }
 
-    fn starved(&self) -> usize {
-        self.readings
+    fn frames_not_loaded(&self) -> usize {
+        self.feeders
             .iter()
-            .map(|reading| reading.controls.losses().starved.get())
+            .map(|reading| reading.controls.losses().not_loaded.get())
             .sum()
     }
 }
 
-fn kinds(c: &mut Criterion) {
+fn bench_clip_kinds(c: &mut Criterion) {
     let direct = ClipPitch::default();
     let kept = ClipPitch::Kept(VocoderSettings::new());
     for (name, is_streamed, pitch) in [
@@ -132,13 +133,17 @@ fn kinds(c: &mut Criterion) {
         ("loaded, pitch kept", false, kept),
         ("streamed, pitch kept", true, kept),
     ] {
-        let mut clips = Clips::new(is_streamed, pitch);
+        let mut clips = ClipRigs::new(is_streamed, pitch);
         c.bench_function(&format!("32 clips, {name}, 256 frames"), |b| {
             b.iter_custom(|blocks| (0..blocks).map(|_| clips.render()).sum());
         });
-        assert_eq!(clips.starved(), 0, "{name}: a block that missed its pages");
+        assert_eq!(
+            clips.frames_not_loaded(),
+            0,
+            "{name}: a block that missed its pages"
+        );
     }
 }
 
-criterion_group!(benches, kinds);
+criterion_group!(benches, bench_clip_kinds);
 criterion_main!(benches);
