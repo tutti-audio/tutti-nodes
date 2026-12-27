@@ -8,7 +8,7 @@ use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
-use tutti_nodes_control::{Published, SyncedTransport};
+use tutti_nodes_control::{PublishedValueReader, SyncedTransport};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_timeline::{Locates, Transport};
 use tutti_units::{Frame, Samples};
@@ -729,7 +729,7 @@ pub(crate) fn transport_to_prepare_for(transport: &Transport, frame: Frame) -> &
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M> = DirectRenderer>
 {
-    pub(crate) published_configs: Published<PublishedConfig<F, M::Audio>>,
+    pub(crate) published_configs: PublishedValueReader<PublishedConfig<F, M::Audio>>,
     pub(crate) transport: SyncedTransport,
     pub(crate) playback: ClipPlayback<F, M, E>,
 }
@@ -910,7 +910,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
     fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
         self.playback.sleep.is_due(output_frame, block_frames)
             || self.transport.wakes(output_frame, block_frames)
-            || self.published_configs.written()
+            || self.published_configs.has_new_value()
             || self.playback.frame_source.has_arrivals()
     }
 }

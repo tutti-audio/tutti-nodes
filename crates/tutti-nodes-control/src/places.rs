@@ -30,7 +30,7 @@ use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, Seconds};
 
-use crate::Published;
+use crate::PublishedValueReader;
 use crate::running::{NOTHING_RUN_YET, later_running};
 
 /// The longest a [`ReplacerWork`] with nothing to do waits to be asked again. What changes what it
@@ -303,7 +303,7 @@ impl<T: Send + Sync + 'static> ReplacerShared<T> {
 ///
 /// // First block: a note starts. The voice keeps the place.
 /// let note = reader.read(Frame::ZERO, |table| table.current());
-/// reader.report([note].into_iter());
+/// reader.report_sounding_places([note].into_iter());
 ///
 /// let number = replacer.set(Arc::new("organ"));
 ///
@@ -312,13 +312,13 @@ impl<T: Send + Sync + 'static> ReplacerShared<T> {
 ///     assert_eq!(table.get(note).map(|value| **value), Some("piano"));
 ///     assert_eq!(table.get(table.current()).map(|value| **value), Some("organ"));
 /// });
-/// reader.report([note].into_iter());
+/// reader.report_sounding_places([note].into_iter());
 /// let running = replacer.running();
 /// assert!(running.generation.has_reached(number));
 /// assert_eq!(running.since, Frame::new(512));
 ///
 /// // The note has ended: the work drops the piano, off the audio thread.
-/// reader.report(std::iter::empty());
+/// reader.report_sounding_places(std::iter::empty());
 /// work.step(&mut WorkContext::new(Frame::new(1_024), &notifier))?;
 /// reader.read(Frame::new(1_024), |_| {});
 /// collector.tick();
@@ -393,7 +393,7 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
             value,
             place_count,
         ));
-        let table_reader = Published::new(&shared.table_publisher, cx);
+        let table_reader = PublishedValueReader::new(&shared.table_publisher, cx);
         let (count_writers, voice_counts): (Vec<_>, Vec<_>) =
             (0..place_count).map(|_| gauge(0_u32)).unzip();
         let (read_table_writer, read_table_number) = gauge(state.table_number);
@@ -556,17 +556,17 @@ impl<T: Send + Sync + 'static> ReplacerWork<T> {
     /// let work = source.work();
     /// replacer.set(Arc::new("organ"));
     /// // No processor sounds the piano, so only the organ is kept.
-    /// assert_eq!(work.kept(), [Arc::new("organ")]);
+    /// assert_eq!(work.values_in_use(), [Arc::new("organ")]);
     /// ```
     #[must_use]
-    pub fn kept(&self) -> Vec<Arc<T>> {
+    pub fn values_in_use(&self) -> Vec<Arc<T>> {
         let state = self.0.state();
         let published = self.0.table_publisher.current();
         let places = published.places.iter().flatten();
         places.chain(&state.waiting_value).cloned().collect()
     }
 
-    /// Brings `list` up to [`kept`](Self::kept), and returns whether it changed.
+    /// Brings `list` up to [`values_in_use`](Self::values_in_use), and returns whether it changed.
     ///
     /// Values no longer kept leave it, and new ones are added at its end, so the newest is last.
     /// A value in both keeps its place. It locks and allocates.
@@ -580,23 +580,23 @@ impl<T: Send + Sync + 'static> ReplacerWork<T> {
     /// let (source, replacer) = PlaceSource::new(Arc::new("piano"));
     /// let work = source.work();
     /// let mut list = Vec::new();
-    /// assert!(work.update_kept(&mut list));
-    /// assert!(!work.update_kept(&mut list));
+    /// assert!(work.update_values_in_use(&mut list));
+    /// assert!(!work.update_values_in_use(&mut list));
     ///
     /// replacer.set(Arc::new("organ"));
-    /// assert!(work.update_kept(&mut list));
+    /// assert!(work.update_values_in_use(&mut list));
     /// assert_eq!(list, [Arc::new("organ")]);
     /// ```
-    pub fn update_kept(&self, list: &mut Vec<Arc<T>>) -> bool {
+    pub fn update_values_in_use(&self, list: &mut Vec<Arc<T>>) -> bool {
         let among = |all: &[Arc<T>], one: &Arc<T>| all.iter().any(|other| Arc::ptr_eq(other, one));
-        let kept = self.kept();
-        let is_same = kept.iter().all(|value| among(list, value))
-            && list.iter().all(|value| among(&kept, value));
+        let in_use = self.values_in_use();
+        let is_same = in_use.iter().all(|value| among(list, value))
+            && list.iter().all(|value| among(&in_use, value));
         if is_same {
             return false;
         }
-        list.retain(|value| among(&kept, value));
-        for value in kept {
+        list.retain(|value| among(&in_use, value));
+        for value in in_use {
             if !among(list, &value) {
                 list.push(value);
             }
@@ -632,10 +632,10 @@ impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {
 
 /// The processor's side of a [`PlaceSource`].
 ///
-/// Each block: [`read`](Self::read) the table, start and sound notes, then [`report`](Self::report)
-/// which places still sound.
+/// Each block: [`read`](Self::read) the table, start and sound notes, then
+/// [`report_sounding_places`](Self::report_sounding_places) which places still sound.
 pub struct PlaceReader<T> {
-    table_reader: Published<PlaceTable<T>>,
+    table_reader: PublishedValueReader<PlaceTable<T>>,
     /// The number of the table the block read.
     read_table_number: Generation,
     /// The number of the table reported last.
@@ -667,10 +667,10 @@ impl<T> fmt::Debug for PlaceReader<T> {
 impl<T: Send + Sync + 'static> PlaceReader<T> {
     /// Calls `block` with the current table and returns its result.
     ///
-    /// Call it once per block, before [`report`](Self::report), with the block's first frame of
-    /// the node's output. A value read here counts as running from `first`:
-    /// [`Replacer::running`] says so. To look at the table before a block has run, such as in
-    /// `prepare`, use [`peek`](Self::peek).
+    /// Call it once per block, before [`report_sounding_places`](Self::report_sounding_places),
+    /// with the block's first frame of the node's output. A value read here counts as running from
+    /// `first`: [`Replacer::running`] says so. To look at the table before a block has run, such as
+    /// in `prepare`, use [`peek`](Self::peek).
     ///
     /// In a graph that renders [offline](RenderMode::Offline), a value set before the block is in
     /// this table, unless the last table was not yet reported: no work has to run.
@@ -704,7 +704,7 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     ///
     /// For `prepare`, to work out what a processor starts from. No block has run with the value,
     /// so [`Replacer::running`] does not move: a value is running once a block ran on it, not at
-    /// `prepare`. [`written`](Self::written) answers as before.
+    /// `prepare`. [`has_new_value`](Self::has_new_value) answers as before.
     ///
     /// # Examples
     ///
@@ -736,7 +736,7 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     /// given up.
     ///
     /// See [`PlaceSource`] for an example.
-    pub fn report(&mut self, voices: impl Iterator<Item = usize>) {
+    pub fn report_sounding_places(&mut self, voices: impl Iterator<Item = usize>) {
         self.voices_per_place.fill(0);
         for place in voices {
             if let Some(count) = self.voices_per_place.get_mut(place) {
@@ -768,8 +768,8 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     /// Returns whether a new table arrived since the last [`read`](Self::read).
     ///
     /// Return this from the processor's `wakes`, so that a sleeping node takes the change.
-    pub fn written(&mut self) -> bool {
-        self.table_reader.written()
+    pub fn has_new_value(&mut self) -> bool {
+        self.table_reader.has_new_value()
     }
 }
 

@@ -26,7 +26,7 @@ workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The plugins: both hostings, their events and the converters to and from UMP. All of it is in the public API.
 tutti-plugin.workspace = true
-# `Control`, `Ports`, `Grid` and `Published`: the control inputs, and the cells that wake the node.
+# `Control`, `Ports`, `Grid` and `PublishedValueReader`: the control inputs, and the cells that wake the node.
 tutti-nodes-control.workspace = true
 # `RingOut`: when the tail of a plugin has passed.
 tutti-nodes-idle.workspace = true

@@ -898,7 +898,7 @@ impl<F: Float> SfzControls<F> {
             return Err(ControllerError::Unknown(number));
         }
         // Every instrument a voice may still sound, and the one that waits.
-        for version in state.work.kept() {
+        for version in state.work.values_in_use() {
             if let Some(cell) = version.cell(number) {
                 cell.store(value);
             }

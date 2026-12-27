@@ -12,7 +12,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, EventInput, EventOutput, EventWriter, FixedRate, Io,
     MAX_PORTS_PER_KIND, Processor,
 };
-use tutti_nodes_control::{Choice, Grid, Ports, Published, SyncedTransport};
+use tutti_nodes_control::{Choice, Grid, Ports, PublishedValueReader, SyncedTransport};
 use tutti_param::Stamp;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, ParamChange, ParamModulation, Transport as PluginTransport};
@@ -41,7 +41,7 @@ pub(crate) struct PluginBlock<P> {
     /// The shape of the plugin this node was made for.
     pub(crate) ports_and_latency_version: u32,
     pub(crate) node: NodeBlock,
-    pub(crate) tail: Published<Tail>,
+    pub(crate) tail: PublishedValueReader<Tail>,
     /// The parameters this node has control inputs for, as indices of their cells, in the order of
     /// [`NodeBlock::params`].
     pub(crate) controlled_cells: Box<[usize]>,
@@ -734,7 +734,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         if self.node.transport.wakes(first, frames)
-            || self.tail.written()
+            || self.tail.has_new_value()
             || !self.kept_events.is_empty()
         {
             return true;

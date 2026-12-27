@@ -62,7 +62,7 @@ impl<F: Float> VoiceSource for SfzSource<F> {
     /// of one a voice states are among them, since an instrument is published before a voice can
     /// read it.
     fn refresh(&mut self) -> bool {
-        self.replacer.update_kept(&mut self.instruments)
+        self.replacer.update_values_in_use(&mut self.instruments)
     }
 
     fn lead(&self) -> Seconds {

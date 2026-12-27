@@ -18,7 +18,7 @@ use loom::thread;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_convolution::{
-    Head, ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, Swap,
+    Head, ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, SwapSettings,
 };
 use tutti_units::{Frame, SampleRate, Samples, Seconds};
 
@@ -54,7 +54,7 @@ fn block(runner: &mut ResponseRunner<ImpulseResponse<f64>>, out: &mut Vec<f64>) 
 #[test]
 fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
     loom::model(|| {
-        let swap = Swap {
+        let swap = SwapSettings {
             longest: Samples::ZERO,
             fade: Seconds::new(FADE as f64 / 48_000.0),
         };
@@ -107,7 +107,7 @@ fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
 #[test]
 fn two_control_threads_and_a_release_leave_the_newest_response() {
     loom::model(|| {
-        let swap = Swap {
+        let swap = SwapSettings {
             longest: Samples::ZERO,
             fade: Seconds::ZERO,
         };

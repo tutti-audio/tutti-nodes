@@ -9,7 +9,7 @@ use tutti_units::Frame;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use tutti_nodes_control::{Published, Setting};
+use tutti_nodes_control::{PublishedValueReader, Setting};
 
 /// Moves messages from one Group and channel to another.
 ///
@@ -154,14 +154,14 @@ impl<F: Float> Node<F> for ChannelMap {
     }
 }
 
-impl Settings for Published<Routes> {
+impl Settings for PublishedValueReader<Routes> {
     type Map = Routes;
 
     fn read(&mut self, first: Frame, with: impl FnOnce(&Routes)) {
-        Published::read(self, first, with);
+        PublishedValueReader::read(self, first, with);
     }
 
     fn written(&mut self) -> bool {
-        Published::written(self)
+        PublishedValueReader::has_new_value(self)
     }
 }

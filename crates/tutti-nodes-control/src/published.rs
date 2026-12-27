@@ -56,43 +56,43 @@ impl TransportReadings {
 /// ```
 /// use arc_lend::{Collector, Publisher};
 /// use tutti_graph_node::{PrepareContext, RenderConfig};
-/// use tutti_nodes_control::Published;
+/// use tutti_nodes_control::PublishedValueReader;
 /// use tutti_units::Frame;
 ///
 /// let publisher = Publisher::new(vec![1.0f32, 0.5]);
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
 /// # let mut cx = PrepareContext::new(&config, &mut collector);
 /// // In `prepare`.
-/// let mut table = Published::new(&publisher, &mut cx);
-/// assert!(!table.written());
+/// let mut table = PublishedValueReader::new(&publisher, &mut cx);
+/// assert!(!table.has_new_value());
 ///
 /// publisher.publish(vec![0.25]);
-/// assert!(table.written()); // what the processor's `wakes` returns
+/// assert!(table.has_new_value()); // what the processor's `wakes` returns
 /// // In `process`, with the block's first frame of the node's output.
 /// assert_eq!(table.read(Frame::new(512), |values| values[0]), 0.25);
-/// assert!(!table.written());
+/// assert!(!table.has_new_value());
 /// ```
-pub struct Published<T> {
+pub struct PublishedValueReader<T> {
     reader: Reader<T>,
     last_read_seq: u64,
     /// Where to record what is read, for the reader of a setting.
     running_record: Option<RunningWriter>,
 }
 
-impl<T> core::fmt::Debug for Published<T> {
+impl<T> core::fmt::Debug for PublishedValueReader<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Published")
+        f.debug_struct("PublishedValueReader")
             .field("seen", &self.last_read_seq)
             .finish_non_exhaustive()
     }
 }
 
-impl<T: Send + Sync + 'static> Published<T> {
+impl<T: Send + Sync + 'static> PublishedValueReader<T> {
     /// Creates a reader of `publisher`. The value published now counts as already read.
     ///
     /// It may allocate, so call it from `prepare`.
     ///
-    /// See [`Published`] for an example.
+    /// See [`PublishedValueReader`] for an example.
     #[must_use]
     pub fn new(publisher: &Publisher<T>, cx: &mut PrepareContext<'_>) -> Self {
         let mut reader = cx.reader(publisher);
@@ -121,7 +121,7 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// `first` is the block's first frame of the node's output, such as `Io::output_frame`. A
     /// [`Setting`](crate::Setting) says it is [running](crate::Setting::running) from there.
     ///
-    /// See [`Published`] for an example.
+    /// See [`PublishedValueReader`] for an example.
     pub fn read<R>(&mut self, first: Frame, with: impl FnOnce(&T) -> R) -> R {
         self.read_new(first, |value, _| with(value))
     }
@@ -130,20 +130,21 @@ impl<T: Send + Sync + 'static> Published<T> {
     ///
     /// `is_new` is `true` when the value was published since the last `read` or `read_new`. Use
     /// this when a new value needs more work than reading it: a check with
-    /// [`written`](Self::written) before `read` can miss a value published between the two.
+    /// [`has_new_value`](Self::has_new_value) before `read` can miss a value published between the
+    /// two.
     ///
     /// # Examples
     ///
     /// ```
     /// use arc_lend::{Collector, Publisher};
     /// # use tutti_graph_node::{PrepareContext, RenderConfig};
-    /// use tutti_nodes_control::Published;
+    /// use tutti_nodes_control::PublishedValueReader;
     /// use tutti_units::Frame;
     ///
     /// let publisher = Publisher::new(1);
     /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
     /// # let mut cx = PrepareContext::new(&config, &mut collector);
-    /// let mut reader = Published::new(&publisher, &mut cx);
+    /// let mut reader = PublishedValueReader::new(&publisher, &mut cx);
     /// publisher.publish(2);
     /// let mut read = |first| reader.read_new(first, |value, is_new| (*value, is_new));
     /// assert_eq!(read(Frame::ZERO), (2, true));
@@ -166,7 +167,7 @@ impl<T: Send + Sync + 'static> Published<T> {
     ///
     /// For `prepare`, to work out what a processor starts from. No block has used the value, so
     /// [`Setting::running`](crate::Setting::running) does not move and
-    /// [`written`](Self::written) answers as before.
+    /// [`has_new_value`](Self::has_new_value) answers as before.
     ///
     /// # Examples
     ///
@@ -191,7 +192,7 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// one [`Setting::set`](crate::Setting::set) returned for it.
     ///
     /// For background work that prepares something for each new value. Compare the number with
-    /// the last one you saw: [`written`](Self::written) is about what was
+    /// the last one you saw: [`has_new_value`](Self::has_new_value) is about what was
     /// [read](Self::read), which peeking does not change.
     ///
     /// # Examples
@@ -221,8 +222,8 @@ impl<T: Send + Sync + 'static> Published<T> {
     ///
     /// Return this from the processor's `wakes`.
     ///
-    /// See [`Published`] for an example.
-    pub fn written(&mut self) -> bool {
+    /// See [`PublishedValueReader`] for an example.
+    pub fn has_new_value(&mut self) -> bool {
         let seq = self.reader.lend().seq();
         seq != self.last_read_seq
             || self
@@ -330,7 +331,7 @@ pub struct SyncedTransport {
 /// The transport of a [`TransportSource`] as one processor reads it, and what it read last.
 #[derive(Debug)]
 enum TransportReader {
-    Published(Published<Transport>),
+    Published(PublishedValueReader<Transport>),
     Host {
         snapshots: SeqLockReader<HostSnapshot>,
         /// The write of the snapshot `host` was restored from.
@@ -410,7 +411,7 @@ impl SyncedTransport {
             } => {
                 // The node's background work is asked again after each change of the song.
                 notifiers.add(cx.notifier());
-                TransportReader::Published(Published::new(&publisher, cx))
+                TransportReader::Published(PublishedValueReader::new(&publisher, cx))
             }
             TransportOrigin::Host(host) => {
                 let reading = TransportReader::Host {

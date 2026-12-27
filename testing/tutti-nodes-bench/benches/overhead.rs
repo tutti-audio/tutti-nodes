@@ -717,7 +717,7 @@ fn synth(c: &mut Criterion) {
 
 fn convolution(c: &mut Criterion) {
     use tutti_dsp_fir::{Convolver as Dsp, PartitionedResponse};
-    use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+    use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
     let taps: Vec<f32> = (0..48_000)
         .map(|n| (-(n as f32) / 8_000.0).exp() * if n % 2 == 0 { 0.01 } else { -0.01 })
         .collect();
@@ -726,7 +726,7 @@ fn convolution(c: &mut Criterion) {
         rows(c, "convolver", frames, 1, || {
             let response =
                 ImpulseResponse::new(&taps, RATE, Partitioning::default()).expect("a response");
-            Convolver::new(ChannelMap::STEREO, response, Swap::default())
+            Convolver::new(ChannelMap::STEREO, response, SwapSettings::default())
                 .expect("a convolver")
                 .0
         });

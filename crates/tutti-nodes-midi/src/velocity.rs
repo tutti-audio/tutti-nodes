@@ -14,7 +14,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, write_releases};
-use tutti_nodes_control::{Published, Setting};
+use tutti_nodes_control::{PublishedValueReader, Setting};
 
 /// Changes how hard every Note On says its key was struck.
 ///
@@ -178,7 +178,7 @@ impl<F: Float> Node<F> for VelocityCurve {
 struct VelocityProcessor {
     input: EventInput,
     output: EventOutput,
-    law: Published<VelocityLaw>,
+    law: PublishedValueReader<VelocityLaw>,
     sent: Record,
     losses: SharedCounterWriter<Losses>,
 }
@@ -207,6 +207,6 @@ impl<F: Float> Processor<F> for VelocityProcessor {
     }
 
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.law.written()
+        self.law.has_new_value()
     }
 }

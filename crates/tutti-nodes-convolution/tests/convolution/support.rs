@@ -8,7 +8,8 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
 use tutti_nodes_contract::Source;
 use tutti_nodes_convolution::{
-    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, ResponseHandle, Swap,
+    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, ResponseHandle,
+    SwapSettings,
 };
 use tutti_units::{Frame, SampleRate, Samples, Seconds};
 
@@ -71,8 +72,8 @@ pub(crate) fn mono(
 }
 
 /// A swap that takes `longest` frames and fades over `fade`.
-pub(crate) fn swap(longest: usize, fade: usize) -> Swap {
-    Swap {
+pub(crate) fn swap(longest: usize, fade: usize) -> SwapSettings {
+    SwapSettings {
         longest: Samples::new(longest),
         fade: Seconds::new(fade as f64 / RATE.get()),
     }

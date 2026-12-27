@@ -219,7 +219,7 @@ impl<A: Audio + Clone> ClipHandle<A> {
         self.controls
             .set(self.config(&value))
             .map_err(|error| match error {
-                tutti_nodes_control::SetError::Refused { reason, .. } => reason,
+                tutti_nodes_control::SetError::RefusedByCheck { reason, .. } => reason,
                 other => panic!("{other}"),
             })
     }

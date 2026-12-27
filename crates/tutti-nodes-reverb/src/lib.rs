@@ -170,7 +170,7 @@ pub use tutti_nodes_convolution;
 /// The impulse responses of a `ConvolutionReverb`, and how one replaces another.
 #[cfg(feature = "fft")]
 pub use tutti_nodes_convolution::{
-    Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
+    Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, SwapSettings,
 };
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;

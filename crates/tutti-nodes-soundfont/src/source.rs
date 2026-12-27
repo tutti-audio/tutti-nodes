@@ -54,7 +54,7 @@ impl VoiceSource for BankSource {
     /// Takes the banks the node's voices may read, as the replacer has them now: the bank of a
     /// sample a voice states is among them, since a bank is published before a voice can read it.
     fn refresh(&mut self) -> bool {
-        self.replacer.update_kept(&mut self.banks)
+        self.replacer.update_values_in_use(&mut self.banks)
     }
 
     fn lead(&self) -> Seconds {

@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [dependencies]
-# `Published`: the reader of a published setting and of the transport.
+# `PublishedValueReader`: the reader of a published setting and of the transport.
 tutti-nodes-control.workspace = true
 # The effects the nodes adapt, and their settings.
 tutti-midi-effects.workspace = true

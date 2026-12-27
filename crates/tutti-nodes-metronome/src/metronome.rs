@@ -10,8 +10,8 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, Published, Setting, SyncedTransport, TransportReadings,
-    TransportSource,
+    Control, DesignedValues, Grid, Ports, PublishedValueReader, Setting, SyncedTransport,
+    TransportReadings, TransportSource,
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
@@ -265,7 +265,7 @@ impl<F: Float> Node<F> for Metronome<F> {
 struct MetronomeProcessor {
     click: Click,
     transport: SyncedTransport,
-    count_in: Published<Option<CountIn>>,
+    count_in: PublishedValueReader<Option<CountIn>>,
     /// The frames of a click.
     length: Samples,
     ramp: Ramp<f64>,
@@ -358,6 +358,6 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        self.transport.wakes(first, frames) || self.count_in.written()
+        self.transport.wakes(first, frames) || self.count_in.has_new_value()
     }
 }

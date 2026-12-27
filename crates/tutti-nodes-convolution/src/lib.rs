@@ -16,7 +16,7 @@
 //! use tutti_graph::{Graph, NodeKey, Samples};
 //! use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
 //! use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
-//! use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+//! use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //!
 //! // A response is built before it reaches the audio thread.
@@ -30,7 +30,7 @@
 //! // The node goes into the graph, and you keep its controls.
 //! let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
 //! let (convolver, controls) =
-//!     Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
+//!     Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, SwapSettings::default())?;
 //!
 //! let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
 //! graph.add(tone_key, tone)?;
@@ -95,8 +95,8 @@
 //!
 //! # Writing a node of your own
 //!
-//! [`ResponseSlot`], [`ResponseRunner`] and [`Lent`] are the parts these nodes are made of. Use
-//! them to put a convolution inside another node, as the convolution reverb does.
+//! [`ResponseSlot`], [`ResponseRunner`] and [`BorrowedRunner`] are the parts these nodes are made
+//! of. Use them to put a convolution inside another node, as the convolution reverb does.
 //!
 //! # Types from other crates
 //!
@@ -107,7 +107,7 @@
 //! # Crate features
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`Head`], [`Partitioning`] and
-//!   [`Swap`].
+//!   [`SwapSettings`].
 //!
 //! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
@@ -127,7 +127,9 @@ pub use node::{Convolver, ConvolverControls};
 pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };
-pub use swap::{Lent, RefusedResponse, ResponseHandle, ResponseRunner, ResponseSlot, Swap};
+pub use swap::{
+    BorrowedRunner, RefusedResponse, ResponseHandle, ResponseRunner, ResponseSlot, SwapSettings,
+};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// Why an impulse response is refused, and the float the convolvers need, re-exported.

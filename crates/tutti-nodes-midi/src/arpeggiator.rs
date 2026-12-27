@@ -14,7 +14,7 @@ use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized, Samples};
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
 use crate::stepped::{self, Stepped};
-use tutti_nodes_control::{Published, Setting, TransportSource};
+use tutti_nodes_control::{PublishedValueReader, Setting, TransportSource};
 
 /// Plays the keys that are down one after another: hold a chord and hear it broken up.
 ///
@@ -291,7 +291,7 @@ impl<F: Float> Node<F> for Arpeggiator {
 
 struct Arp {
     effect: tutti_midi_effects::Arpeggiator,
-    pattern: Published<Pattern>,
+    pattern: PublishedValueReader<Pattern>,
     octaves: Param<u8>,
     gate: Param<Normalized>,
     latch: Param<bool>,
@@ -311,7 +311,7 @@ impl Stepped for Arp {
     }
 
     fn written(&mut self) -> bool {
-        self.pattern.written()
+        self.pattern.has_new_value()
             || self.octaves.load() != self.settings.octaves
             || self.gate.load() != self.settings.gate
             || self.latch.load() != self.settings.latch

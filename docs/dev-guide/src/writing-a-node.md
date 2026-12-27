@@ -34,8 +34,8 @@ first, then control inputs, then outputs.
   other way from a `Ports` to a processor.
 
 Allocate every buffer here. A published value (a transport, a curve, a response) gets its reader here too,
-through `Published::new`, `Setting::reader` or `PrepareContext::reader` (N110). A value the app changes
-and wants to see taken, too big for a cell, is a `Setting` (N131).
+through `PublishedValueReader::new`, `Setting::reader` or `PrepareContext::reader` (N110). A value
+the app changes and wants to see taken, too big for a cell, is a `Setting` (N131).
 
 ## `process`: one block
 

@@ -2,10 +2,10 @@
 # Checks that no source file under `crates/` builds a reader of a published cell itself (N110).
 #
 # A reader built with `Publisher::reader` names no cell, so the graph frees none of the cell's old
-# values: a node builds every reader through `Published::new` or `PrepareContext::reader`. The
-# script lists every line that calls `.reader()` or `Publisher::reader(`, doc examples among them,
-# and fails. It reads text, not types, so each call that is no node's reader of a published cell is
-# listed below.
+# values: a node builds every reader through `PublishedValueReader::new` or
+# `PrepareContext::reader`. The script lists every line that calls `.reader()` or
+# `Publisher::reader(`, doc examples among them, and fails. It reads text, not types, so each call
+# that is no node's reader of a published cell is listed below.
 #
 # An optional argument names another directory to search in place of `crates/`.
 set -u
@@ -27,7 +27,7 @@ allowed=(
   # The reading side of the feedback pair's count, from its writer, which is no published cell.
   'tutti-nodes-feedback/src/ring.rs: self.lost.reader().clone()'
 )
-# `Published` is what builds a node's readers: it may name the call.
+# `PublishedValueReader` is what builds a node's readers: it may name the call.
 exempt='tutti-nodes-control/src/published.rs'
 
 files=$(find "$searched" -path '*/src/*' -name '*.rs' | sort)

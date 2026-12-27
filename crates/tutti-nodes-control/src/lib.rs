@@ -110,7 +110,7 @@
 //!
 //! - [`Setting`]: a value that is more than a number, such as a table, which your program sets and
 //!   can ask from when it is used.
-//! - [`Published`]: a processor's side of it.
+//! - [`PublishedValueReader`]: a processor's side of it.
 //! - [`PlaceSource`]: replace what the notes of an instrument sound while they play. The graph
 //!   does the freeing as the node's background work, so your program only sets.
 //! - [`Handoff`]: keep one value, such as a queue, across a node's restarts.
@@ -181,8 +181,8 @@ pub use handoff::{Handoff, ProcessorAlive};
 pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer, ReplacerWork};
 pub use ports::Ports;
 pub use published::{
-    Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
-    transport_grid_position,
+    PublishedValueReader, SyncedTransport, TransportRateError, TransportReadings,
+    transport_grid_cycles, transport_grid_position,
 };
 pub use setting::{SetError, Setting};
 pub use song_lock::{SongLock, transport_runs_evenly};
