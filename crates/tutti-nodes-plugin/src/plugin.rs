@@ -172,6 +172,10 @@ impl HostedConfig {
 ///
 /// # Dropping
 ///
+/// While the plugin restarts its nodes are silent. The events at their inputs meanwhile go to it
+/// with the first block after, up to 1024 of each node; past that every note it has sounding is
+/// ended there, so that none hangs.
+///
 /// Dropping it closes the plugin, off the audio thread, after the block that has it. A node still
 /// in a graph is silent from then on, and ends the notes the plugin had sounding on its wires.
 ///
@@ -182,8 +186,13 @@ impl HostedConfig {
 /// ends it once it has been in one block for longer than
 /// [`Timeouts::with_block`](tutti_plugin::server::Timeouts::with_block) allows, and then
 /// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. A server has no such limit unless
-/// you give it one: without it the plugin stays silent until you end the server. So give both
-/// limits.
+/// you give it one: without it the plugin stays silent until you end the server.
+///
+/// A plugin that hangs outside a block, such as while it is asked for its state, keeps the thread
+/// that serves your work queue waiting, and with it the work of every plugin of that queue. Your
+/// own thread waits for nothing.
+/// [`Timeouts::with_call`](tutti_plugin::server::Timeouts::with_call) ends such a server too. So
+/// give both limits.
 pub struct HostedPlugin<F: Float = f32, S: Hosting = InServer> {
     pub(crate) shared: Arc<SharedPlugin<S::Processor<F>>>,
     pub(crate) config: HostedConfig,

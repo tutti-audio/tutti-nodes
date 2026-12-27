@@ -121,7 +121,9 @@ impl fmt::Debug for ParamCells {
 ///
 /// A *parameter* is one knob of the plugin. Its cell is a [`Param`] between 0 and 1, like the cell
 /// behind any other knob: write it to turn the knob, read it to draw the knob. A write reaches the
-/// plugin with its next block, or without one if nothing renders. When your user turns the knob in
+/// plugin with the next block of its node. With no node it reaches the plugin by itself. While a
+/// node is in a graph that is not being rendered, it waits for the next block; a
+/// [`save`](crate::HostedPlugin::save) has it all the same. When your user turns the knob in
 /// the plugin's window, or the plugin loads a preset, the cell follows. A write to a parameter the
 /// plugin takes no value for is dropped, and the cell keeps what you wrote.
 ///
