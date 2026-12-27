@@ -1,30 +1,36 @@
-//! A streamed bank: the node with its feeder renders what the node renders of the same bank
-//! loaded whole. The banks are generated, and no test waits on a clock: it runs the feeder and
+//! A streamed bank: the node with its work renders what the node renders of the same bank
+//! loaded whole. The banks are generated, and no test waits on a clock: it runs the work and
 //! renders by turns.
 
+use std::future::Future;
 use std::io::{self, Cursor};
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Waker};
 
+use arc_lend::Collector;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers};
 use tutti_graph_node::{
-    Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig, RenderMode,
+    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
+    OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_soundfont::{
-    Fault, OpenSampleError, SoundFontFeeder, SoundFontHandle, SoundFontInstrument, StreamSettings,
-    VoiceFilled, soundfont_instrument,
+    Fault, OpenSampleError, SoundFontHandle, SoundFontInstrument, StreamSettings,
+    soundfont_instrument,
 };
 use tutti_soundfont::{Bank, BankLoader};
 use tutti_soundfont_file_testing as testing;
 use tutti_soundfont_file_testing::{Generator, Sample, amount};
 use tutti_ump::Ump;
-use tutti_units::{Frame, SampleRate, Samples};
+use tutti_units::{Frame, SampleRate, Samples, Seconds};
 use tutti_voice_allocation::VoiceConfig;
 
-use crate::support::{PAN, control, off, on, preset, zone};
+use crate::support::{PAN, control, off, on, preset, serve, zone};
 
 /// The frames of each sample.
 const LENGTH: usize = 150_000;
@@ -129,14 +135,21 @@ impl Disk {
     }
 }
 
-/// A node with its feeder, if it has one to run, rendering in blocks.
+fn render(mode: RenderMode) -> RenderConfig {
+    let block = MaxBlock::new(Samples::new(8_192)).expect("a block");
+    RenderConfig::new(SampleRate::HZ_48000, block, mode)
+}
+
+/// A node with its work, if it has one to run, rendering in blocks.
 struct Played<F: Float> {
     rig: NodeRig<F>,
     events: EventInput,
     level: AudioInput,
     notes: AudioOutput,
     handle: SoundFontHandle,
-    feeder: Option<SoundFontFeeder>,
+    work: Option<Box<dyn BackgroundWork>>,
+    /// What failed in the work.
+    failures: Vec<WorkError>,
     offline: bool,
     frame: usize,
 }
@@ -145,9 +158,11 @@ type Planes = [Vec<f64>; 2];
 
 impl<F: Float + Into<f64>> Played<F> {
     fn over(node: &mut SoundFontInstrument, handle: SoundFontHandle, mode: RenderMode) -> Self {
-        let block = MaxBlock::new(Samples::new(8_192)).expect("a block");
-        let config = RenderConfig::new(SampleRate::HZ_48000, block, mode);
-        let rig = NodeRig::prepare(node, config).expect("the node prepares");
+        let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
+        Self::on(rig, handle, mode)
+    }
+
+    fn on(rig: NodeRig<F>, handle: SoundFontHandle, mode: RenderMode) -> Self {
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
         let [level] = declaration.audio_inputs().indices().expect("one input");
@@ -163,7 +178,8 @@ impl<F: Float + Into<f64>> Played<F> {
             level,
             notes,
             handle,
-            feeder: None,
+            work: None,
+            failures: Vec::new(),
             offline: mode == RenderMode::Offline,
             frame: 0,
         }
@@ -175,26 +191,25 @@ impl<F: Float + Into<f64>> Played<F> {
         Self::over(&mut node, handle, RenderMode::Realtime)
     }
 
-    /// With the node's feeder, which each block is then fed by.
+    /// With the node's work, which is then run before each block.
     fn fed(bank: Arc<Bank>, voices: usize) -> Self {
-        let mut played = Self::new(bank, voices);
-        played.feeder = played.handle.feeder();
-        assert!(played.feeder.is_some());
-        assert!(played.handle.feeder().is_none());
+        let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
+        let (mut node, handle) = soundfont_instrument(rules, bank);
+        let mut played = Self::over(&mut node, handle, RenderMode::Realtime);
+        played.work = Node::<F>::take_work(&mut node);
+        assert!(played.work.is_some());
+        assert!(
+            Node::<F>::take_work(&mut node).is_none(),
+            "once for each prepare"
+        );
         played
     }
 
-    /// Runs the feeder until it has nothing to read without the node.
+    /// Runs the work until it has nothing to do without the node.
     fn feed(&mut self) {
-        let Some(feeder) = &mut self.feeder else {
-            return;
-        };
-        for _ in 0..1_000 {
-            if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
-                return;
-            }
+        if let Some(work) = &mut self.work {
+            self.failures.extend(serve(work.as_mut()));
         }
-        panic!("the feeder did not stop reading");
     }
 
     /// The left and right of the notes over the next `length` frames, one block, given those of
@@ -236,7 +251,7 @@ impl<F: Float + Into<f64>> Played<F> {
         })
     }
 
-    /// The next `frames` frames in blocks of `block`, the feeder run before each.
+    /// The next `frames` frames in blocks of `block`, the work run before each.
     fn play(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Planes {
         let mut out: Planes = Default::default();
         let end = self.frame + frames;
@@ -250,11 +265,11 @@ impl<F: Float + Into<f64>> Played<F> {
         out
     }
 
-    /// As [`play`](Self::play), with the feeder left alone.
+    /// As [`play`](Self::play), with the work left alone.
     fn play_unfed(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Planes {
-        let feeder = self.feeder.take();
+        let work = self.work.take();
         let out = self.play(block, frames, events);
-        self.feeder = feeder;
+        self.work = work;
         out
     }
 
@@ -341,10 +356,10 @@ fn streamed_is_whole_bit_for_bit() {
     case::<f64>(&cases[2].1, 64, 1, "a loop");
 }
 
-/// With the feeder never run a note sounds from its first frame for the lead, and then silence,
+/// With the work never run a note sounds from its first frame for the lead, and then silence,
 /// counted on the node.
 #[test]
-fn a_note_sounds_its_lead_with_no_feeder_and_then_silence() {
+fn a_note_sounds_its_lead_with_no_work_and_then_silence() {
     let disk = Disk::new(file(vec![every(NOISE, &[])], false));
     let events = [on(0, 72, 100), on(5 * LEAD as u64, 72, 100)];
     // One voice, which the second note takes: what both miss is counted.
@@ -402,13 +417,14 @@ fn a_late_page_does_not_click_and_keeps_the_time() {
 }
 
 /// A note of a streamed bank goes on from its file after another bank, of another format, is
-/// set, and the new one's notes come from theirs. The feeder lets go of a bank given back.
+/// set, and the new one's notes come from theirs. The work lets go of a bank no note sounds.
 #[test]
 fn an_old_note_outlives_a_set() {
     let first = Disk::new(file(vec![every(NOISE, &[])], false));
     let second = Disk::new(file(vec![every(RIGHT, &[])], true));
     let events = [on(0, 67, 100), on(3 * LEAD as u64, 60, 100)];
-    let mut live = Played::<f64>::fed(first.streamed(), 8);
+    let old = first.streamed();
+    let mut live = Played::<f64>::fed(Arc::clone(&old), 8);
     let mut reference = Played::<f64>::new(first.whole(), 8);
     live.play(256, 2 * LEAD, &events);
     reference.play(256, 2 * LEAD, &events);
@@ -429,15 +445,16 @@ fn an_old_note_outlives_a_set() {
         &reference.play(256, 8 * LEAD, &over),
         "the old note's end",
     );
-    let gone = live.handle.collect();
-    assert_eq!(gone.len(), 1);
+    // The bank is let go once its last voice has ended, its file with it.
     live.feed();
-    assert_eq!(Arc::strong_count(&gone[0]), 1);
+    live.block(1, &[]);
+    live.feed();
+    assert_eq!(Arc::strong_count(&old), 1);
     assert_eq!(live.missing(), 0);
 }
 
 /// A node prepared offline reads for itself: with blocks longer than a voice's lead, and no
-/// feeder of the app's, it renders what the whole bank renders, and nothing is late.
+/// work to run, it renders what the whole bank renders, and nothing is late.
 #[test]
 fn an_offline_render_is_never_late() {
     let first = Disk::new(file(vec![every(NOISE, &[])], false));
@@ -470,6 +487,37 @@ fn an_offline_render_is_never_late() {
     assert_eq!(live.missing(), 0);
 }
 
+/// A processor dropped while a voice sounds a bank that another has replaced: the work lets the
+/// old one go before it is done, and has no page buffer left.
+#[test]
+fn a_dropped_processor_leaves_the_work_nothing() {
+    let first = Disk::new(file(vec![every(NOISE, &[])], false));
+    let second = Disk::new(file(vec![every(RIGHT, &[])], false));
+    let old = first.streamed();
+    let mut live = Played::<f64>::fed(Arc::clone(&old), 8);
+    live.play(256, 2 * LEAD, &[on(0, 67, 100)]);
+    live.handle.set(second.streamed());
+    live.play(256, 512, &[]);
+    assert!(Arc::strong_count(&old) > 1, "a voice sounds it");
+    assert!(live.handle.page_bytes() > 0);
+
+    let mut work = live.work.take().expect("a work");
+    let handle = live.handle;
+    drop(live.rig);
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, _listener) = notifiers.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    for _ in 0..4 {
+        if work.due(&mut cx) == Due::Done {
+            break;
+        }
+        work.step(&mut cx).expect("nothing fails");
+    }
+    assert_eq!(work.due(&mut cx), Due::Done);
+    assert_eq!(Arc::strong_count(&old), 1);
+    assert_eq!(handle.page_bytes(), 0);
+}
+
 /// Two banks sounding, a side each: the file of one no longer opens, so its note is named and
 /// falls silent past what is in memory, and the other's sounds as it does whole.
 #[test]
@@ -499,15 +547,29 @@ fn a_bad_file_silences_only_its_own_voices() {
         "the good bank",
     );
     assert!(live.missing() > 0);
-    let feeder = live.feeder.as_ref().expect("a feeder");
-    let faults: Vec<bool> = feeder
-        .faults()
-        .map(|(_, fault)| matches!(fault, Fault::Source(OpenSampleError::Io(_))))
-        .collect();
-    assert_eq!(faults, [true]);
+    // Named once, with the sample's name and how it failed.
+    let faults = |failures: &[WorkError]| -> Vec<(String, bool)> {
+        failures
+            .iter()
+            .map(|error| {
+                let fault = error.get_ref().downcast_ref::<Fault<OpenSampleError>>();
+                let io = matches!(fault, Some(Fault::Source(OpenSampleError::Io(_))));
+                (error.name().expect("a name").to_owned(), io)
+            })
+            .collect()
+    };
+    let name = Sample::default().name.to_owned();
+    assert_eq!(faults(&live.failures), [(name.clone(), true)]);
+
+    // Asked to, the work opens it again, and it fails and is named once more.
+    live.failures.clear();
+    live.handle.retry();
+    live.feed();
+    live.play(256, 512, &events);
+    assert_eq!(faults(&live.failures), [(name, true)]);
 }
 
-/// A node that has nothing to sound still takes the feeder's swaps, so the pages of an ended
+/// A node that has nothing to sound still takes the work's swaps, so the pages of an ended
 /// note come back.
 #[test]
 fn an_idle_node_gives_its_pages_back() {
@@ -517,9 +579,9 @@ fn an_idle_node_gives_its_pages_back() {
     live.rig.honour_idle(true);
     // A zone over every key keeps four leads of the start in memory.
     live.play(256, 8 * LEAD, &events);
-    let bytes = |live: &Played<f64>| live.feeder.as_ref().map_or(0, SoundFontFeeder::page_bytes);
+    let bytes = |live: &Played<f64>| live.handle.page_bytes();
     assert!(bytes(&live) > 0);
-    // The note ends and the node goes to sleep before the feeder looks again.
+    // The note ends and the node goes to sleep before the work looks again.
     live.play_unfed(256, 2 * LEAD, &events);
     assert!(live.rig.is_skipped());
     assert!(bytes(&live) > 0);
@@ -527,10 +589,10 @@ fn an_idle_node_gives_its_pages_back() {
     assert_eq!(bytes(&live), 0);
 }
 
-/// The feeder on a thread of its own while the node renders: whatever each finds of the other,
+/// The work on a thread of its own while the node renders: whatever each finds of the other,
 /// the output is a constant sample's and never steps by more than a slide does.
 #[test]
-fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
+fn a_work_on_its_own_thread_never_makes_the_node_click() {
     let disk = Disk::new(file(vec![every(CONSTANT, &[amount(MODES, 1)])], false));
     let events = [
         on(0, 60, 127),
@@ -542,16 +604,21 @@ fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
     let mut live = Played::<f64>::fed(disk.streamed(), 8);
     let mut reference = Played::<f64>::new(disk.whole(), 8);
     let [want, _] = reference.play(128, 100_000, &events);
-    let mut feeder = live.feeder.take().expect("a feeder");
+    let mut work = live.work.take().expect("a work");
     let done = AtomicBool::new(false);
     let [out, _] = std::thread::scope(|scope| {
         scope.spawn(|| {
+            let (notifiers, _tick) = Notifiers::new();
+            let (notifier, _listener) = notifiers.notifier();
+            let mut cx = WorkContext::new(Frame::ZERO, &notifier);
             // Bounded, so that a render that fails does not leave it running.
             for _ in 0..100_000_000_u64 {
                 if done.load(Ordering::Acquire) {
                     break;
                 }
-                if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
+                if matches!(work.due(&mut cx), Due::Now { .. }) {
+                    work.step(&mut cx).expect("files that read");
+                } else {
                     std::thread::yield_now();
                 }
             }
@@ -566,4 +633,61 @@ fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
     assert!(step <= largest_step(&want) + loudest / 64.0, "{step}");
     assert!(out.iter().all(|&y| y >= 0.0));
     assert!(out.iter().any(|&y| y > 0.0));
+}
+
+/// Whether `listener`'s notifier has raised since this last said so.
+fn woken(listener: &mut Listener) -> bool {
+    let mut cx = Context::from_waker(Waker::noop());
+    pin!(listener.notified()).poll(&mut cx).is_ready()
+}
+
+/// The node wakes its work when a note starts to read and when its handle asks for a retry, and
+/// the work then says it is due at once, within the lead. With all read it waits to be woken,
+/// and once the processor is gone it is done.
+#[test]
+fn the_work_is_due_when_it_is_woken() {
+    let disk = Disk::new(file(vec![every(NOISE, &[])], false));
+    let (notifiers, _tick) = Notifiers::new();
+    let set = notifiers.handle();
+    let rules = VoiceConfig::poly(8.try_into().expect("voices"));
+    let (mut node, handle) = soundfont_instrument(rules, disk.streamed());
+    let config = render(RenderMode::Realtime);
+    let mut collector = Collector::new();
+    let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&set);
+    let prepared = Node::<f64>::prepare(&mut node, &mut cx);
+    let (declaration, processor) = prepared.expect("the node prepares");
+    let (_, mut listener) = cx.into_notifier().expect("the node asks for its notifier");
+    let rig = NodeRig::new(declaration, processor, config).expect("a rig");
+    let mut live = Played::<f64>::on(rig, handle, RenderMode::Realtime);
+    let mut work = Node::<f64>::take_work(&mut node).expect("a work");
+
+    let (notifier, _other) = set.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    serve(work.as_mut());
+    woken(&mut listener);
+    live.block(256, &[]);
+    assert!(!woken(&mut listener), "a silent block sends nothing");
+
+    live.block(256, &[on(256, 60, 100)]);
+    assert!(woken(&mut listener), "a note starts to read");
+    // Before its first step it cannot say how long the pages last, so it is the most urgent.
+    let at_once = |seconds| Due::Now {
+        runs_out: Seconds::new(seconds),
+    };
+    assert_eq!(work.due(&mut cx), at_once(0.0));
+    serve(work.as_mut());
+    assert!(matches!(
+        work.due(&mut cx),
+        Due::After { runs_out: None, .. }
+    ));
+
+    woken(&mut listener);
+    live.handle.retry();
+    assert!(woken(&mut listener), "a retry");
+    // All is read, so the pages last the lead.
+    assert_eq!(work.due(&mut cx), at_once(0.1));
+
+    drop(live);
+    work.step(&mut cx).expect("nothing fails");
+    assert_eq!(work.due(&mut cx), Due::Done);
 }

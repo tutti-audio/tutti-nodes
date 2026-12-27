@@ -8,7 +8,8 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
+use tutti_graph_node::tutti_rt_notify::Notifiers;
+use tutti_graph_node::{BackgroundWork, Due, RenderConfig, WorkContext, WorkError};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_nodes_soundfont::{SoundFontInstrument, soundfont_instrument};
@@ -20,9 +21,27 @@ use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Ump, sysex7};
+use tutti_units::Frame;
 use tutti_voice_allocation::VoiceConfig;
 
 pub(crate) const BLOCK: usize = 64;
+
+/// Steps `work` for as long as it asks to be at once, and returns what failed.
+pub(crate) fn serve(work: &mut dyn BackgroundWork) -> Vec<WorkError> {
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, _listener) = notifiers.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    let mut failures = Vec::new();
+    for _ in 0..1_000 {
+        if !matches!(work.due(&mut cx), Due::Now { .. }) {
+            return failures;
+        }
+        if let Err(error) = work.step(&mut cx) {
+            failures.push(error);
+        }
+    }
+    panic!("the work did not come to rest");
+}
 
 /// The level control input and no signal.
 pub(crate) const SHAPE: Shape = Shape {

@@ -107,7 +107,7 @@
 //!
 //! - To make the node, call [`soundfont_instrument`].
 //! - To change the volume or the bank while it plays, keep its [`SoundFontHandle`].
-//! - To play a large file from disk, run a [`SoundFontFeeder`].
+//! - To play a large file from disk, load it with `BankLoader::streamed`.
 //! - To find which preset a channel plays, use [`preset`].
 //! - To build your own instrument from the parts, use [`SoundFontPatch`] and [`SoundFontVoice`]
 //!   with [`Instrument::new`].
@@ -124,14 +124,16 @@
 //! # Streaming from disk
 //!
 //! A bank loaded with `BankLoader::streamed` keeps only the start of each sample, and what its
-//! loops need to sound at once, in memory. The node reads the rest from the file while the notes
-//! play. Your program runs the node's feeder, from [`SoundFontHandle::feeder`], off the audio
-//! thread:
+//! loops need to sound at once, in memory. The node's background work reads the rest from the file
+//! while the notes play. A graph hands you that work to run on threads of your own, with
+//! `GraphParts::work`; it also lets a newly set bank into the node and lets go of one no note
+//! sounds:
 //!
 //! ```
 //! use std::io::Cursor;
 //! use std::sync::Arc;
-//! use tutti_nodes_soundfont::{StreamSettings, VoiceFilled, soundfont_instrument};
+//! use tutti_graph::{Graph, NodeKey};
+//! use tutti_nodes_soundfont::{StreamSettings, soundfont_instrument};
 //! use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
 //! use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 //! # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
@@ -182,12 +184,18 @@
 //! // Each call opens the file again.
 //! let open = move || Ok(Cursor::new(Arc::clone(&file)));
 //! let bank = Arc::new(BankLoader::streamed(open, StreamSettings::default()).run()?);
-//! let (_node, mut handle) = soundfont_instrument(VoiceConfig::default(), bank);
 //!
-//! let mut feeder = handle.feeder().expect("the first call");
-//! assert!(handle.feeder().is_none());
-//! // On a thread of your own: each step reads one page at most.
-//! while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
+//! let parts = Graph::<f32>::builder().build()?;
+//! let work = parts.work.clone();
+//! // `run` returns once the graph is dropped. It reports what fails to read.
+//! let worker = std::thread::spawn(move || work.run(|key, error| eprintln!("{key:?}: {error}")));
+//!
+//! let mut graph = parts.graph;
+//! let (instrument, _handle) = soundfont_instrument(VoiceConfig::default(), bank);
+//! graph.add(NodeKey::new(1), instrument)?;
+//! graph.commit()?;
+//! # drop(graph);
+//! # worker.join().map_err(|_| "the worker panicked")?;
 //! # Ok(())
 //! # }
 //! ```
@@ -210,11 +218,12 @@
 //! A page that is late fades its voice to silence over 64 frames, and back once it arrives; the
 //! voice keeps its time.
 //! [`InstrumentReadings::missing`](tutti_nodes_instrument::InstrumentReadings::missing) counts the
-//! frames. With no feeder run, notes sound what is in memory and then silence.
+//! frames. With the work never run, notes sound what is in memory and then silence.
 //!
-//! A file that fails silences only the voices that read it past memory, and
-//! [`SoundFontFeeder::faults`] names the sample. A node prepared `Offline` reads for itself as it
-//! renders, so a bounce needs no feeder and is never late. A compressed (SF3) bank is loaded whole.
+//! A file that fails silences only the voices that read it past memory. The work reports it once,
+//! as a `WorkError` with the sample's name, whose source is a [`Fault`], and opens it again when
+//! [`SoundFontHandle::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a
+//! bounce has no work to run and is never late. A compressed (SF3) bank is loaded whole.
 //!
 //! # Types from other crates
 //!
@@ -242,9 +251,9 @@ compile_error!(
 );
 
 mod banks;
-mod feeder;
 mod patch;
 mod sound;
+mod source;
 mod stream;
 mod voice;
 
@@ -255,7 +264,6 @@ use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontHandle};
-pub use feeder::SoundFontFeeder;
 pub use patch::{SoundFontPatch, preset};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
@@ -267,9 +275,9 @@ pub use tutti_graph_node;
 pub use tutti_nodes_control;
 /// The instrument a SoundFont patch plays in, and the traits it implements, re-exported.
 pub use tutti_nodes_instrument;
-/// What a feeder counts and why it fails, re-exported.
+/// How the reading of a streamed file fails, re-exported.
 pub use tutti_nodes_stream;
-pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked, VoiceFilled};
+pub use tutti_nodes_stream::Fault;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.
@@ -312,7 +320,7 @@ pub fn soundfont_instrument(
     rules: VoiceConfig,
     bank: Arc<Bank>,
 ) -> (SoundFontInstrument, SoundFontHandle) {
-    let (patch, places, stream) = SoundFontPatch::new(bank, rules.polyphony);
+    let (patch, places, stream) = SoundFontPatch::new(bank);
     let (node, controls) = Instrument::new(
         rules.with_exclusive_groups(true),
         patch,

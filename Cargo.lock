@@ -3047,6 +3047,7 @@ dependencies = [
 name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
+ "arc-lend",
  "assert_no_alloc",
  "bytemuck",
  "thiserror",
