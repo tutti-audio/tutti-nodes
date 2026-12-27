@@ -44,6 +44,8 @@ tutti-music.workspace = true
 [dev-dependencies]
 # The lock of what a test shares.
 tutti-rt-lock.workspace = true
+# The notifier a streamed clip is read with by hand.
+tutti-rt-notify.workspace = true
 # `Sample`, which a row's float is for the following inlet.
 rubato.workspace = true
 tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }

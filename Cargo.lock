@@ -2609,6 +2609,7 @@ dependencies = [
  "tutti-nodes-synthesis",
  "tutti-nodes-tap",
  "tutti-rt-lock 0.1.0 (git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e)",
+ "tutti-rt-notify",
  "tutti-sfz",
  "tutti-sfz-file",
  "tutti-soundfont",

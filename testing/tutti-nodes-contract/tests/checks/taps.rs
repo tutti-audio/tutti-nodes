@@ -36,7 +36,7 @@ fn audio<F: Float>(map: ChannelMap) -> Sink<F> {
         out.push(SinkReading {
             slot: channels.count(),
             frame: 0,
-            value: Some(reader.losses().lost as f64),
+            value: Some(reader.losses().get() as f64),
             combine: Combine::Latest,
         });
         while let Pull::Ready(span) = reader.pull(buffer.as_planes_mut()) {
