@@ -58,6 +58,8 @@ impl<L: Layout> VoiceAllocator<L> {
     ///
     /// Returns `None` for a message that is part of a sequence that is not complete yet. The
     /// selected parameter is remembered, so pass every message of a MIDI 1.0 input through here.
+    /// Such a part may still be a controller of the channel: [`changes`](Self::changes) then says
+    /// what this call changed.
     ///
     /// # Examples
     ///
@@ -80,6 +82,12 @@ impl<L: Layout> VoiceAllocator<L> {
         channel: MidiChannel,
         message: channel_voice::Message,
     ) -> Option<ChannelVoice> {
-        self.receiver.translate(channel, message)
+        let read = self.receiver.translate(channel, message);
+        // A part of a sequence changes its channel too, and no receive follows to take that: left
+        // in the receiver, it would be read as the next message's, of whatever channel.
+        if read.is_none() {
+            self.drain();
+        }
+        read
     }
 }

@@ -652,8 +652,18 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 return None;
             }
             Input::Midi1(channel, message) if reads(channel) => {
-                // `None` is part of a sequence that is not complete.
-                (channel, self.table.translate(channel, message)?)
+                // `None` is part of a sequence that is not complete, which may be a controller of
+                // the channel all the same.
+                let Some(message) = self.table.translate(channel, message) else {
+                    refresh(
+                        self.table.allocator(),
+                        &mut self.sounding,
+                        &mut self.stale,
+                        false,
+                    );
+                    return None;
+                };
+                (channel, message)
             }
             Input::Midi2(channel, message) if reads(channel) => (channel, message),
             _ => return None,

@@ -577,6 +577,7 @@ impl<N: Notes> Voice<N> {
     }
 
     /// Turns the voices off if the input has been silent too long at output frame `frame`.
+    /// Turns the voices off if the input has been silent too long at output frame `frame`.
     pub(crate) fn on_timeout(&mut self, frame: u64) {
         if self.input.on_timeout(self.clock.instant(Frame::new(frame))) {
             // A timeout releases voices and moves no per-note controller.
@@ -611,8 +612,15 @@ impl<N: Notes> Voice<N> {
             }
             Input::Midi1(channel, message) if self.filter.reads(channel) => {
                 // The MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that
-                // is not complete: the allocator keeps the parameter each channel selected.
-                (channel, self.allocator.translate(channel, message)?)
+                // is not complete: the allocator keeps the parameter each channel selected. Such
+                // a part strikes no note, and may be a controller all the same.
+                let Some(message) = self.allocator.translate(channel, message) else {
+                    return Some(Heard::Message {
+                        channel,
+                        struck: None,
+                    });
+                };
+                (channel, message)
             }
             Input::Midi2(channel, message) if self.filter.reads(channel) => (channel, message),
             _ => return None,

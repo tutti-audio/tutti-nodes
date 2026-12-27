@@ -401,3 +401,25 @@ fn a_routed_controller_reads_at_its_start_value() {
     let pan = [(20, 1.0), (70, 0.0)];
     assert_stream(&streams[1], |n| stepped(&pan, 0.0, n), 1e-12, "CC 10");
 }
+
+/// Control Change 88 is a part of the Note On that follows it (CA-031), and still moves its controller's output at its own frame, and a later
+/// message of another channel leaves it.
+#[test]
+fn a_part_of_a_sequence_is_of_its_own_channel() {
+    let midi1_cc = |frame, channel, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        let address = Address {
+            group: Group::MIN,
+            channel: MidiChannel::new(channel).unwrap(),
+        };
+        timed(frame, midi1_ump(address, message))
+    };
+    // The High Resolution Velocity Prefix on the second channel, then volume on the first.
+    let events = [midi1_cc(10, 1, 88, 5), midi1_cc(40, 0, 7, 40)];
+    let streams = play([controller_signal(88)], events, 2);
+    let selected = [(10, full_scale_fraction(5 << 25))];
+    assert_stream(&streams[0], |n| stepped(&selected, 0.0, n), 1e-12, "CC 88");
+}

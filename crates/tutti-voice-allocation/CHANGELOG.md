@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- After a `translate` that gives `None`, `changes` says what that part of a sequence changed, and the next message's changes do not.
 - `VoiceAllocator::acting_channel` gives a channel's settings as they act, a routed controller and its LSB at their start.
 - **Breaking:** a note's start says its pitch and pressure: `VoiceCommand::Start`, `VoiceCommand::Retarget` and `NoteStart` have `own_pitch` and `pressure`, `NoteVoice::retarget` takes a `VoicePitch` and the pressure, and no `Control` follows for what the note already had of those.
 - **Breaking:** the notes, controllers, zones and tuning are read by `tutti-midi-receiver` and `tutti-general-midi`'s receivers. `VoiceAllocator::channel` returns `ChannelSettings` and `NoteControl` is the receiver's, its pitch a key and a bend; `changes` returns the receiver's `Changes` and `acting_controller` the value a controller acts at. `PerNoteState`, `ControllerState`, `ResetControls` and `FrameClock` of this crate are gone (`FrameClock` is `tutti-midi1`'s, re-exported).

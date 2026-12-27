@@ -201,6 +201,21 @@ fn a_silent_input_moves_each_pedal_on_its_own_channel() {
     );
 }
 
+/// Part of a parameter's sequence on one channel reaches no other message's channels: All Notes
+/// Off after it releases its own channel alone.
+#[test]
+fn a_part_of_a_sequence_is_of_its_own_channel() {
+    let mut rig = Rig::new(&tone(5, "key=60"), config(8));
+    near(
+        rig.play(300, &[on(0, 60), on_channel(0, 1, 60)])[299],
+        2.0 * level(0.5),
+    );
+    // Registered Parameter Number MSB, on the second channel.
+    let select = on_channel_control(1, 101, 0);
+    let off = on_channel_control(0, 123, 0);
+    near(rig.play(300, &[select, off])[299], level(0.5));
+}
+
 /// The curve of CC 7 is that of each channel, and `lochan` chooses by channel.
 #[test]
 fn each_channel_has_its_own_controllers_and_regions() {

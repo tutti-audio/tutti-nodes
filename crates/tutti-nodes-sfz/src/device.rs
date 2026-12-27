@@ -238,7 +238,13 @@ impl Device {
         channel: MidiChannel,
         message: channel_voice::Message,
     ) -> Option<ChannelVoice> {
-        self.receiver.translate(channel, message)
+        let read = self.receiver.translate(channel, message);
+        // A part of a sequence changes its channel too, and no receive follows to take that:
+        // left in the receiver, it would be read as the next message's, of whatever channel.
+        if read.is_none() {
+            let _ = self.heard();
+        }
+        read
     }
 
     /// Reads a message of `channel` that is no Note On. The changes name the channels it was
