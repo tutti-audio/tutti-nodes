@@ -146,6 +146,31 @@ impl<F: Float, A> Prepared<F, A> {
     }
 }
 
+/// A value that a clip can play, from [`ClipHandle::check`] or [`StreamedClipHandle::check`].
+///
+/// It holds what the node needs, so setting it takes little time.
+///
+/// # Examples
+///
+/// See [`ClipHandle::check`].
+#[must_use = "a checked value does nothing until it is set"]
+pub struct CheckedClipValue<F: Float, A = ClipAudio<F>> {
+    value: ClipValue<F, A>,
+    prepared: Prepared<F, A>,
+    /// The highest speed it reads at.
+    fastest: f64,
+    channels: ChannelMap,
+    rate: SampleRate,
+}
+
+impl<F: Float, A: fmt::Debug> fmt::Debug for CheckedClipValue<F, A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CheckedClipValue")
+            .field("value", &self.value)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Counts of the silent frames of a [`Clip`] node, from when it was made.
 ///
 /// A clone reads the same counts.
@@ -337,11 +362,11 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     /// builds what the node reads it with. Returns it and the fastest speed of the value.
     fn prepare(
         &self,
-        value: &ClipValue<F, A>,
+        value: ClipValue<F, A>,
         audio: A,
         frames: Samples,
         reading: Reading,
-    ) -> Result<(Prepared<F, A>, f64), ClipError> {
+    ) -> Result<CheckedClipValue<F, A>, ClipError> {
         let session = self.rate;
         let transport = self.transport.current();
         if transport.sample_rate() != session {
@@ -380,7 +405,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
         if value.fade_out.is_some() && value.length.is_none() {
             return Err(ClipError::FadeOutWithoutEnd);
         }
-        let fastest = fastest_speed(value, &transport, reading.speeds)?;
+        let fastest = fastest_speed(&value, &transport, reading.speeds)?;
         let band = match value.interpolation {
             ClipInterpolation::Cubic => None,
             ClipInterpolation::Sinc => Some(self.sinc(fastest)?),
@@ -406,7 +431,23 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
             speeds: reading.speeds,
             reach: reading.reach,
         };
-        Ok((prepared, fastest))
+        Ok(CheckedClipValue {
+            value,
+            prepared,
+            fastest,
+            channels: self.channels,
+            rate: self.rate,
+        })
+    }
+
+    /// Returns `value`, which this handle checked, or that of a node like this one.
+    #[track_caller]
+    fn assert_checked_for_this(&self, value: CheckedClipValue<F, A>) -> CheckedClipValue<F, A> {
+        assert!(
+            value.channels.channels() == self.channels.channels() && value.rate == self.rate,
+            "the value was checked for a clip with other channels or another sample rate"
+        );
+        value
     }
 
     /// The sinc that band-limits a speed of `fastest`: the one built last, if it does.
@@ -480,12 +521,63 @@ impl<F: Float> ClipHandle<F> {
         self.set_read(value, Reading::DIRECT)
     }
 
-    /// [`set`](Self::set) for a node that reads as `reading` says.
-    pub(crate) fn set_read(
-        &mut self,
+    /// Checks `value` as [`set`](Self::set) does, and changes nothing yet.
+    ///
+    /// Use it to change several clips together, or none: check them all, then give each result to
+    /// [`set_checked`](Self::set_checked), which cannot fail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClipError`] as [`set`](Self::set) does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_clip::{ClipError, ClipHandle, ClipValue};
+    ///
+    /// /// Sets both clips, or none if one of them cannot play its value.
+    /// fn set_both(
+    ///     clips: &mut [ClipHandle<f32>; 2],
+    ///     [first, second]: [ClipValue<f32>; 2],
+    /// ) -> Result<(), ClipError> {
+    ///     let first = clips[0].check(first)?;
+    ///     let second = clips[1].check(second)?;
+    ///     clips[0].set_checked(first);
+    ///     clips[1].set_checked(second);
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn check(&self, value: ClipValue<F>) -> Result<CheckedClipValue<F>, ClipError> {
+        self.check_read(value, Reading::DIRECT)
+    }
+
+    /// Sets a value from [`check`](Self::check), as [`set`](Self::set) does.
+    ///
+    /// The check still holds if the tempo has changed since: a segment of a beat map that is out of
+    /// range now is silent, as after a tempo change under a value that is set.
+    ///
+    /// # Panics
+    ///
+    /// If the value was checked by the handle of a node with other channels or another sample rate.
+    #[track_caller]
+    pub fn set_checked(&mut self, value: CheckedClipValue<F>) -> Generation {
+        let CheckedClipValue {
+            value, prepared, ..
+        } = self.assert_checked_for_this(value);
+        let changed = self.current.as_ref().is_none_or(|current| {
+            !current.audio.same(&value.audio)
+                || current.layout != value.layout
+                || current.interpolation != value.interpolation
+        });
+        self.publish(value, prepared, changed)
+    }
+
+    /// [`check`](Self::check) for a node that reads as `reading` says.
+    fn check_read(
+        &self,
         value: ClipValue<F>,
         reading: Reading,
-    ) -> Result<Generation, ClipError> {
+    ) -> Result<CheckedClipValue<F>, ClipError> {
         let audio = &value.audio;
         let (session, port) = (self.rate, self.channels.channels());
         if audio.channels() != port {
@@ -500,13 +592,18 @@ impl<F: Float> ClipHandle<F> {
                 session,
             });
         }
-        let (prepared, _) = self.prepare(&value, audio.clone(), audio.frames(), reading)?;
-        let changed = self.current.as_ref().is_none_or(|current| {
-            !current.audio.same(&value.audio)
-                || current.layout != value.layout
-                || current.interpolation != value.interpolation
-        });
-        Ok(self.publish(value, prepared, changed))
+        let (audio, frames) = (audio.clone(), audio.frames());
+        self.prepare(value, audio, frames, reading)
+    }
+
+    /// [`set`](Self::set) for a node that reads as `reading` says.
+    pub(crate) fn set_read(
+        &mut self,
+        value: ClipValue<F>,
+        reading: Reading,
+    ) -> Result<Generation, ClipError> {
+        let value = self.check_read(value, reading)?;
+        Ok(self.set_checked(value))
     }
 
     /// Creates another clip node with the value set here now, under `transport`.
@@ -715,6 +812,64 @@ impl<F: Float> StreamedClipHandle<F> {
         self.set_read(value, Reading::DIRECT)
     }
 
+    /// Checks `value` as [`set`](Self::set) does, and changes nothing yet. See
+    /// [`ClipHandle::check`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClipError`] as [`set`](Self::set) does.
+    pub fn check(
+        &self,
+        value: ClipValue<F, Streamed>,
+    ) -> Result<CheckedClipValue<F, Streamed>, ClipError> {
+        self.check_read(value, Reading::DIRECT)
+    }
+
+    /// Sets a value from [`check`](Self::check), as [`ClipHandle::set_checked`] does.
+    ///
+    /// The speeds of a beat map are those at the time of the check. If a tempo change has taken one
+    /// above the capacity since, its pages can come too late, as after a tempo change under a value
+    /// that is set.
+    ///
+    /// # Panics
+    ///
+    /// If the value was checked by the handle of another node, and this one cannot play it: the
+    /// channels, the sample rate or the length of the source are others, or a speed at the time of
+    /// the check is above the capacity.
+    #[track_caller]
+    pub fn set_checked(&mut self, value: CheckedClipValue<F, Streamed>) -> Generation {
+        let CheckedClipValue {
+            value,
+            prepared,
+            fastest,
+            ..
+        } = self.handle.assert_checked_for_this(value);
+        let SourceBounds { frames, most } = self.source;
+        assert!(
+            value.layout.frames() == frames && fastest <= most.get(),
+            "the value was checked for a clip with another source or capacity"
+        );
+        let changed = self.handle.current.as_ref().is_none_or(|current| {
+            current.layout != value.layout || current.interpolation != value.interpolation
+        });
+        self.handle.publish(value, prepared, changed)
+    }
+
+    /// [`check`](Self::check) for a node that reads as `reading` says.
+    fn check_read(
+        &self,
+        value: ClipValue<F, Streamed>,
+        reading: Reading,
+    ) -> Result<CheckedClipValue<F, Streamed>, ClipError> {
+        let SourceBounds { frames, most } = self.source;
+        let checked = self.handle.prepare(value, Streamed, frames, reading)?;
+        if checked.fastest > most.get() {
+            let speed = checked.fastest;
+            return Err(ClipError::Capacity { speed, most });
+        }
+        Ok(checked)
+    }
+
     /// The width of the port.
     #[cfg(feature = "fft")]
     pub(crate) fn channels(&self) -> ChannelMap {
@@ -733,15 +888,8 @@ impl<F: Float> StreamedClipHandle<F> {
         value: ClipValue<F, Streamed>,
         reading: Reading,
     ) -> Result<Generation, ClipError> {
-        let SourceBounds { frames, most } = self.source;
-        let (prepared, speed) = self.handle.prepare(&value, Streamed, frames, reading)?;
-        if speed > most.get() {
-            return Err(ClipError::Capacity { speed, most });
-        }
-        let changed = self.handle.current.as_ref().is_none_or(|current| {
-            current.layout != value.layout || current.interpolation != value.interpolation
-        });
-        Ok(self.handle.publish(value, prepared, changed))
+        let value = self.check_read(value, reading)?;
+        Ok(self.set_checked(value))
     }
 
     /// Returns the generation of the value the node last played, as [`ClipHandle::applied`] does.
