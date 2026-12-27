@@ -62,22 +62,22 @@ pub trait InstrumentPatch<V: InstrumentVoice>: Send + 'static {
 /// `()` gives nothing, which suits most voices. No method may allocate, free, lock or wait, except
 /// where a node renders offline.
 pub trait VoiceFeed<V> {
-    /// Returns the most frames to render between two calls of [`before`](Self::before).
+    /// Returns the most frames to render between two calls of [`before_render`](Self::before_render).
     ///
     /// `None`, the default, means a whole stretch between two events. The voices' output must not
     /// depend on it.
-    fn piece(&self) -> Option<NonZeroUsize> {
+    fn max_frames(&self) -> Option<NonZeroUsize> {
         None
     }
 
     /// Called before frames are rendered, with every voice of the instrument, sounding or not.
     ///
-    /// See [`around`](Self::around) for an example of a feed.
-    fn before(&mut self, voices: &mut dyn Iterator<Item = &mut V>) {
+    /// See [`render_voice`](Self::render_voice) for an example of a feed.
+    fn before_render(&mut self, voices: &mut dyn Iterator<Item = &mut V>) {
         let _ = voices;
     }
 
-    /// Calls `render` once, with `voice`.
+    /// Renders `voice` by calling `render` with it, once.
     ///
     /// A feed lends the voice its data for that call only: it gives it before `render` and takes it
     /// back after.
@@ -92,17 +92,17 @@ pub trait VoiceFeed<V> {
     /// struct Count(usize);
     ///
     /// impl VoiceFeed<u8> for Count {
-    ///     fn around(&mut self, voice: &mut u8, render: &mut dyn FnMut(&mut u8)) {
+    ///     fn render_voice(&mut self, voice: &mut u8, render: &mut dyn FnMut(&mut u8)) {
     ///         self.0 += 1;
     ///         render(voice);
     ///     }
     /// }
     ///
     /// let mut feed = Count(0);
-    /// feed.around(&mut 7, &mut |voice| assert_eq!(*voice, 7));
+    /// feed.render_voice(&mut 7, &mut |voice| assert_eq!(*voice, 7));
     /// assert_eq!(feed.0, 1);
     /// ```
-    fn around(&mut self, voice: &mut V, render: &mut dyn FnMut(&mut V)) {
+    fn render_voice(&mut self, voice: &mut V, render: &mut dyn FnMut(&mut V)) {
         render(voice);
     }
 }

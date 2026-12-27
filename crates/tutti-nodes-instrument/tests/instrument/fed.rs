@@ -35,9 +35,9 @@ struct Fed {
 struct Seen {
     /// The first frame the reader was given last.
     first: AtomicUsize,
-    /// A bit for each voice number one call of `before` was given.
+    /// A bit for each voice number one call of `before_render` was given.
     numbers: AtomicUsize,
-    /// The calls of `before` that were not given every voice.
+    /// The calls of `before_render` that were not given every voice.
     short: AtomicUsize,
     calls: AtomicUsize,
     /// The longest span a voice rendered.
@@ -114,17 +114,17 @@ impl InstrumentVoice for Fed {
 #[derive(Clone)]
 struct Feed {
     voices: usize,
-    piece: Option<NonZeroUsize>,
+    max_frames: Option<NonZeroUsize>,
     without: Option<usize>,
     seen: Arc<Seen>,
 }
 
 impl VoiceFeed<Fed> for Feed {
-    fn piece(&self) -> Option<NonZeroUsize> {
-        self.piece
+    fn max_frames(&self) -> Option<NonZeroUsize> {
+        self.max_frames
     }
 
-    fn before(&mut self, voices: &mut dyn Iterator<Item = &mut Fed>) {
+    fn before_render(&mut self, voices: &mut dyn Iterator<Item = &mut Fed>) {
         let numbers = voices.fold(0, |bits, voice| {
             bits | voice.number.map_or(0, |number| 1 << number)
         });
@@ -135,7 +135,7 @@ impl VoiceFeed<Fed> for Feed {
         self.seen.calls.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn around(&mut self, voice: &mut Fed, render: &mut dyn FnMut(&mut Fed)) {
+    fn render_voice(&mut self, voice: &mut Fed, render: &mut dyn FnMut(&mut Fed)) {
         voice.lent = voice.number != self.without;
         render(voice);
         voice.lent = false;
@@ -173,10 +173,10 @@ fn fed(feed: &Feed) -> (Instrument<Fed, Feed>, InstrumentControls) {
     Instrument::new(rules(feed.voices), feed.clone(), voice)
 }
 
-fn feed(voices: usize, piece: usize) -> Feed {
+fn feed(voices: usize, max_frames: usize) -> Feed {
     Feed {
         voices,
-        piece: NonZeroUsize::new(piece),
+        max_frames: NonZeroUsize::new(max_frames),
         without: None,
         seen: Arc::default(),
     }
@@ -202,7 +202,7 @@ fn a_feed_has_every_voice_and_changes_no_sample() {
     }
 }
 
-/// Where the feed asks for pieces, no span of a voice is longer, and `before` comes once for
+/// Where the feed asks for pieces, no span of a voice is longer, and `before_render` comes once for
 /// each.
 #[test]
 fn a_block_renders_in_the_pieces_the_feed_asks_for() {

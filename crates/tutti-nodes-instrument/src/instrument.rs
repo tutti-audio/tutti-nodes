@@ -750,11 +750,11 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         context: &V::Context,
         feed: &mut dyn VoiceFeed<V>,
     ) {
-        let length = feed.piece().map_or(usize::MAX, NonZeroUsize::get);
+        let length = feed.max_frames().map_or(usize::MAX, NonZeroUsize::get);
         let mut from = span.start;
         loop {
             let to = span.end.min(from.saturating_add(length));
-            feed.before(&mut self.table.voices_mut().map(|played| &mut played.voice));
+            feed.before_render(&mut self.table.voices_mut().map(|played| &mut played.voice));
             self.render_piece(from..to, context, feed);
             from = to;
             if from >= span.end {
@@ -892,7 +892,7 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
         chorus_left,
         chorus_right,
     ] = planes.each_mut().map(|plane| &mut **plane);
-    feed.around(voice, &mut |voice| {
+    feed.render_voice(voice, &mut |voice| {
         voice.render(
             channel,
             context,

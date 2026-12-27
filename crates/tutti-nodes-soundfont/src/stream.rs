@@ -125,13 +125,13 @@ impl Paging {
 }
 
 impl VoiceFeed<SoundFontVoice> for Paging {
-    fn piece(&self) -> Option<NonZeroUsize> {
+    fn max_frames(&self) -> Option<NonZeroUsize> {
         // A note starts inside a span, so an offline render reads between pieces whatever
         // sounds now.
         matches!(self.reader, Reader::Offline(_)).then_some(OFFLINE_FRAMES)
     }
 
-    fn before(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
+    fn before_render(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
         let pages = &mut self.pages;
         let Reader::Offline(feeder) = &mut self.reader else {
             pages.install();
@@ -156,7 +156,11 @@ impl VoiceFeed<SoundFontVoice> for Paging {
         }
     }
 
-    fn around(&mut self, voice: &mut SoundFontVoice, render: &mut dyn FnMut(&mut SoundFontVoice)) {
+    fn render_voice(
+        &mut self,
+        voice: &mut SoundFontVoice,
+        render: &mut dyn FnMut(&mut SoundFontVoice),
+    ) {
         let first = 2 * voice.fed_as();
         for (part, window) in voice.windows().iter_mut().enumerate() {
             self.pages.swap_window(first + part, window);
