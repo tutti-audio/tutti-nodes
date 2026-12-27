@@ -93,7 +93,11 @@ pub enum ClipError {
         frames: SampleSpan,
     },
     /// A speed above what a streamed clip's capacity reads at.
-    #[error("a speed of {speed} is above the {most:?} the streamed clip has room for")]
+    #[error(
+        "a speed of {speed} is above the {} the streamed clip has room for; build a new clip \
+         from a sound with a higher StreamCapacity::max_speed",
+        most.get()
+    )]
     Capacity {
         /// The fastest speed of the value.
         speed: f64,

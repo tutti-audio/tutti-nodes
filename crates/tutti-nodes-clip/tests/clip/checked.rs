@@ -68,6 +68,12 @@ fn a_check_refuses_what_set_refuses() {
     let handle = streamed(1_000, 2.0);
     let refused = handle.check(at_speed(1_000, 3.0)).unwrap_err();
     assert!(matches!(refused, ClipError::Capacity { .. }), "{refused}");
+    // It says what to do about it, in the program's words.
+    assert_eq!(
+        refused.to_string(),
+        "a speed of 3 is above the 2 the streamed clip has room for; build a new clip from a \
+         sound with a higher StreamCapacity::max_speed"
+    );
 }
 
 #[test]
