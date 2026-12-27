@@ -3,7 +3,7 @@
 
 use core::num::NonZeroUsize;
 
-use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError};
 use tutti_units::Frame;
 use tutti_voice_allocation::{NoteVoice, Patch};
 
@@ -35,6 +35,26 @@ pub trait InstrumentPatch<V: InstrumentVoice>: Send + 'static {
         cx: &mut PrepareContext<'_>,
         polyphony: NonZeroUsize,
     ) -> Result<Self::Reader, PrepareError>;
+
+    /// Returns the work the last [`reader`](Self::reader) needs done off the audio thread, such
+    /// as reading a file, or `None`, the default, where it needs none.
+    ///
+    /// The node hands it on from [`Node::take_work`](tutti_graph_node::Node::take_work), once
+    /// for each `prepare`.
+    ///
+    /// # Examples
+    ///
+    /// A patch with no work of its own:
+    ///
+    /// ```
+    /// use tutti_nodes_instrument::{InstrumentPatch, MelodicPatch, SynthVoice};
+    ///
+    /// let mut patch = MelodicPatch;
+    /// assert!(InstrumentPatch::<SynthVoice>::take_work(&mut patch).is_none());
+    /// ```
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        None
+    }
 }
 
 /// What gives voices data that arrives while they play, such as pages of a sample read from disk.

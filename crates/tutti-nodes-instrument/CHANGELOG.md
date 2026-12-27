@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `InstrumentPatch::take_work` lets a patch hand the graph background work, which the instrument returns from `Node::take_work`.
 - **Breaking:** `PatchReader::read` takes the block's first frame of the node's output, so that a reader can say since which frame it plays what it reads.
 - A voice reads a controller that is part of a MIDI 1.0 parameter sequence at its own frame.
 - **Breaking:** `VoiceChannel::controllers` gives the settings as they act: a controller that a Controller Destination Setting routes, and its LSB, read as at the channel's start, in a `ChannelStrip`'s volume, expression, pan and sends too. `Modulation::routed` is gone.

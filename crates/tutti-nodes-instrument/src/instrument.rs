@@ -9,8 +9,8 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_general_midi::master;
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
-    PrepareError, Processor, RelativeRate,
+    AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
+    PrepareContext, PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
@@ -509,6 +509,10 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             float: PhantomData,
         };
         Ok(ports.finish(InstrumentProcessor { patch, core }))
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        self.patch.take_work()
     }
 }
 

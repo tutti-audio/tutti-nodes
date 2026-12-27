@@ -5,7 +5,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_graph_node::{
+    BackgroundWork, Due, Node, PrepareContext, PrepareError, WorkContext, WorkError,
+};
 use tutti_nodes_contract::Instance;
 use tutti_nodes_instrument::{
     Instrument, InstrumentControls, InstrumentPatch, InstrumentVoice, PatchReader, VoiceChannel,
@@ -219,6 +221,42 @@ fn the_reader_is_given_the_blocks_first_frame() {
     streams::<f64>(Instance::new(fed(&feed).0), 3);
     // Three blocks of 64 frames.
     assert_eq!(feed.seen.first.load(Ordering::Relaxed), 128);
+}
+
+/// A [`Feed`] with work of its own.
+struct Working(Feed);
+
+/// Work with nothing to do, ever.
+struct Over;
+
+impl BackgroundWork for Over {
+    fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
+        Due::Done
+    }
+
+    fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
+        Ok(())
+    }
+}
+
+impl InstrumentPatch<Fed> for Working {
+    type Reader = Feed;
+
+    fn reader(&self, _: &mut PrepareContext<'_>, _: NonZeroUsize) -> Result<Feed, PrepareError> {
+        Ok(self.0.clone())
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        Some(Box::new(Over))
+    }
+}
+
+#[test]
+fn the_node_hands_on_the_patchs_work() {
+    let (mut node, _) = Instrument::new(rules(1), Working(feed(1, 0)), Fed::default());
+    assert!(Node::<f32>::take_work(&mut node).is_some());
+    let mut without = fed(&feed(1, 0)).0;
+    assert!(Node::<f32>::take_work(&mut without).is_none());
 }
 
 /// The frames a voice gives without what it reads are counted on the node.
