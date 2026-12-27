@@ -17,7 +17,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
-use tutti_nodes_plugin::tutti_plugin::{Format, ProcessMode};
+use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_plugin::{NodeError, PluginEvent};
@@ -62,6 +62,8 @@ const SCRIPT: u32 = 4;
 const ASK_RESTART: f64 = 1.0 / 255.0;
 /// And this makes it say its latency changed.
 const ASK_LATENCY: f64 = 2.0 / 255.0;
+/// CLAP: the plugin calls `request_process`.
+const ASK_PROCESS: f64 = 14.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
@@ -97,6 +99,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_failed_block_is_silent_and_counted,
         another_configuration_is_refused,
         a_plugin_at_rest_is_woken,
+        a_plugin_at_rest_that_asks_for_a_block_gets_one,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
@@ -861,6 +864,28 @@ fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
     let note = [timed(0, note(note_on(60, 0x8000)))];
     player.play(&note);
     assert!(!player.rig.is_skipped(), "an event calls it");
+}
+
+/// CLAP `request_process`, which the test plugin calls on its main thread when a state is restored.
+/// In process only: there the app's thread takes the request, so the node is at rest when it does.
+fn a_plugin_at_rest_that_asks_for_a_block_gets_one(app: &App, hosting: Hosting) {
+    if hosting.format != Format::Clap || hosting.in_server {
+        return;
+    }
+    let (mut player, plugin) = at_rest(app, hosting, &case(hosting, word::HALVE));
+    app.script(plugin, word::HALVE, ASK_PROCESS);
+    // The restore woke it, and gave it another script value: let it sleep again, with the request
+    // not yet taken.
+    app.set(plugin, hosting.param(SCRIPT), STATUS_SLEEP);
+    player.play(&[]);
+    assert!(player.rest(2 * TAIL / BLOCK).is_some(), "it rests again");
+    player.play(&[]);
+    assert!(player.rig.is_skipped(), "it rests before");
+    app.wait_for(plugin, |event| {
+        matches!(event, PluginEvent::Notice(Notice::ProcessRequested))
+    });
+    player.play(&[]);
+    assert!(!player.rig.is_skipped(), "it is called");
 }
 
 fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {

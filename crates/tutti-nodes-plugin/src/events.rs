@@ -248,12 +248,27 @@ impl Stream for PluginEvents {
     }
 }
 
-/// Waits for each event.
-impl Iterator for PluginEvents {
+/// Waits for each event, until no more will come.
+impl IntoIterator for PluginEvents {
+    type Item = PluginEvent;
+    type IntoIter = PluginEventsIter;
+
+    fn into_iter(self) -> PluginEventsIter {
+        PluginEventsIter { events: self }
+    }
+}
+
+/// The [`PluginEvents`] of a plugin as an iterator, which waits for each.
+#[derive(Debug)]
+pub struct PluginEventsIter {
+    events: PluginEvents,
+}
+
+impl Iterator for PluginEventsIter {
     type Item = PluginEvent;
 
     fn next(&mut self) -> Option<PluginEvent> {
-        self.recv()
+        self.events.recv()
     }
 }
 

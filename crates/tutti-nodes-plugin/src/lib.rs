@@ -187,7 +187,7 @@ mod rest;
 mod shared_plugin;
 mod song;
 
-pub use events::{NewerWrites, PluginEvent, PluginEvents};
+pub use events::{NewerWrites, PluginEvent, PluginEvents, PluginEventsIter};
 pub use hosting::{Hosting, InProcess, InServer};
 pub use in_server::PluginEditor;
 pub use losses::PluginLosses;
