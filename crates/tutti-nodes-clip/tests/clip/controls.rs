@@ -17,7 +17,7 @@ use tutti_nodes_clip::{
     TransportPublisher,
 };
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, HostPosition, Transport};
+use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
 use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
 
 const BLOCK: usize = 512;
@@ -823,4 +823,55 @@ fn a_source_that_reads_short_has_ended_early() {
         assert_eq!(app.reports.len(), 1, "{rate:?}: {:?}", app.reports);
         assert!(controls.is_ready(), "{rate:?}: nothing to wait for");
     }
+}
+
+/// Stopped, a clip is ready soon after the song has moved, as a program has it: threads at the
+/// queue, the graph rendering, and the publisher told how far. Nothing else wakes the work, which
+/// would else look again only after seconds.
+#[test]
+fn stopped_a_clip_is_ready_soon_after_the_song_moves() {
+    let (mut app, mut transport, controls, _) = app();
+    let work = app.work.clone();
+    let thread = std::thread::spawn(move || work.run(|_, error| panic!("{error}")));
+    let block = |app: &mut App, transport: &mut TransportPublisher| {
+        app.block();
+        transport.advance(app.now());
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let ready_soon =
+        |app: &mut App, transport: &mut TransportPublisher, controls: &ClipControls, what| {
+            // The work reads what was just given before the block that passes its frame, as it
+            // does beside an audio callback.
+            std::thread::sleep(Duration::from_millis(50));
+            let started = std::time::Instant::now();
+            // Some blocks first: the song has moved once the frame of the command is rendered.
+            for _ in 0..4 {
+                block(app, transport);
+            }
+            while !controls.is_ready() {
+                block(app, transport);
+                let waited = started.elapsed();
+                assert!(waited < Duration::from_millis(900), "{what}: not ready");
+            }
+        };
+    ready_soon(&mut app, &mut transport, &controls, "at the start");
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    ready_soon(&mut app, &mut transport, &controls, "a stopped seek");
+    app.send(&mut transport, play());
+    for _ in 0..4 {
+        block(&mut app, &mut transport);
+    }
+    app.send(
+        &mut transport,
+        Command::Stop {
+            at: At::NextBlock,
+            mode: StopMode::Pause,
+        },
+    );
+    ready_soon(&mut app, &mut transport, &controls, "a pause");
+    app.send(&mut transport, seek(2.0, At::NextBlock));
+    ready_soon(&mut app, &mut transport, &controls, "a seek after a pause");
+
+    app.work.close();
+    thread.join().unwrap();
 }
