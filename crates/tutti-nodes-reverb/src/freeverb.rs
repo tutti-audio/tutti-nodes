@@ -205,7 +205,7 @@ impl<F: Float> Node<F> for Freeverb<F> {
             self.map,
             ChannelMap::STEREO,
             config,
-        );
+        )?;
         let frozen = ports.choice(self.frozen.clone());
         let designed = [room.value(), damp.value(), frozen.step()];
         let mut reverb = Dsp::new(config.sample_rate());

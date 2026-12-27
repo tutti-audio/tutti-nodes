@@ -194,7 +194,7 @@ impl<F: Float> Node<F> for Spring<F> {
             Offset::Linear,
             Mix::DRY..=Mix::WET,
         );
-        let stage = Stage::declare(&mut ports, &self.cells, self.map, self.map, config);
+        let stage = Stage::declare(&mut ports, &self.cells, self.map, self.map, config)?;
         let mut reverb =
             Dsp::new(&self.layout, config.sample_rate()).map_err(PrepareError::failed)?;
         let designed = [decay.value(), tone.value(), dispersion.value()];

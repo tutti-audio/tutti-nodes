@@ -265,7 +265,7 @@ impl<F: Float> Node<F> for Plate<F> {
             self.map,
             ChannelMap::STEREO,
             config,
-        );
+        )?;
         let mut reverb = Dsp::new(&PlateLayout::new(self.max_decay), config.sample_rate());
         let frozen = ports.choice(self.frozen.clone());
         let designed = [

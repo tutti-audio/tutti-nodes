@@ -347,7 +347,7 @@ impl<F: Float> Node<F> for Fdn<F> {
             self.map,
             ChannelMap::STEREO,
             config,
-        );
+        )?;
         let layout = layout(config.sample_rate(), self.lines, self.max_decay);
         let mut reverb = Dsp::new(&layout, config.sample_rate()).map_err(PrepareError::failed)?;
         let designed = network.values::<F>(None);

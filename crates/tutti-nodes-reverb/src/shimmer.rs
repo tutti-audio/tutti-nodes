@@ -260,7 +260,7 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
             self.map,
             ChannelMap::STEREO,
             config,
-        );
+        )?;
         let geometry = ColaGeometry::try_from(StftGeometry::new(rate, self.window, self.hop))
             .map_err(PrepareError::failed)?;
         let layout = layout(rate, self.lines, self.max_decay);

@@ -264,7 +264,7 @@ impl<F: Float> FeedbackDelay<F> {
         feedback: Feedback,
     ) -> Result<(Self, SyncedFeedbackDelayControls), FeedbackDelayError> {
         check_width(map)?;
-        DelayLayout::new(map.channels(), max_delay).with_notes(notes)?;
+        DelayLayout::new(map.channels(), max_delay)?.with_notes(notes)?;
         let (transport_losses, readings) = TransportReadings::new();
         let controls = SyncedFeedbackDelayControls {
             feedback: Param::new(feedback),
@@ -381,7 +381,8 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let mut layout = DelayLayout::new(self.map.channels(), self.max_delay);
+        let mut layout =
+            DelayLayout::new(self.map.channels(), self.max_delay).map_err(PrepareError::failed)?;
         let mut time = match &self.time {
             Time::Seconds(cell) => TimeRead::Seconds(Control::declare(
                 &mut ports,
