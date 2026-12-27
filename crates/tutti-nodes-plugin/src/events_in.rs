@@ -417,12 +417,14 @@ impl EventsIn {
     }
 
     /// Gives the plugin what it had no room for before. Call it first in a call of the plugin.
-    pub(crate) fn give_due<F: Float>(&mut self, plugin: &mut impl Hosted<F>) {
+    /// Returns whether more waited than there is room to keep, and the plugin was reset: the
+    /// notes it sent are over too.
+    pub(crate) fn give_due<F: Float>(&mut self, plugin: &mut impl Hosted<F>) -> bool {
         if self.due.has_overflowed {
             // A note-off may be among what there was no room for here either.
             plugin.clear_sound();
             self.clear();
-            return;
+            return true;
         }
         while let Some(&event) = self.due.events.front() {
             if !plugin.event(Timed::new(Samples::ZERO, event)) {
@@ -431,6 +433,7 @@ impl EventsIn {
             }
             self.due.events.pop_front();
         }
+        false
     }
 
     /// Whether something waits for room in the plugin.
@@ -472,7 +475,10 @@ impl EventsIn {
             port.sent_notes.release(|_| true);
             port.converter.clear();
         }
-        self.due.events.clear();
+        // What still waited is not given to anything now.
+        for _ in self.due.events.drain(..) {
+            self.due.dropped += Losses::refused(1);
+        }
         self.due.has_overflowed = false;
     }
 

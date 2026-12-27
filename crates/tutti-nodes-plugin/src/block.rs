@@ -265,7 +265,9 @@ impl PlayingPlugin {
         lost: &mut bool,
     ) -> bool {
         let Call { span, transport } = call;
-        self.events_in.give_due(plugin);
+        if self.events_in.give_due(plugin) {
+            self.events_out.end_notes();
+        }
         let frames = Samples::new(span.len());
         let first = start + Samples::new(span.start);
         let steady_time = self.steady_time.max(first);
