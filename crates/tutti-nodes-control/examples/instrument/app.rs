@@ -1,11 +1,4 @@
-//! An instrument in small: it plays a recorded sound, and you give it another while notes ring.
-//!
-//! The node brings its own background work, which lets the new sound in and drops the old one once
-//! its last note has ended. The program only calls `set`.
-//!
-//! ```text
-//! cargo run -p tutti-nodes-control --example instrument
-//! ```
+//! The instrument and the program that plays it.
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -117,7 +110,7 @@ impl Processor<f32> for InstrumentProcessor {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().workers(0).build()?;
     let (mut graph, mut renderer, work) = (parts.graph, parts.renderer, parts.work);
 

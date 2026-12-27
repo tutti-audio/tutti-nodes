@@ -52,7 +52,9 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
-# The examples run a node in a graph.
+
+# The examples run a node in a graph. `tutti-graph` does not build under `--cfg loom`.
+[target.'cfg(not(loom))'.dev-dependencies]
 tutti-graph.workspace = true
 
 # The model of the replacement of a value under sounding voices, under `--cfg loom`.

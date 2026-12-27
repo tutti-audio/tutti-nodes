@@ -67,7 +67,7 @@ fn no_voice_finds_its_value_gone_or_replaced() {
         // The table in force once both have finished.
         block(&mut reader, &mut note);
         // The newest value is taken once the work has passed it on.
-        let (notifiers, _tick) = Notifiers::new();
+        let (notifiers, _tick) = Notifiers::stepped();
         let (notifier, _listener) = notifiers.notifier();
         let mut work = source.work();
         work.step(&mut WorkContext::new(Frame::ZERO, &notifier))
