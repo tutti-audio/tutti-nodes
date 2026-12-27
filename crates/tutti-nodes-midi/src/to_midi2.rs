@@ -6,11 +6,8 @@ use tutti_graph_node::{
     PrepareError, Processor, RelativeRate,
 };
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
-use tutti_ump::midi1::channel_voice;
-use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::sender::Record;
-use tutti_ump::translation::Translator;
-use tutti_ump::{Address, Group, Message, Ump};
+use tutti_ump::translation::TimedTranslator;
 use tutti_units::{Losses, Samples, Seconds};
 
 use crate::NOTES;
@@ -18,15 +15,12 @@ use crate::events::each_event;
 use crate::sent::{keep_for, releases};
 use tutti_param::Controls;
 
-/// The Groups, and the channels of each.
-const SIXTEEN: usize = 16;
-
 /// The channels of every Group: each keeps at most one Data Entry back.
 const CHANNELS: u32 = 256;
 
 /// Translates MIDI 1.0 messages to MIDI 2.0, the finer version of MIDI.
 ///
-/// This follows the Default Translation of M2-104 Appendix D.3 over a stream ([`Translator`]):
+/// This follows the Default Translation of M2-104 Appendix D.3 over a stream ([`TimedTranslator`]):
 ///
 /// - The Control Changes of a Registered or Assignable Controller become one message.
 /// - A Bank Select goes with the Program Change after it (D.3.3 and D.3.4).
@@ -165,12 +159,7 @@ impl<F: Float> Node<F> for ToMidi2 {
         let processor = ToMidi2Processor {
             input,
             output,
-            translator: Box::new(Translator::new()),
-            pending: Pending {
-                due: [[None; SIXTEEN]; SIXTEEN],
-                earliest: None,
-                timeout: timeout.max(1),
-            },
+            translator: Box::new(TimedTranslator::new(timeout.max(1))),
             sent,
             losses: self.losses.clone(),
             seen: Losses::ZERO,
@@ -179,74 +168,10 @@ impl<F: Float> Node<F> for ToMidi2 {
     }
 }
 
-/// The timeouts that are running, at the output frame each is due, by Group and channel.
-struct Pending {
-    due: [[Option<u64>; SIXTEEN]; SIXTEEN],
-    /// No timeout is due before this frame; `None` when none runs.
-    earliest: Option<u64>,
-    timeout: u64,
-}
-
-impl Pending {
-    /// Starts or ends the timeout of the channel of `packet`, which arrives at `frame`.
-    fn follow(&mut self, packet: Ump, frame: u64) {
-        let Ok(Message::Midi1ChannelVoice(
-            address,
-            channel_voice::Message::ControlChange { controller, .. },
-        )) = packet.decode()
-        else {
-            return;
-        };
-        let due = &mut self.due[address.group.index()][address.channel.index()];
-        if controller == ControllerNumber::DATA_ENTRY_MSB {
-            let at = frame.saturating_add(self.timeout);
-            *due = Some(at);
-            self.earliest = Some(self.earliest.map_or(at, |earliest| earliest.min(at)));
-        } else if matches!(
-            controller,
-            // What sends or discards the kept Data Entry itself.
-            ControllerNumber::DATA_ENTRY_LSB
-                | ControllerNumber::RPN_MSB
-                | ControllerNumber::RPN_LSB
-                | ControllerNumber::NRPN_MSB
-                | ControllerNumber::NRPN_LSB
-                | ControllerNumber::RESET_ALL_CONTROLLERS
-        ) {
-            *due = None;
-        }
-    }
-
-    /// The channel whose timeout is due first, at or before `last`, which stops running.
-    fn take(&mut self, last: u64) -> Option<(Address, u64)> {
-        if self.earliest? > last {
-            return None;
-        }
-        let mut first: Option<(u64, usize, usize)> = None;
-        for (group, row) in self.due.iter().enumerate() {
-            for (channel, due) in row.iter().enumerate() {
-                if let Some(at) = *due
-                    && first.is_none_or(|(earliest, ..)| at < earliest)
-                {
-                    first = Some((at, group, channel));
-                }
-            }
-        }
-        self.earliest = first.map(|(at, ..)| at);
-        let (at, group, channel) = first.filter(|&(at, ..)| at <= last)?;
-        self.due[group][channel] = None;
-        let address = Address {
-            group: Group::all().nth(group)?,
-            channel: tutti_ump::midi1::MidiChannel::all().nth(channel)?,
-        };
-        Some((address, at))
-    }
-}
-
 struct ToMidi2Processor {
     input: EventInput,
     output: EventOutput,
-    translator: Box<Translator>,
-    pending: Pending,
+    translator: Box<TimedTranslator<u64, u64>>,
     sent: Record,
     losses: SharedCounterWriter<Losses>,
     /// The translator's count as the handle has it.
@@ -256,21 +181,22 @@ struct ToMidi2Processor {
 /// Sends what the timeouts due at or before the frame `last` keep back, each at its frame of the
 /// block that starts at `start`. Returns how many the output refused.
 fn flush_due(
-    translator: &mut Translator,
-    pending: &mut Pending,
+    translator: &mut TimedTranslator<u64, u64>,
     start: u64,
     last: u64,
     out: &mut EventWriter<'_>,
 ) -> u64 {
     let mut refused = 0;
     // Each turn stops one timeout.
-    while let Some((address, at)) = pending.take(last) {
-        if let Some(packet) = translator.flush_channel(address) {
-            let offset = usize::try_from(at.saturating_sub(start)).unwrap_or(usize::MAX);
-            refused += u64::from(out.push_at(Samples::new(offset), packet).is_err());
-        }
+    while let Some((at, packet)) = translator.pop_due(last) {
+        refused += u64::from(out.push_at(offset(start, at), packet).is_err());
     }
     refused
+}
+
+/// Where the output frame `at` is in the block that starts at `start`.
+fn offset(start: u64, at: u64) -> Samples {
+    Samples::new(usize::try_from(at.saturating_sub(start)).unwrap_or(usize::MAX))
 }
 
 impl<F: Float> Processor<F> for ToMidi2Processor {
@@ -278,35 +204,27 @@ impl<F: Float> Processor<F> for ToMidi2Processor {
         let start = io.output_frame().get();
         let last = start + io.block_frames().get() as u64 - 1;
         let Self {
-            translator,
-            pending,
-            sent,
-            ..
+            translator, sent, ..
         } = self;
         let mut refused = 0;
         each_event(io, self.input, self.output, |at, packet, out| {
             let frame = start + at.get() as u64;
-            refused += flush_due(translator, pending, start, frame, out);
-            pending.follow(packet, frame);
-            if let Some(packet) = translator.push(packet) {
-                let taken = sent.send(packet, |packet| out.push_at(at, packet).is_ok());
+            refused += flush_due(translator, start, frame, out);
+            for (at, packet) in translator.push(packet, frame).into_iter().flatten() {
+                let taken = sent.send(packet, |packet| {
+                    out.push_at(offset(start, at), packet).is_ok()
+                });
                 refused += u64::from(!taken);
             }
         });
-        refused += flush_due(
-            translator,
-            pending,
-            start,
-            last,
-            &mut io.event_output(self.output),
-        );
+        refused += flush_due(translator, start, last, &mut io.event_output(self.output));
         let losses = self.translator.losses();
         if refused > 0 || losses != self.seen {
             let lost = Losses::lost(losses.lost - self.seen.lost);
             self.losses.add(lost + Losses::refused(refused));
             self.seen = losses;
         }
-        if self.pending.earliest.is_none() {
+        if self.translator.deadline().is_none() {
             io.report_idle();
         }
     }
