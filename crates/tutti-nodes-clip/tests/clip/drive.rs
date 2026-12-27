@@ -6,13 +6,13 @@
 use arc_lend::Collector;
 use std::sync::Arc;
 #[cfg(feature = "fft")]
-use tutti_graph_node::{NodeKey, Running};
+use tutti_graph_node::NodeKey;
 
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::SampleLayout;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, Readiness,
-    WorkContext, WorkError,
+    Running, WorkContext, WorkError,
 };
 use tutti_nodes_clip::tutti_nodes_stream::ClipSource;
 use tutti_nodes_clip::{
