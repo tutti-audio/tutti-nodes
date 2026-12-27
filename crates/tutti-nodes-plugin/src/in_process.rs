@@ -650,6 +650,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Loads a second instance of the plugin, with the state and the values of this one, to render
     /// offline: an export needs one while this one plays.
     ///
+    /// A block that finds the plugin being restarted is silent, offline too. Read
+    /// [`losses().blocks`](crate::PluginLosses::blocks) of the clone after the render to learn
+    /// whether there was one.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin_in_process),

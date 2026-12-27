@@ -724,6 +724,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///
     /// Give it a server of its own: a crash of it would end the plugin that plays too.
     ///
+    /// A block that finds the plugin being restarted is silent, offline too. Read
+    /// [`losses().blocks`](crate::PluginLosses::blocks) of the clone after the render to learn
+    /// whether there was one.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of

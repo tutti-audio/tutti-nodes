@@ -19,8 +19,11 @@ use tutti_units::Losses;
 /// ```
 #[derive(Clone, Debug)]
 pub struct PluginLosses {
-    /// Blocks that were silent because the plugin failed them, was late in a server, or was taken
-    /// for a moment to be restarted or given values while nothing rendered.
+    /// Blocks in which a node that plays the plugin was silent: the plugin failed the block, was
+    /// late in a server, or was out of reach for a moment (restarted, reloaded, given values
+    /// while no node had it, or busy). Not counted: blocks after its server ended, which
+    /// [`PluginEvent::Ended`](crate::PluginEvent::Ended) says, and those of a node that no longer
+    /// plays it.
     pub blocks: SharedCounter<Losses>,
     /// Events and parameter changes the plugin did not get.
     pub input: SharedCounter<Losses>,

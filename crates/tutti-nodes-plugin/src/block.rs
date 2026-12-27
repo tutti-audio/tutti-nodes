@@ -569,6 +569,10 @@ impl<P> PluginBlock<P> {
             running,
         } = &mut *lent;
         let Some(plugin) = processor.as_mut() else {
+            if *absence != Absence::Ended {
+                // The app is told of an ended server as such.
+                shared.counters.blocks.add(Losses::lost(1));
+            }
             match absence {
                 // A flush is over before long, and the plugin's notes go on.
                 Absence::Flushing => self.keep_events(io),
