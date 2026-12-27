@@ -53,7 +53,7 @@
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
 //! // The two ends of the loop, 512 frames apart.
-//! let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+//! let (send, back) = feedback(ChannelMap::MONO, Samples::new(512))?;
 //! let (click_key, send_key, back_key) = (NodeKey::new(1), NodeKey::new(2), NodeKey::new(3));
 //! let [click] = graph.add(click_key, Click)?.audio_outputs().indices()?;
 //! let [send_in] = graph.add(send_key, send)?.audio_inputs().indices()?;
@@ -81,6 +81,7 @@
 //!
 //! - [`feedback`]: makes the two ends of a loop. Start here.
 //! - [`FeedbackSend`] and [`FeedbackReturn`]: the two nodes.
+//! - [`DelayTooLong`]: a delay [`feedback`] does not take, one over [`MAX_DELAY`].
 //! - [`DelayShorterThanBlock`] and [`PreviousProcessorAlive`]: why a graph may refuse one.
 //!
 //! For a plain echo, with no other node inside the loop, the delay nodes of `tutti-nodes-delay` are
@@ -120,7 +121,7 @@ use tutti_buffers::{AtomicSample, ChannelMap, Float};
 use tutti_units::Samples;
 
 pub use back::FeedbackReturn;
-pub use ring::{DelayShorterThanBlock, PreviousProcessorAlive};
+pub use ring::{DelayShorterThanBlock, DelayTooLong, MAX_DELAY, PreviousProcessorAlive};
 pub use send::FeedbackSend;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
@@ -152,6 +153,8 @@ pub use tutti_units;
 ///
 /// # Errors
 ///
+/// Returns [`DelayTooLong`] if `delay` is longer than [`MAX_DELAY`].
+///
 /// `prepare` of either end fails with [`DelayShorterThanBlock`] if the graph's longest block is
 /// longer than `delay`, and with [`PreviousProcessorAlive`] while the processor of its last
 /// `prepare` is alive.
@@ -168,7 +171,7 @@ pub use tutti_units;
 /// use tutti_units::{Frame, Samples};
 ///
 /// let block = Samples::new(512);
-/// let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, block);
+/// let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, block)?;
 /// let mut send = NodeRig::prepare(&mut send, RenderConfig::default())?;
 /// let mut back = NodeRig::prepare(&mut back, RenderConfig::default())?;
 /// let [input] = send.declaration().audio_inputs().indices()?;
@@ -186,19 +189,21 @@ pub use tutti_units;
 /// assert_eq!(back.audio_output(output).plane(0)[0], 0.5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[must_use]
 pub fn feedback<F: Float + AtomicSample>(
     map: ChannelMap,
     delay: Samples,
-) -> (FeedbackSend<F>, FeedbackReturn<F>) {
+) -> Result<(FeedbackSend<F>, FeedbackReturn<F>), DelayTooLong> {
+    if delay > MAX_DELAY {
+        return Err(DelayTooLong { delay });
+    }
     let ring = Arc::new(Ring::new(map.channels().count(), delay.get()));
-    (
+    Ok((
         FeedbackSend {
             ring: Arc::clone(&ring),
             map,
         },
         FeedbackReturn { ring, map },
-    )
+    ))
 }
 
 #[cfg(doctest)]

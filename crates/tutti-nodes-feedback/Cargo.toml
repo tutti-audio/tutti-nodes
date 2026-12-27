@@ -21,7 +21,7 @@ workspace = true
 [dependencies]
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `Samples` and `Losses`.
+# `Samples`.
 tutti-units = { workspace = true, features = ["metrics"] }
 # `ChannelMap`, `Float` and the atomic samples the ring is made of.
 tutti-buffers.workspace = true

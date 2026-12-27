@@ -65,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
     // The two ends of the loop, 512 frames apart.
-    let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+    let (send, back) = feedback(ChannelMap::MONO, Samples::new(512))?;
     let (click_key, send_key, back_key) = (NodeKey::new(1), NodeKey::new(2), NodeKey::new(3));
     let [click] = graph.add(click_key, Click)?.audio_outputs().indices()?;
     let [send_in] = graph.add(send_key, send)?.audio_inputs().indices()?;
