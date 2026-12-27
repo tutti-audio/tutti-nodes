@@ -15,10 +15,12 @@ use libtest_mimic::{Arguments, Trial};
 use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
+#[cfg(feature = "ara")]
+use tutti_nodes_plugin::tutti_plugin::ErrorKind;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts};
 use tutti_nodes_plugin::tutti_plugin::{
-    Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
+    Activation, Capacity, ChildProgram, Error, Format, Host, Layout, MainThreadMarker,
     PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
@@ -56,6 +58,7 @@ pub(crate) struct Main {
     states: HashMap<Format, State>,
     loaded: usize,
     /// What a case keeps on this thread beside a plugin, such as its ARA document. Dropped after the plugins.
+    #[cfg(feature = "ara")]
     pub(crate) kept: HashMap<usize, Box<dyn Any>>,
     /// After the plugins, which are dropped first.
     pub(crate) work: Work,
@@ -80,6 +83,7 @@ pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
         plugins: HashMap::new(),
         states: HashMap::new(),
         loaded: 0,
+        #[cfg(feature = "ara")]
         kept: HashMap::new(),
         work: Work::new(),
     };
