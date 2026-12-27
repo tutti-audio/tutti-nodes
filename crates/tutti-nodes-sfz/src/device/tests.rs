@@ -186,7 +186,9 @@ fn what_a_voice_has_read_is_what_a_fresh_reading_gives() {
                         voices[at] = voice;
                     }
                 }
-                8 => device.turn_voices_off(),
+                8 => {
+                    device.turn_voices_off();
+                }
                 9 if random.below(4) == 0 => {
                     device.system_reset();
                     sent = "System Reset".into();

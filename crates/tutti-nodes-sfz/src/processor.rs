@@ -11,20 +11,16 @@ use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::DEFAULT_RELEASE_VELOCITY;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::receiver::SWITCH_CONTROLLERS;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::{Gauge, GaugeWriter};
-use tutti_sfz::{
-    ChannelInputs, Note, NoteRecord, ReceivedChannel, Selector, Transport, Tuning, VoiceSettings,
-    Window,
-};
+use tutti_sfz::{Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings, Window};
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
-use tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_units::{Amplitude, Frame, Losses, Normalized, SampleRate, Samples, Seconds};
+use tutti_ump::midi2::ChannelVoice;
+use tutti_units::{Amplitude, Frame, Losses, SampleRate, Samples, Seconds};
 use tutti_voice_allocation::{self as allocation, FrameClock, Input, InputReader};
 
 use crate::bus::{BUSES, Buses, SENDS};
@@ -865,22 +861,17 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     fn silent_input(&mut self, files: &mut Files<'_, F>, frame: u64) {
-        self.device.turn_voices_off();
+        let lifted = self.device.turn_voices_off().general_midi.universal.base;
         self.release_keys(files, frame, MidiChannel::all().collect());
+        // Its pedals come up with it, which is a move of each to what reads it.
         for channel in MidiChannel::all() {
-            for number in SWITCH_CONTROLLERS {
-                let on = ReceivedChannel::new(
-                    self.device.channels(),
-                    channel,
-                    &files.current.loaded.bank,
-                )
-                .controller(number)
-                    != Normalized::MIN;
-                if on {
-                    let lift = ChannelVoice::control_change(number, ControlValue::MIN);
-                    let changes = self.device.receive(channel, lift);
+            if !lifted.channels.contains(channel) {
+                continue;
+            }
+            let reached = self.device.zone_of(channel);
+            for number in [ControllerNumber::DAMPER_PEDAL, ControllerNumber::SOSTENUTO] {
+                if lifted.controllers.contains(number) {
                     let number = SourceNumber::new(u16::from(number.get()));
-                    let reached = changes.general_midi.universal.base.channels;
                     self.moved(files, frame, channel, reached, &[number]);
                 }
             }

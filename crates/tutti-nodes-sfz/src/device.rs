@@ -291,10 +291,11 @@ impl Device {
         let _ = self.heard();
     }
 
-    /// Releases every note, as for an input that went quiet.
-    pub(crate) fn turn_voices_off(&mut self) {
+    /// Releases every note, as for an input that went quiet. The changes name the channels
+    /// whose damper or sostenuto it lifted, and those controllers.
+    pub(crate) fn turn_voices_off(&mut self) -> Changes {
         self.receiver.turn_voices_off();
-        let _ = self.heard();
+        self.heard()
     }
 
     /// The power-up state: the stored tuning programs are kept, but program 0 of bank 0 holds

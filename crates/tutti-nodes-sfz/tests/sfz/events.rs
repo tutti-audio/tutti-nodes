@@ -159,6 +159,22 @@ fn a_silent_input_releases_the_keys() {
     assert_eq!(out[16_000], 0.0);
 }
 
+/// The silence lifts the damper and the sostenuto, which is a move of CC 64 and 66 as `on_locc`
+/// hears it. The soft pedal is no part of what holds a note, and stays down.
+#[test]
+fn a_silent_input_lifts_the_damper_and_the_sostenuto_alone() {
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let sensing = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, sensing).into());
+    let text = tone(5, "on_locc64=0 on_hicc64=0")
+        + &tone(3, "on_locc66=0 on_hicc66=0")
+        + &tone(2, "on_locc67=0 on_hicc67=0");
+    let mut rig = Rig::new(&text, config(8));
+    let down = [64, 66, 67].map(|number| control(1, number, 127));
+    let out = rig.play(17_000, &[[sensing].as_slice(), &down].concat());
+    assert_eq!(out[15_800], 0.0);
+    near(out[16_000], level(0.8));
+}
+
 /// The curve of CC 7 is that of each channel, and `lochan` chooses by channel.
 #[test]
 fn each_channel_has_its_own_controllers_and_regions() {
