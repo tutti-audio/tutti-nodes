@@ -94,8 +94,9 @@ impl Default for ArpSettings {
 /// # Which keys play
 ///
 /// The *set* is the keys down, and those the Damper or Sostenuto pedal keeps. The pedals are read
-/// and not sent on. All Notes Off, All Sound Off and System Reset empty the set, the latch with it,
-/// and end the sounding note.
+/// and not sent on. All Notes Off and the mode messages release the keys, so those a pedal keeps
+/// stay until it comes up; All Sound Off and System Reset empty the set. Each of them empties the
+/// latched chord and ends the sounding note.
 ///
 /// With the latch on, a chord stays when its keys are up. A key struck when none is down starts a
 /// new chord.

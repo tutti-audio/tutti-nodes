@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::receiver::{Config, Event, Receiver};
 use tutti_midi1::{MidiChannel, U7};
 use tutti_ump::midi2;
@@ -139,9 +139,17 @@ impl Keys {
         self.take_events();
     }
 
-    /// Lets every key of `channel` go, the pedals and the latch with it.
-    pub(crate) fn clear_channel(&mut self, channel: MidiChannel) {
-        let events = self.receiver.turn_voices_off(channel);
+    /// A controller that stops the notes of `channel`. A release leaves those a pedal keeps, a cut
+    /// lets all go and the pedals with them; the latch empties either way.
+    pub(crate) fn stop(&mut self, channel: MidiChannel, stop: Stop) {
+        let events = match stop {
+            // The mode messages release as All Notes Off does. The keys keep their mode.
+            Stop::Release => {
+                self.receiver
+                    .control_change(channel, ControllerNumber::ALL_NOTES_OFF, U7::MIN)
+            }
+            Stop::Cut => self.receiver.turn_voices_off(channel),
+        };
         self.events.clear();
         self.events.extend_from_slice(events);
         self.take_events();

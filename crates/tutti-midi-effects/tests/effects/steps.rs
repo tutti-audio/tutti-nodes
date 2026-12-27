@@ -528,3 +528,57 @@ fn hold_2_goes_through_and_leaves_the_key_set_alone() {
     assert_eq!(ons(&out), [(0, 60)]);
     no_stuck_note(&out);
 }
+
+/// MIDI 1.0, Channel Mode Messages: All Notes Off, and each mode message, which does the same, leaves
+/// a note that the damper keeps until the pedal comes up. The mode of the keys does not change: both keys struck afterwards are down, and both come up.
+#[test]
+fn a_key_the_damper_keeps_stays_through_all_notes_off_until_the_pedal_is_up() {
+    for number in 123..=127 {
+        let mut arp = arp(ArpSettings::default());
+        let events = [
+            (0, control(64, 127)),
+            (0, on(60)),
+            (10, off(60)),
+            (700, control(number, 0)),
+            (1_500, control(64, 0)),
+            (2_000, on(64)),
+            (2_000, on(67)),
+            (2_500, off(64)),
+            (2_500, off(67)),
+        ];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 4_000);
+        assert_eq!(
+            ons(&out),
+            [
+                (0, 60),
+                (480, 60),
+                (960, 60),
+                (1_440, 60),
+                (2_000, 64),
+                (2_480, 67)
+            ],
+            "{number}"
+        );
+        assert!(out.contains(&(700, control(number, 0))), "{number}");
+    }
+}
+
+/// No pedal keeps a note from All Sound Off, and the latched chord is not a pedal.
+#[test]
+fn all_sound_off_and_the_latch_let_go_of_keys_the_damper_keeps() {
+    for (latch, number) in [(false, 120), (true, 120), (true, 123)] {
+        let mut arp = arp(ArpSettings {
+            latch,
+            ..ArpSettings::default()
+        });
+        let events = [
+            (0, control(64, 127)),
+            (0, on(60)),
+            (10, off(60)),
+            (700, control(number, 0)),
+        ];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 3_000);
+        assert_eq!(ons(&out), [(0, 60), (480, 60)], "{latch} {number}");
+        no_stuck_note(&out);
+    }
+}

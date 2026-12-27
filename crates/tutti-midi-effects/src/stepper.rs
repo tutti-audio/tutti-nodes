@@ -284,8 +284,8 @@ impl Stepper {
             _ => {}
         }
         let _ = self.through.send(packet, |packet| emit(at, packet));
-        if message.ends_notes() {
-            self.keys.clear_channel(channel);
+        if let Some(stop) = change.and_then(|(controller, _)| controller.stop()) {
+            self.keys.stop(channel, stop);
             if self.keys.active().is_empty() {
                 self.clock.restart(None);
             }
