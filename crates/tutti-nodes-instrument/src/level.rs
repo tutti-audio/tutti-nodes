@@ -1,10 +1,11 @@
 //! The factors of a note's level that every voice here shares.
 
 use tutti_ump::midi2::Velocity;
+use tutti_units::RoundFrom;
 
 /// The gain of `velocity`, its square over the whole scale's.
 pub(crate) fn velocity_gain(velocity: Velocity) -> f64 {
-    let velocity = f64::from(velocity.get()) / f64::from(u16::MAX);
+    let velocity = tutti_units::Velocity::round_from(velocity).get();
     velocity * velocity
 }
 

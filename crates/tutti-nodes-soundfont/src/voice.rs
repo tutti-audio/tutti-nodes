@@ -1,6 +1,7 @@
 //! [`SoundFontVoice`], a region of a bank as an instrument's voice.
 
 use tutti_buffers::Float;
+use tutti_general_midi::effect_send;
 use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
 use tutti_general_midi::pan::stereo_position_from_steps;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
@@ -389,8 +390,9 @@ impl SoundFontVoice {
 
 /// What the messages of the note's key and the channel's destinations add to what the bank says.
 fn mix(controls: Controls, modulation: &Modulation) -> Mix {
-    let send =
-        |value: Option<U7>| value.map(|value| Normalized::clamped(f64::from(value.get()) / 127.0));
+    let send = |value: Option<U7>| {
+        value.map(|value| Normalized::clamped(effect_send::level(value.into()).get()))
+    };
     let pan = controls.pan.map_or(Bipolar::NEUTRAL, |value| {
         // A 7-bit value is the 14-bit one with a zero LSB.
         let position = stereo_position_from_steps(f64::from(value.get()) * 128.0);

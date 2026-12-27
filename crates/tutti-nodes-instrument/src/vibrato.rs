@@ -2,6 +2,7 @@
 //! Vibrato Delay (CC 78) and its depth moved by Vibrato Depth (CC 77).
 
 use tutti_dsp_oscillator::{Lfo, LfoWave};
+use tutti_general_midi::modulation_depth_range;
 use tutti_units::{Bipolar, Cents, Hz, SampleRate, Seconds};
 
 use crate::modulation::SoundControllers;
@@ -9,7 +10,7 @@ use crate::synth::LFO_RATE;
 
 /// How far a full Vibrato Depth (CC 77) moves the vibrato's depth either way: the initial
 /// Modulation Depth Range.
-const VIBRATO_DEPTH_RANGE: Cents = Cents::new(50.0);
+const VIBRATO_DEPTH_RANGE: Cents = modulation_depth_range::DEFAULT;
 
 /// The time a full Vibrato Delay (CC 78) adds before the vibrato begins.
 const VIBRATO_DELAY_RANGE: Seconds = Seconds::new(2.0);

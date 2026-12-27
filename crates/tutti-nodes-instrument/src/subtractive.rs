@@ -13,8 +13,8 @@ use tutti_param::{Controls, Param, Stepped};
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
 use tutti_units::{
-    Amplitude, Cents, Gain, Hz, Normalized, PhaseStep, RunningPhase, SampleRate, Samples, Seconds,
-    Semitones,
+    Amplitude, Cents, Gain, Hz, Normalized, PhaseStep, RoundFrom, RunningPhase, SampleRate,
+    Samples, Seconds, Semitones,
 };
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
@@ -362,11 +362,6 @@ impl NoteRamps {
         self.timbre.jump_to_target();
         self.volume.jump_to_target();
     }
-}
-
-/// A controller's value from 0 to 1.
-fn part(value: ControlValue) -> f64 {
-    f64::from(value.get()) / f64::from(u32::MAX)
 }
 
 /// A controller's value from -1 at 0 through 0 at its centre to 1.
@@ -1055,7 +1050,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
 
     fn start(&mut self, note: &NoteStart, (): &()) {
         self.pitch.note(note.key, note.tune, note.glide, self.rate);
-        self.velocity = f64::from(note.velocity.get()) / f64::from(u16::MAX);
+        self.velocity = tutti_units::Velocity::round_from(note.velocity).get();
         self.gain = velocity_gain(note.velocity);
         self.take_cells();
         let wave = match self.controls.lfo_wave.load() {
@@ -1105,12 +1100,17 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     fn control(&mut self, control: NoteControl) {
         match control {
             NoteControl::Pitch(pitch) => self.pitch.set_pitch(pitch.to_semitones()),
-            NoteControl::Pressure(value) => self.note.pressure.retarget(part(value)),
+            NoteControl::Pressure(value) => self
+                .note
+                .pressure
+                .retarget(Normalized::round_from(value).get()),
             NoteControl::Registered(RegisteredPerNoteController::SoundController5, value) => {
                 self.note.timbre.retarget(about_centre(value));
             }
             NoteControl::Registered(RegisteredPerNoteController::Volume, value) => {
-                self.note.volume.retarget(part(value) * part(value));
+                self.note.volume.retarget(
+                    Normalized::round_from(value).get() * Normalized::round_from(value).get(),
+                );
             }
             _ => {}
         }

@@ -224,7 +224,8 @@ fn targets(channel: &VoiceChannel<'_>) -> [f64; 4] {
         position += own.get();
     }
     let (left, right) = pan_gains::<f64>(Pan::clamped(position), PanLaw::Sine);
-    let key_send = |value: Option<U7>| value.map_or(1.0, |value| f64::from(value.get()) / 127.0);
+    let key_send =
+        |value: Option<U7>| value.map_or(1.0, |value| effect_send::level(value.into()).get());
     [
         level * left,
         level * right,
