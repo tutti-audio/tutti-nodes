@@ -515,7 +515,8 @@ impl TransportPublisher {
 
     /// Returns the frame of the next command that waits, or `None` if none waits for a frame.
     ///
-    /// Use it to know when to call [`advance`](Self::advance). See
+    /// Use it to know when to call [`advance`](Self::advance): once that frame has been
+    /// rendered, so with a count past it. `advance(deadline)` itself ends nothing due there. See
     /// [`change_latency`](Self::change_latency) for an example.
     #[must_use]
     pub fn deadline(&self) -> Option<Frame> {

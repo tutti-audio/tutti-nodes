@@ -184,7 +184,8 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// Creates a setting that starts at `value` and takes only what `check` accepts.
     ///
     /// `check` is called with the new value and the present one. Use it where some changes cannot
-    /// be made while the node plays, such as another size of table.
+    /// be made while the node plays, such as another size of table. It must not set the setting
+    /// it checks for: the value set meanwhile would have it called again, without end.
     ///
     /// # Examples
     ///
