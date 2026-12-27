@@ -482,7 +482,10 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ### Clips
 
-- `ClipValue` is what a clip plays, since `Clip` is the node. With no map it plays at its own speed from the region's
+- **One clip node.** Loaded or streamed, following its speed or keeping its pitch: each is the same thing with another
+  setting, so it is `ClipConfig` (`ClipSound`, `ClipPitch`) and not a type. The kind is chosen once, in `prepare`, and
+  a `set` that needs another kind gives the config back for a new node.
+- `ClipConfig` is what a clip plays, since `Clip` is the node. With no map it plays at its own speed from the region's
   start.
 - A start and an end are the first frame at or after their beats, counted in each lap of a loop, so a clip at speed 1
   reads its samples exactly on every lap and two clips that split a take leave no gap.
@@ -492,11 +495,10 @@ allocator crate's, and serves the CV nodes and the instrument.
 - A fade's curve is the level from silence, run forward for a fade-in and backward for a fade-out, so a linear pair
   over the same frames sums to one. A fade-out needs a clip with a length.
 - A change of gain or fade starts no new side: it crossfades even on the sample's first frame.
-- A clip reads the queued changes of the transport. A memory clip reads nothing ahead, since its audio is there:
-  `ClipHandle::prepared` is the locate count it rendered under last once the last `set` is applied, and a transport of
-  another rate prepares nothing. It has no `missing` count. `prepared` of a stopped clip is about the roll it gets
-  ready for.
-- A stretched clip follows a queued tempo change its frames can reach (a window forward, a hop back), and primes its
+- A clip reads the queued changes of the transport. A loaded clip reads nothing ahead, since its audio is there.
+  `ClipControls::is_ready` compares the seeks given (waiting ones too) with those prepared for, so it is false from the
+  moment a seek is given until the new place is read.
+- A clip that keeps its pitch follows a queued tempo change its frames can reach (a window forward, a hop back), and primes its
   other vocoder for a longer move.
 
 ### The preview player
@@ -526,7 +528,12 @@ allocator crate's, and serves the CV nodes and the instrument.
 - A frame is there only with the 64 after it, so a gap is seen while the old side can still be read, and it is a jump
   to silence for the splice. `missing` counts silent frames as they are emitted. A frame composed ahead without its
   pages is composed again when they arrive.
-- `with_notify` is a publication the node reads, so a notifier can be given after the node has gone to the graph.
+- **The reading is the node's background work**, which the graph runs. Nothing the app calls fills or collects
+  anything. A source that fails is one report of the graph, `ClipControls::fault` says so until a `retry`, and the
+  source is opened again by the closure it came from.
+- **A failed clip with nothing loaded sleeps**: its blocks do not wake its work, so a hundred of them cost what idle
+  ones do. `retry`, `set` and a new transport wake it.
+- **Offline a clip reads for itself**, in `process`, since nothing waits for the block.
 
 ### SoundFont banks
 
