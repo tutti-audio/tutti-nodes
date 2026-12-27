@@ -619,7 +619,7 @@ impl<P> PluginBlock<P> {
                     playing.events_out.forget();
                 }
                 Absence::Ended => {
-                    self.kept_events.clear();
+                    self.drop_kept_events();
                     self.release_sounding_notes(io);
                     playing.events_out.forget();
                 }
@@ -702,7 +702,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         self.leave_live_nodes();
         // A note-off among them will not come.
         let has_kept_events = !self.kept_events.is_empty();
-        self.kept_events.clear();
+        self.drop_kept_events();
         self.silence(io);
         self.release_sounding_notes(io);
         if let Some(mut lent) = self.shared.lent_plugin.try_lock()
@@ -761,8 +761,10 @@ impl<P> Drop for PluginBlock<P> {
     /// plugin. Off the audio thread.
     fn drop(&mut self) {
         self.leave_live_nodes();
+        let has_kept_events = !self.kept_events.is_empty();
+        self.drop_kept_events();
         if self.shared.rights.give_up_right(self.node_number)
-            && (self.has_run_plugin || !self.kept_events.is_empty())
+            && (self.has_run_plugin || has_kept_events)
         {
             self.shared
                 .must_release_sounding_notes
