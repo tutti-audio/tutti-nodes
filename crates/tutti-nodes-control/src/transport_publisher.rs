@@ -421,17 +421,18 @@ impl TransportPublisher {
         let released = held.map(|held| held.release(after + self.latency));
         if released.is_some() {
             self.publish_if_changed();
-            *self.kept_moves.lock() = 0;
         }
         committed.unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 
-    /// Hands the machine's transport to the nodes, if it is not the one they have.
+    /// Hands the machine's transport to the nodes, if it is not the one they have. None of the
+    /// commands kept from them is missing from it.
     fn publish_if_changed(&mut self) {
         if *self.published.current() != *self.machine.transport() {
             self.published.publish(self.machine.transport().clone());
             self.notifiers.notify();
         }
+        *self.kept_moves.lock() = 0;
     }
 
     /// Takes the lower latency once a block that began after its commit has been rendered.
@@ -493,6 +494,8 @@ impl TransportPublisher {
         if let Some(transport) = self.machine.advance(Frame::new(last)) {
             self.published.publish(transport.clone());
         }
+        // A panic in `change_latency` may have left the nodes without the commands it kept.
+        self.publish_if_changed();
     }
 
     /// Returns the commands that ended in the last [`advance`](Self::advance), in the order they

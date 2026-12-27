@@ -770,3 +770,33 @@ fn a_transport_given_before_the_first_block_is_new_once() {
     assert_eq!(read_new(&mut node, 0), (true, true));
     assert_eq!(read_new(&mut node, BLOCK), (true, false));
 }
+
+/// A frame counter that panics after the commit leaves nothing behind: the next `advance` gives
+/// the nodes the seek back, and no move is counted that was taken back.
+#[test]
+fn a_frame_counter_that_panics_leaves_no_move_counted() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let seek = Command::Seek {
+        to: Beat::new(8.0),
+        at: At::Frame(Frame::new(4_800)),
+    };
+    transport.command(seek, Frame::ZERO).unwrap();
+    let committed = Cell::new(false);
+    let commit = || {
+        committed.set(true);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || {
+        assert!(!committed.get(), "after the commit");
+        Frame::ZERO
+    };
+    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+        transport.change_latency(Samples::new(600), reachable, commit)
+    }));
+    assert!(caught.is_err());
+    transport.advance(Frame::new(1));
+    assert!(source.current().next_change().is_some(), "given back");
+    let _ = transport.cancel_if(Frame::new(1), |_, _| true);
+    assert_eq!(source.locates().get(), 0);
+}
