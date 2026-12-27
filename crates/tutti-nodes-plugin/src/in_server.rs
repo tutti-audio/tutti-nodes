@@ -1078,7 +1078,9 @@ impl<F: Float> PluginWork<F> {
     }
 
     /// Gives the nodes the processor of a new activation.
-    fn install(&mut self, activated: NewActivation<F>) -> Controller {
+    ///
+    /// Returns the controller, or `None` where the plugin was dropped meanwhile and is closed.
+    fn install(&mut self, activated: NewActivation<F>) -> Option<Controller> {
         let NewActivation {
             controller,
             processor,
@@ -1094,11 +1096,19 @@ impl<F: Float> PluginWork<F> {
             accepts: processor.accepts().clone(),
             setup,
         };
-        let event = self
+        match self
             .shared
-            .install_processor(processor, &self.config, description);
-        self.push_event(event);
-        controller
+            .install_processor(processor, &self.config, description)
+        {
+            Ok(event) => {
+                self.push_event(event);
+                Some(controller)
+            }
+            Err(processor) => {
+                close(controller, processor);
+                None
+            }
+        }
     }
 
     /// Deactivates the plugin and activates it again, for `change`.
@@ -1164,7 +1174,7 @@ impl<F: Float> PluginWork<F> {
             self.marked_stamp = reader.sent_stamp;
         }
         let controller = self.install(activated);
-        self.put_controller(Some(controller));
+        self.put_controller(controller);
         self.is_values_read_wanted = true;
         refused.map_or(Ok(()), Err)
     }
@@ -1361,7 +1371,7 @@ impl<F: Float> PluginWork<F> {
             }
         }
         let controller = self.install(activated);
-        self.put_controller(Some(controller));
+        self.put_controller(controller);
         Ok(())
     }
 

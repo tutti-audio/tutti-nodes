@@ -205,12 +205,14 @@ impl<P> SharedPlugin<P> {
 impl<P> SharedPlugin<P> {
     /// Gives the nodes the processor of a new activation, and returns what the app is told: that
     /// they go on, or that they need replacing.
+    ///
+    /// Gives the processor back where the plugin was dropped meanwhile, to be closed.
     pub(crate) fn install_processor(
         &self,
         processor: P,
         config: &HostedConfig,
         description: ActivatedPlugin,
-    ) -> PluginEvent {
+    ) -> Result<PluginEvent, P> {
         // Under this lock, so that a node reads a description and its version together.
         let mut current = self.description.lock();
         let (old, new) = (&current.activation, &description.activation);
@@ -224,6 +226,10 @@ impl<P> SharedPlugin<P> {
         drop(current);
         self.publish_tail(description.activation.tail());
         let mut lent = self.lent_plugin.lock();
+        // Looked at under the lock a drop takes the processor under, after it says so.
+        if self.is_closed.load(Ordering::Acquire) {
+            return Err(processor);
+        }
         if is_new_shape {
             self.ports_and_latency_version
                 .store(version, Ordering::Release);
@@ -250,13 +256,13 @@ impl<P> SharedPlugin<P> {
         // would have the plugin while a node made for it starts.
         self.is_node_woken.store(true, Ordering::Release);
         self.notify_work();
-        if is_new_shape {
+        Ok(if is_new_shape {
             PluginEvent::NeedsNewNode {
                 latency,
                 has_new_ports,
             }
         } else {
             PluginEvent::Restarted
-        }
+        })
     }
 }

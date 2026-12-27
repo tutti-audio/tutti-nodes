@@ -422,8 +422,10 @@ impl LocalPlugin {
     ) {
         let description = describe(&activated);
         self.controller = Some(activated.controller);
-        let event = shared.install_processor(activated.processor, config, description);
-        self.push(shared, event);
+        // It is dropped here where the plugin was, and its halves with it.
+        if let Ok(event) = shared.install_processor(activated.processor, config, description) {
+            self.push(shared, event);
+        }
     }
 }
 
