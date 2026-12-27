@@ -148,7 +148,9 @@ mod vocoded;
 mod wanted;
 
 pub use error::ClipError;
-pub use handle::{ClipHandle, ClipReadings, StreamedClipHandle, StreamedClipReadings};
+pub use handle::{
+    CheckedClipValue, ClipHandle, ClipReadings, StreamedClipHandle, StreamedClipReadings,
+};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
