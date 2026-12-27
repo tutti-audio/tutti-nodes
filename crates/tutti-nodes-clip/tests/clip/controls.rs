@@ -8,8 +8,8 @@ use std::time::Duration;
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire, WorkQueue};
 use tutti_graph_node::{
-    AudioInput, BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor,
-    Readiness, RenderMode, WorkContext, WorkError,
+    AudioInput, BackgroundWork, Continuity, Declaration, Due, Io, Node, PrepareContext,
+    PrepareError, Processor, Readiness, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
@@ -18,7 +18,7 @@ use tutti_nodes_clip::{
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, HostPosition, Transport};
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
 
 const BLOCK: usize = 512;
 /// The frames of a beat at 120 BPM.
@@ -40,6 +40,8 @@ fn audio() -> Arc<AudioBuf<f32>> {
 #[derive(Default)]
 struct Switch {
     broken: AtomicBool,
+    /// Whether a read gives half of what is asked for, though the sound goes on.
+    short: AtomicBool,
     opened: AtomicUsize,
     /// How long a read takes, in milliseconds.
     slow: AtomicUsize,
@@ -77,7 +79,7 @@ impl ClipSource<f32> for Switched {
         ClipSource::<f32>::seek(&mut self.0, frame).map_err(|_| Broken)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
+    fn read(&mut self, mut out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
         if self.1.broken.load(SeqCst) {
             return Err(Broken);
         }
@@ -85,14 +87,30 @@ impl ClipSource<f32> for Switched {
         if slow > 0 {
             std::thread::sleep(Duration::from_millis(slow as u64));
         }
+        if self.1.short.load(SeqCst) {
+            let channels = out.channels();
+            let half = out.frames().get() / 2;
+            let mut part = vec![0.0; half * channels.count()];
+            let view = InterleavedMut::new(&mut part, channels).map_err(|_| Broken)?;
+            let read = self.0.read(view).map_err(|_| Broken)?;
+            for (frame, &sample) in out.iter_mut().zip(&part).take(read.get()) {
+                frame[0] = sample;
+            }
+            return Ok(read);
+        }
         self.0.read(out).map_err(|_| Broken)
     }
 }
 
 /// A streamed sound of the ramp, and its switch.
 fn streamed() -> (ClipSound, Arc<Switch>) {
+    streamed_from(audio())
+}
+
+/// A streamed sound of `audio`, and its switch.
+fn streamed_from(audio: Arc<AudioBuf<f32>>) -> (ClipSound, Arc<Switch>) {
     let switch = Arc::new(Switch::default());
-    let (audio, kept) = (audio(), Arc::clone(&switch));
+    let kept = Arc::clone(&switch);
     let sound = ClipSound::streamed(move || {
         kept.opened.fetch_add(1, SeqCst);
         let source = MemorySource::new(Arc::clone(&audio));
@@ -635,4 +653,174 @@ fn a_failed_clip_is_not_ready_before_it_runs_what_was_set() {
     app.run(2);
     assert!(controls.running().generation.has_reached(generation));
     assert!(controls.is_ready(), "run");
+}
+
+/// A node that declares a continuity, so that the graph takes a replacement of it for the same
+/// node.
+struct Carried {
+    clip: Clip,
+    continuity: Continuity,
+}
+
+impl Node<f32> for Carried {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let (mut declaration, processor) = self.clip.prepare(cx)?;
+        declaration.set_continuity(self.continuity);
+        Ok((declaration, processor))
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        Node::<f32>::take_work(&mut self.clip)
+    }
+
+    fn readiness(&self) -> Option<Box<dyn Readiness>> {
+        Node::<f32>::readiness(&self.clip)
+    }
+}
+
+/// A streamed clip replaced under its key by another of the same continuity, while the song
+/// plays: the new one reads and plays from where the song is, and the old one lets its sound go.
+#[test]
+fn a_streamed_clip_is_replaced_under_a_continuity() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(transport());
+    let continuity = Continuity::new();
+    let carried = |transport: &TransportPublisher, config: ClipConfig| {
+        let (clip, controls) = Clip::new(transport, config).unwrap();
+        (Carried { clip, continuity }, controls)
+    };
+    let (sound, first) = streamed();
+    let (node, old) = carried(&transport, ClipConfig::new(sound, Beat::ZERO));
+    let key = app.add(node);
+    app.run(2);
+    app.send(&mut transport, play());
+    let started = app.out.len();
+    app.run(4);
+    let held = Arc::strong_count(&first);
+
+    let (sound, _) = streamed();
+    let layout = tutti_nodes_clip::tutti_dsp_sample::SampleLayout::new(Samples::new(LONG))
+        .unwrap()
+        .with_region(Samples::new(100_000)..Samples::new(LONG))
+        .unwrap();
+    let config = ClipConfig::new(sound, Beat::ZERO).with_layout(layout);
+    let (node, new) = carried(&transport, config);
+    app.graph.remove(key).unwrap();
+    let declaration = app
+        .graph
+        .add(key, node)
+        .map_err(|error| error.to_string())
+        .unwrap();
+    let [out] = declaration.audio_outputs().indices().unwrap();
+    app.graph
+        .connect(Wire::audio(Port::new(key, out), app.speaker))
+        .unwrap();
+    app.graph.commit().unwrap();
+    assert!(!app.graph.is_ready(), "the new one has read nothing");
+    app.run(8);
+    app.graph.reclaim();
+    app.run(2);
+    assert!(app.graph.is_ready());
+    app.last_block_is(100_000 + app.out.len() - BLOCK - started);
+    assert!(Arc::strong_count(&first) < held, "the old source is open");
+    assert_eq!(old.memory_used(), 0);
+    assert!(new.memory_used() > 0);
+    assert!(app.reports.is_empty(), "{:?}", app.reports);
+}
+
+/// A seek that the transport holds back while a commit changes the graph's latency is read once it
+/// is given back, and heard whole from the frame it then takes effect on.
+#[test]
+fn a_seek_held_back_during_a_commit_is_read_and_heard_whole() {
+    let (mut app, mut transport, controls, _) = app();
+    app.run(2);
+    app.send(&mut transport, play());
+    app.run(4);
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    let now = app.now();
+    let latency = 600;
+    let committed = transport.change_latency(
+        Samples::new(latency),
+        || now,
+        || {
+            // The work runs while the seek is held back, as threads at the queue would.
+            app.serve();
+            let late = Late(Latency::new(Samples::new(latency)).unwrap());
+            app.graph
+                .add(NodeKey::new(2), late)
+                .map(|added| added.audio_outputs().indices().unwrap())
+                .map_err(|error| error.to_string())
+                .and_then(|[out]: [_; 1]| {
+                    let from = Port::new(NodeKey::new(2), out);
+                    app.graph
+                        .connect(Wire::audio(from, app.speaker))
+                        .map_err(|error| error.to_string())
+                })?;
+            app.graph
+                .commit()
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        },
+    );
+    committed.unwrap();
+    assert!(!controls.is_ready(), "given back, not read");
+    let seek_at = now.get() as usize + latency;
+    app.run(6);
+    assert!(controls.is_ready());
+    // Past the fade, the song from the place sought, on the frames the seek took.
+    let from = seek_at + 64;
+    let expected: Vec<f32> = (from..app.out.len())
+        .map(|n| ramp(8 * BEAT + n - seek_at))
+        .collect();
+    assert_eq!(app.out[from..], expected);
+    assert_eq!(controls.losses().starved, Samples::ZERO);
+}
+
+/// A silent source that declares a latency.
+struct Late(Latency);
+
+struct Silent(tutti_graph_node::AudioOutput);
+
+impl Node<f32> for Late {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(ChannelMap::MONO);
+        declaration.set_latency(self.0);
+        Ok((declaration, Box::new(Silent(out))))
+    }
+}
+
+impl Processor<f32> for Silent {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        io.audio_output(self.0).plane_mut(0).fill(0.0);
+    }
+}
+
+/// A source reads all it is asked for but at its end, so one that reads short has ended early:
+/// its clip fails and says so, at the graph's rate and through a conversion.
+#[test]
+fn a_source_that_reads_short_has_ended_early() {
+    for rate in [SampleRate::HZ_48000, SampleRate::HZ_44100] {
+        let mut app = App::new(RenderMode::Realtime);
+        let transport = TransportPublisher::new(transport());
+        let samples = vec![0.25; 100_000];
+        let (sound, switch) = streamed_from(Arc::new(AudioBuf::from_mono(rate, &samples)));
+        switch.short.store(true, SeqCst);
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(4);
+        let fault = controls.fault().expect("a fault").to_string();
+        assert!(
+            fault.contains("before the length it states"),
+            "{rate:?}: {fault}"
+        );
+        assert_eq!(app.reports.len(), 1, "{rate:?}: {:?}", app.reports);
+        assert!(controls.is_ready(), "{rate:?}: nothing to wait for");
+    }
 }
