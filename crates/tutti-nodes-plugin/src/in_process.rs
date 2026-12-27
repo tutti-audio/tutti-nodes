@@ -20,7 +20,7 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Losses, Normalized};
 
-use crate::events::{MAX_EVENTS, NewerWrites, PluginEvent};
+use crate::events::{NewerWrites, PluginEvent, push_bounded};
 use crate::follow::{NoticeAction, ValueFollower};
 use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
@@ -28,7 +28,7 @@ use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
-use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// The processor of a plugin in your process.
 pub(crate) type Processor<F> =
@@ -203,17 +203,17 @@ fn activate_with_ports<F: Float>(
     })
 }
 
-/// Activates with `wanted`, and if that fails with `fallback`. Returns what it was activated
-/// with, and why not with `wanted`.
+/// Activates with `first_choice`, and if that fails with `second_choice`. Returns what it was
+/// activated with, and why not with the first.
 fn activate_or_fall_back<F: Float>(
     plugin: Plugin,
     config: &HostedConfig,
-    wanted: &PortChoice,
-    fallback: &PortChoice,
+    first_choice: &PortChoice,
+    second_choice: &PortChoice,
 ) -> Result<(NewActivation<F>, Option<Error>), Error> {
-    match activate_with_ports(plugin, config, wanted) {
+    match activate_with_ports(plugin, config, first_choice) {
         Ok(activated) => Ok((activated, None)),
-        Err((plugin, error)) => match activate_with_ports(plugin, config, fallback) {
+        Err((plugin, error)) => match activate_with_ports(plugin, config, second_choice) {
             Ok(activated) => Ok((activated, Some(error))),
             Err(_) => Err(error),
         },
@@ -228,6 +228,7 @@ fn describe<F: Float>(activated: &NewActivation<F>) -> ActivatedPlugin {
         setup: activated.setup.clone(),
         port_configs: activated.port_configs.clone(),
         is_converted: matches!(activated.processor, PluginProcessor::Converted(_)),
+        ports_and_latency_version: 0,
     }
 }
 
@@ -308,11 +309,9 @@ fn read_all_values<F: Float>(
 
 impl LocalPlugin {
     fn push<F: Float>(&mut self, shared: &SharedPlugin<Processor<F>>, event: PluginEvent) {
-        if self.events.len() == MAX_EVENTS {
-            self.events.pop_front();
+        if push_bounded(&mut self.events, event) {
             shared.counters.events.add(Losses::lost(1));
         }
-        self.events.push_back(event);
     }
 
     /// Reads every value of the plugin into the cells.
@@ -373,7 +372,11 @@ impl LocalPlugin {
         let Some(controller) = self.controller.take() else {
             return Err(gone_error("restart"));
         };
-        let Some(processor) = shared.lent_plugin.lock().processor.take() else {
+        let processor = shared
+            .lent_plugin
+            .lock()
+            .take_processor(Absence::Restarting);
+        let Some(processor) = processor else {
             self.controller = Some(controller);
             return Err(gone_error("restart"));
         };
@@ -388,10 +391,17 @@ impl LocalPlugin {
         };
         let before = shared.port_choice.lock().clone();
         let current = shared.description.lock().port_configs.current;
-        let wanted = change.choice_to_try(&before);
-        let fallback = change.choice_if_refused(&before, current);
-        let (mut activated, refused) =
-            activate_or_fall_back::<F>(deactivated.plugin, config, &wanted, &fallback)?;
+        let first_choice = change.choice_to_try(&before);
+        let second_choice = change.choice_if_refused(&before, current);
+        let activated =
+            activate_or_fall_back::<F>(deactivated.plugin, config, &first_choice, &second_choice);
+        let (mut activated, refused) = match activated {
+            Ok(activated) => activated,
+            Err(error) => {
+                shared.lent_plugin.lock().absence = Absence::Ended;
+                return Err(error);
+            }
+        };
         for (id, value) in deactivated.pending {
             // One the plugin no longer has is left out.
             let _ = activated.controller.set(id, value);
@@ -505,7 +515,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         }
         let blocks = shared.blocks_run.load(Ordering::Acquire);
         let is_at_rest = std::mem::replace(&mut local.blocks_seen, blocks) == blocks;
-        let is_waiting = shared.cells.has_writes() || shared.is_woken.load(Ordering::Acquire);
+        let is_waiting = shared.cells.has_writes() || shared.is_node_woken.load(Ordering::Acquire);
         if is_waiting {
             local.set_written_values(&shared, is_at_rest);
         }
@@ -529,17 +539,21 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
         let shared = &self.shared;
         let mut local = self.hosting_data.local_plugin.borrow_mut();
-        shared.cells.write_reader.lock().writes.forget_writes();
         let Some(controller) = local.controller.as_mut() else {
             return Reply::ready(Err(gone_error("restore")));
         };
+        // No block gives a written value while the plugin takes the state.
+        shared.is_restoring.store(true, Ordering::Release);
+        shared.cells.write_reader.lock().writes.forget_writes();
         if let Err(error) = controller.restore(state, StatePurpose::Project) {
+            shared.is_restoring.store(false, Ordering::Release);
             return Reply::ready(Err(error));
         }
         let values = read_all_values(shared, controller);
         let since = shared.cells.write_reader.lock().writes.stamp();
         let event = local.follower.follow_values(shared, &values, since);
         shared.cells.write_reader.lock().processed_stamp = since;
+        shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
         Reply::ready(Ok(match event {
@@ -577,7 +591,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             if shared.is_closed.load(Ordering::Acquire) {
                 return Err(gone_error("reload"));
             }
-            let old_processor = shared.lent_plugin.lock().processor.take();
+            let mut lent = shared.lent_plugin.lock();
+            let old_processor = lent.take_processor(Absence::Restarting);
+            drop(lent);
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
                 close(old, processor);
             }

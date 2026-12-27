@@ -37,7 +37,55 @@ use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
-use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
+
+/// Sends the answer of a queued call, once the lock of the controller is let go.
+type AnswerCall = Box<dyn FnOnce() + Send>;
+/// A call made while the plugin restarts: started once its controller is back, or answered with
+/// an error where there is none.
+type QueuedCall = Box<dyn FnOnce(Option<&mut Controller>) -> AnswerCall + Send>;
+
+/// Where the plugin's controller is.
+///
+/// Its lock is held to start a call, never to wait for one.
+#[expect(clippy::large_enum_variant, reason = "one for each plugin")]
+enum ControllerSlot {
+    Here(Controller),
+    /// The work has it, to activate the plugin anew. Calls made meanwhile wait here.
+    Restarting(Vec<QueuedCall>),
+    /// The server has ended, or the plugin is closed or could not be activated again.
+    Gone,
+}
+
+impl ControllerSlot {
+    fn controller(&mut self) -> Option<&mut Controller> {
+        match self {
+            Self::Here(controller) => Some(controller),
+            Self::Restarting(_) | Self::Gone => None,
+        }
+    }
+}
+
+/// What the plugin said at its activation, for the calls that answer at once.
+#[derive(Default)]
+struct ActivationAnswers {
+    writable: Vec<(ParamId, Option<(ErrorKind, String)>)>,
+    bypass_param: Option<ParamId>,
+    has_editor: bool,
+}
+
+impl ActivationAnswers {
+    fn new(controller: &mut Controller) -> Self {
+        let writable = controller.check_writable().into_iter();
+        Self {
+            writable: writable
+                .map(|(id, why)| (id, why.err().map(|why| (why.kind(), why.to_string()))))
+                .collect(),
+            bypass_param: controller.bypass_param(),
+            has_editor: controller.editor().is_some(),
+        }
+    }
+}
 
 /// How soon the work looks again while something waits for the plugin.
 const WAIT_WHILE_PENDING: Duration = Duration::from_millis(20);
@@ -130,8 +178,6 @@ async fn activate<F: Float>(
     }
 }
 
-/// How long no block must have run before the work gives the plugin its values itself.
-const QUIET_BEFORE_FLUSH: Duration = Duration::from_millis(20);
 /// How long the work waits for the block of a flush.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -145,9 +191,10 @@ enum WorkRequest {
 
 /// What the `HostedPlugin` and its work share.
 struct SharedWithWork {
-    /// `None` once the server has ended or the plugin is closed.
-    controller: Mutex<Option<Controller>>,
-    requests: Mutex<VecDeque<WorkRequest>>,
+    controller: Mutex<ControllerSlot>,
+    answers: Mutex<ActivationAnswers>,
+    /// `None` once no work will take one: what is asked then is answered with an error at once.
+    requests: Mutex<Option<VecDeque<WorkRequest>>>,
     events: Arc<EventQueue>,
     is_closed: AtomicBool,
 }
@@ -179,14 +226,19 @@ impl<F: Float> InServerData<F> {
         self.shared_with_work
             .is_closed
             .store(true, Ordering::Release);
-        if let Some(controller) = self.shared_with_work.controller.lock().take() {
+        // A restart has the controller: the work closes it.
+        let slot = std::mem::replace(
+            &mut *self.shared_with_work.controller.lock(),
+            ControllerSlot::Gone,
+        );
+        if let ControllerSlot::Here(controller) = slot {
             match processor {
                 // The reply is not waited for: the server closes the plugin.
                 Some(processor) => close(controller, processor),
                 None => drop(controller),
             }
         }
-        self.shared_with_work.requests.lock().clear();
+        *self.shared_with_work.requests.lock() = None;
         self.shared_with_work.events.close();
         self.work.cancel();
     }
@@ -243,20 +295,22 @@ async fn activate_with_ports<F: Float>(
     })
 }
 
-/// Activates with `wanted`, and if that fails with `fallback`. Returns what it was activated
-/// with, and why not with `wanted`.
+/// Activates with `first_choice`, and if that fails with `second_choice`. Returns what it was
+/// activated with, and why not with the first.
 async fn activate_or_fall_back<F: Float>(
     plugin: Plugin,
     config: &HostedConfig,
-    wanted: &PortChoice,
-    fallback: &PortChoice,
+    first_choice: &PortChoice,
+    second_choice: &PortChoice,
 ) -> Result<(NewActivation<F>, Option<Error>), Error> {
-    match activate_with_ports(plugin, config, wanted).await {
+    match activate_with_ports(plugin, config, first_choice).await {
         Ok(activated) => Ok((activated, None)),
-        Err((Some(plugin), error)) => match activate_with_ports(plugin, config, fallback).await {
-            Ok(activated) => Ok((activated, Some(error))),
-            Err(_) => Err(error),
-        },
+        Err((Some(plugin), error)) => {
+            match activate_with_ports(plugin, config, second_choice).await {
+                Ok(activated) => Ok((activated, Some(error))),
+                Err(_) => Err(error),
+            }
+        }
         Err((None, error)) => Err(error),
     }
 }
@@ -313,13 +367,17 @@ fn build_when_loaded<F: Float>(
             setup,
             port_configs,
             is_converted: matches!(processor, PluginProcessor::Converted(_)),
+            ports_and_latency_version: 0,
         };
+        let flush_output = Output::new(&description.setup.capacity);
+        let answers = ActivationAnswers::new(&mut controller);
         let losses = PluginLosses::new();
         let shared = shared_plugin(processor, &config, description, identity, cells, losses);
         let (events, app_events) = EventQueue::new(shared.counters.events.clone());
         let shared_with_work = Arc::new(SharedWithWork {
-            controller: Mutex::new(Some(controller)),
-            requests: Mutex::new(VecDeque::new()),
+            controller: Mutex::new(ControllerSlot::Here(controller)),
+            answers: Mutex::new(answers),
+            requests: Mutex::new(Some(VecDeque::new())),
             events,
             is_closed: AtomicBool::new(false),
         });
@@ -335,8 +393,7 @@ fn build_when_loaded<F: Float>(
             marked_stamp: marked,
             values_request: None,
             is_values_read_wanted: false,
-            blocks_seen: 0,
-            blocks_changed_at: Instant::now(),
+            flush_output,
             config: config.clone(),
             last_state: state,
         }));
@@ -441,20 +498,26 @@ impl<F: Float> HostedPlugin<F, InServer> {
         build_when_loaded(loading, source, host.clone(), config, None, queue.clone())
     }
 
+    /// Starts a call of the controller. While the plugin restarts, the call waits for it.
     fn ask_controller<T: Send + 'static>(
         &self,
-        call: &str,
-        ask: impl FnOnce(&mut Controller) -> Reply<T>,
+        call: &'static str,
+        ask: impl FnOnce(&mut Controller) -> Reply<T> + Send + 'static,
     ) -> Reply<T> {
-        match self
-            .hosting_data
-            .shared_with_work
-            .controller
-            .lock()
-            .as_mut()
-        {
-            Some(controller) => ask(controller),
-            None => Reply::ready(Err(gone_error(call))),
+        match &mut *self.hosting_data.shared_with_work.controller.lock() {
+            ControllerSlot::Here(controller) => ask(controller),
+            ControllerSlot::Restarting(calls) => {
+                let (replier, reply) = hosting::channel();
+                calls.push(Box::new(move |controller| {
+                    let asked = match controller {
+                        Some(controller) => ask(controller),
+                        None => Reply::ready(Err(gone_error(call))),
+                    };
+                    Box::new(move || replier.send(asked.recv()))
+                }));
+                reply
+            }
+            ControllerSlot::Gone => Reply::ready(Err(gone_error(call))),
         }
     }
 
@@ -463,9 +526,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
         request: impl FnOnce(hosting::Replier<T, Error>) -> WorkRequest,
     ) -> Reply<T> {
         let (replier, reply) = hosting::channel();
-        let mut requests = self.hosting_data.shared_with_work.requests.lock();
-        requests.push_back(request(replier));
-        drop(requests);
+        let request = request(replier);
+        // With no queue left the request is dropped here, and so its reply fails.
+        if let Some(requests) = self.hosting_data.shared_with_work.requests.lock().as_mut() {
+            requests.push_back(request);
+        }
         self.shared.notify_work();
         reply
     }
@@ -525,30 +590,40 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.queue_request(|replier| WorkRequest::ChangePorts(PortChange::Layout(layout), replier))
     }
 
-    /// Returns, for each parameter, whether a value can be written to it, and why not.
+    /// Returns, for each parameter, whether a value can be written to it, and why not, as the
+    /// plugin said when it was last activated.
     #[must_use]
     pub fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
-        let mut controller = self.hosting_data.shared_with_work.controller.lock();
-        controller
-            .as_mut()
-            .map_or_else(Vec::new, Controller::check_writable)
+        let answers = self.hosting_data.shared_with_work.answers.lock();
+        let writable = answers.writable.iter();
+        writable
+            .map(|(id, why)| {
+                let why = why
+                    .as_ref()
+                    .map(|(kind, message)| Error::new(*kind, message.clone()));
+                (*id, why.map_or(Ok(()), Err))
+            })
+            .collect()
     }
 
     /// Returns the parameter that bypasses the plugin, if it has one.
     #[must_use]
     pub fn bypass_param(&self) -> Option<ParamId> {
-        let controller = self.hosting_data.shared_with_work.controller.lock();
-        controller.as_ref().and_then(Controller::bypass_param)
+        self.hosting_data
+            .shared_with_work
+            .answers
+            .lock()
+            .bypass_param
     }
 
     /// Asks for the value in the plugin's own unit that `value` stands for.
     pub fn to_plain(&self, id: ParamId, value: Normalized) -> Reply<f64> {
-        self.ask_controller("to_plain", |c| c.to_plain(id, value))
+        self.ask_controller("to_plain", move |c| c.to_plain(id, value))
     }
 
     /// Asks what value `plain`, in the plugin's own unit, stands for.
     pub fn to_normalized(&self, id: ParamId, plain: f64) -> Reply<Normalized> {
-        self.ask_controller("to_normalized", |c| c.to_normalized(id, plain))
+        self.ask_controller("to_normalized", move |c| c.to_normalized(id, plain))
     }
 
     /// Asks for the pages of controls the plugin suggests for a hardware controller.
@@ -558,12 +633,12 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Asks for the entries the plugin adds to a context menu, for `param` or for no parameter.
     pub fn menu_items(&self, param: Option<ParamId>) -> Reply<Vec<MenuItem>> {
-        self.ask_controller("menu_items", |c| c.menu_items(param))
+        self.ask_controller("menu_items", move |c| c.menu_items(param))
     }
 
     /// Tells the plugin your user chose one of its menu entries.
     pub fn run_menu_item(&self, action: MenuAction) -> Reply<()> {
-        self.ask_controller("run_menu_item", |c| c.run_menu_item(action))
+        self.ask_controller("run_menu_item", move |c| c.run_menu_item(action))
     }
 
     /// Tells the plugin's editor how a parameter is automated, to show it on its control.
@@ -573,13 +648,18 @@ impl<F: Float> HostedPlugin<F, InServer> {
         state: AutomationState,
         color: Option<RGBA8>,
     ) -> Reply<()> {
-        self.ask_controller("show_automation", |c| c.show_automation(id, state, color))
+        self.ask_controller("show_automation", move |c| {
+            c.show_automation(id, state, color)
+        })
     }
 
     /// Tells the plugin's editor which hardware control a parameter is mapped to, or that it is
     /// mapped to none.
     pub fn show_mapping(&self, id: ParamId, mapping: Option<&ControlMapping>) -> Reply<()> {
-        self.ask_controller("show_mapping", |c| c.show_mapping(id, mapping))
+        let mapping = mapping.cloned();
+        self.ask_controller("show_mapping", move |c| {
+            c.show_mapping(id, mapping.as_ref())
+        })
     }
 
     /// Loads a second instance of the plugin, in `server`, with the state and the values of this
@@ -620,13 +700,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// Returns the plugin's editor, its window, or `None` if it has none.
     #[must_use]
     pub fn editor(&self) -> Option<PluginEditor<'_, F>> {
-        let has_editor = self
-            .hosting_data
-            .shared_with_work
-            .controller
-            .lock()
-            .as_mut()
-            .is_some_and(|controller| controller.editor().is_some());
+        let shared_with_work = &self.hosting_data.shared_with_work;
+        let is_gone = matches!(*shared_with_work.controller.lock(), ControllerSlot::Gone);
+        let has_editor = !is_gone && shared_with_work.answers.lock().has_editor;
         has_editor.then_some(PluginEditor { plugin: self })
     }
 
@@ -637,12 +713,13 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
     pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String> {
-        self.ask_controller("value_to_text", |c| c.value_to_text(id, value))
+        self.ask_controller("value_to_text", move |c| c.value_to_text(id, value))
     }
 
     /// Asks the plugin what value a text such as `-6.0 dB` stands for.
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Reply<Normalized> {
-        self.ask_controller("text_to_value", |c| c.text_to_value(id, text))
+        let text = text.to_owned();
+        self.ask_controller("text_to_value", move |c| c.text_to_value(id, &text))
     }
 
     /// Asks for the presets the plugin itself has.
@@ -653,7 +730,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// Loads a preset. Its values come into the cells, and
     /// [`PluginEvent::ValuesRead`] says so.
     pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
-        self.ask_controller("load_preset", |c| c.load_preset(location, key))
+        let (location, key) = (location.into(), key.map(str::to_owned));
+        self.ask_controller("load_preset", move |c| {
+            c.load_preset(location, key.as_deref())
+        })
     }
 
     /// Asks for the names the plugin gives notes, such as those of its drums.
@@ -663,7 +743,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
     pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
-        self.ask_controller("set_bypass", |c| c.set_bypass(bypass))
+        self.ask_controller("set_bypass", move |c| c.set_bypass(bypass))
     }
 
     /// Asks whether the plugin is bypassed.
@@ -673,7 +753,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Tells the plugin the name, colour and place of its track.
     pub fn set_track(&self, track: &TrackInfo) -> Reply<()> {
-        self.ask_controller("set_track", |c| c.set_track(track))
+        let track = track.clone();
+        self.ask_controller("set_track", move |c| c.set_track(&track))
     }
 }
 
@@ -694,10 +775,10 @@ impl<F: Float> std::fmt::Debug for PluginEditor<'_, F> {
 impl<F: Float> PluginEditor<'_, F> {
     fn ask_controller<T: Send + 'static>(
         &self,
-        ask: impl FnOnce(Editor<'_>) -> Reply<T>,
+        ask: impl FnOnce(Editor<'_>) -> Reply<T> + Send + 'static,
     ) -> Reply<T> {
         self.plugin
-            .ask_controller("editor", |controller| match controller.editor() {
+            .ask_controller("editor", move |controller| match controller.editor() {
                 Some(editor) => ask(editor),
                 None => Reply::ready(Err(gone_error("editor"))),
             })
@@ -705,12 +786,27 @@ impl<F: Float> PluginEditor<'_, F> {
 
     /// Opens the editor in a window of its own with `title`.
     pub fn open_window(&self, title: &str) -> Reply<()> {
-        self.ask_controller(|mut editor| editor.open_window(title))
+        let title = title.to_owned();
+        self.ask_controller(move |mut editor| editor.open_window(&title))
     }
 
     /// Opens the editor inside your window `parent`, at `scale`.
+    ///
+    /// Your window cannot wait for a plugin that is restarting: the reply then fails with
+    /// [`ErrorKind::Busy`].
     pub fn open_in(&self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
-        self.ask_controller(|mut editor| editor.open_in(parent, scale))
+        let shared_with_work = &self.plugin.hosting_data.shared_with_work;
+        match &mut *shared_with_work.controller.lock() {
+            ControllerSlot::Here(controller) => match controller.editor() {
+                Some(mut editor) => editor.open_in(parent, scale),
+                None => Reply::ready(Err(gone_error("editor"))),
+            },
+            ControllerSlot::Restarting(_) => Reply::ready(Err(Error::new(
+                ErrorKind::Busy,
+                "editor: the plugin is restarting",
+            ))),
+            ControllerSlot::Gone => Reply::ready(Err(gone_error("editor"))),
+        }
     }
 
     /// Asks for the editor's size.
@@ -725,17 +821,17 @@ impl<F: Float> PluginEditor<'_, F> {
 
     /// Asks which size the editor takes instead of `size`.
     pub fn adjust_size(&self, size: EditorSize) -> Reply<EditorSize> {
-        self.ask_controller(|mut editor| editor.adjust_size(size))
+        self.ask_controller(move |mut editor| editor.adjust_size(size))
     }
 
     /// Gives the editor the size of the space your window has for it.
     pub fn set_size(&self, size: EditorSize) -> Reply<()> {
-        self.ask_controller(|mut editor| editor.set_size(size))
+        self.ask_controller(move |mut editor| editor.set_size(size))
     }
 
     /// Tells the editor the scale of the screen it is on.
     pub fn set_scale(&self, scale: f64) -> Reply<()> {
-        self.ask_controller(|mut editor| editor.set_scale(scale))
+        self.ask_controller(move |mut editor| editor.set_scale(scale))
     }
 
     /// Closes the editor.
@@ -743,12 +839,12 @@ impl<F: Float> PluginEditor<'_, F> {
         self.ask_controller(|mut editor| editor.close())
     }
 
-    /// Returns whether the editor is open.
+    /// Returns whether the editor is open. It is `false` while the plugin restarts.
     #[must_use]
     pub fn is_open(&self) -> bool {
         let mut controller = self.plugin.hosting_data.shared_with_work.controller.lock();
         controller
-            .as_mut()
+            .controller()
             .and_then(Controller::editor)
             .is_some_and(|mut editor| editor.is_open())
     }
@@ -780,9 +876,8 @@ struct PluginWork<F: Float> {
     /// The values asked for, and the stamp of what the plugin had then.
     values_request: Option<(Mark, Stamp)>,
     is_values_read_wanted: bool,
-    /// The blocks that had run when it last looked, and when that count last changed.
-    blocks_seen: u64,
-    blocks_changed_at: Instant,
+    /// Where a flush puts what the plugin writes, which nobody hears.
+    flush_output: Output,
     config: HostedConfig,
     /// The state the plugin had when it was last loaded, saved or restored: what a reload gives
     /// one whose server has ended.
@@ -813,11 +908,21 @@ impl<F: Float> PluginWork<F> {
         self.shared_with_work.events.push(event);
     }
 
+    /// Whether no node has the plugin, so that nothing but the work gives it anything.
+    fn is_unplayed(&self) -> bool {
+        let version = &self.shared.ports_and_latency_version;
+        !self.shared.rights.has_node(version.load(Ordering::Acquire))
+    }
+
     /// Whether something waits to get to the plugin, or for its answer.
     fn has_pending_work(&self) -> bool {
-        self.shared.cells.has_writes()
-            || self.shared.is_woken.load(Ordering::Acquire)
-            || !self.pending_marks.is_empty()
+        let is_gone = matches!(
+            *self.shared_with_work.controller.lock(),
+            ControllerSlot::Gone
+        );
+        let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
+        !self.pending_marks.is_empty()
+            || (!is_gone && (self.shared.cells.has_writes() || (is_woken && self.is_unplayed())))
     }
 
     fn handle_report(&mut self, report: Report) {
@@ -856,8 +961,9 @@ impl<F: Float> PluginWork<F> {
             }
             Report::Lost(_) => self.is_values_read_wanted = true,
             Report::Ended(exit) => {
-                *self.shared_with_work.controller.lock() = None;
-                let processor = self.shared.lent_plugin.lock().processor.take();
+                // Calls wait for a restart alone, which this is not in: the work is here.
+                *self.shared_with_work.controller.lock() = ControllerSlot::Gone;
+                let processor = self.take_processor(Absence::Ended);
                 drop(processor);
                 self.pending_marks.clear();
                 self.values_request = None;
@@ -868,8 +974,39 @@ impl<F: Float> PluginWork<F> {
     }
 
     /// Takes the processor from the nodes, waiting for the block that has it.
-    fn take_processor(&self) -> Option<Processor<F>> {
-        self.shared.lent_plugin.lock().processor.take()
+    fn take_processor(&self, absence: Absence) -> Option<Processor<F>> {
+        self.shared.lent_plugin.lock().take_processor(absence)
+    }
+
+    /// Takes the controller for a new activation: calls wait from here on.
+    fn take_controller(&self) -> ControllerSlot {
+        std::mem::replace(
+            &mut *self.shared_with_work.controller.lock(),
+            ControllerSlot::Restarting(Vec::new()),
+        )
+    }
+
+    /// Gives the controller back, or says there is none, and answers the calls that waited.
+    fn put_controller(&self, mut controller: Option<Controller>) {
+        let mut slot = self.shared_with_work.controller.lock();
+        let calls = match std::mem::replace(&mut *slot, ControllerSlot::Gone) {
+            ControllerSlot::Restarting(calls) => calls,
+            ControllerSlot::Here(_) | ControllerSlot::Gone => Vec::new(),
+        };
+        if self.shared_with_work.is_closed.load(Ordering::Acquire) {
+            // Dropped while it restarted: the calls fail as they are dropped.
+            return;
+        }
+        if let Some(controller) = controller.as_mut() {
+            *self.shared_with_work.answers.lock() = ActivationAnswers::new(controller);
+        }
+        let answers: Vec<_> = calls
+            .into_iter()
+            .map(|call| call(controller.as_mut()))
+            .collect();
+        *slot = controller.map_or(ControllerSlot::Gone, ControllerSlot::Here);
+        drop(slot);
+        answers.into_iter().for_each(|answer| answer());
     }
 
     /// Gives the nodes the processor of a new activation.
@@ -883,6 +1020,7 @@ impl<F: Float> PluginWork<F> {
         let description = ActivatedPlugin {
             port_configs,
             is_converted: matches!(processor, PluginProcessor::Converted(_)),
+            ports_and_latency_version: 0,
             format: controller.plugin_id().format(),
             activation: controller.activation().clone(),
             accepts: processor.accepts().clone(),
@@ -897,36 +1035,50 @@ impl<F: Float> PluginWork<F> {
 
     /// Deactivates the plugin and activates it again, for `change`.
     fn restart(&mut self, change: PortChange) -> Result<(), Error> {
-        let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut controller_slot = shared_with_work.controller.lock();
-        let Some(controller) = controller_slot.take() else {
-            return Err(gone_error("restart"));
+        let controller = match self.take_controller() {
+            ControllerSlot::Here(controller) => controller,
+            other => {
+                *self.shared_with_work.controller.lock() = other;
+                return Err(gone_error("restart"));
+            }
         };
-        let Some(processor) = self.take_processor() else {
-            *controller_slot = Some(controller);
+        let Some(processor) = self.take_processor(Absence::Restarting) else {
+            self.put_controller(Some(controller));
             return Err(gone_error("restart"));
         };
         let deactivated = match deactivate(controller, processor) {
             Ok(deactivated) => deactivated,
             Err((kept, error)) => {
-                if let Some(kept) = kept {
+                let controller = kept.map(|kept| {
                     let (controller, processor) = *kept;
-                    *controller_slot = Some(controller);
                     self.shared.lent_plugin.lock().processor = Some(processor);
+                    controller
+                });
+                if controller.is_none() {
+                    self.shared.lent_plugin.lock().absence = Absence::Ended;
                 }
+                self.put_controller(controller);
                 return Err(error);
             }
         };
         let before = self.shared.port_choice.lock().clone();
         let current = self.shared.description.lock().port_configs.current;
-        let wanted = change.choice_to_try(&before);
-        let fallback = change.choice_if_refused(&before, current);
-        let (mut activated, refused) = block_on(activate_or_fall_back::<F>(
+        let first_choice = change.choice_to_try(&before);
+        let second_choice = change.choice_if_refused(&before, current);
+        let activated = block_on(activate_or_fall_back::<F>(
             deactivated.plugin,
             &self.config,
-            &wanted,
-            &fallback,
-        ))?;
+            &first_choice,
+            &second_choice,
+        ));
+        let (mut activated, refused) = match activated {
+            Ok(activated) => activated,
+            Err(error) => {
+                self.shared.lent_plugin.lock().absence = Absence::Ended;
+                self.put_controller(None);
+                return Err(error);
+            }
+        };
         for (id, value) in deactivated.pending {
             // One the plugin no longer has is left out.
             let _ = activated.controller.set(id, value);
@@ -934,7 +1086,17 @@ impl<F: Float> PluginWork<F> {
         if refused.is_none() {
             *self.shared.port_choice.lock() = change.choice_once_changed(before);
         }
-        *controller_slot = Some(self.install(activated));
+        // The marks asked of the plugin as it was are never reached. What was sent to it is in
+        // the plugin as it is now, or pending, which a read has too.
+        self.pending_marks.clear();
+        self.values_request = None;
+        {
+            let mut reader = self.shared.cells.write_reader.lock();
+            reader.processed_stamp = reader.sent_stamp;
+            self.marked_stamp = reader.sent_stamp;
+        }
+        let controller = self.install(activated);
+        self.put_controller(Some(controller));
         self.is_values_read_wanted = true;
         refused.map_or(Ok(()), Err)
     }
@@ -943,8 +1105,8 @@ impl<F: Float> PluginWork<F> {
     /// no automation, and with `is_all` every one, for while no block runs.
     fn set_written_values(&mut self, is_all: bool) {
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut controller_slot = shared_with_work.controller.lock();
-        let Some(controller) = controller_slot.as_mut() else {
+        let mut slot = shared_with_work.controller.lock();
+        let Some(controller) = slot.controller() else {
             return;
         };
         let cells = &self.shared.cells;
@@ -972,22 +1134,31 @@ impl<F: Float> PluginWork<F> {
         }
     }
 
-    /// Has the plugin take what it was set, with no block: for while none runs.
-    fn flush_while_quiet(&mut self) {
+    /// Has the plugin take what it was set, with no block: for while no node has it.
+    fn flush_unplayed(&mut self) {
         self.set_written_values(true);
-        let shared = Arc::clone(&self.shared);
-        let Some(mut lent) = shared.lent_plugin.try_lock() else {
+        // Taken out, so that no lock is held while the plugin answers.
+        let processor = {
+            let mut lent = self.shared.lent_plugin.lock();
+            lent.processor
+                .is_some()
+                .then(|| lent.take_processor(Absence::Flushing))
+                .flatten()
+        };
+        let Some(mut processor) = processor else {
             return;
         };
-        let lent = &mut *lent;
-        let Some(processor) = lent.processor.as_mut() else {
-            return;
-        };
-        shared.is_woken.store(false, Ordering::Release);
-        let out: &mut Output = &mut lent.playing.output;
-        match processor {
-            PluginProcessor::InGraphSamples(processor) => flush(processor, out),
-            PluginProcessor::Converted(converted) => flush(&mut converted.processor, out),
+        self.shared.is_work_woken.store(false, Ordering::Release);
+        match &mut processor {
+            PluginProcessor::InGraphSamples(processor) => flush(processor, &mut self.flush_output),
+            PluginProcessor::Converted(converted) => {
+                flush(&mut converted.processor, &mut self.flush_output);
+            }
+        }
+        let mut lent = self.shared.lent_plugin.lock();
+        // The plugin may have been dropped meanwhile: then the processor is, here.
+        if !self.shared.is_closed.load(Ordering::Acquire) {
+            lent.processor = Some(processor);
         }
     }
 
@@ -997,11 +1168,13 @@ impl<F: Float> PluginWork<F> {
         if sent == self.marked_stamp {
             return;
         }
-        if let Some(controller) = self.shared_with_work.controller.lock().as_mut()
+        // With no controller, or one that takes no mark, there is none to wait for: asking
+        // again would be at once, for ever.
+        self.marked_stamp = sent;
+        if let Some(controller) = self.shared_with_work.controller.lock().controller()
             && let Ok(mark) = controller.mark()
         {
             self.pending_marks.push_back((mark, sent));
-            self.marked_stamp = sent;
         }
     }
 
@@ -1011,7 +1184,7 @@ impl<F: Float> PluginWork<F> {
         if !is_wanted || self.values_request.is_some() || !self.pending_marks.is_empty() {
             return;
         }
-        if let Some(controller) = self.shared_with_work.controller.lock().as_mut()
+        if let Some(controller) = self.shared_with_work.controller.lock().controller()
             && let Ok(asked) = controller.read_values()
         {
             let since = self.shared.cells.write_reader.lock().processed_stamp;
@@ -1025,9 +1198,12 @@ impl<F: Float> PluginWork<F> {
         // What was written before is to be in the state: the state has what was set and has not
         // reached the plugin.
         self.set_written_values(true);
-        let mut controller_slot = self.shared_with_work.controller.lock();
-        let controller = controller_slot.as_mut().ok_or_else(|| gone_error("save"))?;
-        let state = controller.save(StatePurpose::Project).recv()?;
+        let saving = {
+            let mut slot = self.shared_with_work.controller.lock();
+            let controller = slot.controller().ok_or_else(|| gone_error("save"))?;
+            controller.save(StatePurpose::Project)
+        };
+        let state = saving.recv()?;
         self.last_state = Some(state.clone());
         Ok(state)
     }
@@ -1035,16 +1211,18 @@ impl<F: Float> PluginWork<F> {
     fn restore(&mut self, state: &State) -> Result<NewerWrites, Error> {
         let shared = Arc::clone(&self.shared);
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut controller_slot = shared_with_work.controller.lock();
-        let controller = controller_slot
-            .as_mut()
-            .ok_or_else(|| gone_error("restore"))?;
-        shared.is_restoring.store(true, Ordering::Release);
-        shared.cells.write_reader.lock().writes.forget_writes();
-        let restored = controller
-            .restore(state, StatePurpose::Project)
-            .recv()
-            .and_then(|_| controller.read_values());
+        let restoring = {
+            let mut slot = shared_with_work.controller.lock();
+            let controller = slot.controller().ok_or_else(|| gone_error("restore"))?;
+            shared.is_restoring.store(true, Ordering::Release);
+            shared.cells.write_reader.lock().writes.forget_writes();
+            controller.restore(state, StatePurpose::Project)
+        };
+        let restored = restoring.recv().and_then(|_| {
+            let mut slot = shared_with_work.controller.lock();
+            let controller = slot.controller().ok_or_else(|| gone_error("restore"))?;
+            controller.read_values()
+        });
         if restored.is_ok() {
             self.last_state = Some(state.clone());
         }
@@ -1093,10 +1271,10 @@ impl<F: Float> PluginWork<F> {
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
         set_pending_values(&mut activated.controller, state.as_ref())?;
-        let old_processor = self.take_processor();
-        let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut controller_slot = shared_with_work.controller.lock();
-        if let (Some(old), Some(processor)) = (controller_slot.take(), old_processor) {
+        let old_processor = self.take_processor(Absence::Restarting);
+        if let (ControllerSlot::Here(old), Some(processor)) =
+            (self.take_controller(), old_processor)
+        {
             close(old, processor);
         }
         self.reports = reports;
@@ -1110,7 +1288,8 @@ impl<F: Float> PluginWork<F> {
                 reader.writes.resend(index);
             }
         }
-        *controller_slot = Some(self.install(activated));
+        let controller = self.install(activated);
+        self.put_controller(Some(controller));
         Ok(())
     }
 
@@ -1128,7 +1307,7 @@ impl<F: Float> PluginWork<F> {
 /// and what was asked of the work is answered with an error.
 impl<F: Float> Drop for PluginWork<F> {
     fn drop(&mut self) {
-        self.shared_with_work.requests.lock().clear();
+        *self.shared_with_work.requests.lock() = None;
         self.shared_with_work.events.close();
     }
 }
@@ -1152,7 +1331,11 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
             .write_reader
             .try_lock()
             .is_some_and(|reader| reader.sent_stamp != self.marked_stamp);
-        let is_asked = !self.shared_with_work.requests.lock().is_empty();
+        let requests = self.shared_with_work.requests.lock();
+        let is_asked = requests
+            .as_ref()
+            .is_some_and(|requests| !requests.is_empty());
+        drop(requests);
         if !self.unhandled_reports.is_empty() || is_asked || has_sent {
             return Due::Now {
                 runs_out: Seconds::new(0.1),
@@ -1179,18 +1362,19 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
             self.handle_report(report);
         }
         loop {
-            let request = self.shared_with_work.requests.lock().pop_front();
+            let mut requests = self.shared_with_work.requests.lock();
+            let request = requests.as_mut().and_then(VecDeque::pop_front);
+            drop(requests);
             let Some(request) = request else { break };
             self.handle_request(request);
         }
         self.set_written_values(false);
-        let blocks = self.shared.blocks_run.load(Ordering::Acquire);
-        if blocks != self.blocks_seen {
-            self.blocks_seen = blocks;
-            self.blocks_changed_at = Instant::now();
-        }
-        if self.has_pending_work() && self.blocks_changed_at.elapsed() >= QUIET_BEFORE_FLUSH {
-            self.flush_while_quiet();
+        let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
+        if (self.shared.cells.has_writes() || is_woken)
+            && !self.shared.is_restoring.load(Ordering::Acquire)
+            && self.is_unplayed()
+        {
+            self.flush_unplayed();
         }
         self.request_mark();
         self.request_values();

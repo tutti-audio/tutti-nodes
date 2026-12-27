@@ -91,6 +91,52 @@ pub enum PluginEvent {
 /// The most events kept for an app that does not read them.
 pub(crate) const MAX_EVENTS: usize = 1024;
 
+impl PluginEvent {
+    /// Whether it asks you to do something, or says the plugin is over: never dropped for one
+    /// that only informs.
+    fn asks_for_something(&self) -> bool {
+        matches!(
+            self,
+            Self::NeedsNewNode { .. } | Self::NeedsReload | Self::Failed(_) | Self::Ended(_)
+        )
+    }
+}
+
+/// Adds `event` to those nobody has read, and returns whether one was lost.
+///
+/// An edit replaces the last one of its parameter if that is of the same kind: the cell has the
+/// value. A full queue loses the oldest event that only informs.
+pub(crate) fn push_bounded(events: &mut VecDeque<PluginEvent>, event: PluginEvent) -> bool {
+    if let PluginEvent::Edit { id, kind } = &event {
+        let last = events.iter_mut().rev().find_map(|queued| match queued {
+            PluginEvent::Edit {
+                id: of,
+                kind: queued,
+            } if of == id => Some(queued),
+            _ => None,
+        });
+        if let Some(last) = last
+            && std::mem::discriminant(last) == std::mem::discriminant(kind)
+        {
+            *last = *kind;
+            return false;
+        }
+    }
+    let is_full = events.len() >= MAX_EVENTS;
+    if is_full {
+        match events
+            .iter()
+            .position(|queued| !queued.asks_for_something())
+        {
+            Some(at) => drop(events.remove(at)),
+            None if !event.asks_for_something() => return true,
+            None => drop(events.pop_front()),
+        }
+    }
+    events.push_back(event);
+    is_full
+}
+
 #[derive(Debug)]
 struct QueuedEvents {
     events: VecDeque<PluginEvent>,
@@ -132,11 +178,9 @@ impl EventQueue {
             if items.is_receiver_dropped || items.is_closed {
                 return;
             }
-            if items.events.len() == MAX_EVENTS {
-                items.events.pop_front();
+            if push_bounded(&mut items.events, event) {
                 items.lost_events.add(Losses::lost(1));
             }
-            items.events.push_back(event);
             items.waker.take()
         };
         self.event_arrived.notify_all();
@@ -288,6 +332,8 @@ impl fmt::Debug for PluginEvents {
 
 #[cfg(test)]
 mod tests {
+    use tutti_units::Normalized;
+
     use super::*;
     use crate::losses::PluginLosses;
 
@@ -306,6 +352,35 @@ mod tests {
         queue.push(PluginEvent::Restarted);
         assert!(queue.queued.lock().events.is_empty());
         assert_eq!(losses.events.get(), Losses::lost(10));
+    }
+
+    #[test]
+    fn edits_of_one_parameter_merge_and_no_request_is_lost_to_them() {
+        let (counters, losses) = PluginLosses::new();
+        let (queue, mut events) = EventQueue::new(counters.events);
+        let edit = |id, value| PluginEvent::Edit {
+            id: ParamId::new(id),
+            kind: EditKind::Value(Normalized::clamped(value)),
+        };
+        queue.push(PluginEvent::NeedsReload);
+        queue.push(edit(0, 0.25));
+        queue.push(edit(1, 0.25));
+        queue.push(edit(0, 0.5));
+        assert!(matches!(events.try_next(), Some(PluginEvent::NeedsReload)));
+        assert!(matches!(
+            events.try_next(),
+            Some(PluginEvent::Edit { kind: EditKind::Value(value), .. }) if value.get() == 0.5
+        ));
+        assert!(events.try_next().is_some());
+        assert!(events.try_next().is_none());
+
+        // A full queue loses what informs, the oldest first.
+        queue.push(PluginEvent::NeedsReload);
+        for id in 0..MAX_EVENTS as u32 + 10 {
+            queue.push(edit(id, 0.5));
+        }
+        assert!(matches!(events.try_next(), Some(PluginEvent::NeedsReload)));
+        assert_eq!(losses.events.get().total(), 11);
     }
 
     #[test]

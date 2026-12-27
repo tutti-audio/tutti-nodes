@@ -73,6 +73,9 @@ const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
 const TAIL: usize = 8191;
 const BLOCK: usize = 64;
+/// The blocks, and the notes, of the cases that look for a collision with the plugin's work.
+const BLOCKS_APART: u64 = 300;
+const NOTES_PLAYED: u64 = 100;
 
 type Run = fn(&App, Hosting);
 
@@ -112,6 +115,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         messages_of_other_groups_are_counted,
         a_second_instance_renders_offline_while_the_first_plays,
         a_plugin_that_is_loaded_again_plays_on_in_its_node,
+        a_restore_wakes_a_node_at_rest,
+        a_reload_ends_the_held_notes,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
         a_note_off_without_room_is_sent_later,
         a_restart_goes_on_in_the_node_it_has,
@@ -127,6 +132,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_key_struck_twice_is_down_until_both_notes_end
     ];
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
+    #[cfg(target_os = "linux")]
+    let of_linux = cases![the_work_rests_once_the_server_ended];
+    #[cfg(not(target_os = "linux"))]
+    let of_linux: [(&str, Run); 0] = [];
     let in_a_server = cases![
         a_late_block_is_silent_and_counted,
         a_late_block_with_a_change_is_one_lost_block,
@@ -134,10 +143,18 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_notes_of_a_server_that_ended_are_ended,
         a_server_that_ended_is_silence,
         a_plugin_is_loaded_again_after_its_server_ended,
+        what_is_asked_after_the_queue_closed_is_answered,
+        no_block_is_lost_to_the_work,
+        an_offline_render_loses_no_block_to_the_work,
+        no_note_hangs_while_values_are_written,
+        the_events_of_a_restart_are_played_after_it,
     ];
     let mut trials = Vec::new();
     for hosting in Hosting::all() {
-        let more = in_a_server.iter().filter(|_| hosting.in_server);
+        let more = in_a_server
+            .iter()
+            .chain(&of_linux)
+            .filter(|_| hosting.in_server);
         let tail_alone = hosting.format != Format::Clap;
         let more = more.chain(with_a_tail_alone.iter().filter(|_| tail_alone));
         let more = more.chain(of_clap_alone.iter().filter(|_| !tail_alone));
@@ -1462,4 +1479,187 @@ fn a_cut_system_exclusive_message_is_lost_input(app: &App, hosting: Hosting) {
     drop(player);
     assert_eq!(losses.input.get().total(), 1);
     assert_eq!(app.finish(plugin).of(Kind::SysEx).count(), 0);
+}
+
+fn a_restore_wakes_a_node_at_rest(app: &App, hosting: Hosting) {
+    let (mut player, plugin) = at_rest(app, hosting, &case(hosting, word::HALVE));
+    let state = app.save(plugin);
+    let mut skipped = 0;
+    for _ in 0..10 {
+        player.play(&[]);
+        let _ = player.rest(2 * TAIL / BLOCK);
+        player.play(&[]);
+        assert!(player.rig.is_skipped(), "it rests before");
+        app.restore(plugin, state.clone());
+        // A graph would run blocks all the time; this one comes a little later.
+        std::thread::sleep(Duration::from_millis(5));
+        player.play(&[]);
+        skipped += usize::from(player.rig.is_skipped());
+    }
+    assert_eq!(skipped, 0, "of 10 restores, the node stayed asleep after");
+}
+
+fn what_is_asked_after_the_queue_closed_is_answered(app: &App, hosting: Hosting) {
+    let plugin = app.load_then_drop_queue::<f32>(&case(hosting, word::LEVEL));
+    std::thread::sleep(Duration::from_millis(100));
+    let answer = app.save_within(plugin, Duration::from_secs(5));
+    assert!(!answer.contains("Timeout"), "save: {answer}");
+}
+
+/// Its thread is read in `/proc`.
+#[cfg(target_os = "linux")]
+fn the_work_rests_once_the_server_ended(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    app.kill_server(plugin);
+    // The server's end is there before the work first looks.
+    std::thread::sleep(Duration::from_millis(500));
+    let (tid, tids) = std::sync::mpsc::channel();
+    let served = queue.clone();
+    let thread = std::thread::spawn(move || {
+        let me = std::fs::read_link("/proc/thread-self").expect("linux");
+        tid.send(me).expect("sent");
+        served.run(|_, error| panic!("{error}"));
+    });
+    let me = tids.recv().expect("its id");
+    let ticks = || -> u64 {
+        let stat = std::fs::read_to_string(std::path::Path::new("/proc").join(&me).join("stat"))
+            .expect("stat");
+        let rest = stat.rsplit(')').next().expect("fields");
+        let fields: Vec<_> = rest.split_whitespace().collect();
+        fields[11].parse::<u64>().expect("utime") + fields[12].parse::<u64>().expect("stime")
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    let before = ticks();
+    std::thread::sleep(Duration::from_secs(2));
+    let used = ticks() - before;
+    eprintln!("work thread used {used} ticks in 2 s");
+    queue.close();
+    thread.join().expect("it ends");
+    app.drop_plugin(plugin);
+    assert!(
+        used < 20,
+        "the work used {used} ticks of 200 in 2 s with nothing to do"
+    );
+}
+
+/// Blocks as far apart as those of a buffer of 1024 or 2048 frames, each with a value written.
+fn loses_no_block(app: &App, hosting: Hosting, mode: ProcessMode, render: RenderMode) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    case.mode = mode;
+    let Made {
+        mut node,
+        plugin,
+        losses,
+        ..
+    } = app.make::<f32>(&case);
+    let config = RenderConfig::default();
+    let config = RenderConfig::new(config.sample_rate(), config.max_block(), render);
+    let mut player = Player::with_config(&mut node, config);
+    for i in 0..BLOCKS_APART {
+        app.set(
+            plugin,
+            hosting.param(GAIN),
+            if i.is_multiple_of(2) { 0.25 } else { 0.75 },
+        );
+        assert_ne!(player.play(&[]), [0.0; BLOCK], "block {i}");
+        std::thread::sleep(Duration::from_micros(19_000 + (i % 40) * 100));
+    }
+    assert_eq!(losses.blocks.get().total(), 0);
+}
+
+fn no_block_is_lost_to_the_work(app: &App, hosting: Hosting) {
+    loses_no_block(app, hosting, ProcessMode::Realtime, RenderMode::Realtime);
+}
+
+fn an_offline_render_loses_no_block_to_the_work(app: &App, hosting: Hosting) {
+    loses_no_block(app, hosting, ProcessMode::Offline, RenderMode::Offline);
+}
+
+/// A note on in one block and off in the next, with a parameter written in each, as automation does.
+fn no_note_hangs_while_values_are_written(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        losses,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let pause = |i: u64| std::thread::sleep(Duration::from_micros(19_500 + (i % 20) * 100));
+    let write = |i: u64| {
+        app.set(
+            plugin,
+            hosting.param(1),
+            if i.is_multiple_of(2) { 0.25 } else { 0.75 },
+        )
+    };
+    for i in 0..NOTES_PLAYED {
+        write(i);
+        player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+        pause(i);
+        write(i + 1);
+        player.play(&[timed(0, note(note_off(60)))]);
+        pause(i);
+        let after = player.play(&[]);
+        pause(i);
+        let still = player.play(&[]);
+        assert!(
+            still == [0.0; BLOCK],
+            "note {i}: key {} still down after its Note Off ({} before), losses {:?}",
+            still[0],
+            after[0],
+            losses.blocks.get()
+        );
+    }
+}
+
+/// The note on comes while the plugin is out of reach, and waits for it.
+fn the_events_of_a_restart_are_played_after_it(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    case.own_server = true;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.play(&[timed(0, note(note_on(40, 0x8000)))]);
+    assert_eq!(player.play(&[]), [40.0; BLOCK]);
+    app.script(plugin, word::NOTES, ASK_RESTART);
+    // Silence: the restart has the plugin, or has just given it back without its notes.
+    while player.play(&[]) == [40.0; BLOCK] {}
+    player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+    // A call made now waits for the plugin, and is answered.
+    let text = app.value_to_text(plugin, hosting.param(GAIN));
+    assert!(text.is_ok(), "{text:?}");
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
+    player.play(&[]);
+    assert_eq!(player.play(&[]), [60.0; BLOCK]);
+    player.play(&[timed(0, note(note_off(60)))]);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+}
+
+fn a_reload_ends_the_held_notes(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    case.own_server = hosting.in_server;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.play(&[timed(0, note(note_on(40, 0x8000)))]);
+    assert_eq!(player.play(&[]), [40.0; BLOCK]);
+    app.reload(plugin);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    // Its note off finds nothing, and the next note plays and ends.
+    player.play(&[timed(0, note(note_off(40)))]);
+    player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+    assert_eq!(player.play(&[]), [60.0; BLOCK]);
+    player.play(&[timed(0, note(note_off(60)))]);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
 }

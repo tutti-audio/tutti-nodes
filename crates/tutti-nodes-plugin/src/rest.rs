@@ -6,7 +6,7 @@ use tutti_units::{Samples, Tail};
 
 /// What a block was, as far as resting goes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BlockSeen {
+pub(crate) struct FinishedBlock {
     /// `None` for a block that was lost.
     pub(crate) status: Option<ProcessStatus>,
     pub(crate) frames: Samples,
@@ -58,7 +58,7 @@ impl Rest {
     }
 
     /// Whether the plugin need not be called until something comes in.
-    pub(crate) fn count_block(&mut self, block: BlockSeen) -> bool {
+    pub(crate) fn count_block(&mut self, block: FinishedBlock) -> bool {
         let rung_out = self
             .ring
             .count_block(block.input_silent && !block.has_notes, block.frames);
@@ -80,8 +80,8 @@ mod tests {
 
     const FRAMES: Samples = Samples::new(64);
 
-    fn silence(status: ProcessStatus) -> BlockSeen {
-        BlockSeen {
+    fn silence(status: ProcessStatus) -> FinishedBlock {
+        FinishedBlock {
             status: Some(status),
             frames: FRAMES,
             input_silent: true,
@@ -92,7 +92,7 @@ mod tests {
     }
 
     /// How many blocks run before it rests, 100 at most, with a tail of four.
-    fn blocks(format: Format, has_audio_input: bool, block: BlockSeen) -> Option<usize> {
+    fn blocks(format: Format, has_audio_input: bool, block: FinishedBlock) -> Option<usize> {
         let tail = Tail::Finite(Samples::new(256));
         let mut rest = Rest::new(format, has_audio_input, false, tail);
         (0..100).find(|_| rest.count_block(block))
@@ -110,11 +110,11 @@ mod tests {
     #[test]
     fn a_plugin_that_has_only_a_tail_rests_after_it() {
         let silence = silence(ProcessStatus::Continue);
-        let playing = BlockSeen {
+        let playing = FinishedBlock {
             playing: true,
             ..silence
         };
-        let with_notes = BlockSeen {
+        let with_notes = FinishedBlock {
             has_notes: true,
             ..silence
         };
@@ -145,15 +145,15 @@ mod tests {
     fn a_plugin_with_sound_or_a_lost_block_does_not_rest() {
         let silence = silence(ProcessStatus::Sleep);
         for block in [
-            BlockSeen {
+            FinishedBlock {
                 input_silent: false,
                 ..silence
             },
-            BlockSeen {
+            FinishedBlock {
                 output_silent: false,
                 ..silence
             },
-            BlockSeen {
+            FinishedBlock {
                 status: None,
                 ..silence
             },

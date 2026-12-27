@@ -19,7 +19,7 @@ use crate::losses::{LossCounters, PluginLosses};
 use crate::node::{NodeError, PluginNode, PluginNodeConfig};
 use crate::params::{ParamCells, PluginControls, WriteRoute};
 use crate::port_choice::PortChoice;
-use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// What a plugin is loaded with: what stays as it is for every node it has.
 ///
@@ -268,7 +268,9 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
 impl<F: Float, S: Hosting> Drop for HostedPlugin<F, S> {
     fn drop(&mut self) {
         self.shared.is_closed.store(true, Ordering::Release);
-        let processor = self.shared.lent_plugin.lock().processor.take();
+        let mut lent = self.shared.lent_plugin.lock();
+        let processor = lent.take_processor(Absence::Ended);
+        drop(lent);
         S::close(&mut self.hosting_data, processor);
     }
 }

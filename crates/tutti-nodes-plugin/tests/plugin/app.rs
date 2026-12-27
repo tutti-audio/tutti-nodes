@@ -386,6 +386,73 @@ impl App {
         });
     }
 
+    /// Loads a plugin whose queue belongs to a graph of its own, then drops that graph.
+    pub(crate) fn load_then_drop_queue<F: Float>(&self, case: &Case) -> usize {
+        let case = case.clone();
+        self.on_main(move |main| {
+            let other = Work::new();
+            let kept = std::mem::replace(&mut main.work, other);
+            let id = main.load::<F>(&case);
+            drop(std::mem::replace(&mut main.work, kept));
+            id
+        })
+    }
+
+    pub(crate) fn save_within(&self, plugin: usize, limit: Duration) -> String {
+        self.on_main(move |main| {
+            let mut reply = main.plugin(plugin).save();
+            match reply.recv_timeout(limit) {
+                Ok(_) => "a state".to_owned(),
+                Err(error) => format!("{error:?}"),
+            }
+        })
+    }
+
+    /// Loads a plugin whose queue nobody serves yet, and returns that queue's graph.
+    pub(crate) fn load_unserved<F: Float>(
+        &self,
+        case: &Case,
+    ) -> (
+        usize,
+        WorkQueue,
+        tutti_nodes_plugin::tutti_graph::Graph<f32>,
+    ) {
+        let case = case.clone();
+        self.on_main(move |main| {
+            let parts = tutti_nodes_plugin::tutti_graph::Graph::<f32>::builder()
+                .workers(0)
+                .build()
+                .expect("a graph");
+            let queue = parts.work;
+            let other = Work {
+                queue: queue.clone(),
+                _graph: tutti_nodes_plugin::tutti_graph::Graph::<f32>::builder()
+                    .workers(0)
+                    .build()
+                    .expect("a graph")
+                    .graph,
+                thread: None,
+            };
+            let kept = std::mem::replace(&mut main.work, other);
+            let id = main.load::<F>(&case);
+            // Its drop would close the queue.
+            std::mem::forget(std::mem::replace(&mut main.work, kept));
+            (id, queue, parts.graph)
+        })
+    }
+
+    pub(crate) fn value_to_text(&self, plugin: usize, id: ParamId) -> Result<String, Error> {
+        self.on_main(move |main| {
+            let mut reply = main.plugin(plugin).value_to_text(id, normalized(0.5));
+            reply.recv_timeout(LIMIT).map_err(|error| {
+                Error::new(
+                    tutti_nodes_plugin::tutti_plugin::ErrorKind::TimedOut,
+                    format!("{error:?}"),
+                )
+            })
+        })
+    }
+
     /// Saves the plugin and drops it, and returns what it recorded.
     pub(crate) fn finish(&self, plugin: usize) -> Saved {
         let state = self.save(plugin);
@@ -419,6 +486,7 @@ trait Loaded {
     fn restore(&self, state: &State) -> Reply<NewerWrites>;
     fn port_configs(&self) -> Vec<PortConfig>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
+    fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String>;
     fn set_layout(&self, layout: Layout) -> Reply<()>;
     fn is_converted_to_f32(&self) -> bool;
     /// Loads it again: in `server` if it is in one.
@@ -482,6 +550,10 @@ macro_rules! loaded {
 
         fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
             self.0.select_port_config(id)
+        }
+
+        fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String> {
+            self.0.value_to_text(id, value)
         }
 
         fn set_layout(&self, layout: Layout) -> Reply<()> {

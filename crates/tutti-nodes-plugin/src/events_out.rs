@@ -15,7 +15,7 @@ pub(crate) struct EventsOut {
     ports: Box<[EventOutput]>,
     /// The events a port takes in a block, which are the events a plugin can write in one call.
     room: usize,
-    sounding: Sounding,
+    sounding: SoundingNotes,
     refused: Losses,
 }
 
@@ -47,13 +47,13 @@ impl Note {
 
 /// The notes the plugin has sounding, as many as fit.
 #[derive(Debug)]
-struct Sounding {
+struct SoundingNotes {
     /// Never longer than `most`, which is allocated.
     notes: Vec<Note>,
     most: usize,
 }
 
-impl Sounding {
+impl SoundingNotes {
     fn new(most: usize) -> Self {
         Self {
             notes: Vec::with_capacity(most),
@@ -113,7 +113,7 @@ impl EventsOut {
         Self {
             ports,
             room: size(capacity.out_events),
-            sounding: Sounding::new(notes),
+            sounding: SoundingNotes::new(notes),
             refused: Losses::ZERO,
         }
     }
@@ -180,7 +180,6 @@ impl EventsOut {
         !self.sounding.notes.is_empty()
     }
 
-    /// Writes a note-off for each note of `port` that is sounding.
     /// The notes sounding on the wires.
     pub(crate) fn sounding(&self) -> &[Note] {
         &self.sounding.notes
@@ -242,7 +241,7 @@ fn port_of(event: &OutEvent<'_>) -> Option<u16> {
 
 /// Writes one event, all of it or nothing, and returns whether it did.
 fn write_event(
-    sounding: &mut Sounding,
+    sounding: &mut SoundingNotes,
     writer: &mut EventWriter<'_>,
     event: &Timed<OutEvent<'_>>,
     spare: &mut usize,

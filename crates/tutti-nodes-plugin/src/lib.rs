@@ -181,6 +181,10 @@ compile_error!(
      counts what it loses for other threads. There is no pure form of it."
 );
 
+/// The atomics [`node_rights`] is built with.
+mod atomic {
+    pub(crate) use std::sync::atomic::{AtomicU64, Ordering};
+}
 mod block;
 mod events;
 mod events_in;
@@ -192,6 +196,7 @@ mod in_process;
 mod in_server;
 mod losses;
 mod node;
+mod node_rights;
 mod param;
 mod params;
 mod plugin;

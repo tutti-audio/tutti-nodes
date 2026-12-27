@@ -20,6 +20,67 @@ use tutti_voice_allocation::{DeviceId, Input, InputReader};
 
 use crate::hosted::Hosted;
 
+/// The most events a node keeps for a plugin it cannot reach.
+const MAX_KEPT_EVENTS: usize = 1024;
+
+/// The events of the blocks in which a node could not reach its plugin, for the next one in which
+/// it can.
+#[derive(Debug)]
+pub(crate) struct KeptEvents {
+    /// Each with the place of its port, in the order they came. It is allocated once.
+    events: Vec<(usize, Ump)>,
+    /// There was no room for one, or more: every sounding note is to be ended.
+    pub(crate) has_overflowed: bool,
+}
+
+impl KeptEvents {
+    pub(crate) fn new(ports: usize) -> Self {
+        Self {
+            events: Vec::with_capacity(if ports == 0 { 0 } else { MAX_KEPT_EVENTS }),
+            has_overflowed: false,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty() && !self.has_overflowed
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.events.clear();
+        self.has_overflowed = false;
+    }
+
+    /// Keeps the events of the block at the node's event inputs `ports`, and returns how many
+    /// there was no room for. After one of those, none is kept: they would come out of order.
+    pub(crate) fn keep<F: Float>(&mut self, ports: &[EventInput], io: &Io<'_, '_, F>) -> u64 {
+        // The graph refuses a node with more ports than this.
+        let mut waiting: ArrayVec<Peekable<_>, MAX_PORTS_PER_KIND> = ports
+            .iter()
+            .map(|&port| io.event_input(port).iter().peekable())
+            .collect();
+        let mut lost = 0;
+        loop {
+            let next = waiting
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(port, events)| Some((events.peek()?.offset, port)))
+                .min();
+            let Some((_, port)) = next else {
+                return lost;
+            };
+            let Some(event) = waiting[port].next() else {
+                return lost;
+            };
+            if self.has_overflowed || self.events.len() == self.events.capacity() {
+                self.has_overflowed = true;
+                lost += 1;
+            } else {
+                self.events.push((port, *event.value));
+            }
+        }
+    }
+}
+
 /// The event inputs of the node.
 #[derive(Debug)]
 pub(crate) struct EventsIn {
@@ -205,7 +266,31 @@ impl EventsIn {
         ports.any(|port| port.converter.has_notes_down())
     }
 
-    /// Forgets the notes, after the plugin was reset.
+    /// Gives the plugin the events of a node that could not give them in their block, all at the
+    /// start of this one, at the frame `start`, and in their order.
+    pub(crate) fn replay<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        kept: &KeptEvents,
+        start: Frame,
+    ) {
+        let now = self.clock.instant(start);
+        for &(port, packet) in &kept.events {
+            if let Some(port) = self.ports.get_mut(port) {
+                port.push(plugin, Timed::new(Samples::ZERO, packet), now);
+            }
+        }
+    }
+
+    /// Takes over the notes sent through `old`, the inputs of the same plugin before its ports
+    /// changed, to end them.
+    pub(crate) fn take_notes_from(&mut self, old: &mut Self) {
+        for (port, old) in self.ports.iter_mut().zip(&mut old.ports) {
+            std::mem::swap(&mut port.sent_notes, &mut old.sent_notes);
+            std::mem::swap(&mut port.converter, &mut old.converter);
+        }
+    }
+
     /// Ends every note the plugin holds, at the frame `at` of its call.
     pub(crate) fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
         for port in &mut self.ports {

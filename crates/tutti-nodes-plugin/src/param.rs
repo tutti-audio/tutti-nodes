@@ -11,7 +11,7 @@ use tutti_units::{Bipolar, Normalized, Samples};
 use crate::hosted::Hosted;
 
 /// How many frames apart the control inputs are read.
-pub(crate) const GRID: usize = 16;
+pub(crate) const GRID_FRAMES: usize = 16;
 
 /// A parameter with a control input, and what the plugin was last given of it.
 #[derive(Debug)]

@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -20,6 +19,7 @@ use tutti_plugin_types::Accepts;
 use tutti_units::{Frame, Normalized};
 
 use crate::block::{NodeBlock, PluginBlock};
+use crate::events_in::KeptEvents;
 use crate::hosting::{Hosting, InServer};
 use crate::param::ParamControl;
 use crate::params::ParamCells;
@@ -242,7 +242,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
         config: PluginNodeConfig,
     ) -> Result<Self, NodeError> {
         let description = shared.description.lock().clone();
-        let ports_and_latency_version = shared.ports_and_latency_version.load(Ordering::Acquire);
+        let ports_and_latency_version = description.ports_and_latency_version;
         let audio_inputs = active_inputs(&description).count();
         let controlled = cells_with_inputs(
             &shared.cells,
@@ -344,9 +344,11 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
         let audio_outputs = outputs.map(|&map| ports.audio_output(map)).collect();
 
         // As the plugin's `PlayingPlugin` took its handles, so that they are the same ports.
-        for _ in &accepts.event_inputs {
-            ports.event_input();
-        }
+        let event_inputs: Box<[_]> = accepts
+            .event_inputs
+            .iter()
+            .map(|_| ports.event_input())
+            .collect();
         let capacity = &setup.capacity;
         let rate = |events: u32| FixedRate::new(events).unwrap_or(FixedRate::MAX);
         let event_outputs: Box<[_]> = (0..activation.ports().event_outputs.len())
@@ -365,6 +367,8 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
         } else {
             usize::try_from(capacity.notes.get()).unwrap_or(usize::MAX)
         };
+        let kept_events = KeptEvents::new(event_inputs.len());
+        shared.rights.add_node(self.ports_and_latency_version);
         let block = PluginBlock {
             shared: Arc::clone(shared),
             node_number: shared.next_node_number(),
@@ -373,6 +377,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
                 limit: self.config.block_limit,
                 audio_inputs,
                 audio_outputs,
+                event_inputs,
                 event_outputs,
                 params,
                 transport,
@@ -384,6 +389,9 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             sounding_notes: Vec::with_capacity(notes),
             written_indices: Vec::with_capacity(shared.cells.len()),
             has_run_plugin: false,
+            kept_events,
+            is_offline: cx.config().mode() == RenderMode::Offline,
+            is_counted: true,
         };
         Ok(ports.finish(block))
     }

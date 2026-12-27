@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use arc_lend::Publisher;
 use tutti_graph_node::{Continuity, RunningReader, RunningWriter, running_gauge};
+use tutti_param::Stamp;
 use tutti_plugin::Format;
 use tutti_plugin::PluginId;
 use tutti_plugin::server::tutti_rt_notify::Notifier;
@@ -20,6 +21,7 @@ use tutti_units::Tail;
 use crate::block::PlayingPlugin;
 use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
+use crate::node_rights::NodeRights;
 use crate::params::ParamCells;
 use crate::plugin::HostedConfig;
 use crate::port_choice::{PortChoice, PortConfigs};
@@ -27,8 +29,15 @@ use crate::port_choice::{PortChoice, PortConfigs};
 /// What a node borrows for a block.
 #[derive(Debug)]
 pub(crate) struct LentPlugin<P> {
-    /// `None` while the plugin restarts, and once it is closed.
+    /// `None` while something else has it for a moment, and for good once its server ended.
     pub(crate) processor: Option<P>,
+    /// Why there is no processor, where there is none.
+    pub(crate) absence: Absence,
+    /// The cells whose values a plugin was not given after all, to be given again. It is never
+    /// longer than the plugin has parameters, which is allocated.
+    pub(crate) refused_values: Vec<usize>,
+    /// The stamp of the last values given, where it is still to be written down.
+    pub(crate) unwritten_stamp: Option<Stamp>,
     pub(crate) playing: PlayingPlugin,
     /// The node that had it last.
     pub(crate) last_node: u64,
@@ -36,6 +45,25 @@ pub(crate) struct LentPlugin<P> {
     /// which is allocated.
     pub(crate) controlled: Vec<usize>,
     pub(crate) running: RunningWriter,
+}
+
+/// Why a [`LentPlugin`] has no processor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Absence {
+    /// The plugin is being deactivated and activated again.
+    Restarting,
+    /// Its background work is giving it its values: a bounded wait.
+    Flushing,
+    /// Its server ended, or it could not be activated again.
+    Ended,
+}
+
+impl<P> LentPlugin<P> {
+    /// Takes the processor, and says why it is gone.
+    pub(crate) fn take_processor(&mut self, absence: Absence) -> Option<P> {
+        self.absence = absence;
+        self.processor.take()
+    }
 }
 
 /// What a plugin was activated with: what a node is made to.
@@ -48,6 +76,8 @@ pub(crate) struct ActivatedPlugin {
     pub(crate) port_configs: PortConfigs,
     /// The plugin takes `f32` alone, and the graph's samples are converted for it.
     pub(crate) is_converted: bool,
+    /// Counts up with each change of the ports or the latency: a node made for another is silent.
+    pub(crate) ports_and_latency_version: u32,
 }
 
 pub(crate) struct SharedPlugin<P> {
@@ -66,12 +96,14 @@ pub(crate) struct SharedPlugin<P> {
     pub(crate) continuity: Continuity,
     /// The nodes prepared so far. 0 is no node.
     node_count: AtomicU64,
-    /// The node that has the right to the plugin.
-    right_holder: AtomicU64,
+    /// Which node plays, and how many there are.
+    pub(crate) rights: NodeRights,
     /// The `HostedPlugin` is gone.
     pub(crate) is_closed: AtomicBool,
-    /// Something for a plugin at rest.
-    pub(crate) is_woken: AtomicBool,
+    /// Something for a plugin at rest. The node clears it.
+    pub(crate) is_node_woken: AtomicBool,
+    /// Something for the background work of a plugin in a server. The work clears it.
+    pub(crate) is_work_woken: AtomicBool,
     /// The notes the plugin holds from its inputs are to be ended: their note-offs will not come.
     pub(crate) must_release_sounding_notes: AtomicBool,
     /// No block gives a written value while a restore runs.
@@ -106,9 +138,13 @@ impl<P> SharedPlugin<P> {
         let (running_writer, running) = running_gauge();
         let tail = Publisher::new(description.activation.tail());
         let controlled = Vec::with_capacity(tutti_graph_node::MAX_PORTS_PER_KIND);
+        let refused_values = Vec::with_capacity(cells.len());
         Self {
             lent_plugin: Mutex::new(LentPlugin {
                 processor: Some(processor),
+                absence: Absence::Restarting,
+                refused_values,
+                unwritten_stamp: None,
                 playing,
                 last_node: 0,
                 controlled,
@@ -123,9 +159,10 @@ impl<P> SharedPlugin<P> {
             tail_publisher: Mutex::new(tail),
             continuity: Continuity::new(),
             node_count: AtomicU64::new(0),
-            right_holder: AtomicU64::new(0),
+            rights: NodeRights::new(),
             is_closed: AtomicBool::new(false),
-            is_woken: AtomicBool::new(false),
+            is_node_woken: AtomicBool::new(false),
+            is_work_woken: AtomicBool::new(false),
             must_release_sounding_notes: AtomicBool::new(false),
             is_restoring: AtomicBool::new(false),
             blocks_run: AtomicU64::new(0),
@@ -142,29 +179,6 @@ impl<P> SharedPlugin<P> {
         self.node_count.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// Gives `node` the right, unless a newer one has it: a plan that has the node was taken.
-    pub(crate) fn take_right(&self, node: u64) {
-        self.right_holder.fetch_max(node, Ordering::AcqRel);
-    }
-
-    /// Whether `node` has the right. With no node that has it, `node` gets it.
-    pub(crate) fn has_right(&self, node: u64) -> bool {
-        match self
-            .right_holder
-            .compare_exchange(0, node, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => true,
-            Err(owner) => owner == node,
-        }
-    }
-
-    /// Gives up the right of `node`, and returns whether it had it.
-    pub(crate) fn give_up_right(&self, node: u64) -> bool {
-        self.right_holder
-            .compare_exchange(node, 0, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
     pub(crate) fn generation(&self) -> Generation {
         Generation::new(self.plugin_change_count.load(Ordering::Acquire))
     }
@@ -178,7 +192,8 @@ impl<P> SharedPlugin<P> {
 
     /// Wakes a node at rest, and the work.
     pub(crate) fn wake_node_and_work(&self) {
-        self.is_woken.store(true, Ordering::Release);
+        self.is_node_woken.store(true, Ordering::Release);
+        self.is_work_woken.store(true, Ordering::Release);
         self.notify_work();
     }
 
@@ -196,33 +211,44 @@ impl<P> SharedPlugin<P> {
         config: &HostedConfig,
         description: ActivatedPlugin,
     ) -> PluginEvent {
-        let (is_new_shape, latency, has_new_ports) = {
-            let mut current = self.description.lock();
-            let (old, new) = (&current.activation, &description.activation);
-            let has_new_ports = old.ports() != new.ports() || old.layout() != new.layout();
-            let is_new_shape = has_new_ports || old.latency() != new.latency();
-            let latency = new.latency();
-            *current = description.clone();
-            (is_new_shape, latency, has_new_ports)
-        };
+        // Under this lock, so that a node reads a description and its version together.
+        let mut current = self.description.lock();
+        let (old, new) = (&current.activation, &description.activation);
+        let has_new_ports = old.ports() != new.ports() || old.layout() != new.layout();
+        let is_new_shape = has_new_ports || old.latency() != new.latency();
+        let latency = new.latency();
+        let version = current.ports_and_latency_version + u32::from(is_new_shape);
+        let mut description = description;
+        description.ports_and_latency_version = version;
+        *current = description.clone();
+        drop(current);
         self.publish_tail(description.activation.tail());
         let mut lent = self.lent_plugin.lock();
         if is_new_shape {
             self.ports_and_latency_version
-                .fetch_add(1, Ordering::AcqRel);
+                .store(version, Ordering::Release);
             // No node made before plays it any more.
-            self.right_holder.store(0, Ordering::Release);
+            self.rights.revoke();
             let (groups, range) = (config.groups, config.bend_range);
             let counters = self.counters.clone();
-            lent.playing = PlayingPlugin::new(&description, groups, range, counters);
+            let mut playing = PlayingPlugin::new(&description, groups, range, counters);
+            playing
+                .events_in
+                .take_notes_from(&mut lent.playing.events_in);
+            lent.playing = playing;
         } else {
             lent.playing.forget_after_restart();
         }
+        self.must_release_sounding_notes
+            .store(true, Ordering::Release);
         lent.processor = Some(processor);
         lent.last_node = 0;
         self.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         drop(lent);
-        self.wake_node_and_work();
+        // Not `wake_node_and_work`: a plugin just activated has nothing for a flush, and one
+        // would have the plugin while a node made for it starts.
+        self.is_node_woken.store(true, Ordering::Release);
+        self.notify_work();
         if is_new_shape {
             PluginEvent::NeedsNewNode {
                 latency,

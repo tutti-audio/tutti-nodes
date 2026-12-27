@@ -2931,6 +2931,7 @@ dependencies = [
  "arrayvec",
  "assert_no_alloc",
  "libtest-mimic",
+ "loom",
  "objc2-foundation",
  "tempfile",
  "thiserror",

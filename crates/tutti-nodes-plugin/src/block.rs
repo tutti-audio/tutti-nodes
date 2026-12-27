@@ -1,15 +1,16 @@
 //! What the node does in a block.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_graph_node::{
-    AudioInput, AudioOutput, EventOutput, EventWriter, FixedRate, Io, MAX_PORTS_PER_KIND, Processor,
+    AudioInput, AudioOutput, EventInput, EventOutput, EventWriter, FixedRate, Io,
+    MAX_PORTS_PER_KIND, Processor,
 };
 use tutti_nodes_control::{Choice, Grid, Ports, Published, SyncedTransport};
 use tutti_param::Stamp;
@@ -21,14 +22,14 @@ use tutti_timeline::Machine;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{Bipolar, Frame, Losses, Normalized, Samples, Semitones, Tail};
 
-use crate::events_in::EventsIn;
+use crate::events_in::{EventsIn, KeptEvents};
 use crate::events_out::{EventsOut, Note, release_all, release_wire};
 use crate::hosted::{Block, BlockLost, Hosted};
 use crate::losses::LossCounters;
-use crate::param::{GRID, ParamControl};
+use crate::param::{GRID_FRAMES, ParamControl};
 use crate::params::WriteRoute;
-use crate::rest::{BlockSeen, Rest};
-use crate::shared_plugin::{ActivatedPlugin, LentPlugin, SharedPlugin};
+use crate::rest::{FinishedBlock, Rest};
+use crate::shared_plugin::{Absence, ActivatedPlugin, LentPlugin, SharedPlugin};
 use crate::song::transport_at;
 
 /// The processor of a [`PluginNode`](crate::PluginNode).
@@ -47,6 +48,12 @@ pub(crate) struct PluginBlock<P> {
     /// The notes this node has sounding on its wires, as of its last block: what it releases where
     /// it cannot have the plugin.
     pub(crate) sounding_notes: Vec<Note>,
+    /// The events of the blocks in which it could not reach the plugin.
+    pub(crate) kept_events: KeptEvents,
+    /// The graph renders offline: a block may wait for the plugin.
+    pub(crate) is_offline: bool,
+    /// It is counted among the plugin's live nodes.
+    pub(crate) is_counted: bool,
     /// The values given to the plugin in this block, to give again if the block is refused.
     pub(crate) written_indices: Vec<usize>,
     /// It has run the plugin since it last lost the right to.
@@ -59,6 +66,7 @@ pub(crate) struct NodeBlock {
     pub(crate) limit: Duration,
     pub(crate) audio_inputs: Box<[AudioInput]>,
     pub(crate) audio_outputs: Box<[AudioOutput]>,
+    pub(crate) event_inputs: Box<[EventInput]>,
     pub(crate) event_outputs: Box<[EventOutput]>,
     pub(crate) params: Vec<ParamControl>,
     pub(crate) transport: SyncedTransport,
@@ -143,10 +151,10 @@ pub(crate) struct CountedLosses {
 }
 
 impl PlayingPlugin {
-    /// Takes note that the plugin was deactivated and activated again: it holds no note, and its
-    /// processor counts from nothing.
+    /// Takes note that the plugin was deactivated and activated again: the notes it sent are
+    /// over, and its processor counts from nothing. It is the same plugin, which may still have
+    /// the keys down that it was sent: its next block ends them.
     pub(crate) fn forget_after_restart(&mut self) {
-        self.events_in.clear();
         self.events_out.end_notes();
         self.counted_losses = CountedLosses::default();
     }
@@ -171,6 +179,9 @@ fn add(counter: &SharedCounterWriter<Losses>, now: Losses, seen: &mut Losses) {
         *seen = now;
     }
 }
+
+/// How long an offline block sleeps before it looks for the plugin again.
+const OFFLINE_RETRY: Duration = Duration::from_micros(50);
 
 /// The most calls of the plugin a block is cut into: one before the queued changes of a transport
 /// and one from each.
@@ -242,7 +253,7 @@ impl PlayingPlugin {
         let events = self.events_in.push(plugin, io, start, &span, place);
 
         let (inputs, mut outputs) = io.audio();
-        for cell in Grid::new(GRID).cells(first, frames) {
+        for cell in Grid::new(GRID_FRAMES).cells(first, frames) {
             let at = cell.range.start;
             for param in &mut node.params {
                 if cell.on_grid || param.is_unsent() {
@@ -285,7 +296,7 @@ impl PlayingPlugin {
         let sent = self
             .events_out
             .write(&self.output, io, Samples::new(span.start));
-        self.rest.count_block(BlockSeen {
+        self.rest.count_block(FinishedBlock {
             status: ran.ok(),
             frames,
             // Kept awake while an input may go silent.
@@ -377,6 +388,49 @@ impl<P> PluginBlock<P> {
         );
     }
 
+    /// Keeps the events of a block in which the plugin is out of reach for a moment.
+    fn keep_events<F: Float>(&mut self, io: &Io<'_, '_, F>) {
+        let lost = self.kept_events.keep(&self.node.event_inputs, io);
+        if lost > 0 {
+            self.shared.counters.input.add(Losses::lost(lost));
+        }
+    }
+
+    /// Returns the lent plugin, or `None` where something else has it. An offline block waits for
+    /// it, and for a flush to give the processor back.
+    fn borrow_plugin<'a>(
+        &self,
+        shared: &'a SharedPlugin<P>,
+    ) -> Option<MutexGuard<'a, LentPlugin<P>>> {
+        loop {
+            match shared.lent_plugin.try_lock() {
+                Some(lent)
+                    if !self.is_offline
+                        || lent.processor.is_some()
+                        || lent.absence != Absence::Flushing =>
+                {
+                    return Some(lent);
+                }
+                None if !self.is_offline => return None,
+                // Not `lock`, which a debug build refuses on a thread that renders.
+                _ => std::thread::sleep(OFFLINE_RETRY),
+            }
+        }
+    }
+
+    /// Counts the node out of the plugin's live ones, once.
+    fn leave(&mut self) {
+        if std::mem::take(&mut self.is_counted)
+            && self
+                .shared
+                .rights
+                .remove_node(self.ports_and_latency_version)
+        {
+            // Nobody plays it: what was written waits for its work from here.
+            self.shared.notify_work();
+        }
+    }
+
     /// Takes the plugin over from another node: what that one's control inputs did to it is
     /// undone.
     fn take_over_plugin<F: Float>(
@@ -392,8 +446,8 @@ impl<P> PluginBlock<P> {
                     amount: Bipolar::default(),
                 };
                 plugin.modulation(Timed::new(Samples::ZERO, none));
-                if let Some(mut reader) = cells.write_reader.try_lock() {
-                    reader.writes.resend(index);
+                if lent.refused_values.len() < lent.refused_values.capacity() {
+                    lent.refused_values.push(index);
                 }
             }
         }
@@ -405,14 +459,35 @@ impl<P> PluginBlock<P> {
     }
 
     /// Gives the plugin the values the app wrote, and returns the stamp after them.
-    fn push_written_values<F: Float>(&mut self, plugin: &mut impl Hosted<F>) -> Option<Stamp> {
+    fn push_written_values<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        refused_values: &mut Vec<usize>,
+        unwritten_stamp: &mut Option<Stamp>,
+    ) -> Option<Stamp> {
         let cells = &self.shared.cells;
         self.written_indices.clear();
-        // A restore replaces the values: those written meanwhile come after it.
+        let mut reader = if self.is_offline {
+            loop {
+                match cells.write_reader.try_lock() {
+                    Some(reader) => break reader,
+                    None => std::thread::sleep(OFFLINE_RETRY),
+                }
+            }
+        } else {
+            cells.write_reader.try_lock()?
+        };
+        // A restore replaces the values: those written meanwhile come after it. Looked at under
+        // the lock, which the restore takes after it says so.
         if self.shared.is_restoring.load(Ordering::Acquire) {
             return None;
         }
-        let mut reader = cells.write_reader.try_lock()?;
+        if let Some(stamp) = unwritten_stamp.take() {
+            reader.sent_stamp = stamp;
+        }
+        for index in refused_values.drain(..) {
+            reader.writes.resend(index);
+        }
         let (controlled, params) = (&self.controlled_cells, &mut self.node.params);
         let written_indices = &mut self.written_indices;
         reader.writes.drain(|index, value| {
@@ -457,7 +532,7 @@ impl<P> PluginBlock<P> {
             self.release_sounding_notes(io);
             return self.silence(io);
         }
-        if !shared.has_right(self.node_number) {
+        if !shared.rights.has(self.node_number) {
             // Another node plays the plugin. The notes this one sent it get no note-off from
             // here again.
             if std::mem::take(&mut self.has_run_plugin) {
@@ -468,40 +543,74 @@ impl<P> PluginBlock<P> {
             self.release_sounding_notes(io);
             return self.silence(io);
         }
-        let Some(mut lent) = shared.lent_plugin.try_lock() else {
-            // Taken for a moment, to restart it or to give it values.
+        let Some(mut lent) = self.borrow_plugin(&shared) else {
+            // Taken for a moment: its events wait for the next block.
+            self.keep_events(io);
             shared.counters.blocks.add(Losses::lost(1));
             return self.silence(io);
         };
+        // Looked at again under the lock: a plugin that changed meanwhile is another one.
+        if shared.ports_and_latency_version.load(Ordering::Acquire)
+            != self.ports_and_latency_version
+        {
+            drop(lent);
+            self.kept_events.clear();
+            self.release_sounding_notes(io);
+            return self.silence(io);
+        }
         let LentPlugin {
             processor,
+            absence,
+            refused_values,
+            unwritten_stamp,
             playing,
             last_node,
             controlled,
             running,
         } = &mut *lent;
         let Some(plugin) = processor.as_mut() else {
-            // The plugin restarts, or its server ended: its notes end here, once.
-            self.release_sounding_notes(io);
-            playing.events_out.forget();
+            match absence {
+                // A flush is over before long, and the plugin's notes go on.
+                Absence::Flushing => self.keep_events(io),
+                // It restarts: its notes end here, once.
+                Absence::Restarting => {
+                    self.keep_events(io);
+                    self.release_sounding_notes(io);
+                    playing.events_out.forget();
+                }
+                Absence::Ended => {
+                    self.kept_events.clear();
+                    self.release_sounding_notes(io);
+                    playing.events_out.forget();
+                }
+            }
             return self.silence(io);
         };
         if *last_node != self.node_number {
             let mut borrowed = LastNodeRecord {
                 last_node,
                 controlled,
+                refused_values: &mut *refused_values,
             };
             self.take_over_plugin(plugin, &mut borrowed);
         }
         self.has_run_plugin = true;
-        shared.is_woken.store(false, Ordering::Release);
+        shared.is_node_woken.store(false, Ordering::Release);
         if shared
             .must_release_sounding_notes
             .swap(false, Ordering::AcqRel)
         {
             playing.events_in.release(plugin, Samples::ZERO);
         }
-        let stamp = self.push_written_values(plugin);
+        if !self.kept_events.is_empty() {
+            playing.events_in.replay(plugin, &self.kept_events, start);
+            // A note-off may be among what there was no room for.
+            if self.kept_events.has_overflowed {
+                playing.events_in.release(plugin, Samples::ZERO);
+            }
+            self.kept_events.clear();
+        }
+        let stamp = self.push_written_values(plugin, refused_values, unwritten_stamp);
         playing.rest.set_tail(tail);
         let has_run_plugin = playing.process(&mut self.node, plugin, calls, io);
         self.sounding_notes.clear();
@@ -509,24 +618,26 @@ impl<P> PluginBlock<P> {
         self.sounding_notes
             .extend(playing.events_out.sounding().iter().copied().take(room));
         running.set(shared.generation(), start);
-        drop(lent);
-        shared.blocks_run.fetch_add(1, Ordering::Release);
+        // What the lock of the values does not give now stays due, in the next block.
         match stamp {
             // The plugin may not have what a refused block had: give it again.
             _ if !has_run_plugin => {
-                if let Some(mut reader) = shared.cells.write_reader.try_lock() {
-                    for &index in &self.written_indices {
-                        reader.writes.resend(index);
-                    }
-                }
+                let room = refused_values.capacity() - refused_values.len();
+                refused_values.extend(self.written_indices.iter().copied().take(room));
             }
             Some(stamp) if !self.written_indices.is_empty() => {
-                if let Some(mut reader) = shared.cells.write_reader.try_lock() {
-                    reader.sent_stamp = stamp;
+                match shared.cells.write_reader.try_lock() {
+                    Some(mut reader) => reader.sent_stamp = stamp,
+                    None => *unwritten_stamp = Some(stamp),
                 }
-                shared.notify_work();
             }
             _ => {}
+        }
+        let has_sent = !self.written_indices.is_empty();
+        drop(lent);
+        shared.blocks_run.fetch_add(1, Ordering::Release);
+        if has_sent {
+            shared.notify_work();
         }
     }
 }
@@ -535,6 +646,7 @@ impl<P> PluginBlock<P> {
 struct LastNodeRecord<'a> {
     last_node: &'a mut u64,
     controlled: &'a mut Vec<usize>,
+    refused_values: &'a mut Vec<usize>,
 }
 
 impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
@@ -545,6 +657,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     /// The node is removed: the notes on its wires end here, and those sounding in the plugin in
     /// the plugin's next block, whichever node runs it.
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
+        self.leave();
         self.silence(io);
         self.release_sounding_notes(io);
         if let Some(mut lent) = self.shared.lent_plugin.try_lock()
@@ -552,7 +665,8 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         {
             lent.playing.events_out.forget();
         }
-        if self.shared.give_up_right(self.node_number) && std::mem::take(&mut self.has_run_plugin) {
+        if self.shared.rights.give_up(self.node_number) && std::mem::take(&mut self.has_run_plugin)
+        {
             self.shared
                 .must_release_sounding_notes
                 .store(true, Ordering::Release);
@@ -569,22 +683,25 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     }
 
     fn adopted(&mut self, _: Generation) {
-        self.shared.take_right(self.node_number);
+        self.shared.rights.take(self.node_number);
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        if self.node.transport.wakes(first, frames) || self.tail.written() {
+        if self.node.transport.wakes(first, frames)
+            || self.tail.written()
+            || !self.kept_events.is_empty()
+        {
             return true;
         }
         let shared = &self.shared;
         let is_gone = shared.is_closed.load(Ordering::Acquire)
             || shared.ports_and_latency_version.load(Ordering::Acquire)
                 != self.ports_and_latency_version;
-        if is_gone || !shared.has_right(self.node_number) {
+        if is_gone || !shared.rights.has(self.node_number) {
             return !self.sounding_notes.is_empty();
         }
         (shared.cells.has_writes() && !shared.is_restoring.load(Ordering::Acquire))
-            || shared.is_woken.load(Ordering::Acquire)
+            || shared.is_node_woken.load(Ordering::Acquire)
             || shared.lent_plugin.try_lock().is_some_and(|mut lent| {
                 lent.last_node != self.node_number
                     || lent.processor.as_mut().is_some_and(P::has_pending)
@@ -596,7 +713,8 @@ impl<P> Drop for PluginBlock<P> {
     /// A node dropped without a final call, as with its whole graph, leaves notes sounding in the
     /// plugin. Off the audio thread.
     fn drop(&mut self) {
-        if self.shared.give_up_right(self.node_number) && self.has_run_plugin {
+        self.leave();
+        if self.shared.rights.give_up(self.node_number) && self.has_run_plugin {
             self.shared
                 .must_release_sounding_notes
                 .store(true, Ordering::Release);
