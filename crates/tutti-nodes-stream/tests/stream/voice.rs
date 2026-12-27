@@ -2,17 +2,24 @@
 //! arrive, the bound on open files and what one failed file leaves of the rest. The frame `i` of
 //! every file is `i as i16`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::{Arc, MutexGuard};
+use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use tutti_buffers::{ChannelCount, SampleFormat};
+use tutti_graph_node::tutti_rt_notify::{Notifier, Notifiers};
+use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
+use tutti_nodes_stream::Window;
 use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+use tutti_nodes_stream::tutti_graph_node;
 use tutti_nodes_stream::{
-    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource,
+    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource, VoiceWork,
+    VoiceWorkHandle,
 };
 use tutti_rt_lock::Mutex;
 use tutti_units::{Amplitude, Frame, Samples, Seconds};
@@ -133,6 +140,10 @@ impl VoiceSource for Source {
 
     fn name(&self, sample: SampleId) -> Option<u32> {
         (!lock(&self.files).gone.contains(&sample.sample)).then_some(sample.sample)
+    }
+
+    fn name_text(name: &u32) -> Cow<'_, str> {
+        format!("file {name}").into()
     }
 
     fn open(&self, sample: SampleId) -> Result<(File, SampleFormat), Broken> {
@@ -326,6 +337,192 @@ fn no_more_files_are_open_than_asked_and_every_voice_is_read() {
     for v in 0..5 {
         assert!(rig.has(v, v as u32, RESIDENT..45_000 + 2 * LEAD), "{v}");
     }
+}
+
+/// Work that drops the pages at its first step, as a processor dropped while a step runs does, and
+/// counts its steps.
+struct Before {
+    pages: Option<VoicePages<Voice>>,
+    steps: Arc<Mutex<u32>>,
+}
+
+impl BackgroundWork for Before {
+    fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
+        Due::After {
+            wait: Duration::from_secs(1),
+            runs_out: None,
+        }
+    }
+
+    fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
+        *self.steps.lock() += 1;
+        self.pages = None;
+        Ok(())
+    }
+}
+
+/// A work over the rig's feeder, with what it runs first and its handle.
+struct Run {
+    work: VoiceWork<Source, Before>,
+    handle: VoiceWorkHandle,
+    /// The pages, unless the work before the feeder has them.
+    pages: Option<VoicePages<Voice>>,
+    steps: Arc<Mutex<u32>>,
+    files: Arc<Mutex<Files>>,
+    notifier: Notifier,
+}
+
+impl Run {
+    fn new(rig: Rig, drops_the_pages: bool) -> Self {
+        let Rig {
+            feeder,
+            pages,
+            files,
+        } = rig;
+        let (notifiers, _tick) = Notifiers::new();
+        let (notifier, _listener) = notifiers.notifier();
+        let steps = Arc::default();
+        let (first_pages, pages) = if drops_the_pages {
+            (Some(pages), None)
+        } else {
+            (None, Some(pages))
+        };
+        let first = Before {
+            pages: first_pages,
+            steps: Arc::clone(&steps),
+        };
+        let handle = VoiceWorkHandle::default();
+        let work = VoiceWork::new(first, feeder, &handle, notifier.clone());
+        Self {
+            work,
+            handle,
+            pages,
+            steps,
+            files,
+            notifier,
+        }
+    }
+
+    fn pages(&mut self) -> &mut VoicePages<Voice> {
+        self.pages.as_mut().expect("the pages")
+    }
+
+    fn due(&mut self) -> Due {
+        let mut cx = WorkContext::new(Frame::ZERO, &self.notifier);
+        self.work.due(&mut cx)
+    }
+
+    fn step(&mut self) -> Result<(), WorkError> {
+        let mut cx = WorkContext::new(Frame::ZERO, &self.notifier);
+        self.work.step(&mut cx)
+    }
+
+    /// Steps while the work is due at once, with no install, and returns the names of what failed.
+    fn serve(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        for _ in 0..1_000 {
+            if !matches!(self.due(), Due::Now { .. }) {
+                return failed;
+            }
+            if let Err(error) = self.step() {
+                let fault = error.get_ref().downcast_ref::<Fault<Broken>>();
+                assert!(matches!(fault, Some(Fault::Source(_))), "{error:?}");
+                failed.push(error.name().expect("a name").to_owned());
+            }
+        }
+        panic!("the work did not come to rest");
+    }
+}
+
+/// A file that fails is reported once with its name, and once more where it fails again after a
+/// retry.
+#[test]
+fn a_failed_file_is_reported_once_by_its_name() {
+    let mut run = Run::new(Rig::new(2), false);
+    lock(&run.files).broken.extend([0, 1]);
+    for v in 0..2 {
+        run.pages().state(v, Some(voice(v as u32, 45_000)));
+    }
+    let mut failed = run.serve();
+    failed.sort_unstable();
+    assert_eq!(failed, ["file 0", "file 1"]);
+    assert!(run.serve().is_empty());
+    run.handle.retry();
+    let mut failed = run.serve();
+    failed.sort_unstable();
+    assert_eq!(failed, ["file 0", "file 1"]);
+}
+
+/// The pages say once that they have sent something, and the work is then due at once until its
+/// next step, so that whoever runs it can be woken.
+#[test]
+fn what_the_pages_send_makes_the_work_due() {
+    let mut run = Run::new(Rig::new(1), false);
+    assert!(!run.pages().take_sent());
+    assert!(matches!(run.due(), Due::After { runs_out: None, .. }));
+    run.pages().state(0, Some(voice(0, 45_000)));
+    assert!(run.pages().take_sent());
+    assert!(!run.pages().take_sent(), "once");
+    // It has read nothing yet, so it cannot say how long the pages last.
+    assert_eq!(
+        run.due(),
+        Due::Now {
+            runs_out: Seconds::ZERO
+        }
+    );
+    run.serve();
+    assert!(matches!(run.due(), Due::After { runs_out: None, .. }));
+}
+
+/// With every page of a voice sent and not yet answered, the work waits to be woken and says how
+/// long the pages last; the answers make it due.
+#[test]
+fn a_work_with_no_slot_to_fill_waits_for_the_answers() {
+    let mut run = Run::new(Rig::new(1), false);
+    run.pages().state(0, Some(voice(0, 45_000)));
+    run.serve();
+    // The voice takes one sample after another: each takes slots whose swaps nothing answers,
+    // until the next has none.
+    for sample in 1..=Window::SLOTS as u32 {
+        run.pages().state(0, Some(voice(sample, 45_000)));
+        run.serve();
+    }
+    let due = run.due();
+    assert!(
+        matches!(
+            due,
+            Due::After {
+                runs_out: Some(_),
+                ..
+            }
+        ),
+        "{due:?}"
+    );
+    run.pages().install();
+    assert!(matches!(run.due(), Due::Now { .. }), "{:?}", run.due());
+}
+
+/// Once the pages are gone the feeder's buffers are, and the work is done.
+#[test]
+fn a_work_without_pages_is_done_and_takes_no_bytes() {
+    let mut run = Run::new(Rig::new(1), false);
+    run.pages().state(0, Some(voice(0, 45_000)));
+    run.serve();
+    assert!(run.handle.page_bytes() > 0);
+    run.pages = None;
+    run.step().expect("nothing fails");
+    assert_eq!(run.handle.page_bytes(), 0);
+    assert_eq!(run.due(), Due::Done);
+}
+
+/// Pages dropped between the work before and the feeder, in one step: that work is stepped once
+/// more, so that it sees the processor gone.
+#[test]
+fn a_processor_gone_during_a_step_has_the_work_before_stepped_again() {
+    let mut run = Run::new(Rig::new(1), true);
+    run.step().expect("nothing fails");
+    assert_eq!(*run.steps.lock(), 2);
+    assert_eq!(run.due(), Due::Done);
 }
 
 /// A file that does not open is named once and left, and the others arrive. `retry` opens it

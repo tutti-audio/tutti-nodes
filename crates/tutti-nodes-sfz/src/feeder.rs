@@ -5,6 +5,7 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use tutti_buffers::{Float, SampleFormat};
@@ -184,6 +185,10 @@ impl VoiceSource for SfzSource {
             .bank()
             .sample_path(sample)
             .cloned()
+    }
+
+    fn name_text(name: &Text) -> Cow<'_, str> {
+        name.to_string_lossy()
     }
 
     fn open(&self, sample: SampleId) -> Result<(Self::File, SampleFormat), OpenSampleError> {

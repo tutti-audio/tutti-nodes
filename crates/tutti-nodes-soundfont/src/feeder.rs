@@ -5,6 +5,7 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use tutti_buffers::SampleFormat;
@@ -134,6 +135,10 @@ impl VoiceSource for BankSource {
 
     fn name(&self, sample: SampleId) -> Option<Name> {
         self.find(sample.instrument)?.sample_name(sample).cloned()
+    }
+
+    fn name_text(name: &Name) -> Cow<'_, str> {
+        name.as_text().to_string_lossy()
     }
 
     fn open(&self, sample: SampleId) -> Result<(SampleFile, SampleFormat), OpenSampleError> {

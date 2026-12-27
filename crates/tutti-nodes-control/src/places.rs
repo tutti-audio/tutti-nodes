@@ -543,6 +543,44 @@ impl<T: Send + Sync + 'static> ReplacerWork<T> {
         let places = published.places.iter().flatten();
         places.chain(&state.waiting).cloned().collect()
     }
+
+    /// Brings `list` up to [`kept`](Self::kept), and returns whether it changed.
+    ///
+    /// Values no longer kept leave it, and new ones are added at its end, so the newest is last.
+    /// A value in both keeps its place. It locks and allocates.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_nodes_control::PlaceSource;
+    ///
+    /// let (source, replacer) = PlaceSource::new(Arc::new("piano"));
+    /// let work = source.work();
+    /// let mut list = Vec::new();
+    /// assert!(work.update_kept(&mut list));
+    /// assert!(!work.update_kept(&mut list));
+    ///
+    /// replacer.set(Arc::new("organ"));
+    /// assert!(work.update_kept(&mut list));
+    /// assert_eq!(list, [Arc::new("organ")]);
+    /// ```
+    pub fn update_kept(&self, list: &mut Vec<Arc<T>>) -> bool {
+        let among = |all: &[Arc<T>], one: &Arc<T>| all.iter().any(|other| Arc::ptr_eq(other, one));
+        let kept = self.kept();
+        let is_same = kept.iter().all(|value| among(list, value))
+            && list.iter().all(|value| among(&kept, value));
+        if is_same {
+            return false;
+        }
+        list.retain(|value| among(&kept, value));
+        for value in kept {
+            if !among(list, &value) {
+                list.push(value);
+            }
+        }
+        true
+    }
 }
 
 impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {

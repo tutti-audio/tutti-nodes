@@ -277,3 +277,32 @@ fn a_value_set_again_is_kept() {
     assert!(rig.kept(&first));
     assert!(rig.work.kept().iter().any(|kept| Arc::ptr_eq(kept, &first)));
 }
+
+/// A list brought up to the kept values has the newest at its end, though its place is not the
+/// last one, and keeps the order of those it had.
+#[test]
+fn a_list_of_kept_values_takes_new_ones_at_its_end() {
+    let [first, second, third] = [1, 2, 3].map(Arc::new);
+    let mut rig = Rig::new(&first);
+    let mut reader = rig.reader(2).unwrap();
+    let mut list = Vec::new();
+    let (old, _) = block(&mut reader, &[]);
+    assert!(rig.work.update_kept(&mut list));
+    assert_eq!(list, [Arc::clone(&first)]);
+
+    // A voice keeps the first, and the second is let in beside it.
+    rig.replacer.set(Arc::clone(&second));
+    let (new, _) = block(&mut reader, &[old]);
+    assert!(rig.work.update_kept(&mut list));
+    assert_eq!(list, [Arc::clone(&first), Arc::clone(&second)]);
+    assert!(!rig.work.update_kept(&mut list));
+
+    // The first's voice ends, so the third goes to its place, ahead of the second's.
+    block(&mut reader, &[new]);
+    serve(&mut rig.work);
+    block(&mut reader, &[new]);
+    rig.replacer.set(Arc::clone(&third));
+    block(&mut reader, &[new]);
+    assert!(rig.work.update_kept(&mut list));
+    assert_eq!(list, [second, third]);
+}

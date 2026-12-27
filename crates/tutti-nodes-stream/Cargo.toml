@@ -25,6 +25,8 @@ tutti-units.workspace = true
 tutti-buffers = { workspace = true, features = ["audioadapter"] }
 # `Fft`, the synchronous resampler of the conversion.
 rubato = { workspace = true, features = ["fft_resampler"] }
+# `BackgroundWork`, which the work of a node's voices is, and the notifier that wakes it.
+tutti-graph-node.workspace = true
 # The `Error` derive of the error types.
 thiserror.workspace = true
 # The pages, the slots and the plan of what to load of the feeder.
@@ -37,6 +39,8 @@ rtrb.workspace = true
 tutti-rt-panic.workspace = true
 # The latest-per-voice cells a voice states what it reads through.
 tutti-rt-seqlock.workspace = true
+# The lock a node's work and handle share.
+tutti-rt-lock.workspace = true
 # `Zeroable`, the state of a voice that reads nothing.
 bytemuck.workspace = true
 
@@ -58,8 +62,6 @@ wav = ["dep:tutti-wav"]
 serde = ["tutti-dsp-sample/serde"]
 
 [dev-dependencies]
-# The lock of what a test shares.
-tutti-rt-lock.workspace = true
 # The `serde` feature's tests.
 serde.workspace = true
 serde_json.workspace = true
