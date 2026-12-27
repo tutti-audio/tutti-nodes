@@ -13,7 +13,7 @@ use tutti_units::Frame;
 
 type SharedWork = Arc<Mutex<Option<Box<dyn BackgroundWork>>>>;
 
-/// A clip whose work goes to a [`Feeder`] in place of the graph.
+/// A clip whose work goes to a [`ClipFeeder`] in place of the graph.
 pub(crate) struct HandFedClip {
     clip: Clip,
     work: SharedWork,

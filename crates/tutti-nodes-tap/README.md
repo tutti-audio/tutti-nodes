@@ -9,7 +9,7 @@ Record what an audio graph plays, or read the notes it sends, from outside the a
 - Take MIDI events out of the graph, to send or to save.
 - Every sample and event is stamped with the moment it is played.
 - A reader that falls behind loses data, and can tell how much. The audio never waits.
-- `read_from` gives a recording without holes: silence stands where sound was lost, so the rest stays in its place.
+- `read_from` writes silence where sound was lost, so what follows stays at its output frame.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 

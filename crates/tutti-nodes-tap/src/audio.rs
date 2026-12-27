@@ -61,7 +61,7 @@ struct Mark {
 /// # Latency, tail and idle
 ///
 /// The tap adds no latency and has no tail. It never rests, since a skipped block would be an
-/// unmarked hole in the recording.
+/// unmarked gap in the recording.
 ///
 /// # Preparing it again
 ///
@@ -346,7 +346,7 @@ impl<F: Float> AudioTapReader<F> {
     /// Moves the oldest recorded frames into `into`, and says where they belong.
     ///
     /// It fills at most the length of `into`, and stops at a break in the recording, so one
-    /// [`Span`] never crosses a hole. Call it until it stops returning [`Pull::Ready`]. The rest of
+    /// [`Span`] never crosses a gap. Call it until it stops returning [`Pull::Ready`]. The rest of
     /// `into` is left as it was, and an `into` of no frames gets [`Pull::Starved`].
     ///
     /// # Panics
@@ -404,17 +404,17 @@ impl<F: Float> AudioTapReader<F> {
         })
     }
 
-    /// Writes the recording from output frame `from` on into `into`, without a hole: the first
-    /// frame of `into` is frame `from`, and where the tap has no sound there is silence.
+    /// Writes the recording from output frame `from` on into `into`, leaving no frame out: the
+    /// first frame of `into` is frame `from`, and where the tap has no sound there is silence.
     ///
     /// This is the call for a recording that must stay in its place, such as one written to a
     /// file beside other tracks. Call it with where you got to, which is `from` plus
-    /// [`Filled::frames`], until it stops returning [`Pull::Ready`].
+    /// [`TapRead::frames`], until it stops returning [`Pull::Ready`].
     ///
     /// It returns [`Pull::Starved`] while nothing is known about frame `from` yet, and
     /// [`Pull::Ended`] once the tap is gone and nothing from `from` on is left. Frames that it has
     /// gone past are dropped: a later call that asks for them gets silence. The frames of `into`
-    /// past [`Filled::frames`] are left as they were.
+    /// past [`TapRead::frames`] are left as they were.
     ///
     /// Where the output frame goes back, as after a plugin in the graph loses latency, the frames
     /// for an output frame that was read already are dropped.
@@ -430,7 +430,7 @@ impl<F: Float> AudioTapReader<F> {
     ///
     /// ```
     /// use tutti_buffers::{ChannelMap, PlanesBuf};
-    /// use tutti_nodes_tap::{AudioTap, Filled, Pull};
+    /// use tutti_nodes_tap::{AudioTap, TapRead, Pull};
     /// use tutti_units::{Frame, Samples};
     /// # use tutti_graph_node::testing::NodeRig;
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -444,18 +444,18 @@ impl<F: Float> AudioTapReader<F> {
     ///
     /// rig.audio_input_mut(signal).plane_mut(0)[..6].fill(1.0);
     /// rig.run(Samples::new(6), at(Frame::ZERO))?;
-    /// let Pull::Ready(filled) = reader.read_from(next, buffer.as_planes_mut()) else {
+    /// let Pull::Ready(read) = reader.read_from(next, buffer.as_planes_mut()) else {
     ///     panic!("six frames are known");
     /// };
-    /// assert_eq!(filled, Filled { frames: Samples::new(6), lost: Samples::new(2) });
+    /// assert_eq!(read, TapRead { frames: Samples::new(6), lost: Samples::new(2) });
     /// assert_eq!(buffer.as_planes().plane(0)[..6], [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
-    /// next += filled.frames;
+    /// next += read.frames;
     ///
     /// rig.run(Samples::new(2), at(next))?;
-    /// let Pull::Ready(filled) = reader.read_from(next, buffer.as_planes_mut()) else {
+    /// let Pull::Ready(read) = reader.read_from(next, buffer.as_planes_mut()) else {
     ///     panic!("two more frames were recorded");
     /// };
-    /// assert_eq!(filled, Filled { frames: Samples::new(2), lost: Samples::ZERO });
+    /// assert_eq!(read, TapRead { frames: Samples::new(2), lost: Samples::ZERO });
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn read_from(&mut self, from: Frame, mut into: PlanesMut<'_, F>) -> Pull<TapRead> {

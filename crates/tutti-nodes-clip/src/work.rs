@@ -18,8 +18,8 @@ use crate::check::{LoadedAudio, PreparedConfig, PublishedConfig};
 use crate::config::ClipFloat;
 use crate::processor::{TransportRoll, transport_to_prepare_for};
 use crate::reopening::ReopeningSource;
+use crate::source_spans::spans_read;
 use crate::streamed::{READ_MARGIN_FRAMES, StoppedNeeds, StreamState};
-use crate::wanted::spans_read;
 
 /// What a streamed clip reads: its source at the graph's rate.
 pub(crate) type ResampledClipSource<F> = ResampledSource<F, ReopeningSource<F>>;
@@ -67,7 +67,7 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) transport: TransportSource,
     pub(crate) values: Published<PublishedConfig<F>>,
     pub(crate) cues: Published<Box<[Beat]>>,
-    /// Where the node is: see [`Paged`](crate::material::Paged).
+    /// Where the node is: see [`AudioInPages`](crate::frame_source::AudioInPages).
     pub(crate) node_position: Gauge<u64>,
     /// What a stopped node needs to be prepared.
     pub(crate) stopped_needs: Publisher<Option<StoppedNeeds>>,
@@ -100,7 +100,7 @@ pub(crate) struct ClipWork<F: ClipFloat> {
     /// The source frames each place playback can jump to reads.
     jump_target_spans: Vec<Vec<Range<Samples>>>,
     last_plan: Option<LastPlan>,
-    /// The output frame up to which everything wanted has been sent, under `planned`.
+    /// The output frame up to which everything wanted has been sent, under `last_plan`.
     sent_until: Option<u64>,
     next_step: NextStep,
     /// The frames the node had missed when it was last filled.
@@ -379,7 +379,7 @@ impl<F: ClipFloat> ClipWork<F> {
     /// it happens.
     fn take_step(&mut self) -> Result<(), WorkError> {
         if self.parts.stream_state.take_retry() {
-            // A panic of a source is caught by `Reopening`, so this is not refused.
+            // A panic of a source is caught by `ReopeningSource`, so this is not refused.
             let _ = self.parts.feeder.retry();
             self.last_plan = None;
         }

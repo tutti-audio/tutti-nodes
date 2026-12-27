@@ -1,5 +1,5 @@
-//! What a streamed clip wants loaded: the frames of its source that a span of output frames
-//! reads, under a transport.
+//! The frames of its source that a clip reads for a span of output frames, under a transport.
+//!
 //!
 //! The span is cut where a path through the source may break: at the transport's runs, where the
 //! clip opens and where its map goes on to another segment. Between two cuts the position moves on
@@ -20,9 +20,9 @@ use tutti_units::{Frame, ReadPosition, Samples};
 const MAX_PIECES_PER_PLAN: usize = 8192;
 
 /// Adds to `spans` the stored frames that `clip` reads at the output frames `frames` under
-/// `transport`, and past each cut for the [`AHEAD`] frames the old side of a jump runs on, in
-/// the order they are needed. Returns the frame it got to: the end of `frames`, or short of it
-/// where they are cut into more than [`PIECES`] pieces.
+/// `transport`, and past each cut for the [`COMPOSE_AHEAD_FRAMES`] frames the old side of a jump
+/// runs on, in the order they are needed. Returns the frame it got to: the end of `frames`, or
+/// short of it where they are cut into more than [`PIECES`] pieces.
 pub(crate) fn spans_read<F: Float>(
     transport: &Transport,
     clip: &PreparedConfig<F, LoadedAudio<F>>,

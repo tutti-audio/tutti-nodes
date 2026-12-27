@@ -229,7 +229,7 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 "latency"
             }
         };
-        // Some before the last one's fade is done, and some before a bridge is.
+        // Some before the last one's fade is done, and some before a unit-step fill is.
         let gap = [63, 900, 3_000, 3_000][random.below(4) as usize];
         rig.to(rig.frame() + 1 + random.below(gap) as usize);
         let out = rig.mono_out();

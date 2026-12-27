@@ -259,7 +259,7 @@ pub(crate) fn states_along_transport<F: Float, A>(
     }
 }
 
-/// [`place`] under `transport` as if nothing were queued.
+/// [`states_along_transport`] under `transport` as if nothing were queued.
 fn states_without_queued<F: Float, A>(
     transport: &Transport,
     clip: Option<&PreparedConfig<F, A>>,
@@ -311,7 +311,7 @@ struct FrameClock<'a> {
     beats: BeatSource<'a>,
 }
 
-/// The beats of a [`Clock`]'s frames.
+/// The beats of a [`FrameClock`]'s frames.
 enum BeatSource<'a> {
     /// A run's own.
     Run(&'a Run),
@@ -343,7 +343,7 @@ impl FrameClock<'_> {
     }
 }
 
-/// [`place`] for the frames of one [`Clock`], from `begin`.
+/// [`states_along_transport`] for the frames of one [`FrameClock`], from `begin`.
 fn states_on_clock<F: Float, A>(
     view: &mut TempoView<'_>,
     clock: &FrameClock<'_>,
@@ -484,7 +484,7 @@ pub(crate) fn next_path_break<F: Float, A>(
     }
     let rate = 1.0 / seconds_per_frame;
     let start_seconds = run.seconds_at(frames.start).get();
-    // As `place_stretch` counts them, from the run's first frame.
+    // As `states_on_clock` counts them, from the run's first frame.
     let frame_of = |seconds: Seconds| {
         ((seconds.get() - start_seconds) * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64
     };

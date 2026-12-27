@@ -46,9 +46,9 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// time the graph passes a hop edge of its own, from the moment it knows
 /// where the clip next sounds: stopped, from the transport's beat; rolling, ahead of the clip's
 /// start or of a loop's wrap into it. A clip has to be in the graph
-/// [`lead`](Self::lead) frames before it sounds, or it is bridged.
+/// [`lead`](Self::lead) frames before it sounds, or it is filled at unit step.
 ///
-/// ## Bridged starts
+/// ## Starts at unit step
 ///
 /// Where a clip has to sound and its vocoder is not primed for it, no block primes it: after a
 /// seek of a rolling transport [not known far enough ahead](#jumps-while-it-sounds), a change of
@@ -57,17 +57,18 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// clip that came too late. The source itself is played at unit step from where the position is,
 /// at its own pitch and with every attack whole, while the vocoder primes for a frame a few hops
 /// on; there the two are crossfaded onto the position, linearly with gains summing to 1, over
-/// [`CLIP_FADE`](crate::CLIP_FADE). So a bridged start has no stretch in it: at the default
-/// window and hop the bridge is 768 frames, 16 ms at 48 kHz, after which a clip at speed 2 has
-/// skipped 16 ms of its source, one at speed 4 48 ms, and one at speed 0.5 plays 8 ms of it a
-/// second time. At speed 1 it is heard as a plain clip. Each counts as a
-/// [late priming](crate::ClipLosses::late_primings). Another seek before the bridge ends
-/// places the source at its target at once, so a dragged playhead is heard as the source in pieces
-/// at its own pitch. A clip that starts inside a bridge starts on its own first sample.
+/// [`CLIP_FADE`](crate::CLIP_FADE). The source played so is the *unit-step fill*. Such a start
+/// has no stretch in it: at the default
+/// window and hop the unit-step fill is 768 frames, 16 ms at 48 kHz, after which a clip at speed 2
+/// has skipped 16 ms of its source, one at speed 4 48 ms, and one at speed 0.5 plays 8 ms of it a
+/// second time. At speed 1 it is heard as a plain clip. Each counts as a [unprepared
+/// start](crate::ClipLosses::unprepared_starts). Another seek before the unit-step fill ends places
+/// the source at its target at once, so a dragged playhead is heard as the source in pieces at its
+/// own pitch. A clip that starts inside a unit-step fill starts on its own first sample.
 ///
 /// A clip whose pages are not in after a seek is silent, its frames counted as missing, and is
-/// bridged from the first frame whose pages are in, at the position of that frame.
-/// A queued seek primed for in time avoids the bridge.
+/// filled at unit step from the first frame whose pages are in, at the position of that frame.
+/// A queued seek primed for in time avoids the unit-step fill.
 ///
 /// This is this crate's design, not a published method: a time stretcher in real time leaves the
 /// frames before its first output to its caller.
@@ -77,21 +78,21 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// A clip has a second vocoder for the jumps of the position that are known ahead: a queued seek
 /// ([`At`](tutti_timeline::At) a frame, a beat or a line), a loop's wrap and a jump of the time
 /// map. It is primed for the place jumped to while the first sounds, and the two are crossfaded on
-/// the frame of the jump as a clip that follows its speed splices it: no bridge, and no attack
-/// lost. Priming takes [`lead`](Self::lead) frames of blocks, so a jump known later than that, as a
-/// seek for the next block, or one that follows another sooner, as jumps of a map closer than the
-/// lead, is bridged as above. Where playback wraps sooner than a priming takes, as in a loop
-/// shorter than the lead, the bridge goes on: the source plays at unit step, not stretched, until
-/// playback is out of it.
+/// the frame of the jump as a clip that follows its speed splices it: no unit-step fill, and no
+/// attack lost. Priming takes [`lead`](Self::lead) frames of blocks, so a jump known later than
+/// that, as a seek for the next block, or one that follows another sooner, as jumps of a map closer
+/// than the lead, is filled at unit step as above. Where playback wraps sooner than a priming
+/// takes, as in a loop shorter than the lead, the unit-step fill goes on: the source plays at unit
+/// step, not stretched, until playback is out of it.
 ///
 /// A jump of the time map is a segment that does not start where the one before it ended in the
 /// source. A warp marker that only changes the speed is no jump: it is stretched through, with no
-/// second vocoder and no bridge, however close the markers are.
+/// second vocoder and no unit-step fill, however close the markers are.
 ///
 /// The second vocoder has buffers of its own from the start, whether or not a jump ever comes, and
 /// works only while it primes: a clip that primes for a jump costs about two while it does.
 ///
-/// A locate then a roll is primed before it sounds, and has no bridge.
+/// A locate then a roll is primed before it sounds, and has no unit-step fill.
 ///
 /// ## Changes that move what is read
 ///
@@ -109,15 +110,15 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// would have to go back is taken where the last one was, until the path is past it. While a drag
 /// is followed, what is heard is behind it by about what it moves in a window.
 ///
-/// Any other change is bridged, and a tempo dragged with such a change at every block is heard as
-/// the source for all of the drag, at its own pitch and level and not stretched. The source read
-/// is not placed on the path again at each change. It reads on from where it was placed for a
-/// bridge's length, or until the path is further from it than a bridge's length covers at the
-/// path's speed, or a bridge's length at speeds under 1: so it lags or leads the position by no
-/// more than 768 source frames at speeds up to 1, and 3 072 at speed 4, at the default window and
-/// hop. A seek, a loop's wrap, a jump of the time map, a clip moved and other audio place it at
-/// once. Within two bridges' lengths of the drag's end the clip is stretched again. At speeds
-/// near four a hop of the path is nearly a window, and a small drag forward is bridged.
+/// Any other change is filled at unit step, and a tempo dragged with such a change at every block
+/// is heard as the source for all of the drag, at its own pitch and level and not stretched. The
+/// source read is not placed on the path again at each change. It reads on from where it was placed
+/// for a fill's length, or until the path is further from it than a fill's length covers at the
+/// path's speed, or a fill's length at speeds under 1: so it lags or leads the position by no more
+/// than 768 source frames at speeds up to 1, and 3 072 at speed 4, at the default window and hop. A
+/// seek, a loop's wrap, a jump of the time map, a clip moved and other audio place it at once.
+/// Within two fills' lengths of the drag's end the clip is stretched again. At speeds near four a
+/// hop of the path is nearly a window, and a small drag forward is filled at unit step.
 ///
 ///
 /// # Examples
@@ -228,8 +229,8 @@ impl VocoderSettings {
     /// blocks are `max_block` frames at most. It is the same at every speed, with transients kept:
     /// about 4000 frames at the default.
     ///
-    /// A clip that comes later is [bridged](Self#bridged-starts) and counted as a
-    /// late priming. A queued seek needs this notice too. A locate then a play needs no lead:
+    /// A clip that comes later is [filled at unit step](Self#starts-at-unit-step) and counted as a
+    /// unprepared start. A queued seek needs this notice too. A locate then a play needs no lead:
     /// [`is_ready`](crate::ClipControls::is_ready) says when it is primed.
     ///
     /// # Examples

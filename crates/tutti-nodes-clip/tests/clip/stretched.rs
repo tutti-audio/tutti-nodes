@@ -36,9 +36,9 @@ fn rig(at: Transport, value: ClipValue) -> Stretched {
     rig
 }
 
-/// The frames a bridge lasts at the default window and hop: the five frames that lie over the
-/// first output, two a hop.
-const BRIDGE: usize = 768;
+/// The frames a unit-step fill lasts at the default window and hop: the five frames that lie over
+/// the first output, two a hop.
+const UNIT_STEP_FILL_FRAMES: usize = 768;
 
 /// The frames of the source of most tests.
 const FRAMES: usize = 40_000;
@@ -170,10 +170,10 @@ fn a_click_lands_where_the_map_puts_it() {
 
 /// A clip given its value [`lead`](VocoderSettings::lead) frames before it sounds is primed in
 /// time at every speed and offset: at speed 1 it is the source. One given it just before is
-/// bridged and counted: the source at unit step from its first frame, whatever its speed, and
-/// after the bridge at speed 1 the source still.
+/// filled at unit step and counted: the source at unit step from its first frame, whatever its
+/// speed, and after the unit-step fill at speed 1 the source still.
 #[test]
-fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
+fn a_clip_given_its_lead_primes_in_time_and_one_without_is_filled_at_unit_step() {
     let start = 24_000;
     let lead = settings().lead(Samples::new(64)).get();
     let render = |rate: f64, index: u32, given: usize| {
@@ -183,7 +183,7 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
             .set(value(rough, 1.0).with_map(speed(rate)))
             .unwrap();
         rig.to(start + 4_000);
-        let late = rig.handle.readings.late_primings.get().lost;
+        let late = rig.handle.readings.unprepared_starts.get().lost;
         (late, rig.mono_out()[start..].to_vec())
     };
     for rate in [0.25, 1.0, 2.0, 4.0] {
@@ -192,7 +192,7 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
             assert_eq!(late, 0, "speed {rate}, offset {index}");
             let (late, hurried) = render(rate, index, start - 100);
             assert_eq!(late, 1, "speed {rate}, offset {index}");
-            near(&hurried, 0..BRIDGE, 1e-6, rough);
+            near(&hurried, 0..UNIT_STEP_FILL_FRAMES, 1e-6, rough);
             if rate == 1.0 {
                 near(&timely, 0..4_000, 2e-3, rough);
                 near(&hurried, 0..4_000, 2e-3, rough);
@@ -202,7 +202,7 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
 }
 
 /// Stopped on a beat, a clip is prepared once it has primed, which takes blocks; then playback
-/// rolls, and it is on its source from that frame: at the head of the clip, in its middle and at
+/// rolls, and it is on its source from that frame: at the vocoder of the clip, in its middle and at
 /// speed 4. How long the locate took changes no bit.
 #[test]
 fn after_a_locate_the_first_frame_is_already_right() {
@@ -219,7 +219,7 @@ fn after_a_locate_the_first_frame_is_already_right() {
             let roll = rig.frame();
             rig.roll_at(beat);
             rig.to(roll + 8_000);
-            assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
+            assert_eq!(rig.handle.readings.unprepared_starts.get().lost, 0);
             rig.mono_out()[roll..].to_vec()
         };
         let out = render(lead);
@@ -250,21 +250,21 @@ fn a_locate_before_the_clip_primes_for_its_start() {
     let roll = rig.frame();
     rig.roll_at(0.5);
     rig.to(roll + 6_000);
-    assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, 0);
     let out = &rig.mono_out()[roll..];
     near(out, 0..500, 1e-12, |_| 0.0);
     near(out, 500..6_000, 2e-3, |n| rough(n - 500));
 }
 
-/// Other audio set while the clip sounds is bridged, counted, and joined with no step.
+/// Other audio set while the clip sounds is filled at unit step, counted, and joined with no step.
 #[test]
-fn other_audio_is_bridged_and_joined() {
+fn other_audio_is_filled_at_unit_step_and_joined() {
     let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
     rig.to(10_000);
-    let late = rig.handle.readings.late_primings.get().lost;
+    let late = rig.handle.readings.unprepared_starts.get().lost;
     rig.handle.set(value(|n| tone(n + 16), 0.0)).unwrap();
     rig.to(14_000);
-    assert_eq!(rig.handle.readings.late_primings.get().lost, late + 1);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, late + 1);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 10_064..14_000, 2e-3, |n| tone(n + 16));
 }
@@ -303,9 +303,9 @@ fn no_splice_steps() {
     let mut looping = rig(looped(playing(0, 0.0), 0.0, wraps_at), value_of());
     looping.to(64);
     // The clip was due at once, with no lead.
-    let late = looping.handle.readings.late_primings.get();
+    let late = looping.handle.readings.unprepared_starts.get();
     looping.to(25_000);
-    assert_eq!(looping.handle.readings.late_primings.get(), late);
+    assert_eq!(looping.handle.readings.unprepared_starts.get(), late);
     assert!(largest_step(looping.mono_out()) < STEP);
 
     // One value, so that the new gain is all that changes.
@@ -339,10 +339,14 @@ fn a_new_tempo_from_the_playhead_primes_nothing() {
         let value = value(tone, 0.0).with_map(beat_map(0.5));
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(10_000);
-        let late = rig.handle.readings.late_primings.get();
+        let late = rig.handle.readings.unprepared_starts.get();
         rig.command(tempo_from(beat, 150.0));
         rig.to(20_000);
-        assert_eq!(rig.handle.readings.late_primings.get(), late, "from {from}");
+        assert_eq!(
+            rig.handle.readings.unprepared_starts.get(),
+            late,
+            "from {from}"
+        );
         assert!(largest_step(rig.mono_out()) < STEP, "from {from}");
     }
 }
@@ -425,28 +429,28 @@ fn drag(rig: &mut Stretched, rate: f64, bpm: &mut f64, moved: f64) -> f64 {
 
 /// What is heard of a clip of [`sweep`] under a tempo dragged, new at every block of 64, down for
 /// half of 400 blocks and up again: it keeps its level with no step, and every 1024 frames what is
-/// heard is within `near` source frames of what is read. Then the drag ends, and two bridges'
-/// lengths on it is within 500 frames of the path and nothing bridges any more. Returns the
-/// bridges the drag made.
+/// heard is within `near` source frames of what is read. Then the drag ends, and two unit-step
+/// fills' lengths on it is within 500 frames of the path and nothing unit-step fills any more.
+/// Returns the unit-step fills the drag made.
 #[track_caller]
 fn heard_through_a_drag(rate: f64, moved: f64, near: f64) -> u64 {
     let mut rig = swept(rate);
-    let late = rig.handle.readings.late_primings.get().lost;
+    let late = rig.handle.readings.unprepared_starts.get().lost;
     let (mut bpm, mut read) = (120.0, Vec::new());
     for block in 0..400 {
         let moved = if block < 200 { moved } else { -moved };
         read.push(drag(&mut rig, rate, &mut bpm, moved));
         rig.block(64);
     }
-    let bridges = rig.handle.readings.late_primings.get().lost - late;
+    let fills = rig.handle.readings.unprepared_starts.get().lost - late;
     // The path at the drag's end, which it goes on from at its speed.
     let end = read[399] + 64.0 * rate * 120.0 / bpm;
     let ended = rig.frame();
-    rig.to(ended + 2 * BRIDGE + 1024);
-    let at_rest = rig.handle.readings.late_primings.get();
-    rig.to(ended + 2 * BRIDGE + 4096);
+    rig.to(ended + 2 * UNIT_STEP_FILL_FRAMES + 1024);
+    let at_rest = rig.handle.readings.unprepared_starts.get();
+    rig.to(ended + 2 * UNIT_STEP_FILL_FRAMES + 4096);
     assert_eq!(
-        rig.handle.readings.late_primings.get(),
+        rig.handle.readings.unprepared_starts.get(),
         at_rest,
         "{rate} {moved}"
     );
@@ -465,13 +469,13 @@ fn heard_through_a_drag(rate: f64, moved: f64, near: f64) -> u64 {
         let off = heard(out, at, middle(rate)) - read[block];
         assert!(off.abs() < near, "{rate} {moved}: {off} off at {at}");
     }
-    let since = 2 * BRIDGE + 2048;
+    let since = 2 * UNIT_STEP_FILL_FRAMES + 2048;
     let off = heard(out, ended + since, middle(rate)) - (end + since as f64 * rate * 120.0 / bpm);
     assert!(
         off.abs() < 500.0,
         "{rate} {moved}: {off} off after the drag"
     );
-    bridges
+    fills
 }
 
 /// From frame `from` on, `out` is a tone of [`slow_tone`]'s pitch and level with no step.
@@ -503,31 +507,32 @@ fn dragged(map: impl Into<ClipMap>) -> Stretched {
 
 /// A tempo dragged, new at every block, whose moves leave the path's advance over a hop between
 /// none and a window: the vocoder follows it, forward and back, slow and fast, with nothing
-/// bridged, and what is heard is where the path is.
+/// filled at unit step, and what is heard is where the path is.
 #[test]
-fn a_tempo_drag_is_followed_without_a_bridge() {
+fn a_tempo_drag_is_followed_without_a_unit_step_fill() {
     // The speed of the clip, and the source frames a block's change moves what is read by.
     for (rate, moved) in [(0.5, 16.0), (0.5, 30.0), (2.0, 16.0), (2.0, 100.0)] {
-        let bridges = heard_through_a_drag(rate, moved, 1500.0);
-        assert_eq!(bridges, 0, "{rate} {moved}");
+        let fills = heard_through_a_drag(rate, moved, 1500.0);
+        assert_eq!(fills, 0, "{rate} {moved}");
     }
 }
 
-/// A tempo dragged past what a vocoder follows, a path that runs backwards among them, is bridged:
-/// the source is heard at its own pitch and level, no further from the path than a bridge's length
-/// covers at its speed, and it is stretched again within two bridges' lengths of the drag's end.
+/// A tempo dragged past what a vocoder follows, a path that runs backwards among them, is filled at
+/// unit step: the source is heard at its own pitch and level, no further from the path than a
+/// fill's length covers at its speed, and it is stretched again within two fills' lengths of the
+/// drag's end.
 #[test]
 fn a_drag_past_what_a_vocoder_follows_is_heard_as_the_source_on_its_path() {
     for (rate, moved) in [(0.5, 200.0), (1.0, 300.0), (2.0, 300.0), (4.0, 100.0)] {
-        let ceiling = BRIDGE as f64 * f64::max(rate, 1.0);
-        let bridges = heard_through_a_drag(rate, moved, ceiling + 1500.0);
-        assert!(bridges > 0, "{rate} {moved}");
+        let ceiling = UNIT_STEP_FILL_FRAMES as f64 * f64::max(rate, 1.0);
+        let fills = heard_through_a_drag(rate, moved, ceiling + 1500.0);
+        assert!(fills > 0, "{rate} {moved}");
     }
 }
 
 /// At speeds where a hop of the path is nearly a window, any drag forward takes the vocoder
-/// past one, and is bridged: tones that no hop is a whole number of periods of keep their level
-/// and their periods.
+/// past one, and is filled at unit step: tones that no hop is a whole number of periods of keep
+/// their level and their periods.
 #[test]
 fn a_drag_of_a_fast_clip_keeps_level_and_pitch() {
     for period in [100.0, 77.0] {
@@ -561,22 +566,22 @@ fn a_drag_of_a_fast_clip_keeps_level_and_pitch() {
     }
 }
 
-/// A tempo dragged that moves nothing read now is never bridged: a clip in beats under any
-/// tempo, and a clip in seconds under a drag of a tempo point ahead of the playhead or of points
-/// put at it.
+/// A tempo dragged that moves nothing read now is never filled at unit step: a clip in beats under
+/// any tempo, and a clip in seconds under a drag of a tempo point ahead of the playhead or of
+/// points put at it.
 #[test]
-fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
+fn a_tempo_drag_that_moves_nothing_read_fills_nothing() {
     // 120 up to 140 beats a minute and back, a block at a time.
     let bpm = |block: usize| 140.0 - (block as f64 - 200.0).abs() / 10.0;
     for slope in [0.25, 1.0] {
         let mut rig = dragged(beat_map(slope));
-        let late = rig.handle.readings.late_primings.get();
+        let late = rig.handle.readings.unprepared_starts.get();
         for block in 0..400 {
             rig.command(tempo(bpm(block)));
             rig.block(64);
         }
         assert_eq!(
-            rig.handle.readings.late_primings.get(),
+            rig.handle.readings.unprepared_starts.get(),
             late,
             "beats at {slope}"
         );
@@ -584,7 +589,7 @@ fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
     }
     for at_the_playhead in [false, true] {
         let mut rig = dragged(speed(0.5));
-        let late = rig.handle.readings.late_primings.get();
+        let late = rig.handle.readings.unprepared_starts.get();
         let mut points = vec![(0.0, 120.0)];
         for block in 0..400 {
             if at_the_playhead {
@@ -598,7 +603,7 @@ fn a_tempo_drag_that_moves_nothing_read_bridges_nothing() {
             rig.block(64);
         }
         assert_eq!(
-            rig.handle.readings.late_primings.get(),
+            rig.handle.readings.unprepared_starts.get(),
             late,
             "{at_the_playhead}"
         );
@@ -627,21 +632,21 @@ fn to_and_fro(block: usize) -> f64 {
 }
 
 /// A clip of [`struck`] at speed 2 in seconds, playing from beat 32, after 20 000 frames and 9
-/// blocks of [`to_and_fro`], so that it is bridged.
+/// blocks of [`to_and_fro`], so that it is filled at unit step.
 fn struck_in_a_drag(attacks: Vec<usize>) -> (Stretched, ClipAudio<f32>) {
     let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| struck(&attacks, n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
     let value = ClipValue::new(audio.clone(), layout, Beat::new(0.0)).with_map(speed(2.0));
     let mut rig = rig(playing(0, 32.0), value);
     rig.to(20_000);
-    let late = rig.handle.readings.late_primings.get().lost;
+    let late = rig.handle.readings.unprepared_starts.get().lost;
     for block in 0..9 {
         rig.command(tempo(to_and_fro(block)));
         rig.block(64);
     }
     assert!(
-        rig.handle.readings.late_primings.get().lost > late,
-        "bridged by the drag"
+        rig.handle.readings.unprepared_starts.get().lost > late,
+        "filled at unit step by the drag"
     );
     (rig, audio)
 }
@@ -836,12 +841,12 @@ fn a_new_gain_primes_nothing() {
     let value = ClipValue::new(audio, layout, Beat::new(0.0));
     let mut rig = rig(playing(0, 0.0), value.clone());
     rig.to(8_000);
-    let late = rig.handle.readings.late_primings.get();
+    let late = rig.handle.readings.unprepared_starts.get();
     rig.handle
         .set(value.with_gain(tutti_units::Gain::new(0.5)))
         .unwrap();
     rig.to(16_000);
-    assert_eq!(rig.handle.readings.late_primings.get(), late);
+    assert_eq!(rig.handle.readings.unprepared_starts.get(), late);
 }
 
 /// Before its start and past its end a clip's frames are made of the source its path would have
@@ -887,24 +892,24 @@ fn off_its_window_the_path_keeps_its_speed() {
 fn a_locate_while_rolling_is_joined() {
     let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
     rig.to(10_016);
-    let late = rig.handle.readings.late_primings.get().lost;
+    let late = rig.handle.readings.unprepared_starts.get().lost;
     // A quarter of a period on in the source from where it was.
     rig.roll_at(10_032.0 / BEAT as f64);
     rig.to(14_000);
     assert!(largest_step(rig.mono_out()) < STEP);
     near(rig.mono_out(), 11_200..14_000, 2e-3, |n| tone(n + 16));
-    assert_eq!(rig.handle.readings.late_primings.get().lost, late + 1);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, late + 1);
 }
 
 /// A change of the graph's latency moves the output frames on or back under a playing clip: it is
 /// joined with no step, within what the vocoder has made or past it.
 #[test]
 fn a_skip_of_the_output_frames_is_joined() {
-    // Each is bridged, within what the vocoder has made or past it.
+    // Each is filled at unit step, within what the vocoder has made or past it.
     for skipped in [16, 4_112, -16, -4_080] {
         let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
         rig.to(10_016);
-        let late = rig.handle.readings.late_primings.get().lost;
+        let late = rig.handle.readings.unprepared_starts.get().lost;
         rig.skip(skipped);
         rig.to(14_000);
         assert!(largest_step(rig.mono_out()) < STEP, "{skipped}");
@@ -912,7 +917,7 @@ fn a_skip_of_the_output_frames_is_joined() {
             tone((n as i64 + skipped) as usize)
         });
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost - late,
+            rig.handle.readings.unprepared_starts.get().lost - late,
             1,
             "{skipped}"
         );
@@ -948,14 +953,19 @@ fn a_seek_keeps_the_attack_at_its_target() {
             let beat = clip_start + target as f64 / rate / BEAT as f64;
             rig.roll_at(beat);
             rig.to(at + 2_000);
-            near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
-                rough(target + n - at)
-            });
+            near(
+                rig.mono_out(),
+                at + 64..at + UNIT_STEP_FILL_FRAMES,
+                1e-6,
+                |n| rough(target + n - at),
+            );
             // Then the vocoder has taken over: at another speed it is the source no longer.
             if rate != 1.0 {
-                let after = &rig.mono_out()[at + BRIDGE + 64..at + BRIDGE + 320];
+                let after = &rig.mono_out()
+                    [at + UNIT_STEP_FILL_FRAMES + 64..at + UNIT_STEP_FILL_FRAMES + 320];
                 let step = after.iter().enumerate();
-                let off = step.map(|(k, x)| (x - rough(target + BRIDGE + 64 + k)).abs());
+                let off =
+                    step.map(|(k, x)| (x - rough(target + UNIT_STEP_FILL_FRAMES + 64 + k)).abs());
                 assert!(off.fold(0.0, f64::max) > 0.05, "speed {rate}");
             }
         }
@@ -963,7 +973,7 @@ fn a_seek_keeps_the_attack_at_its_target() {
 }
 
 /// A clip that starts just after a seek's target starts on its own first frame, with its own first
-/// sample, as far into the bridge as it lies.
+/// sample, as far into the unit-step fill as it lies.
 #[test]
 fn a_clip_that_starts_after_a_seek_starts_on_its_first_sample() {
     let at = 10_000;
@@ -975,16 +985,19 @@ fn a_clip_that_starts_after_a_seek_starts_on_its_first_sample() {
         rig.roll_at(2.0 - 200.0 / BEAT as f64);
         rig.to(at + 2_000);
         near(rig.mono_out(), at..at + 200, 1e-12, |_| 0.0);
-        near(rig.mono_out(), at + 200..at + 200 + BRIDGE, 1e-6, |n| {
-            rough(n - at - 200)
-        });
+        near(
+            rig.mono_out(),
+            at + 200..at + 200 + UNIT_STEP_FILL_FRAMES,
+            1e-6,
+            |n| rough(n - at - 200),
+        );
     }
 }
 
 /// Where the vocoder takes over, at a speed other than 1, two places of the source are joined by
 /// the clip's own law, linear with gains summing to 1: the level does not rise over the sides'.
 #[test]
-fn a_bridge_is_joined_without_a_rise() {
+fn a_unit_step_fill_is_joined_without_a_rise() {
     for offset in 0..8 {
         let mut rig = rig_of(playing(0, 0.0), settings(), offset);
         rig.handle
@@ -993,16 +1006,17 @@ fn a_bridge_is_joined_without_a_rise() {
         rig.to(10_000);
         rig.roll_at(0.5 + f64::from(offset) / 3_000.0);
         rig.to(13_000);
-        let joined = &rig.mono_out()[10_000 + BRIDGE..10_000 + BRIDGE + 64];
+        let joined =
+            &rig.mono_out()[10_000 + UNIT_STEP_FILL_FRAMES..10_000 + UNIT_STEP_FILL_FRAMES + 64];
         assert!(joined.iter().all(|x| x.abs() < 0.5 * 1.02), "{offset}");
         assert!(largest_step(rig.mono_out()) < STEP, "{offset}");
     }
 }
 
-/// A loop that wraps while a bridge lasts takes the source back with it, and the wrap is spliced
-/// as a plain clip's is.
+/// A loop that wraps while a unit-step fill lasts takes the source back with it, and the wrap is
+/// spliced as a plain clip's is.
 #[test]
-fn a_wrap_under_a_bridge_is_followed_and_spliced() {
+fn a_wrap_under_a_unit_step_fill_is_followed_and_spliced() {
     // Half a period past a whole number of them, so that the wrap turns the tone over.
     let round = 20_000;
     let region = round as f64 / BEAT as f64;
@@ -1013,17 +1027,20 @@ fn a_wrap_under_a_bridge_is_followed_and_spliced() {
     let target = round - 300;
     rig.command(loop_of(Some((0.0, region))));
     rig.roll_at(target as f64 / BEAT as f64);
-    rig.to(10_000 + BRIDGE);
+    rig.to(10_000 + UNIT_STEP_FILL_FRAMES);
     assert!(largest_step(rig.mono_out()) < STEP);
-    near(rig.mono_out(), 10_364..10_000 + BRIDGE, 1e-6, |n| {
-        tone(n - 10_300)
-    });
+    near(
+        rig.mono_out(),
+        10_364..10_000 + UNIT_STEP_FILL_FRAMES,
+        1e-6,
+        |n| tone(n - 10_300),
+    );
 }
 
-/// Once the vocoder has taken over from a bridge it looks for transients again: a click later in
-/// the source comes through whole, not spread over a window.
+/// Once the vocoder has taken over from a unit-step fill it looks for transients again: a click
+/// later in the source comes through whole, not spread over a window.
 #[test]
-fn a_bridge_looks_for_transients_once_it_is_over() {
+fn after_a_unit_step_fill_transients_are_looked_for_again() {
     let (at, click, rate) = (10_000, 20_000, 0.5);
     let value = value(|n| if n == click { 1.0 } else { 0.0 }, 0.0).with_map(speed(rate));
     let mut rig = rig(playing(0, 0.0), value);
@@ -1037,10 +1054,10 @@ fn a_bridge_looks_for_transients_once_it_is_over() {
     assert!(peak > 0.9, "{peak}");
 }
 
-/// Seeks a few milliseconds apart, as of a dragged playhead: each starts a bridge anew, and
+/// Seeks a few milliseconds apart, as of a dragged playhead: each starts a unit-step fill anew, and
 /// after its splice the source is read from its own target.
 #[test]
-fn seeks_inside_a_bridge_each_start_another_from_their_own_target() {
+fn seeks_inside_a_unit_step_fill_each_start_another_from_their_own_target() {
     for rate in [0.5, 2.0] {
         let value = value(rough, 0.0).with_map(speed(rate));
         let mut rig = rig(playing(0, 0.0), value);
@@ -1059,21 +1076,21 @@ fn seeks_inside_a_bridge_each_start_another_from_their_own_target() {
     }
 }
 
-/// A loop shorter than a bridge wraps under it without starting another: the count is of
-/// bridges, one for one seek.
+/// A loop shorter than a unit-step fill wraps under it without starting another: the count is of
+/// unit-step fills, one for one seek.
 #[test]
-fn a_loop_shorter_than_a_bridge_is_one_bridge() {
+fn a_loop_shorter_than_a_unit_step_fill_is_one_fill() {
     let region = 600.0 / BEAT as f64;
     for rate in [0.5, 1.0, 2.0, 4.0] {
         let value = value(tone, 0.0).with_map(speed(rate));
         let mut rig = rig(looped(playing(0, 0.0), 0.0, region), value);
         rig.to(5_000);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         rig.command(loop_of(Some((0.0, region))));
         rig.roll_at(100.0 / BEAT as f64);
         rig.to(10_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost - before,
+            rig.handle.readings.unprepared_starts.get().lost - before,
             1,
             "speed {rate}"
         );
@@ -1081,26 +1098,30 @@ fn a_loop_shorter_than_a_bridge_is_one_bridge() {
 }
 
 /// A seek of a rolling transport, which keeps its roll frame, that is not known long enough
-/// ahead to be primed for is bridged, whether it takes effect at once or was queued: the source
-/// is read from the target, its attacks whole. So is a seek to the place the transport is on.
+/// ahead to be primed for is filled at unit step, whether it takes effect at once or was queued:
+/// the source is read from the target, its attacks whole. So is a seek to the place the transport
+/// is on.
 #[test]
-fn a_seek_known_late_is_bridged() {
+fn a_seek_known_late_is_filled_at_unit_step() {
     let at = 10_048;
     for rate in [0.5, 2.0] {
         for (notice, target) in [(0, 4_000), (512, 4_000), (0, (at as f64 * rate) as usize)] {
             let value = value(rough, 0.0).with_map(speed(rate));
             let mut rig = rig(playing(0, 0.0), value);
             let beat = target as f64 / rate / BEAT as f64;
-            // The start, which came unprimed, is a bridge of its own.
+            // The start, which came unprimed, is a unit-step fill of its own.
             rig.to(at - notice);
-            let before = rig.handle.readings.late_primings.get().lost;
+            let before = rig.handle.readings.unprepared_starts.get().lost;
             seek_at(&mut rig, beat, at);
             rig.to(at + 2_000);
-            let bridges = rig.handle.readings.late_primings.get().lost - before;
-            assert_eq!(bridges, 1, "{rate} {notice} {target}");
-            near(rig.mono_out(), at + 64..at + BRIDGE, 1e-6, |n| {
-                rough(target + n - at)
-            });
+            let fills = rig.handle.readings.unprepared_starts.get().lost - before;
+            assert_eq!(fills, 1, "{rate} {notice} {target}");
+            near(
+                rig.mono_out(),
+                at + 64..at + UNIT_STEP_FILL_FRAMES,
+                1e-6,
+                |n| rough(target + n - at),
+            );
         }
     }
 }
@@ -1130,8 +1151,8 @@ fn lands(out: &[f64], frame: usize, context: &str) {
     );
 }
 
-/// A seek queued the clip's lead ahead is primed for while the old place sounds: no bridge, and
-/// the attacks at the target are where the map puts them.
+/// A seek queued the clip's lead ahead is primed for while the old place sounds: no unit-step fill,
+/// and the attacks at the target are where the map puts them.
 #[test]
 fn a_queued_seek_is_primed_for() {
     let at = 20_010;
@@ -1141,11 +1162,11 @@ fn a_queued_seek_is_primed_for() {
         let value = value(click, 0.0).with_map(speed(rate));
         let mut rig = rig(playing(0, 0.0), value);
         rig.to(5_000);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         seek_at(&mut rig, target as f64 / rate / BEAT as f64, at);
         rig.to(at + 5_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before,
             "speed {rate}"
         );
@@ -1157,8 +1178,8 @@ fn a_queued_seek_is_primed_for() {
     }
 }
 
-/// The wraps of a loop inside a clip are primed for: no bridge at any of them, and the attacks
-/// after each are kept.
+/// The wraps of a loop inside a clip are primed for: no unit-step fill at any of them, and the
+/// attacks after each are kept.
 #[test]
 fn a_wrap_is_primed_for() {
     // The loop starts a quarter of a beat in and is half a beat long.
@@ -1170,10 +1191,10 @@ fn a_wrap_is_primed_for() {
         let region = (0.25, 0.75);
         let mut rig = rig(looped(playing(0, 0.0), region.0, region.1), value);
         rig.to(5_000);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         rig.to(to + 3 * (to - from) + 5_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before,
             "speed {rate}"
         );
@@ -1186,7 +1207,8 @@ fn a_wrap_is_primed_for() {
 
 /// What a clip was primed for does not come: a queued seek that another overtakes, that a new
 /// tempo moves, that the transport stops before, or a loop that is off before it wraps. The clip
-/// is where the transport then is, bridged where that is a jump it had not the time to prime for.
+/// is where the transport then is, filled at unit step where that is a jump it had not the time to
+/// prime for.
 #[test]
 fn a_prepared_jump_that_does_not_come_is_given_up() {
     let at = 20_010;
@@ -1203,20 +1225,26 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
 
     // Overtaken by a seek at once, elsewhere; the queued one still comes, and is primed again.
     let mut moved = start();
-    let before = moved.handle.readings.late_primings.get().lost;
+    let before = moved.handle.readings.unprepared_starts.get().lost;
     moved.seek(beat(4_000));
     moved.to(at - 1_000);
-    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
+    assert_eq!(
+        moved.handle.readings.unprepared_starts.get().lost,
+        before + 1
+    );
     near(moved.mono_out(), at - 1_936..at - 1_300, 1e-6, |n| {
         rough(4_000 + n - (at - 2_000))
     });
 
     // Another seek queued in its place, on an earlier frame and too late to prime for.
     let mut moved = start();
-    let before = moved.handle.readings.late_primings.get().lost;
+    let before = moved.handle.readings.unprepared_starts.get().lost;
     seek_at(&mut moved, beat(8_000), at - 1_500);
     moved.to(at - 1_000);
-    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
+    assert_eq!(
+        moved.handle.readings.unprepared_starts.get().lost,
+        before + 1
+    );
     near(moved.mono_out(), at - 1_436..at - 1_000, 1e-6, |n| {
         rough(8_000 + n - (at - 1_500))
     });
@@ -1227,18 +1255,21 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
     moved.to(5_000);
     seek_at(&mut moved, beat(30_000), at);
     moved.to(at - 4_400);
-    let before = moved.handle.readings.late_primings.get().lost;
+    let before = moved.handle.readings.unprepared_starts.get().lost;
     seek_at(&mut moved, beat(8_000), at - 200);
     moved.to(at - 100);
-    assert_eq!(moved.handle.readings.late_primings.get().lost, before);
+    assert_eq!(moved.handle.readings.unprepared_starts.get().lost, before);
 
     // Overtaken on its own frame by a seek elsewhere.
     let mut moved = start();
-    let before = moved.handle.readings.late_primings.get().lost;
+    let before = moved.handle.readings.unprepared_starts.get().lost;
     moved.to(at);
     moved.seek(beat(4_000));
     moved.to(at + 1_000);
-    assert_eq!(moved.handle.readings.late_primings.get().lost, before + 1);
+    assert_eq!(
+        moved.handle.readings.unprepared_starts.get().lost,
+        before + 1
+    );
     near(moved.mono_out(), at + 64..at + 700, 1e-6, |n| {
         rough(4_000 + n - at)
     });
@@ -1266,26 +1297,26 @@ fn a_prepared_jump_that_does_not_come_is_given_up() {
         }
         rig.to(at + 4_000);
         (
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             rig.mono_out().to_vec(),
         )
     };
     let (plain, without) = render(None);
     // The second is 32 frames short of the wrap, which the frames composed ahead are past.
     for off in [at - 2_000, at - 32] {
-        let (bridges, out) = render(Some(off));
+        let (fills, out) = render(Some(off));
         // What was composed before the loop was off is faded from.
         near(&out, 0..off, 2e-3, |n| without[n]);
         near(&out, off + 64..at + 4_000, 2e-3, |n| without[n]);
         assert!(largest_step(&out) < STEP);
         if off == at - 2_000 {
-            assert_eq!(bridges, plain);
+            assert_eq!(fills, plain);
         }
     }
 }
 
 /// A queued seek that a new tempo moves to another frame, long enough before it lands, is primed
-/// for anew: no bridge, and the attack at the target is where it now lands.
+/// for anew: no unit-step fill, and the attack at the target is where it now lands.
 #[test]
 fn a_queued_seek_that_a_tempo_moves_is_primed_for_anew() {
     let click = |n: usize| f64::from(u8::from(n == 36_200)) * 0.8;
@@ -1297,14 +1328,14 @@ fn a_queued_seek_that_a_tempo_moves_is_primed_for_anew() {
     });
     rig.to(9_984);
     // The beat of the seek comes later at 100 BPM. The clip is in seconds, so the new tempo moves
-    // what is read now as well, which is bridged.
+    // what is read now as well, which is filled at unit step.
     rig.command(tempo(100.0));
     rig.to(10_048);
-    let before = rig.handle.readings.late_primings.get().lost;
+    let before = rig.handle.readings.unprepared_starts.get().lost;
     let due = rig.machine.deadline().expect("the seek is queued").get() as usize;
     assert!(due > BEAT + 1_000, "{due}");
     rig.to(due + 4_000);
-    assert_eq!(rig.handle.readings.late_primings.get().lost, before);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, before);
     // The beat of the seek is the source frame 36 000 at 100 BPM.
     let target = rig
         .transport
@@ -1315,22 +1346,27 @@ fn a_queued_seek_that_a_tempo_moves_is_primed_for_anew() {
     lands(rig.mono_out(), due + 36_200 - into, "a moved seek");
 }
 
-/// A tempo that moves a clip under its playhead right after a bridge's vocoder took over, or
-/// before it has, is joined with no step, and after it has is bridged.
+/// A tempo that moves a clip under its playhead right after a fill's vocoder took over, or
+/// before it has, is joined with no step, and after it has is filled at unit step.
 #[test]
-fn a_move_as_a_bridge_ends_is_joined() {
-    // The bridge of the seek joins on 9 984 + BRIDGE.
+fn a_move_as_a_unit_step_fill_ends_is_joined() {
+    // The unit-step fill of the seek joins on 9 984 + UNIT_STEP_FILL_FRAMES.
     for past in [-64, 0, 32, 64, 96, 128, 160, 192, 224] {
         let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
         rig.to(9_984);
         rig.seek(16_000.0 / BEAT as f64);
-        rig.to((9_984 + BRIDGE).saturating_add_signed(past));
+        rig.to((9_984 + UNIT_STEP_FILL_FRAMES).saturating_add_signed(past));
         rig.command(tempo(101.0));
         rig.to(14_000);
         assert!(largest_step(rig.mono_out()) < STEP, "{past}");
-        // The move of a vocoder that has taken over is bridged, after the start and the seek.
+        // The move of a vocoder that has taken over is filled at unit step, after the start and the
+        // seek.
         if past >= 64 {
-            assert_eq!(rig.handle.readings.late_primings.get().lost, 3, "{past}");
+            assert_eq!(
+                rig.handle.readings.unprepared_starts.get().lost,
+                3,
+                "{past}"
+            );
         }
     }
 }
@@ -1348,9 +1384,9 @@ fn a_jump_of_the_map_is_primed_for() {
     let click = |n: usize| f64::from(u8::from(n == 30_200)) * 0.8;
     let mut rig = rig(playing(0, 0.0), value(click, 0.0).with_map(map));
     rig.to(5_000);
-    let before = rig.handle.readings.late_primings.get().lost;
+    let before = rig.handle.readings.unprepared_starts.get().lost;
     rig.to(jumps + 5_000);
-    assert_eq!(rig.handle.readings.late_primings.get().lost, before);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, before);
     lands(rig.mono_out(), jumps + 200, "a jump of the map");
 }
 
@@ -1364,13 +1400,13 @@ fn a_silent_clip_is_primed_for_a_queued_seek_into_it() {
     rig.to(5_000);
     seek_at(&mut rig, 10.0, at);
     rig.to(at + 5_000);
-    assert_eq!(rig.handle.readings.late_primings.get().lost, 0);
+    assert_eq!(rig.handle.readings.unprepared_starts.get().lost, 0);
     lands(rig.mono_out(), at + 200, "into a silent clip");
 }
 
 /// Jumps closer than a priming, a loop of the graph's largest block or a map that jumps every
-/// thousand frames, are bridged one after another with no step. No segment starts on the source's
-/// first frame, which would enter at full over the side that fades.
+/// thousand frames, are filled at unit step one after another with no step. No segment starts on
+/// the source's first frame, which would enter at full over the side that fades.
 #[test]
 fn jumps_closer_than_a_priming_are_joined() {
     let map: Vec<Segment<Seconds>> = (0..20)
@@ -1407,7 +1443,7 @@ fn with_a_short_loop(rate: f64, click: usize, region: usize) -> Stretched {
 }
 
 /// A loop shorter than a priming that the position never wraps from, being past it, changes
-/// nothing: a seek there is bridged and then stretched.
+/// nothing: a seek there is filled at unit step and then stretched.
 #[test]
 fn a_seek_past_a_short_loop_is_stretched() {
     for rate in [0.5, 2.0] {
@@ -1415,11 +1451,11 @@ fn a_seek_past_a_short_loop_is_stretched() {
         let click = (12_000.0 * rate) as usize + 4_000;
         let mut rig = with_a_short_loop(rate, click, 1_000);
         rig.to(4_992);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         rig.seek(12_000.0 / BEAT as f64);
         rig.to(4_992 + 12_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before + 1,
             "speed {rate}"
         );
@@ -1428,21 +1464,21 @@ fn a_seek_past_a_short_loop_is_stretched() {
     }
 }
 
-/// A seek to a place long before a short loop is stretched until the loop, which is bridged as
-/// one.
+/// A seek to a place long before a short loop is stretched until the loop, which is filled at unit
+/// step as one.
 #[test]
 fn a_seek_well_before_a_short_loop_is_stretched_until_it() {
     for rate in [0.5, 2.0] {
         let click = (8_000.0 * rate) as usize + 4_000;
         let mut rig = with_a_short_loop(rate, click, 18_000);
         rig.to(4_992);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         rig.seek(8_000.0 / BEAT as f64);
         // The loop's start is 10 000 frames on.
         // Short of the loop's first wrap.
         rig.to(4_992 + 10_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before + 1,
             "speed {rate}"
         );
@@ -1450,7 +1486,7 @@ fn a_seek_well_before_a_short_loop_is_stretched_until_it() {
         rig.to(4_992 + 10_000 + 6_000);
         lands(rig.mono_out(), frame, &format!("speed {rate}"));
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before + 2,
             "speed {rate}"
         );
@@ -1475,10 +1511,10 @@ fn a_map_jump_past_a_short_loop_is_primed_for() {
         let beat = |frame: usize| frame as f64 / BEAT as f64;
         rig.command(loop_of(Some((beat(1_000), beat(1_600)))));
         rig.to(5_000);
-        let before = rig.handle.readings.late_primings.get().lost;
+        let before = rig.handle.readings.unprepared_starts.get().lost;
         rig.to(jumps + 12_000);
         assert_eq!(
-            rig.handle.readings.late_primings.get().lost,
+            rig.handle.readings.unprepared_starts.get().lost,
             before,
             "speed {rate}"
         );
@@ -1487,7 +1523,7 @@ fn a_map_jump_past_a_short_loop_is_primed_for() {
     }
 }
 
-/// A clip bridged in a short loop is stretched again once the loop is off.
+/// A clip filled at unit step in a short loop is stretched again once the loop is off.
 #[test]
 fn a_clip_is_stretched_again_after_a_short_loop() {
     for rate in [0.5, 2.0] {
@@ -1503,16 +1539,16 @@ fn a_clip_is_stretched_again_after_a_short_loop() {
 }
 
 /// Queues `commands`, publishes them once, and renders to frame `to` in blocks that a change falls
-/// inside of. Returns the bridges since.
-fn bridges_of(rig: &mut Stretched, commands: Vec<Command>, to: usize) -> u64 {
-    let before = rig.handle.readings.late_primings.get().lost;
+/// inside of. Returns the unit-step fills since.
+fn unit_step_fills_of(rig: &mut Stretched, commands: Vec<Command>, to: usize) -> u64 {
+    let before = rig.handle.readings.unprepared_starts.get().lost;
     let now = Frame::new(rig.output_frame() as u64);
     for command in commands {
         rig.machine.command(command, now).unwrap();
     }
     rig.transport.publish(rig.machine.transport().clone());
     rig.uncut_to(to, 384);
-    rig.handle.readings.late_primings.get().lost - before
+    rig.handle.readings.unprepared_starts.get().lost - before
 }
 
 fn at(frame: usize) -> At {
@@ -1526,14 +1562,14 @@ fn tempo_at(bpm: f64, frame: usize) -> Command {
     }
 }
 
-/// A queued tempo that moves the path a little is followed with no bridge, told of long before
-/// its frame or once the frames there are made. One that moves it far is primed for when it is
-/// known ahead, and bridged when it is not.
+/// A queued tempo that moves the path a little is followed with no unit-step fill, told of long
+/// before its frame or once the frames there are made. One that moves it far is primed for when it
+/// is known ahead, and filled at unit step when it is not.
 #[test]
 fn a_queued_tempo_is_followed_or_primed_for() {
     let change = 20_010;
     // The seconds before the playhead are 121 / 120 and 90 / 120 of what they were.
-    for (bpm, notice, bridges) in [
+    for (bpm, notice, fills) in [
         (121.0, 9_000, 0),
         (121.0, 100, 0),
         (90.0, 9_000, 0),
@@ -1543,8 +1579,8 @@ fn a_queued_tempo_is_followed_or_primed_for() {
         let click = move |n: usize| f64::from(u8::from(n == moved + 4_000)) * 0.8;
         let mut rig = rig(playing(0, 0.0), value(click, 0.0));
         rig.to(change - notice);
-        let got = bridges_of(&mut rig, vec![tempo_at(bpm, change)], change + 8_000);
-        assert_eq!(got, bridges, "{bpm} told {notice} ahead");
+        let got = unit_step_fills_of(&mut rig, vec![tempo_at(bpm, change)], change + 8_000);
+        assert_eq!(got, fills, "{bpm} told {notice} ahead");
         let context = format!("{bpm} told {notice} ahead");
         lands(rig.mono_out(), change + 4_000, &context);
     }
@@ -1556,7 +1592,7 @@ fn a_queued_tempo_leaves_no_step() {
     for (bpm, notice) in [(121.0, 9_000), (121.0, 100), (90.0, 9_000), (90.0, 100)] {
         let mut rig = rig(playing(0, 0.0), value(tone, 0.0));
         rig.to(20_010 - notice);
-        bridges_of(&mut rig, vec![tempo_at(bpm, 20_010)], 30_000);
+        unit_step_fills_of(&mut rig, vec![tempo_at(bpm, 20_010)], 30_000);
         assert!(
             largest_step(rig.mono_out()) < STEP,
             "{bpm} told {notice} ahead"
@@ -1576,7 +1612,7 @@ fn a_queued_seek_inside_a_block_is_primed_for() {
             to: Beat::new(target as f64 / BEAT as f64),
             at: at(change),
         };
-        assert_eq!(bridges_of(&mut rig, vec![seek], change + 8_000), 0);
+        assert_eq!(unit_step_fills_of(&mut rig, vec![seek], change + 8_000), 0);
         lands(rig.mono_out(), change + 4_000, "after the seek");
     }
 }
@@ -1600,7 +1636,7 @@ fn a_queued_stop_fades_and_the_start_after_it_is_primed_for() {
         },
         Command::Play { at: at(start) },
     ];
-    assert_eq!(bridges_of(&mut rig, commands, start + 28_000), 0);
+    assert_eq!(unit_step_fills_of(&mut rig, commands, start + 28_000), 0);
     let out = rig.mono_out();
     near(out, stop..stop + 64, 2e-3, |n| tail(rough(n), n - stop));
     near(out, stop + 64..start, 1e-12, |_| 0.0);
@@ -1609,7 +1645,7 @@ fn a_queued_stop_fades_and_the_start_after_it_is_primed_for() {
     live.to(start);
     live.play();
     live.to(start + 28_000);
-    assert_eq!(live.handle.readings.late_primings.get().lost, 0);
+    assert_eq!(live.handle.readings.unprepared_starts.get().lost, 0);
     near(out, start..start + 28_000, 1e-6, |n| live.mono_out()[n]);
 }
 
@@ -1622,7 +1658,7 @@ fn a_block_takes_a_full_queue() {
         to: Beat::new((k % 5) as f64 / 8.0),
         at: at(5_010 + 10 * k),
     });
-    bridges_of(&mut rig, seeks.collect(), 12_000);
+    unit_step_fills_of(&mut rig, seeks.collect(), 12_000);
     let last = tutti_timeline::Machine::CAPACITY - 1;
     let from = 5_010 + 10 * last;
     let target = last % 5 * BEAT / 8;
@@ -1631,10 +1667,10 @@ fn a_block_takes_a_full_queue() {
     });
 }
 
-/// A tempo queued with a seek that is bridged, wherever it falls in the bridge or after it, leaves
-/// no step.
+/// A tempo queued with a seek that is filled at unit step, wherever it falls in the unit-step fill
+/// or after it, leaves no step.
 #[test]
-fn a_queued_tempo_in_or_after_a_bridge_leaves_no_step() {
+fn a_queued_tempo_in_or_after_a_unit_step_fill_leaves_no_step() {
     let seek_on = 13_609;
     for bpm in [108.0, 90.0] {
         for gap in (100..2_000).step_by(20) {
@@ -1644,7 +1680,7 @@ fn a_queued_tempo_in_or_after_a_bridge_leaves_no_step() {
                 to: Beat::new(1.191),
                 at: at(seek_on),
             };
-            bridges_of(&mut rig, vec![seek, tempo_at(bpm, seek_on + gap)], 20_000);
+            unit_step_fills_of(&mut rig, vec![seek, tempo_at(bpm, seek_on + gap)], 20_000);
             let step = largest_step(rig.mono_out());
             assert!(step < STEP, "{bpm} after {gap} frames: {step}");
         }
@@ -1694,22 +1730,26 @@ fn a_tempo_queued_after_a_queued_seek_leaves_it_primed_for() {
             at: at(seek_on),
         };
         let commands = vec![seek, tempo_at(108.0, seek_on + gap)];
-        assert_eq!(bridges_of(&mut rig, commands, seek_on + 100), 0, "{gap}");
+        assert_eq!(
+            unit_step_fills_of(&mut rig, commands, seek_on + 100),
+            0,
+            "{gap}"
+        );
     }
 }
 
-/// Tempos queued close to each other, each of which the vocoder could follow, are bridged where
-/// they add up to more, as those that come unannounced are.
+/// Tempos queued close to each other, each of which the vocoder could follow, are filled at unit
+/// step where they add up to more, as those that come unannounced are.
 #[test]
-fn small_queued_tempos_that_add_up_are_bridged() {
+fn small_queued_tempos_that_add_up_are_filled_at_unit_step() {
     let tempos = || (0..16).map(|k| (119.0 - k as f64, 30_000 + 70 * k));
     let mut told = rig(playing(0, 0.0), value(tone, 0.0));
     told.to(29_000);
     let commands = tempos().map(|(bpm, on)| tempo_at(bpm, on)).collect();
-    let bridged = bridges_of(&mut told, commands, 34_000);
+    let bridged = unit_step_fills_of(&mut told, commands, 34_000);
     let mut live = rig(playing(0, 0.0), value(tone, 0.0));
     live.to(29_000);
-    let before = live.handle.readings.late_primings.get().lost;
+    let before = live.handle.readings.unprepared_starts.get().lost;
     for (bpm, on) in tempos() {
         live.to(on);
         live.command(tempo(bpm));
@@ -1717,16 +1757,16 @@ fn small_queued_tempos_that_add_up_are_bridged() {
     live.to(34_000);
     assert_eq!(
         bridged,
-        live.handle.readings.late_primings.get().lost - before
+        live.handle.readings.unprepared_starts.get().lost - before
     );
     assert!(bridged > 0);
     assert!(largest_step(told.mono_out()) < STEP);
 }
 
-/// A bridge that goes on for a jump that comes soon is moved to the path's place, once the jump is
-/// near, with no step.
+/// A unit-step fill that goes on for a jump that comes soon is moved to the path's place, once the
+/// jump is near, with no step.
 #[test]
-fn a_bridge_that_waited_for_a_queued_jump_moves_with_no_step() {
+fn a_unit_step_fill_that_waited_for_a_queued_jump_moves_with_no_step() {
     let mut rig = rig(stopped(0.0), value(tone, 0.25));
     let commands = vec![
         Command::Play { at: at(123) },
@@ -1739,15 +1779,15 @@ fn a_bridge_that_waited_for_a_queued_jump_moves_with_no_step() {
         tempo_at(113.0, 20_214),
         tempo_at(135.0, 23_120),
     ];
-    bridges_of(&mut rig, commands, 24_000);
+    unit_step_fills_of(&mut rig, commands, 24_000);
     let step = largest_step(&rig.mono_out()[19_000..]);
     assert!(step < STEP, "{step}");
 }
 
-/// A tempo the vocoder could follow, told a little ahead of its frame, moves what a bridge reads
-/// with no step.
+/// A tempo the vocoder could follow, told a little ahead of its frame, moves what a unit-step fill
+/// reads with no step.
 #[test]
-fn a_small_tempo_told_in_a_bridge_leaves_no_step() {
+fn a_small_tempo_told_in_a_unit_step_fill_leaves_no_step() {
     let seek_on = 10_226;
     for bpm in [119.0, 121.0, 122.0] {
         for gap in (100..1_200).step_by(20) {
@@ -1755,17 +1795,17 @@ fn a_small_tempo_told_in_a_bridge_leaves_no_step() {
             rig.to(seek_on);
             rig.seek(1.0);
             rig.to(seek_on + gap - 64);
-            bridges_of(&mut rig, vec![tempo_at(bpm, seek_on + gap)], 14_000);
+            unit_step_fills_of(&mut rig, vec![tempo_at(bpm, seek_on + gap)], 14_000);
             let step = largest_step(rig.mono_out());
             assert!(step < STEP, "{bpm} after {gap} frames: {step}");
         }
     }
 }
 
-/// The transport published again as it is, under a bridge and after a tempo that was followed in
-/// it, changes nothing.
+/// The transport published again as it is, under a unit-step fill and after a tempo that was
+/// followed in it, changes nothing.
 #[test]
-fn a_transport_published_again_leaves_a_bridge() {
+fn a_transport_published_again_leaves_a_unit_step_fill() {
     let audio = ClipAudio::Float(audio(100_000, 1, |n, _| tone(n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
     let value = ClipValue::new(audio, layout, Beat::new(0.0));
@@ -1786,9 +1826,10 @@ fn a_transport_published_again_leaves_a_bridge() {
     }
 }
 
-/// A seek onto the place playback is on, told of a little ahead under a bridge, leaves no step.
+/// A seek onto the place playback is on, told of a little ahead under a unit-step fill, leaves no
+/// step.
 #[test]
-fn a_seek_in_place_told_in_a_bridge_leaves_no_step() {
+fn a_seek_in_place_told_in_a_unit_step_fill_leaves_no_step() {
     let on = 28_000;
     for seek_on in (on + 10..on + 700).step_by(30) {
         let half = value(tone, 0.0).with_map(speed(0.5));
@@ -1804,7 +1845,7 @@ fn a_seek_in_place_told_in_a_bridge_leaves_no_step() {
                 .beat,
             at: at(seek_on),
         };
-        bridges_of(&mut rig, vec![seek], on + 5_000);
+        unit_step_fills_of(&mut rig, vec![seek], on + 5_000);
         let step = largest_step(rig.mono_out());
         assert!(step < STEP, "on {seek_on}: {step}");
     }
@@ -1822,7 +1863,7 @@ fn a_transport_published_again_leaves_a_jump_taken_over_for() {
             to: Beat::new(0.25),
             at: at(change),
         };
-        bridges_of(&mut rig, vec![seek], change - 90);
+        unit_step_fills_of(&mut rig, vec![seek], change - 90);
         for on in change - 90..change + 90 {
             if again == Some(on) {
                 let same = rig.machine.transport().clone();
@@ -1848,10 +1889,10 @@ fn go(rig: &mut Stretched, to: usize, block: usize) -> Frame {
     Frame::new(to as u64)
 }
 
-/// A change told of just after the vocoder has taken over from a bridge does not start that bridge
-/// again.
+/// A change told of just after the vocoder has taken over from a unit-step fill does not start that
+/// unit-step fill again.
 #[test]
-fn a_tempo_told_as_a_bridge_ends_leaves_no_step() {
+fn a_tempo_told_as_a_unit_step_fill_ends_leaves_no_step() {
     for last in [106.0, 122.0, 132.0] {
         for told in 19_920..19_945 {
             let mut rig = rig(stopped(0.0), value(tone, 0.0));

@@ -108,9 +108,9 @@ fn is_as_loaded(pitch: ClipPitch, block: usize, speed: f64, reverse: bool, looka
     .with_capacity(capacity);
     let config = |sound: ClipConfig| at_speed(sound, speed, reverse).with_pitch(pitch);
     let (expected, _) = render(config(ClipConfig::new(audio, Beat::ZERO)), block);
-    let (out, starved) = render(config(ClipConfig::new(streamed, Beat::ZERO)), block);
+    let (out, not_loaded) = render(config(ClipConfig::new(streamed, Beat::ZERO)), block);
     let case = format!("block {block}, speed {speed}, reverse {reverse}, lookahead {lookahead}");
-    assert_eq!(starved, Samples::ZERO, "{case}");
+    assert_eq!(not_loaded, Samples::ZERO, "{case}");
     let differs = out.iter().zip(&expected).position(|(a, b)| a != b);
     assert_eq!(differs, None, "{case}");
     assert!(expected.iter().any(|x| *x != 0.0), "{case}: silent");
@@ -159,9 +159,9 @@ fn renders_as(file: Arc<AudioBuf<f32>>, audio: Arc<AudioBuf<f32>>, speed: f64, r
         at_speed(sound, speed, false).with_layout(layout)
     };
     let (expected, _) = render(config(ClipConfig::new(audio, Beat::ZERO)), 4_096);
-    let (out, starved) = render(config(ClipConfig::new(streamed, Beat::ZERO)), 4_096);
+    let (out, not_loaded) = render(config(ClipConfig::new(streamed, Beat::ZERO)), 4_096);
     let case = format!("speed {speed}, reverse {reverse}");
-    assert_eq!(starved, Samples::ZERO, "{case}");
+    assert_eq!(not_loaded, Samples::ZERO, "{case}");
     let differs = out.iter().zip(&expected).position(|(a, b)| a != b);
     assert_eq!(differs, None, "{case}");
     assert!(expected.iter().any(|x| *x != 0.0), "{case}: silent");
@@ -308,10 +308,10 @@ fn loops_render_as_loaded(how: Looping, loops: usize, seed: u64) {
         });
         let loaded = ClipSound::from(Arc::clone(&audio));
         let (expected, _) = render_blocks(config(loaded), how.block, BLOCKS, song);
-        let (out, starved) = render_blocks(config(streamed), how.block, BLOCKS, song);
+        let (out, not_loaded) = render_blocks(config(streamed), how.block, BLOCKS, song);
         let lost = out.iter().zip(&expected).filter(|(a, b)| a != b).count();
-        if lost > 0 || starved != Samples::ZERO {
-            wrong.push((start, length, lost, starved.get()));
+        if lost > 0 || not_loaded != Samples::ZERO {
+            wrong.push((start, length, lost, not_loaded.get()));
         }
         assert!(expected.iter().any(|x| *x != 0.0), "{how:?}: silent");
     }

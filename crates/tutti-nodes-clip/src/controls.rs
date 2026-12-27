@@ -186,7 +186,7 @@ impl<F: ClipFloat> Readiness for ClipReadiness<F> {
 
 /// What a clip has been short of or has left out, since it was made.
 ///
-/// The counts only grow, but for [`places_refused`](Self::places_refused).
+/// The counts only grow, but for [`jump_targets_without_room`](Self::jump_targets_without_room).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClipLosses {
@@ -358,7 +358,7 @@ impl<F: ClipFloat> ClipControls<F> {
     ///
     /// A clip that has failed plays what it had loaded, then silence, and costs the graph no work
     /// until [`retry`](Self::retry). One that failed before it had loaded anything is not called
-    /// by the graph either, and counts nothing as starved.
+    /// by the graph either, and counts no frame as not loaded.
     ///
     /// Its graph reports the same error once, as it happens, among the failures of the nodes' work;
     /// this is the state now, and also what an offline render has.

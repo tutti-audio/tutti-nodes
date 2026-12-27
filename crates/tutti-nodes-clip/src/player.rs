@@ -426,7 +426,8 @@ fn read<F: Float + SamplePoint<F>>(
 }
 
 impl<F: Float + SamplePoint<F>> PlayingVoice<F> {
-    /// Writes to `into` the [`RENDER_PIECE_FRAMES`] frames `reader` goes on to give at the last speed.
+    /// Writes to `into` the [`RENDER_PIECE_FRAMES`] frames `reader` goes on to give at the last
+    /// speed.
     fn run_on(
         audio: &ClipAudio<F>,
         mut reader: SampleReader,
@@ -445,7 +446,7 @@ impl<F: Float + SamplePoint<F>> PlayingVoice<F> {
         );
     }
 
-    /// Hands `self.side`, [`RENDER_PIECE_FRAMES`] frames, to the splice as an old side.
+    /// Hands `self.side_buffer`, [`RENDER_PIECE_FRAMES`] frames, to the splice as an old side.
     fn join(&mut self, entry: Entry) {
         // The buffer is of the splice's width and of its length, which it refuses nothing of.
         if let Ok(old) = Planes::new(&self.side, self.channels) {
@@ -478,7 +479,7 @@ impl<F: Float + SamplePoint<F>> PlayingVoice<F> {
         self.reader = Some(start);
     }
 
-    /// Passes `self.side`, `len` frames, through the splice into `out` from frame `at`.
+    /// Passes `self.side_buffer`, `len` frames, through the splice into `out` from frame `at`.
     fn compose(&mut self, len: usize, at: usize, out: &mut PlanesMut<'_, F>) {
         let width = self.channels.count();
         let side = Planes::new(&self.side[..width * len], self.channels);

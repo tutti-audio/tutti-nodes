@@ -10,6 +10,7 @@ mod drive;
 mod fades;
 mod graph;
 mod locate;
+mod not_loaded;
 mod offline;
 mod pins;
 mod placement;
@@ -23,7 +24,6 @@ mod series;
 mod sinc;
 mod sleeps;
 mod splices;
-mod starved;
 mod streamed;
 #[cfg(feature = "fft")]
 mod stretched;

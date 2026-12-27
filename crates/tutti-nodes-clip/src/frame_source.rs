@@ -69,7 +69,7 @@ pub(crate) trait FrameSource<F: Float>: Drain + Send + 'static {
 
     /// Whether, under `transport` and the value of generation `value`, the node has what it is
     /// prepared with: stopped, what a play from there reads first; rolling, the frames composed
-    /// ahead, which `starved` says are not all there.
+    /// ahead, which `waits_for_pages` says are not all there.
     fn is_prepared_for(
         &mut self,
         _transport: &Transport,
@@ -275,10 +275,10 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         transport: &Transport,
         value: u64,
         stopped: bool,
-        starved: bool,
+        waits_for_pages: bool,
     ) -> bool {
         if !stopped {
-            return !starved;
+            return !waits_for_pages;
         }
         let (page, pages) = (self.page_frames, &self.pages);
         let needed = self.stopped_needs.lend();

@@ -34,13 +34,13 @@ fn source_audio() -> Arc<AudioBuf<f32>> {
     ))
 }
 
-struct ClipRigs {
+struct PlayingClips {
     nodes: Vec<NodeRig<f32>>,
     feeders: Vec<ClipFeeder>,
     block: u64,
 }
 
-impl ClipRigs {
+impl PlayingClips {
     fn new(is_streamed: bool, pitch: ClipPitch) -> Self {
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).expect("a tempo")),
@@ -133,7 +133,7 @@ fn bench_clip_kinds(c: &mut Criterion) {
         ("loaded, pitch kept", false, kept),
         ("streamed, pitch kept", true, kept),
     ] {
-        let mut clips = ClipRigs::new(is_streamed, pitch);
+        let mut clips = PlayingClips::new(is_streamed, pitch);
         c.bench_function(&format!("32 clips, {name}, 256 frames"), |b| {
             b.iter_custom(|blocks| (0..blocks).map(|_| clips.render()).sum());
         });

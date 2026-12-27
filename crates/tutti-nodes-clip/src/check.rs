@@ -15,7 +15,7 @@ use tutti_units::{Beat, BeatDuration, Frame, SampleRate, SampleSpan, Samples, Se
 
 use crate::config::{ClipConfig, ClipPitch, ClipSound, SoundKind, rescale_layout};
 use crate::error::ClipError;
-use crate::level::GainEnvelope;
+use crate::gain_envelope::GainEnvelope;
 use crate::place::{MIN_SEGMENT_FRAMES, beat_segment_frames};
 use crate::processor::COMPOSE_AHEAD_FRAMES;
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
@@ -155,18 +155,18 @@ pub(crate) struct CheckedConfig<F: Float> {
 }
 
 /// The frames that a sound of `frames` at `from` has when read at `to`, as
-/// [`Resampled`] counts them.
+/// [`ResampledSource`] counts them.
 pub(crate) fn frames_at_rate(frames: Samples, from: SampleRate, to: SampleRate) -> Samples {
     if from == to {
         return frames;
     }
-    // Both are whole numbers of hertz, or `Resampled` refuses them.
+    // Both are whole numbers of hertz, or `ResampledSource` refuses them.
     let (from, to) = (from.get() as u128, to.get() as u128);
     let converted = (frames.get() as u128 * to).div_ceil(from.max(1));
     Samples::new(usize::try_from(converted).unwrap_or(usize::MAX))
 }
 
-/// A source with the form of a sound and no audio, to ask [`Resampled`] whether it converts.
+/// A source with the form of a sound and no audio, to ask [`ResampledSource`] whether it converts.
 struct EmptySource(SignalSpec, Samples);
 
 impl ClipSource<f32> for EmptySource {

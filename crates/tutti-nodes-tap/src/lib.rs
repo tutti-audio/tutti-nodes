@@ -78,13 +78,13 @@
 //! plays. A recording therefore lines up with what was heard.
 //!
 //! [`AudioTapReader::pull`] gives the frames as they were recorded, a span at a time. For a
-//! recording without holes, such as a file beside other tracks,
+//! recording that keeps its place, such as a file beside other tracks,
 //! [`AudioTapReader::read_from`] gives the sound from one output frame on, with silence where the
 //! tap has none. [`AudioTapReader::first_frame`] says which frame the oldest sound waiting is, to
 //! start from. It only looks: who waits for sound to begin must still read, or the queue fills and
 //! the newest sound is lost.
 //!
-//! A tap never rests, so a recording has no holes in its silences.
+//! A tap never rests, so silence is recorded too.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!

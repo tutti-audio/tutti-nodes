@@ -17,7 +17,7 @@ use crate::check::LoadedAudio;
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
 use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_controls_cell};
 use crate::error::ClipError;
-use crate::material::{AudioInMemory, AudioInPages, FrameSource};
+use crate::frame_source::{AudioInMemory, AudioInPages, FrameSource};
 use crate::processor::{
     ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, SplicedOutput, WakeCondition,
 };
@@ -81,7 +81,7 @@ use crate::work::{ClipWork, ClipWorkParts};
 /// runs it. It reads ahead of the playhead, keeps the loop's start, a queued jump and the
 /// [cues](ClipControls::set_cues) loaded, and reads what a stopped song would play, so that the
 /// clip is [ready](ClipControls::is_ready) for it. A frame that has not been read in time is
-/// silent, and counted in [`ClipLosses::starved`](crate::ClipLosses::starved). In an offline
+/// silent, and counted in [`ClipLosses::not_loaded`](crate::ClipLosses::not_loaded). In an offline
 /// render the node reads for itself, and nothing is lost.
 ///
 /// A source that fails or panics stops its clip alone: see [`ClipControls::fault`].
@@ -171,8 +171,8 @@ impl<F: ClipFloat> Clip<F> {
     fn build<M, E>(
         &self,
         cx: &mut PrepareContext<'_>,
-        engine: E,
-        material: M,
+        clip_renderer: E,
+        frame_source: M,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError>
     where
         M: FrameSource<F, Audio = LoadedAudio<F>>,
@@ -193,20 +193,21 @@ impl<F: ClipFloat> Clip<F> {
         let transport = SyncedTransport::new(controls.transport.clone(), losses, cx)
             .map_err(PrepareError::failed)?;
         let mut values = controls.published_configs.reader(cx);
-        let (content, place) = values.peek(|value| (value.audio_version, value.placement_version));
+        let (audio_version, placement_version) =
+            values.peek(|value| (value.audio_version, value.placement_version));
         let processor = ClipProcessor {
             values,
             transport,
             playback: ClipPlayback {
-                engine,
+                clip_renderer,
                 output,
-                material,
-                content,
-                place,
-                voice: SplicedOutput::new(controls.channels.channels()),
+                frame_source,
+                audio_version,
+                placement_version,
+                spliced_output: SplicedOutput::new(controls.channels.channels()),
                 out_of_range,
                 other_rate,
-                prepared,
+                ready_locate_count: prepared,
                 sleep: WakeCondition::UNTIL_PUBLICATION,
             },
         };
@@ -361,14 +362,14 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), false) => {
-                let engine = self.new_vocoder(cx, &settings)?;
-                self.build(cx, engine, AudioInMemory)
+                let clip_renderer = self.new_vocoder(cx, &settings)?;
+                self.build(cx, clip_renderer, AudioInMemory)
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {
-                let engine = self.new_vocoder(cx, &settings)?;
+                let clip_renderer = self.new_vocoder(cx, &settings)?;
                 let paged = self.paged_material(cx, &config)?;
-                self.build(cx, engine, paged)
+                self.build(cx, clip_renderer, paged)
             }
         }
     }

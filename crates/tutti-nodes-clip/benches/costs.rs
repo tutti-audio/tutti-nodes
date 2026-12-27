@@ -150,13 +150,13 @@ fn main() {
 
     let a_second = |time: Duration| time.as_secs_f64() * 1e3 / MEASURED_SECONDS as f64;
     let held: usize = clips.iter().map(|controls| controls.memory_used()).sum();
-    let starved: usize = clips
+    let not_loaded: usize = clips
         .iter()
         .map(|controls| controls.losses().not_loaded.get())
         .sum();
     println!(
         "{CLIPS} {design} clips: {:.2} ms of each second rendering, {:.2} ms reading; \
-         {:.1} MiB of pages, {:.1} MiB resident; {failures} failures, {starved} frames starved",
+         {:.1} MiB of pages, {:.1} MiB resident; {failures} failures, {not_loaded} frames not loaded",
         a_second(rendering),
         a_second(reading),
         held as f64 / 1_048_576.0,

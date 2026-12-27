@@ -67,7 +67,7 @@ pub(crate) fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) 
 /// With no one filling, the clip plays what is loaded, fades out ahead of the gap, counts each
 /// silent frame and no other, and fades in again on time once its pages arrive.
 #[test]
-fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
+fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
@@ -102,7 +102,7 @@ fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
 
 /// Seeks with no one filling fade out what played, and count what is then silent.
 #[test]
-fn seeks_while_starved_count_their_silent_frames() {
+fn seeks_while_pages_are_not_loaded_count_their_silent_frames() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, true);

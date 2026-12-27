@@ -1,7 +1,7 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
 use crate::check::{PreparedConfig, PublishedConfig};
-use crate::material::{Drain, FrameSource, drain_then_borrow};
+use crate::frame_source::{Drain, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -64,7 +64,7 @@ pub(crate) trait ClipRenderer<F: Float, M: FrameSource<F>>: Send + 'static {
     /// output frame `side.first`.
     fn render(
         &mut self,
-        material: &mut M,
+        frame_source: &mut M,
         side: SpliceSide<'_, F, M::Audio>,
         out: &mut [F],
         missing: &mut [bool],
@@ -113,7 +113,7 @@ pub(crate) struct SpliceSide<'a, F: Float, A> {
     pub(crate) clip: &'a PreparedConfig<F, A>,
     /// Whether it is the old side of a jump, run on past the clip's window and region.
     pub(crate) is_old_side: bool,
-    /// Whether the voice crossfades onto it from its first frame on. Where it does not, its frames
+    /// Whether the splice crossfades onto it from its first frame on. Where it does not, its frames
     /// go on from those rendered before with no step.
     pub(crate) is_crossfaded: bool,
     /// The output frame of its first frame.
@@ -122,7 +122,7 @@ pub(crate) struct SpliceSide<'a, F: Float, A> {
     pub(crate) positions: &'a [PlaybackPosition],
 }
 
-/// What [`Engine::advance`] is told of the block just composed.
+/// What [`ClipRenderer::prepare_ahead`] is told of the block just composed.
 #[cfg_attr(
     not(feature = "fft"),
     expect(dead_code, reason = "only a vocoder gets ready for what comes")
@@ -157,7 +157,7 @@ impl<F: Float, M: FrameSource<F>> ClipRenderer<F, M> for DirectRenderer {
 
     fn render(
         &mut self,
-        material: &mut M,
+        frame_source: &mut M,
         side: SpliceSide<'_, F, M::Audio>,
         out: &mut [F],
         missing: &mut [bool],
@@ -170,7 +170,7 @@ impl<F: Float, M: FrameSource<F>> ClipRenderer<F, M> for DirectRenderer {
         let frames = side.positions.len() - 1;
         let channels = ChannelCount::clamped(out.len() / COMPOSE_AHEAD_FRAMES);
         read(
-            material,
+            frame_source,
             side.clip,
             reader,
             side.positions,
@@ -195,7 +195,7 @@ enum OldSideSource {
 pub(crate) struct SplicedOutput<F: Float> {
     channels: ChannelCount,
     splice: Splice<F>,
-    /// The next `ready_len` frames to emit, at a stride of [`AHEAD`].
+    /// The next `ahead_len` frames to emit, at a stride of [`COMPOSE_AHEAD_FRAMES`].
     ahead: Box<[F]>,
     ahead_states: [FrameState; COMPOSE_AHEAD_FRAMES],
     ahead_len: usize,
@@ -226,7 +226,7 @@ pub(crate) struct SplicedOutput<F: Float> {
 
 /// Reads `positions.len() - 1` frames of `clip` through `reader` into `out`.
 fn read<F: Float, M: FrameSource<F>>(
-    material: &mut M,
+    frame_source: &mut M,
     clip: &PreparedConfig<F, M::Audio>,
     reader: &SampleReader,
     positions: &[PlaybackPosition],
@@ -238,7 +238,7 @@ fn read<F: Float, M: FrameSource<F>>(
     let interpolation = clip.interpolation();
     let out = &mut out[..channels.count() * frames];
     let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
-        material.read_along(
+        frame_source.read_along(
             &clip.audio,
             reader,
             interpolation,
@@ -300,8 +300,8 @@ impl<F: Float> SplicedOutput<F> {
     /// side of a jump and are composed again.
     fn recompose_if_changed<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
-        material: &mut M,
-        engine: &mut E,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
@@ -319,9 +319,9 @@ impl<F: Float> SplicedOutput<F> {
             &mut self.segment_hint,
         );
         if let Some(clip) = clip {
-            material.mark_states_not_loaded(clip, &mut self.states[..len]);
+            frame_source.mark_states_not_loaded(clip, &mut self.states[..len]);
         }
-        engine.next_state_changed(
+        clip_renderer.next_state_changed(
             transport,
             clip,
             from,
@@ -351,9 +351,9 @@ impl<F: Float> SplicedOutput<F> {
             self.last_state = self.states[len - 1];
             return;
         }
-        engine.discard_composed_from(from);
+        clip_renderer.discard_composed_from(from);
         if elsewhere && self.ahead_states[0].sounds {
-            engine.on_discontinuity();
+            clip_renderer.on_discontinuity();
         }
         // Frames not composed are silence.
         for c in 0..self.channels.count() {
@@ -389,12 +389,12 @@ impl<F: Float> SplicedOutput<F> {
         self.tail_frames = COMPOSE_AHEAD_FRAMES;
     }
 
-    /// Composes `frames` frames from `from`, at most [`AHEAD`], into `self.piece`, their states
-    /// into `self.states`.
+    /// Composes `frames` frames from `from`, at most [`COMPOSE_AHEAD_FRAMES`], into
+    /// `self.piece_buffer`, their states into `self.states`.
     fn compose<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
-        material: &mut M,
-        engine: &mut E,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
@@ -408,7 +408,7 @@ impl<F: Float> SplicedOutput<F> {
             &mut self.segment_hint,
         );
         if let Some(clip) = clip {
-            material.mark_states_not_loaded(clip, &mut self.states[..=frames]);
+            frame_source.mark_states_not_loaded(clip, &mut self.states[..=frames]);
         }
         let map = clip.and_then(|clip| clip.map.as_ref());
         let mut done = 0;
@@ -416,11 +416,12 @@ impl<F: Float> SplicedOutput<F> {
         for at in 0..frames {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.is_next_joined);
-            if !joined && engine.is_new_side(&self.last_state, &state, map, from + Samples::new(at))
+            if !joined
+                && clip_renderer.is_new_side(&self.last_state, &state, map, from + Samples::new(at))
             {
                 self.render_side(
-                    material,
-                    engine,
+                    frame_source,
+                    clip_renderer,
                     transport,
                     clip,
                     from,
@@ -429,7 +430,13 @@ impl<F: Float> SplicedOutput<F> {
                     (spliced, true),
                 );
                 (done, spliced) = (at, true);
-                self.render_old_side(material, engine, transport, clip, from + Samples::new(at));
+                self.render_old_side(
+                    frame_source,
+                    clip_renderer,
+                    transport,
+                    clip,
+                    from + Samples::new(at),
+                );
                 self.splice_old_side(OldSideSource::RunOnPath, state.is_at_sample_start());
             }
             self.last_state = state;
@@ -442,10 +449,10 @@ impl<F: Float> SplicedOutput<F> {
             self.tail_frames = self.tail_frames.saturating_sub(1);
         }
         let (last, next) = (&self.states[frames - 1], &self.states[frames]);
-        let jumps = engine.is_new_side(last, next, map, from + Samples::new(frames));
+        let jumps = clip_renderer.is_new_side(last, next, map, from + Samples::new(frames));
         self.render_side(
-            material,
-            engine,
+            frame_source,
+            clip_renderer,
             transport,
             clip,
             from,
@@ -460,12 +467,12 @@ impl<F: Float> SplicedOutput<F> {
     /// that the side does not go on to the state after.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the material, the engine and what they render are borrowed apart"
+        reason = "the frame_source, the clip_renderer and what they render are borrowed apart"
     )]
     fn render_side<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
-        material: &mut M,
-        engine: &mut E,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
@@ -500,7 +507,7 @@ impl<F: Float> SplicedOutput<F> {
                     first_frame: first,
                     positions: &self.positions[..=len],
                 };
-                engine.render(material, side, &mut self.side_buffer, &mut self.missing);
+                clip_renderer.render(frame_source, side, &mut self.side_buffer, &mut self.missing);
                 let states = &self.states[span.clone()];
                 for plane in self.side_buffer.chunks_exact_mut(len).take(width) {
                     for (sample, state) in plane.iter_mut().zip(states) {
@@ -522,13 +529,14 @@ impl<F: Float> SplicedOutput<F> {
         }
     }
 
-    /// Writes to `self.side` the path of the last frame composed run on for [`AHEAD`] frames: past
-    /// the clip's window and its region's end, and silence where it did not sound.
-    /// `from` is the frame it runs on from: the one after the last composed.
+    /// Writes to `self.side_buffer` the path of the last frame composed run on for
+    /// [`COMPOSE_AHEAD_FRAMES`] frames: past the clip's window and its region's end, and silence
+    /// where it did not sound. `from` is the frame it runs on from: the one after the last
+    /// composed.
     fn render_old_side<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
-        material: &mut M,
-        engine: &mut E,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
@@ -551,7 +559,7 @@ impl<F: Float> SplicedOutput<F> {
             first_frame: from,
             positions: &self.positions,
         };
-        engine.render(material, side, &mut self.side_buffer, &mut self.missing);
+        clip_renderer.render(frame_source, side, &mut self.side_buffer, &mut self.missing);
         // The level goes on by the place in the window too.
         for plane in self.side_buffer.as_chunks_mut::<COMPOSE_AHEAD_FRAMES>().0 {
             for (k, sample) in plane.iter_mut().enumerate() {
@@ -569,8 +577,8 @@ impl<F: Float> SplicedOutput<F> {
     /// block left silent because their segment was refused, and those because pages were not in.
     fn render_block<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
-        material: &mut M,
-        engine: &mut E,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
@@ -596,8 +604,8 @@ impl<F: Float> SplicedOutput<F> {
         while done < frames {
             let len = COMPOSE_AHEAD_FRAMES.min(frames - done);
             self.compose(
-                material,
-                engine,
+                frame_source,
+                clip_renderer,
                 transport,
                 clip,
                 Frame::new(from + done as u64),
@@ -615,7 +623,14 @@ impl<F: Float> SplicedOutput<F> {
         let len = COMPOSE_AHEAD_FRAMES - self.ahead_len;
         if len > 0 {
             let at = from + frames as u64 + self.ahead_len as u64;
-            self.compose(material, engine, transport, clip, Frame::new(at), len);
+            self.compose(
+                frame_source,
+                clip_renderer,
+                transport,
+                clip,
+                Frame::new(at),
+                len,
+            );
             for c in 0..width {
                 self.ahead
                     [c * COMPOSE_AHEAD_FRAMES + self.ahead_len..(c + 1) * COMPOSE_AHEAD_FRAMES]
@@ -721,25 +736,25 @@ pub(crate) struct ClipProcessor<F: Float, M: FrameSource<F>, E: ClipRenderer<F, 
 
 /// What plays the value along the transport.
 pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> {
-    pub(crate) engine: E,
+    pub(crate) clip_renderer: E,
     pub(crate) output: AudioOutput,
-    pub(crate) material: M,
-    /// The `content` of the value composed from last.
-    pub(crate) content: u64,
-    /// The `place` of that value.
-    pub(crate) place: u64,
-    pub(crate) voice: SplicedOutput<F>,
+    pub(crate) frame_source: M,
+    /// The `audio_version` of the value composed from last.
+    pub(crate) audio_version: u64,
+    /// The `placement_version` of that value.
+    pub(crate) placement_version: u64,
+    pub(crate) spliced_output: SplicedOutput<F>,
     pub(crate) out_of_range: CounterWriter<Samples>,
     pub(crate) other_rate: CounterWriter<Samples>,
     /// One past the locate count prepared for, or 0.
-    pub(crate) prepared: GaugeWriter<u64>,
+    pub(crate) ready_locate_count: GaugeWriter<u64>,
     /// What the last report of idle wakes for.
     pub(crate) sleep: WakeCondition,
 }
 
 impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Drain for ClipPlayback<F, M, E> {
     fn drain(&mut self) {
-        self.material.drain();
+        self.frame_source.drain();
     }
 }
 
@@ -763,9 +778,9 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                 out.plane_mut(c).fill(F::ZERO);
             }
             self.other_rate.add(frames);
-            self.voice.clear();
-            self.engine.clear();
-            self.prepared.set(0);
+            self.spliced_output.clear();
+            self.clip_renderer.clear();
+            self.ready_locate_count.set(0);
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             io.report_idle();
             return;
@@ -773,28 +788,28 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         let published = moved || set;
         let stopped = transport.at(next).roll_frame().is_none();
         let clip = value.clip.as_ref();
-        let replaced = value.audio_version != self.content;
-        self.content = value.audio_version;
+        let replaced = value.audio_version != self.audio_version;
+        self.audio_version = value.audio_version;
         if replaced {
-            self.engine.on_audio_replaced();
+            self.clip_renderer.on_audio_replaced();
         }
-        if value.placement_version != self.place {
-            self.place = value.placement_version;
-            self.engine.on_placement_changed();
+        if value.placement_version != self.placement_version {
+            self.placement_version = value.placement_version;
+            self.clip_renderer.on_placement_changed();
         }
-        if published || !follows || self.voice.waits_for_pages() {
-            self.voice.recompose_if_changed(
-                &mut self.material,
-                &mut self.engine,
+        if published || !follows || self.spliced_output.waits_for_pages() {
+            self.spliced_output.recompose_if_changed(
+                &mut self.frame_source,
+                &mut self.clip_renderer,
                 transport,
                 clip,
                 from,
                 replaced,
             );
         }
-        let silenced = self.voice.render_block(
-            &mut self.material,
-            &mut self.engine,
+        let silenced = self.spliced_output.render_block(
+            &mut self.frame_source,
+            &mut self.clip_renderer,
             transport,
             clip,
             from,
@@ -804,49 +819,50 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.out_of_range.add(Samples::new(silenced.speed_refused));
         }
         if silenced.not_loaded > 0 {
-            self.material.count_not_loaded(silenced.not_loaded);
+            self.frame_source.count_not_loaded(silenced.not_loaded);
         }
         // The count goes out before the generation that a reader of readiness looks at first.
-        let starved = self.voice.waits_for_pages();
-        let primed = self.engine.prepare_ahead(
-            &mut self.material,
+        let waits_for_pages = self.spliced_output.waits_for_pages();
+        let primed = self.clip_renderer.prepare_ahead(
+            &mut self.frame_source,
             ComposedBlock {
                 transport,
                 clip,
                 from,
                 frames,
-                is_silent_ahead: self.voice.silent_frames >= COMPOSE_AHEAD_FRAMES,
+                is_silent_ahead: self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES,
                 has_new_publication: published,
             },
         );
         let ready = primed
             && (clip.is_none()
-                || self.material.is_prepared_for(
+                || self.frame_source.is_prepared_for(
                     transport,
                     value.config_version,
                     stopped,
-                    starved,
+                    waits_for_pages,
                 ));
         let count = transport_to_prepare_for(transport, next).locates().get();
-        self.prepared
+        self.ready_locate_count
             .set(if ready { count.wrapping_add(1) } else { 0 });
-        self.material.note_block_end(next);
+        self.frame_source.note_block_end(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
-        // gives none before what `next_sound` says. A clip that is not prepared yet goes on
+        // gives none before what `next_sounding_frame` says. A clip that is not prepared yet goes on
         // looking for its pages.
-        if self.material.is_silent_until_retry() && self.voice.silent_frames >= COMPOSE_AHEAD_FRAMES
+        if self.frame_source.is_silent_until_retry()
+            && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES
         {
             // A failed clip with nothing loaded costs nothing until a retry sends it pages, or
             // a new transport or config is heard of.
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
-            self.voice.clear();
+            self.spliced_output.clear();
             io.report_idle();
-        } else if ready && self.voice.silent_frames >= COMPOSE_AHEAD_FRAMES {
-            let lead = self.material.wake_lead_frames();
+        } else if ready && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
+            let lead = self.frame_source.wake_lead_frames();
             let sleep = WakeCondition::after_silent_block(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
                 self.sleep = sleep;
-                self.voice.clear();
+                self.spliced_output.clear();
                 io.report_idle();
             }
         }
@@ -862,7 +878,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
             transport,
             playback: node,
         } = self;
-        node.material.read_ahead_offline(from);
+        node.frame_source.read_ahead_offline(from);
         drain_then_borrow(node, |node| {
             values.read_new(from, |value, set| {
                 transport.read_new(block, |transport, moved| {
@@ -874,11 +890,11 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.audio_output(self.playback.output);
-        let voice = &self.playback.voice;
+        let spliced_output = &self.playback.spliced_output;
         let frames = out.frames().get();
-        let faded = frames.min(voice.ahead_len);
+        let faded = frames.min(spliced_output.ahead_len);
         for c in 0..out.channels().count() {
-            let ready = &voice.ahead[c * COMPOSE_AHEAD_FRAMES..];
+            let ready = &spliced_output.ahead[c * COMPOSE_AHEAD_FRAMES..];
             let plane = out.plane_mut(c);
             for (k, sample) in plane.iter_mut().enumerate() {
                 *sample = if k < faded {
@@ -895,6 +911,6 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
         self.playback.sleep.is_due(output_frame, block_frames)
             || self.transport.wakes(output_frame, block_frames)
             || self.values.written()
-            || self.playback.material.has_arrivals()
+            || self.playback.frame_source.has_arrivals()
     }
 }

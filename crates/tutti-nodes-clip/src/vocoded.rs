@@ -1,4 +1,4 @@
-//! The engine of a stretched clip: a phase vocoder over the clip's path.
+//! The renderer of a stretched clip: a phase vocoder over the clip's path.
 //!
 //! The vocoder's output index 0 is the frame the transport rolled from, so its hop grid, and what
 //! it renders, depend on neither the block length nor how long before the roll it was primed.
@@ -10,13 +10,13 @@
 //! what the transient detector does about an attack, its frames read at unit step, done with no
 //! frames.
 //!
-//! There are two vocoders, or heads. A jump of the path that is known far enough ahead, a queued
+//! There are two vocoders. A jump of the path that is known far enough ahead, a queued
 //! seek, a loop's wrap or a jump of the time map, is primed for by the spare one while the other
-//! sounds, and on the frame of the jump they change places. A head reads only its own side of a
+//! sounds, and on the frame of the jump they change places. A vocoder reads only its own side of a
 //! jump: it goes on along its line past one, which is the side that fades.
 
 use crate::check::PreparedConfig;
-use crate::material::FrameSource;
+use crate::frame_source::FrameSource;
 use crate::place::{FrameState, next_sounding_frame, states_along_transport, states_from_beat};
 use crate::processor::{
     COMPOSE_AHEAD_FRAMES, ClipRenderer, ComposedBlock, SpliceSide, TransportRoll,
@@ -77,8 +77,8 @@ enum IndexOrigin {
     RollStart(TransportRoll),
 }
 
-/// The frames a priming under a bridge takes each hop: more than the one of a priming ahead,
-/// since what is skipped or heard twice grows with the bridge.
+/// The frames a priming under a unit-step fill takes each hop: more than the one of a priming
+/// ahead, since what is skipped or heard twice grows with the unit-step fill.
 const FILL_PRIMING_STEPS_PER_HOP: usize = 2;
 
 /// The source played at unit step while the vocoder primes. A source is at the session's rate, so
@@ -95,10 +95,10 @@ struct UnitRateFill {
     /// sound there.
     takeover_index: Option<i64>,
     /// The place the source was read from before it was moved to the path's, and the index of the
-    /// move: the two are crossfaded over [`AHEAD`] frames from there.
+    /// move: the two are crossfaded over [`COMPOSE_AHEAD_FRAMES`] frames from there.
     previous_place: Option<(i64, i64, i64)>,
     /// The index it started on, where nothing else crossfades onto it: what the vocoder went on to
-    /// is faded out over [`AHEAD`] frames from there.
+    /// is faded out over [`COMPOSE_AHEAD_FRAMES`] frames from there.
     fade_out_from: Option<i64>,
     /// The clip was laid elsewhere on the timeline: the source read is placed on the path at once.
     is_placement_changed: bool,
@@ -106,7 +106,7 @@ struct UnitRateFill {
 
 impl UnitRateFill {
     /// Reads the source from the path's place on, `position` at `index`. It is crossfaded there,
-    /// unless the voice does so, as `spliced` says. One in the middle of a crossfade stays where it
+    /// unless the splice does so, as `spliced` says. One in the middle of a crossfade stays where it
     /// is: it is near the path.
     fn move_to_path(&mut self, index: i64, position: i128, spliced: bool) {
         if !spliced {
@@ -212,34 +212,35 @@ impl<'a, F: Float, A> ClipPath<'a, F, A> {
 pub(crate) struct VocoderRenderer<F: Float + FftFloat> {
     channels: ChannelCount,
     vocoders: [PrimableVocoder<F>; 2],
-    /// The head whose side sounds, or is primed to.
+    /// The vocoder whose side sounds, or is primed to.
     active: usize,
-    /// The output frame the other head was switched away from at: it has the frames before it,
+    /// The output frame the other vocoder was switched away from at: it has the frames before it,
     /// which may be composed again.
     switched_at: Option<Frame>,
-    /// The index of the jump ahead that the other head is primed for.
+    /// The index of the jump ahead that the other vocoder is primed for.
     primed_jump_index: Option<i64>,
     /// None until the path is looked along again: at the start, and after a change.
     jump_search: Option<JumpSearch>,
     /// The frames ahead of what is composed that a jump is looked for.
     search_ahead_frames: u64,
-    /// A change took the path where the vocoder's frames cannot follow: they are bridged to it.
+    /// A change took the path where the vocoder's frames cannot follow: they are filled at unit
+    /// step to it.
     needs_fill: bool,
     length: usize,
     hop: usize,
     /// The frames from a hop edge of the node to its own.
     hop_offset_frames: u64,
-    /// The frames from a bridge's start to where the vocoder takes over.
+    /// The frames from a fill's start to where the vocoder takes over.
     fill_frames: i64,
     fill: Option<UnitRateFill>,
-    /// The positions a bridge reads, and the frames of the place it was moved from.
+    /// The positions a unit-step fill reads, and the frames of the place it was moved from.
     fill_positions: Box<[PlaybackPosition]>,
     previous_place_buffer: Box<[F]>,
-    /// The frames a vocoder went on to under the start of a bridge.
+    /// The frames a vocoder went on to under the start of a unit-step fill.
     fade_out_buffer: Box<[F]>,
     /// Whether what comes next has been looked for.
     has_looked_ahead: bool,
-    /// Of the path the scout looks along.
+    /// Of the path the search looks along.
     hint: usize,
     unprepared_starts: CounterWriter<Losses>,
 }
@@ -295,7 +296,7 @@ fn jumps_off_line(
         }
 }
 
-/// A jump a head's path comes to.
+/// A jump a vocoder's path comes to.
 #[derive(Clone, Copy)]
 struct PathJump {
     /// The first index of the new side.
@@ -313,7 +314,7 @@ struct JumpSearch {
     looked_to: i64,
     last_state: FrameState,
     last_path: LinearPath,
-    /// Whether it has sounded on the way: the clip's first sound is no jump, and the head that
+    /// Whether it has sounded on the way: the clip's first sound is no jump, and the vocoder that
     /// waits for it is primed there.
     has_sounded: bool,
     /// The index of the jump found.
@@ -335,7 +336,7 @@ fn has_several_segments<F: Float, A>(clip: &PreparedConfig<F, A>) -> bool {
 
 /// The clip and the source a frame of the vocoder is made from.
 struct PathReader<'a, 'm, F: Float, M: FrameSource<F>> {
-    material: &'m mut M,
+    frame_source: &'m mut M,
     path: ClipPath<'a, F, M::Audio>,
 }
 
@@ -355,7 +356,7 @@ fn read_window<F: Float, M: FrameSource<F>>(
     }
     let clip = source.path.clip;
     let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
-        source.material.read_along(
+        source.frame_source.read_along(
             &clip.audio,
             &clip.reader,
             Interpolation::CubicHermite,
@@ -427,8 +428,8 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
         let capacity = (2 * COMPOSE_AHEAD_FRAMES + 2 * hop).next_power_of_two();
         let width = channels.count();
         let zeros = |frames: usize| vec![F::ZERO; width * frames].into_boxed_slice();
-        // A render is at most a margin past what is made and [`AHEAD`] long, and the frames that
-        // lie over its first output, which finish none of it, are a window of hops.
+        // A render is at most a margin past what is made and [`COMPOSE_AHEAD_FRAMES`] long, and the
+        // frames that lie over its first output, which finish none of it, are a window of hops.
         let margin = length + 2 * hop;
         Self {
             channels,
@@ -470,7 +471,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
     }
 
     /// The place of frame `index`, and the source position there: the line's, where the clip
-    /// does not sound, and before the frame this head started on or from a jump it saw on, where
+    /// does not sound, and before the frame this vocoder started on or from a jump it saw on, where
     /// the path is on another side of a jump.
     fn position_and_step_at<A>(&mut self, path: ClipPath<'_, F, A>, index: i64) -> (f64, f64) {
         let mut state = [FrameState::default()];
@@ -747,7 +748,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
         self.walk_to(source.path, centre);
         let path = self.walked_path.position_at(centre).round() as i64;
         // A path behind what was stated is waited for. One more than a window and a frame past
-        // it cannot be stated: changes that take it there are bridged.
+        // it cannot be stated: changes that take it there are filled at unit step.
         let position = self
             .last_stated_position
             .map_or(path, |last| path.clamp(last, last + self.length as i64 + 1));
@@ -823,17 +824,17 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
     /// Takes `steps` steps of a priming ahead, which waits for its pages.
     fn prime_steps<M: FrameSource<F>>(
         &mut self,
-        material: &mut M,
+        frame_source: &mut M,
         path: ClipPath<'_, F, M::Audio>,
         steps: u64,
     ) {
         let rate = self.walked_path.step.abs();
         if self.stage != PrimingStage::Priming
-            || !material.has_priming_pages(path.clip, self.first_position, rate)
+            || !frame_source.has_priming_pages(path.clip, self.first_position, rate)
         {
             return;
         }
-        let mut source = PathReader { material, path };
+        let mut source = PathReader { frame_source, path };
         for _ in 0..steps {
             self.priming_step(&mut source);
         }
@@ -858,8 +859,8 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
         }
     }
 
-    /// Writes to `out` the [`AHEAD`] frames from `index` on that the vocoder goes on to on the path
-    /// it was on. Whether it was sounding there.
+    /// Writes to `out` the [`COMPOSE_AHEAD_FRAMES`] frames from `index` on that the vocoder goes on
+    /// to on the path it was on. Whether it was sounding there.
     fn continue_old_output<M: FrameSource<F>>(
         &mut self,
         source: &mut PathReader<'_, '_, F, M>,
@@ -995,7 +996,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         &mut self.vocoders[self.active ^ 1]
     }
 
-    /// Forgets both heads and what they were for.
+    /// Forgets both vocoders and what they were for.
     fn reset(&mut self) {
         for primable in &mut self.vocoders {
             primable.stage = PrimingStage::Idle;
@@ -1005,7 +1006,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     }
 
     /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the
-    /// path of `anchor` reads `position`, it takes over from there.
+    /// path of `origin` reads `position`, it takes over from there.
     fn switch_to_primed(&mut self, origin: IndexOrigin, index: i64, frame: Frame, position: i128) {
         if self.primed_jump_index != Some(index) {
             return;
@@ -1028,7 +1029,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     fn start_fill<A>(&mut self, path: ClipPath<'_, F, A>, index: i64, position: i128) {
         let takeover = index + self.fill_frames;
         // A vocoder that took over shortly before a jump would be left there unprimed for it:
-        // the bridge goes on instead.
+        // the unit-step fill goes on instead.
         let short = self.jumps_soon_after(path, takeover);
         let primable = self.active_vocoder();
         let primes = !short && primable.start_priming(path, takeover, false);
@@ -1076,7 +1077,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     ) {
         let len = out.len() / self.channels.count();
         // The flags of `missing` count nothing. A frame is counted as missing where the pages
-        // about its path are not in, and is then silent; a bridge is read within those, its
+        // about its path are not in, and is then silent; a unit-step fill is read within those, its
         // frames being no further from the path than the windows of a vocoder reach.
         for (i, position) in self.fill_positions[..=len].iter_mut().enumerate() {
             let frame = from.1 + (index - from.0) + i as i64;
@@ -1089,7 +1090,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             &clip.reader
         };
         let read = PlanesMut::new(out, self.channels).is_ok_and(|mut planes| {
-            source.material.read_along(
+            source.frame_source.read_along(
                 &clip.audio,
                 reader,
                 Interpolation::CubicHermite,
@@ -1108,7 +1109,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     /// priming still.
     fn prime_for_next_jump<M: FrameSource<F>>(
         &mut self,
-        material: &mut M,
+        frame_source: &mut M,
         block: &ComposedBlock<'_, F, M::Audio>,
         clip: &PreparedConfig<F, M::Audio>,
     ) -> bool {
@@ -1184,7 +1185,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             self.primed_jump_index = None;
             return false;
         }
-        spare.prime_steps(material, path, steps);
+        spare.prime_steps(frame_source, path, steps);
         let priming = spare.stage == PrimingStage::Priming;
         self.primed_jump_index = Some(index);
         priming && block.is_silent_ahead
@@ -1218,7 +1219,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
                 }
                 continue;
             }
-            // The other head of a silent clip is primed for its next sound, whichever roll that
+            // The other vocoder of a silent clip is primed for its next sound, whichever roll that
             // is of.
             let sounds_before = || {
                 next_sounding_frame(block.transport, clip, from)
@@ -1349,7 +1350,7 @@ where
         at: Frame,
     ) -> bool {
         // A vocoder's side ends at every jump: the frames after it are another vocoder's, or
-        // the source's under a bridge. So it does where small moves add up to one.
+        // the source's under a unit-step fill. So it does where small moves add up to one.
         let primable = &self.vocoders[self.active];
         let added_up = || match (primable.origin, primable.next_jump) {
             (IndexOrigin::RollStart(roll), Some(jump)) => {
@@ -1386,7 +1387,7 @@ where
         // One that is where it was has moved nothing.
         if then.sounds && now.sounds && !then.reads_same_position(now) {
             let moved = (now.position - then.position) as f64 / COUNTS_PER_FRAME;
-            // The frame is of the head from before a jump that has not come out.
+            // The frame is of the vocoder from before a jump that has not come out.
             let before = self.switched_at.is_some_and(|at| from < at);
             let primable = &mut self.vocoders[self.active ^ usize::from(before)];
             if !primable.try_follow_move(moved, now.step / COUNTS_PER_FRAME) {
@@ -1397,7 +1398,7 @@ where
 
     fn discard_composed_from(&mut self, from: Frame) {
         // What was taken over for a jump that has not come out is looked at anew: the frames
-        // before it are the other head's again.
+        // before it are the other vocoder's again.
         if self.switched_at.is_some_and(|at| from < at) {
             self.primed_jump_index = Some(self.active_vocoder().first_index);
             self.active ^= 1;
@@ -1422,7 +1423,7 @@ where
 
     fn render(
         &mut self,
-        material: &mut M,
+        frame_source: &mut M,
         side: SpliceSide<'_, F, M::Audio>,
         out: &mut [F],
         missing: &mut [bool],
@@ -1437,7 +1438,7 @@ where
         let origin = IndexOrigin::RollStart(roll);
         let index = side.first_frame.get() as i64 - roll.since.get() as i64;
         let mut source = PathReader {
-            material,
+            frame_source,
             path: ClipPath {
                 transport: side.transport,
                 clip: side.clip,
@@ -1448,7 +1449,7 @@ where
         if !side.is_old_side {
             self.switch_to_primed(origin, index, side.first_frame, position);
         }
-        // The frames before a switch are the other head's, and so is what is run on from it.
+        // The frames before a switch are the other vocoder's, and so is what is run on from it.
         let now = match self.switched_at {
             Some(at) if side.first_frame < at || side.is_old_side && side.first_frame == at => {
                 self.active ^ 1
@@ -1456,10 +1457,10 @@ where
             _ => self.active,
         };
         let current = now == self.active;
-        // A bridge in hand goes on for its roll. Past where the vocoder took over, and past what
-        // may be composed again, it is done; so it is once the vocoder has taken over where the
-        // path moves, which is then a move of the vocoder's and starts a bridge of its own. One
-        // the voice crossfades away from is done with the vocoder still fading in.
+        // A unit-step fill in hand goes on for its roll. Past where the vocoder took over, and past
+        // what may be composed again, it is done; so it is once the vocoder has taken over where
+        // the path moves, which is then a move of the vocoder's and starts a unit-step fill of its
+        // own. One the splice crossfades away from is done with the vocoder still fading in.
         let moved = self.needs_fill || self.vocoders[now].is_past_jump(index);
         let over = COMPOSE_AHEAD_FRAMES as i64
             * match (current && !side.is_old_side, side.is_crossfaded, moved) {
@@ -1484,7 +1485,7 @@ where
             // Frames composed again are a change's. The source is not placed anew for each, as
             // changes closer than a splice is long would leave nothing but splices, at neither
             // the source's pitch nor its level. It reads on from its place until it has for a
-            // bridge's length, or the path is further from it than it covers in one, and in one
+            // fill's length, or the path is further from it than it covers in one, and in one
             // at unit step where it is slower.
             let lag = (position >> 32) as i64 - (fill.from_frame + index - fill.from_index);
             let speed = (side.positions[len].get() - position).unsigned_abs() as f64
@@ -1565,7 +1566,7 @@ where
             let primable = &mut self.vocoders[now];
             let rate = primable.walked_path.step.abs();
             if primable.stage == PrimingStage::Priming
-                && source.material.has_priming_pages(
+                && source.frame_source.has_priming_pages(
                     source.path.clip,
                     primable.first_position,
                     rate,
@@ -1676,7 +1677,11 @@ where
         }
     }
 
-    fn prepare_ahead(&mut self, material: &mut M, block: ComposedBlock<'_, F, M::Audio>) -> bool {
+    fn prepare_ahead(
+        &mut self,
+        frame_source: &mut M,
+        block: ComposedBlock<'_, F, M::Audio>,
+    ) -> bool {
         let Some(clip) = block.clip else {
             self.reset();
             return true;
@@ -1687,7 +1692,7 @@ where
             self.active_vocoder()
                 .recheck_transients(block.transport, clip);
         }
-        let spared = self.prime_for_next_jump(material, &block, clip);
+        let spared = self.prime_for_next_jump(frame_source, &block, clip);
         if self.fill.is_some() {
             if !block.is_silent_ahead {
                 return self.active_vocoder().stage == PrimingStage::Primed;
@@ -1746,7 +1751,7 @@ where
             origin,
         };
         let primable = self.active_vocoder();
-        primable.prime_steps(material, path, steps);
+        primable.prime_steps(frame_source, path, steps);
         // A clip that is silent, and priming for what a queued seek brings, is not ready to sleep.
         primable.stage != PrimingStage::Priming && !spared
     }

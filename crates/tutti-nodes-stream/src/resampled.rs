@@ -24,11 +24,11 @@ use crate::{ClipSource, ConversionError};
 ///
 /// ```
 /// use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut};
-/// use tutti_nodes_stream::{ClipSource, MemorySource, Resampled};
+/// use tutti_nodes_stream::{ClipSource, MemorySource, ResampledSource};
 /// use tutti_units::{Frame, SampleRate, Samples};
 ///
 /// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &[0.0; 44_100]);
-/// let mut source = Resampled::new(MemorySource::new(audio), SampleRate::HZ_48000)?;
+/// let mut source = ResampledSource::new(MemorySource::new(audio), SampleRate::HZ_48000)?;
 /// assert_eq!(source.spec().sample_rate, SampleRate::HZ_48000);
 /// assert_eq!(source.frames(), Samples::new(48_000));
 ///

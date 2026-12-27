@@ -157,7 +157,7 @@ pub(crate) struct Readings {
     pub(crate) out_of_range: Count,
     pub(crate) other_rate: Count,
     #[cfg_attr(not(feature = "fft"), allow(dead_code))]
-    pub(crate) late_primings: Count,
+    pub(crate) unprepared_starts: Count,
 }
 
 impl Readings {
@@ -170,7 +170,7 @@ impl Readings {
             missing: count(|c| c.losses().not_loaded.get() as u64),
             out_of_range: count(|c| c.losses().out_of_range.get() as u64),
             other_rate: count(|c| c.losses().other_rate.get() as u64),
-            late_primings: count(|c| {
+            unprepared_starts: count(|c| {
                 let late: Losses = c.losses().unprepared_starts;
                 late.lost
             }),

@@ -128,8 +128,8 @@ fn with_its_pages_in_it_is_the_memory_clip() {
                 "speed {rate}"
             );
             assert_eq!(
-                streamed.rig.handle.readings.late_primings.get(),
-                whole.handle.readings.late_primings.get(),
+                streamed.rig.handle.readings.unprepared_starts.get(),
+                whole.handle.readings.unprepared_starts.get(),
                 "speed {rate}"
             );
             same(&streamed.rig.out, &whole.out);
@@ -157,13 +157,13 @@ fn a_locate_waits_for_the_pages_its_priming_reads() {
     whole.roll_at(0.5);
     streamed.to(roll + 8_000);
     whole.to(roll + 8_000);
-    assert_eq!(streamed.rig.handle.readings.late_primings.get().lost, 0);
+    assert_eq!(streamed.rig.handle.readings.unprepared_starts.get().lost, 0);
     assert_eq!(streamed.rig.handle.readings.missing.get().lost, 0);
     same(&streamed.rig.out, &whole.out);
 }
 
 /// A seek to pages that are not in is silent and counted as missing; from the first frame whose
-/// pages are in, the clip is bridged from where the map puts that frame.
+/// pages are in, the clip is filled at unit step from where the map puts that frame.
 #[test]
 fn a_seek_past_the_pages_is_silent_until_they_arrive() {
     let at = 20_000;
@@ -196,7 +196,7 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
 /// on: the source is played until then, and the two are joined there. The frames counted as
 /// missing are those heard as silent.
 #[test]
-fn a_bridge_whose_pages_come_late_takes_over_further_on() {
+fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
     // A tone alone, whose largest step is small.
     let tone = audio(FRAMES, 2, |n, _| {
         (0.3 * (n as f64 * std::f64::consts::TAU / 100.0).sin()) as f32
@@ -207,7 +207,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
         streamed.to(at);
         let before = streamed.rig.handle.readings.missing.get().lost;
         streamed.rig.roll_at(1.0);
-        // The feeder does not run for longer than a bridge.
+        // The feeder does not run for longer than a unit-step fill.
         streamed.rig.to(at + late);
         streamed.to(at + 6_000);
         let out = &streamed.rig.out[0];

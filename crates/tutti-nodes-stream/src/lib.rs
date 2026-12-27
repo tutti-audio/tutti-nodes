@@ -47,7 +47,7 @@
 //! ```
 //!
 //! A player needs the audio at its own sample rate. A source at another rate can be read as it
-//! plays, through [`Resampled`], or converted once, before:
+//! plays, through [`ResampledSource`], or converted once, before:
 //!
 //! ```
 //! use tutti_nodes_stream::tutti_buffers::{AudioBuf, Origin, SignalSpec};
@@ -73,7 +73,7 @@
 //! - To open a file, use `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source` or `VorbisSource`.
 //! - To play a source too long for memory, use [`Feeder`] and [`Pages`].
 //! - To load the samples of an instrument's notes, use [`VoiceFeeder`] and [`VoicePages`].
-//! - To read a source at another sample rate as it is, use [`Resampled`].
+//! - To read a source at another sample rate as it is, use [`ResampledSource`].
 //! - To convert a source to another sample rate, use [`Conversion`], which writes to a
 //!   [`ClipSink`].
 //!

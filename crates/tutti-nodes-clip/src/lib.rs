@@ -147,8 +147,8 @@ mod check;
 mod config;
 mod controls;
 mod error;
-mod level;
-mod material;
+mod frame_source;
+mod gain_envelope;
 mod node;
 mod place;
 mod player;
@@ -156,17 +156,17 @@ mod processor;
 mod reopening;
 #[cfg(feature = "fft")]
 mod settings;
+mod source_spans;
 mod streamed;
 mod value;
 #[cfg(feature = "fft")]
 mod vocoded;
-mod wanted;
 mod work;
 
 pub use config::{ClipConfig, ClipFloat, ClipPitch, ClipSound};
 pub use controls::{ClipControls, ClipLosses};
 pub use error::ClipError;
-pub use level::ClipFade;
+pub use gain_envelope::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
 #[cfg(feature = "fft")]

@@ -369,10 +369,10 @@ fn it_follows_a_hosts_transport() {
     }
     app.last_block_is(8 * BEAT + 3 * BLOCK);
     assert!(controls.is_ready(), "after the jump");
-    let starved = controls.losses().not_loaded;
+    let not_loaded = controls.losses().not_loaded;
     assert!(
-        starved.get() > 0 && starved.get() <= 2 * BLOCK,
-        "{starved:?}"
+        not_loaded.get() > 0 && not_loaded.get() <= 2 * BLOCK,
+        "{not_loaded:?}"
     );
 
     // Stopped and moved: ready once read, and a play from there loses nothing.
@@ -382,7 +382,7 @@ fn it_follows_a_hosts_transport() {
     block(&mut app, true, 4.0);
     block(&mut app, true, 4.0 + a_block);
     app.last_block_is(4 * BEAT + BLOCK);
-    assert_eq!(controls.losses().not_loaded, starved);
+    assert_eq!(controls.losses().not_loaded, not_loaded);
 }
 
 /// A value set while stopped is read at once, and what it changes is heard from the first block.
@@ -497,9 +497,13 @@ fn a_failed_clip_is_not_woken_by_its_blocks() {
     app.run(2);
     assert!(controls.fault().is_some());
     let before = asked.load(SeqCst);
-    let starved = controls.losses().not_loaded;
+    let not_loaded = controls.losses().not_loaded;
     app.run(100);
-    assert_eq!(controls.losses().not_loaded, starved, "the node was called");
+    assert_eq!(
+        controls.losses().not_loaded,
+        not_loaded,
+        "the node was called"
+    );
     let asks = asked.load(SeqCst) - before;
     assert!(asks <= 2, "asked {asks} times over 100 blocks");
 }

@@ -8,7 +8,7 @@ use tutti_dsp_sample::{Crossfade, Loop, LoopMode, SampleLayout, SamplePoint};
 use tutti_nodes_stream::ClipSource;
 use tutti_units::{Beat, BeatDuration, Gain, SampleRate, Samples};
 
-use crate::level::ClipFade;
+use crate::gain_envelope::ClipFade;
 use crate::reopening::StreamedSound;
 use crate::streamed::StreamCapacity;
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
@@ -80,7 +80,7 @@ impl<F: ClipFloat> ClipSound<F> {
     /// runs the graph's work.
     ///
     /// The source may have another sample rate than the graph: the clip reads it through
-    /// [`Resampled`](tutti_nodes_stream::Resampled).
+    /// [`ResampledSource`](tutti_nodes_stream::ResampledSource).
     ///
     /// # Errors
     ///
