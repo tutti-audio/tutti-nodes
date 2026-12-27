@@ -2632,9 +2632,14 @@ deactivates it on the main thread by dropping its `HostedPlugin`, after which it
 one plugin, the one the graph took last shall play, so that replacing a node loses no block and keeps the notes. A
 second `prepare` shall be refused, and so shall a sample rate, a render mode or a longer block than the plugin was
 activated for. A plugin whose latency or ports change shall be silent until a node made for them replaces the old
-one (`PluginEvent::NeedsNewNode`).
+one (`PluginEvent::NeedsNewNode`). A node that cannot have the plugin for a block, as while it restarts, shall give
+it the events of that block at the start of the next one in which it can, in order, or else end every note it has
+sounding. The plugin's background work shall give the plugin its values only while none of its nodes is in a graph. No call on
+the app's thread shall wait for the plugin.
 
-*Test* (`tutti-nodes-plugin`): `another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
+*Test* (`tutti-nodes-plugin`): `the_events_of_a_restart_are_played_after_it`;
+`a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
+`another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
 `a_held_note_goes_on`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
