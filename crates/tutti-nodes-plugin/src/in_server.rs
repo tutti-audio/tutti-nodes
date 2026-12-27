@@ -318,7 +318,7 @@ async fn activate_or_fall_back<F: Float>(
 
 /// What a failure to make a plugin a node hands back: the plugin and its reports, unless they are
 /// gone with their server.
-type HandedBack = Option<(Plugin, Reports)>;
+type ReturnedPlugin = Option<(Plugin, Reports)>;
 
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
@@ -347,7 +347,7 @@ async fn build_hosted<F: Float>(
     origin: Origin,
     mut config: HostedConfig,
     queue: WorkQueue,
-) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<HandedBack>> {
+) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<ReturnedPlugin>> {
     let state = config.state.take();
     if let Some(state) = &state
         && let Err(error) = plugin.restore(state, StatePurpose::Project).await
@@ -422,7 +422,7 @@ async fn build_hosted<F: Float>(
         pending_value_marks: VecDeque::new(),
         value_marked_stamp: marked,
         values_request: None,
-        is_values_read_wanted: false,
+        must_read_values: false,
         flush_output,
         config: config.clone(),
         last_state: state,
@@ -987,7 +987,7 @@ struct PluginWork<F: Float> {
     value_marked_stamp: Stamp,
     /// The values asked for, and the stamp of what the plugin had then.
     values_request: Option<(ValueMark, Stamp)>,
-    is_values_read_wanted: bool,
+    must_read_values: bool,
     /// Where a flush puts what the plugin writes, which nobody hears.
     flush_output: Output,
     config: HostedConfig,
@@ -1050,7 +1050,7 @@ impl<F: Float> PluginWork<F> {
                             self.push_event(PluginEvent::Failed(error));
                         }
                     }
-                    NoticeAction::ReadValues => self.is_values_read_wanted = true,
+                    NoticeAction::ReadValues => self.must_read_values = true,
                     NoticeAction::Nothing => {}
                 }
             }
@@ -1071,7 +1071,7 @@ impl<F: Float> PluginWork<F> {
                     self.shared.cells.write_reader.lock().processed_stamp = stamp;
                 }
             }
-            Report::Lost(_) => self.is_values_read_wanted = true,
+            Report::Lost(_) => self.must_read_values = true,
             Report::Ended(exit) => {
                 // Calls wait for a restart alone, which this is not in: the work is here.
                 *self.shared_with_work.controller.lock() = ControllerSlot::Gone;
@@ -1219,7 +1219,7 @@ impl<F: Float> PluginWork<F> {
         }
         let controller = self.install(activated);
         self.put_controller(controller);
-        self.is_values_read_wanted = true;
+        self.must_read_values = true;
         refused.map_or(Ok(()), Err)
     }
 
@@ -1301,9 +1301,9 @@ impl<F: Float> PluginWork<F> {
     }
 
     fn request_values(&mut self) {
-        let is_wanted = self.is_values_read_wanted || !self.follower.values_to_read.is_empty();
+        let must_read = self.must_read_values || !self.follower.values_to_read.is_empty();
         // Once the plugin has all that was sent, so that no older value of it is read.
-        if !is_wanted || self.values_request.is_some() || !self.pending_value_marks.is_empty() {
+        if !must_read || self.values_request.is_some() || !self.pending_value_marks.is_empty() {
             return;
         }
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
@@ -1311,7 +1311,7 @@ impl<F: Float> PluginWork<F> {
         {
             let since = self.shared.cells.write_reader.lock().processed_stamp;
             self.values_request = Some((asked, since));
-            self.is_values_read_wanted = false;
+            self.must_read_values = false;
             self.follower.values_to_read.clear();
         }
     }

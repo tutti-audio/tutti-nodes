@@ -265,7 +265,7 @@ impl PlayingPlugin {
         lost: &mut bool,
     ) -> bool {
         let Call { span, transport } = call;
-        if self.events_in.give_due(plugin) {
+        if self.events_in.give_waiting_events(plugin) {
             self.events_out.end_notes();
         }
         let frames = Samples::new(span.len());
@@ -326,7 +326,7 @@ impl PlayingPlugin {
             input_silent: !sound && !events && !self.events_in.is_awaiting_input(),
             output_silent: output_silent && !sent,
             has_notes: self.events_in.has_notes()
-                || self.events_in.has_due()
+                || self.events_in.has_waiting_events()
                 || self.events_out.has_notes(),
             playing: transport.playing,
         })
@@ -749,7 +749,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         (shared.cells.has_writes() && !shared.is_restoring.load(Ordering::Acquire))
             || shared.is_node_woken.load(Ordering::Acquire)
             || shared.lent_plugin.try_lock().is_some_and(|mut lent| {
-                lent.playing.events_in.has_due()
+                lent.playing.events_in.has_waiting_events()
                     || lent.last_node != self.node_number
                     || lent.processor.as_mut().is_some_and(P::has_pending)
             })

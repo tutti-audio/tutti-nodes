@@ -90,7 +90,7 @@ impl KeptEvents {
 /// ends when all have gone, when the plugin refuses a whole block, or when there is no room here,
 /// and then the plugin is reset.
 #[derive(Debug)]
-struct DueEvents {
+struct WaitingEvents {
     /// It is allocated once.
     events: VecDeque<Event<'static>>,
     /// There was no room here for one, or more: everything sounding is to be ended.
@@ -101,7 +101,7 @@ struct DueEvents {
     dropped: Losses,
 }
 
-impl DueEvents {
+impl WaitingEvents {
     fn new() -> Self {
         Self {
             events: VecDeque::with_capacity(MAX_KEPT_EVENTS),
@@ -211,7 +211,7 @@ fn owned(event: Event<'_>) -> Option<Event<'static>> {
 #[derive(Debug)]
 pub(crate) struct EventsIn {
     ports: Box<[InputPort]>,
-    due: DueEvents,
+    waiting_events: WaitingEvents,
     /// Makes times of the frames of the node's output, for the input input_readers.
     clock: FrameClock,
 }
@@ -236,7 +236,7 @@ impl InputPort {
     fn push<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
-        due: &mut DueEvents,
+        waiting_events: &mut WaitingEvents,
         event: Timed<Ump>,
         now: Instant,
     ) {
@@ -247,12 +247,12 @@ impl InputPort {
             .and_then(|reader| reader.read(event.value, now))
             .is_some_and(|read| read.timed_out || matches!(read.input, Input::SystemReset));
         if is_over {
-            self.release(plugin, due, event.offset);
+            self.release(plugin, waiting_events, event.offset);
         }
         let (converter, port) = (&mut self.converter, self.port);
         let sent = self.sent_notes.send(event.value, |packet| {
             for given in converter.convert(port, packet) {
-                due.give(plugin, event.offset, given);
+                waiting_events.give(plugin, event.offset, given);
             }
             true
         });
@@ -263,11 +263,16 @@ impl InputPort {
     }
 
     /// Ends every note the plugin holds from this port, and lifts the pedals left down.
-    fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, due: &mut DueEvents, at: Samples) {
+    fn release<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        waiting_events: &mut WaitingEvents,
+        at: Samples,
+    ) {
         let (converter, port) = (&mut self.converter, self.port);
         self.sent_notes.release(|packet| {
             for given in converter.convert(port, packet) {
-                due.give(plugin, at, given);
+                waiting_events.give(plugin, at, given);
             }
             true
         });
@@ -304,7 +309,7 @@ impl EventsIn {
         });
         Self {
             ports: inputs.collect(),
-            due: DueEvents::new(),
+            waiting_events: WaitingEvents::new(),
             clock: FrameClock::new(rate),
         }
     }
@@ -340,7 +345,7 @@ impl EventsIn {
             if let Some(since) = silent_since {
                 let since = since.max(from).min(until);
                 let offset = Samples::new((since.get() - start.get()) as usize);
-                port.release(plugin, &mut self.due, place(offset));
+                port.release(plugin, &mut self.waiting_events, place(offset));
             }
         }
     }
@@ -386,7 +391,7 @@ impl EventsIn {
                 let at = place(event.offset);
                 let now = self.clock.instant(until);
                 let event = Timed::new(at, *event.value);
-                self.ports[port].push(plugin, &mut self.due, event, now);
+                self.ports[port].push(plugin, &mut self.waiting_events, event, now);
                 any = true;
             }
         }
@@ -413,7 +418,7 @@ impl EventsIn {
         for &(port, packet) in &kept.events {
             if let Some(port) = self.ports.get_mut(port) {
                 let event = Timed::new(Samples::ZERO, packet);
-                port.push(plugin, &mut self.due, event, now);
+                port.push(plugin, &mut self.waiting_events, event, now);
             }
         }
     }
@@ -421,36 +426,36 @@ impl EventsIn {
     /// Gives the plugin what it had no room for before. Call it first in a call of the plugin.
     /// Returns whether more waited than there is room to keep, and the plugin was reset: the
     /// notes it sent are over too.
-    pub(crate) fn give_due<F: Float>(&mut self, plugin: &mut impl Hosted<F>) -> bool {
-        if self.due.has_overflowed {
+    pub(crate) fn give_waiting_events<F: Float>(&mut self, plugin: &mut impl Hosted<F>) -> bool {
+        if self.waiting_events.has_overflowed {
             // A note-off may be among what there was no room for here either.
             plugin.clear_sound();
             self.clear();
             return true;
         }
-        while let Some(&event) = self.due.events.front() {
+        while let Some(&event) = self.waiting_events.events.front() {
             if !plugin.event(Timed::new(Samples::ZERO, event)) {
-                self.due.deferred += Losses::refused(1);
+                self.waiting_events.deferred += Losses::refused(1);
                 break;
             }
-            self.due.events.pop_front();
+            self.waiting_events.events.pop_front();
         }
         false
     }
 
     /// Whether something waits for room in the plugin.
-    pub(crate) fn has_due(&self) -> bool {
-        !self.due.events.is_empty() || self.due.has_overflowed
+    pub(crate) fn has_waiting_events(&self) -> bool {
+        !self.waiting_events.events.is_empty() || self.waiting_events.has_overflowed
     }
 
     /// The refusals the plugin counted of events it gets all the same.
     pub(crate) fn deferred(&self) -> Losses {
-        self.due.deferred
+        self.waiting_events.deferred
     }
 
     /// Takes note that the plugin counts from nothing again.
     pub(crate) fn forget_deferred(&mut self) {
-        self.due.deferred = Losses::ZERO;
+        self.waiting_events.deferred = Losses::ZERO;
     }
 
     /// Takes over the notes sent through `old`, the inputs of the same plugin before its ports
@@ -460,14 +465,17 @@ impl EventsIn {
             std::mem::swap(&mut port.sent_notes, &mut old.sent_notes);
             std::mem::swap(&mut port.converter, &mut old.converter);
         }
-        std::mem::swap(&mut self.due.events, &mut old.due.events);
-        self.due.has_overflowed = old.due.has_overflowed;
+        std::mem::swap(
+            &mut self.waiting_events.events,
+            &mut old.waiting_events.events,
+        );
+        self.waiting_events.has_overflowed = old.waiting_events.has_overflowed;
     }
 
     /// Ends every note the plugin holds, at the frame `at` of its call.
     pub(crate) fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
         for port in &mut self.ports {
-            port.release(plugin, &mut self.due, at);
+            port.release(plugin, &mut self.waiting_events, at);
         }
     }
 
@@ -478,10 +486,10 @@ impl EventsIn {
             port.converter.clear();
         }
         // What still waited is not given to anything now.
-        for _ in self.due.events.drain(..) {
-            self.due.dropped += Losses::refused(1);
+        for _ in self.waiting_events.events.drain(..) {
+            self.waiting_events.dropped += Losses::refused(1);
         }
-        self.due.has_overflowed = false;
+        self.waiting_events.has_overflowed = false;
     }
 
     /// The messages that did not fit, or came in pieces.
@@ -490,7 +498,7 @@ impl EventsIn {
         let ports: Losses = ports
             .map(|port| port.converter.counts().system_exclusive + port.refused)
             .sum();
-        ports + self.due.dropped
+        ports + self.waiting_events.dropped
     }
 
     /// The messages a plugin has no event for.

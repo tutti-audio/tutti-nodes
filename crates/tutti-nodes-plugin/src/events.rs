@@ -89,7 +89,7 @@ pub enum PluginEvent {
 }
 
 /// The most events kept for an app that does not read them.
-pub(crate) const MAX_EVENTS: usize = 1024;
+pub(crate) const MAX_UNREAD_EVENTS: usize = 1024;
 
 impl PluginEvent {
     /// Whether it asks you to do something, or says the plugin is over: never dropped for one
@@ -122,7 +122,7 @@ pub(crate) fn push_bounded(events: &mut VecDeque<PluginEvent>, event: PluginEven
             return false;
         }
     }
-    let is_full = events.len() >= MAX_EVENTS;
+    let is_full = events.len() >= MAX_UNREAD_EVENTS;
     if is_full {
         match events
             .iter()
@@ -341,12 +341,12 @@ mod tests {
     fn events_nobody_reads_do_not_pile_up() {
         let (counters, losses) = PluginLosses::new();
         let (queue, mut events) = EventQueue::new(counters.events);
-        for _ in 0..MAX_EVENTS + 10 {
+        for _ in 0..MAX_UNREAD_EVENTS + 10 {
             queue.push(PluginEvent::Restarted);
         }
         assert_eq!(losses.events.get(), Losses::lost(10));
         let kept = std::iter::from_fn(|| events.try_next()).count();
-        assert_eq!(kept, MAX_EVENTS);
+        assert_eq!(kept, MAX_UNREAD_EVENTS);
         queue.push(PluginEvent::Restarted);
         drop(events);
         queue.push(PluginEvent::Restarted);
@@ -376,7 +376,7 @@ mod tests {
 
         // A full queue loses what informs, the oldest first.
         queue.push(PluginEvent::NeedsReload);
-        for id in 0..MAX_EVENTS as u32 + 10 {
+        for id in 0..MAX_UNREAD_EVENTS as u32 + 10 {
             queue.push(edit(id, 0.5));
         }
         assert!(matches!(events.try_next(), Some(PluginEvent::NeedsReload)));

@@ -81,7 +81,7 @@ impl ParamCells {
         }
     }
 
-    pub(crate) fn index_of(&self, id: ParamId) -> Option<usize> {
+    pub(crate) fn find_index(&self, id: ParamId) -> Option<usize> {
         self.parameters
             .binary_search_by_key(&id, |parameter| parameter.id)
             .ok()
@@ -159,12 +159,14 @@ impl PluginControls {
     /// Returns the cell of the parameter `id`.
     #[must_use]
     pub fn find_by_id(&self, id: ParamId) -> Option<Param<Normalized>> {
-        self.cells.index_of(id).map(|index| self.cells.cell(index))
+        self.cells
+            .find_index(id)
+            .map(|index| self.cells.cell(index))
     }
 
     /// Returns the id of the parameter called `name`.
     #[must_use]
-    pub fn id_of(&self, name: &str) -> Option<ParamId> {
+    pub fn find_id(&self, name: &str) -> Option<ParamId> {
         let mut parameters = self.cells.parameters.iter();
         parameters
             .find(|parameter| &*parameter.name == name)
@@ -173,8 +175,8 @@ impl PluginControls {
 
     /// Returns the name of the parameter `id`.
     #[must_use]
-    pub fn name_of(&self, id: ParamId) -> Option<&str> {
-        let index = self.cells.index_of(id)?;
+    pub fn find_name(&self, id: ParamId) -> Option<&str> {
+        let index = self.cells.find_index(id)?;
         Some(&self.cells.parameters[index].name)
     }
 

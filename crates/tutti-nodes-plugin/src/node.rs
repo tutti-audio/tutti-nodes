@@ -212,7 +212,7 @@ fn cells_with_inputs(
 ) -> Result<Box<[usize]>, NodeError> {
     let mut indices = Vec::with_capacity(ids.len());
     for &id in ids {
-        let Some(index) = cells.index_of(id) else {
+        let Some(index) = cells.find_index(id) else {
             return Err(NodeError::NotAParameter(id));
         };
         if indices.contains(&index) {

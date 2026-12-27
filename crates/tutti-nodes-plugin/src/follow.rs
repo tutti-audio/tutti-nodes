@@ -36,7 +36,7 @@ impl ValueFollower {
         value: Normalized,
         since: Stamp,
     ) -> bool {
-        let Some(index) = shared.cells.index_of(id) else {
+        let Some(index) = shared.cells.find_index(id) else {
             return true;
         };
         let mut reader = shared.cells.write_reader.lock();
