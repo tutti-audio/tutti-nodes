@@ -361,7 +361,7 @@ fn each_cue_has_room_for_its_margin() {
 
 /// The page buffers [`StreamCapacity`] states for a default clip of a stereo source: what is about
 /// to sound takes at most 15, each target at most 8, and however seeks outrun loading, no more
-/// than 31 without cues.
+/// than 45 without cues.
 #[test]
 fn a_default_clip_has_the_buffers_its_capacity_states() {
     let buffers = |transport: Transport, cues: usize| {
@@ -408,8 +408,8 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
     assert!((13..=15).contains(&alone.0), "{alone:?}");
     let armed = buffers(looped(playing(0, 0.0), 40.0, 56.0), 0);
     assert!((alone.0 + 6..=alone.0 + 8).contains(&armed.0), "{armed:?}");
-    assert!(armed.1 <= 31, "{armed:?}");
+    assert!(armed.1 <= 45, "{armed:?}");
     let cued = buffers(playing(0, 0.0), 2);
     assert!((alone.0 + 12..=alone.0 + 16).contains(&cued.0), "{cued:?}");
-    assert!(cued.1 <= 47, "{cued:?}");
+    assert!(cued.1 <= 61, "{cued:?}");
 }

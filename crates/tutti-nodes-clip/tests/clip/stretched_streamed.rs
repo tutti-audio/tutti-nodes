@@ -16,7 +16,8 @@ use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity, VocoderSettings};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Samples, Seconds};
 
-const FRAMES: usize = 120_000;
+/// More pages than the clip's slots hold, so that the whole sound is never kept.
+const FRAMES: usize = 400_000;
 
 fn settings() -> VocoderSettings {
     VocoderSettings::new()

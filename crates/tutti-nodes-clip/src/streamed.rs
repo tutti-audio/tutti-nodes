@@ -134,11 +134,13 @@ impl StreamState {
 ///
 /// With the default, once the clip is ready and a block
 /// has rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB (0.9 MiB)
-/// for what is about to sound, and none while it is further off than the lookahead.
+/// for what is about to sound, and none while it is further off than the lookahead. Where its loop
+/// wraps within what is read ahead it has up to 17, and where that loop is blended at its wrap,
+/// which reads two places of the sound at once, up to 29 (1.8 MiB).
 ///
 /// Each place playback can jump to where it sounds adds at most 8 (512 KiB): the loop's start while
 /// a loop is on, a queued jump, and each cue. While seeks come faster than pages load, the pages of
-/// places left stay until a `fill` has nothing more to read. A clip can then have 31 buffers, and 8
+/// places left stay until a `fill` has nothing more to read. A clip can then have 45 buffers, and 8
 /// more for each cue there is room for.
 ///
 /// The memory grows with the channels, the lookahead, the margin, the cues and the fastest speed,
@@ -221,7 +223,11 @@ impl StreamCapacity {
     pub(crate) fn slots(&self, window: u64, beside: usize) -> NonZeroUsize {
         let frames = (window as f64 * self.max_speed.get()).ceil() as usize;
         let frames = frames.saturating_add(beside);
-        // A span starts and ends part of the way through a page.
-        NonZeroUsize::MIN.saturating_add(frames.div_ceil(self.page.get()))
+        // A loop's blend reads a second place of the sound beside the first, at the most as long
+        // as the window.
+        let frames = frames.saturating_mul(2);
+        // A span starts and ends part of the way through a page, and a loop that wraps within
+        // the window reads two spans.
+        NonZeroUsize::MIN.saturating_add(frames.div_ceil(self.page.get()).saturating_add(2))
     }
 }
