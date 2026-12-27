@@ -13,14 +13,14 @@ use crate::hosted::{Block, BlockLost, Hosted};
 
 /// The processor of an activated plugin: `P` takes the graph's samples, and `Q` takes `f32`.
 pub enum PluginProcessor<P, Q> {
-    GraphSamples(P),
-    Converted(Box<Converted<Q>>),
+    InGraphSamples(P),
+    Converted(Box<ConvertedProcessor<Q>>),
 }
 
 /// An `f32` processor, and the blocks its audio is converted in.
-pub struct Converted<Q> {
+pub struct ConvertedProcessor<Q> {
     pub(crate) processor: Q,
-    pub(crate) buffers: ConversionBuffers,
+    pub(crate) conversion_buffers: ConversionBuffers,
 }
 
 /// One block of each audio port that is on.
@@ -38,7 +38,7 @@ impl<P, Q> fmt::Debug for PluginProcessor<P, Q> {
     }
 }
 
-impl<Q> fmt::Debug for Converted<Q> {
+impl<Q> fmt::Debug for ConvertedProcessor<Q> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Converted").finish_non_exhaustive()
     }
@@ -63,42 +63,42 @@ impl ConversionBuffers {
 impl<F: Float, P: Hosted<F>, Q: Hosted<f32>> Hosted<F> for PluginProcessor<P, Q> {
     fn event(&mut self, event: Timed<Event<'_>>) {
         match self {
-            Self::GraphSamples(processor) => processor.event(event),
+            Self::InGraphSamples(processor) => processor.event(event),
             Self::Converted(converted) => converted.processor.event(event),
         }
     }
 
     fn param(&mut self, change: Timed<ParamChange>) -> bool {
         match self {
-            Self::GraphSamples(processor) => processor.param(change),
+            Self::InGraphSamples(processor) => processor.param(change),
             Self::Converted(converted) => converted.processor.param(change),
         }
     }
 
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool {
         match self {
-            Self::GraphSamples(processor) => processor.modulation(modulation),
+            Self::InGraphSamples(processor) => processor.modulation(modulation),
             Self::Converted(converted) => converted.processor.modulation(modulation),
         }
     }
 
     fn set(&mut self, change: ParamChange) -> bool {
         match self {
-            Self::GraphSamples(processor) => processor.set(change),
+            Self::InGraphSamples(processor) => processor.set(change),
             Self::Converted(converted) => converted.processor.set(change),
         }
     }
 
     fn has_pending(&mut self) -> bool {
         match self {
-            Self::GraphSamples(processor) => processor.has_pending(),
+            Self::InGraphSamples(processor) => processor.has_pending(),
             Self::Converted(converted) => converted.processor.has_pending(),
         }
     }
 
     fn counts(&self) -> ProcessorCounts {
         match self {
-            Self::GraphSamples(processor) => processor.counts(),
+            Self::InGraphSamples(processor) => processor.counts(),
             Self::Converted(converted) => converted.processor.counts(),
         }
     }
@@ -111,11 +111,11 @@ impl<F: Float, P: Hosted<F>, Q: Hosted<f32>> Hosted<F> for PluginProcessor<P, Q>
         out: &mut Output,
     ) -> Result<ProcessStatus, BlockLost> {
         let converted = match self {
-            Self::GraphSamples(processor) => return processor.run(block, inputs, outputs, out),
+            Self::InGraphSamples(processor) => return processor.run(block, inputs, outputs, out),
             Self::Converted(converted) => converted,
         };
         let frames = block.frames.get();
-        let buffers = &mut converted.buffers;
+        let buffers = &mut converted.conversion_buffers;
         for (buffer, input) in buffers.inputs.iter_mut().zip(inputs) {
             let mut planes = buffer.as_planes_mut();
             for (to, from) in planes.iter_mut().zip(input.iter()) {

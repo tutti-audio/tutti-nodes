@@ -165,7 +165,7 @@ pub struct PluginNode<F: Float = f32, S: Hosting = InServer> {
     controlled_cells: Box<[usize]>,
     /// The plugin as it was when the node was made.
     description: ActivatedPlugin,
-    shape_count: u32,
+    ports_and_latency_version: u32,
 }
 
 /// The reason a plugin cannot have a node as asked.
@@ -242,7 +242,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
         config: PluginNodeConfig,
     ) -> Result<Self, NodeError> {
         let description = shared.description.lock().clone();
-        let shape_count = shared.shape_count.load(Ordering::Acquire);
+        let ports_and_latency_version = shared.ports_and_latency_version.load(Ordering::Acquire);
         let audio_inputs = active_inputs(&description).count();
         let controlled = cells_with_inputs(
             &shared.cells,
@@ -255,7 +255,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
             config,
             controlled_cells: controlled,
             description,
-            shape_count,
+            ports_and_latency_version,
         })
     }
 
@@ -368,7 +368,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
         let block = PluginBlock {
             shared: Arc::clone(shared),
             node_number: shared.next_node_number(),
-            shape_count: self.shape_count,
+            ports_and_latency_version: self.ports_and_latency_version,
             node: NodeBlock {
                 limit: self.config.block_limit,
                 audio_inputs,

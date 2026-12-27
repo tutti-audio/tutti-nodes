@@ -38,7 +38,7 @@ pub(crate) struct PluginBlock<P> {
     /// This node's number among those of its plugin.
     pub(crate) node_number: u64,
     /// The shape of the plugin this node was made for.
-    pub(crate) shape_count: u32,
+    pub(crate) ports_and_latency_version: u32,
     pub(crate) node: NodeBlock,
     pub(crate) tail: Published<Tail>,
     /// The parameters this node has control inputs for, as indices of their cells, in the order of
@@ -451,7 +451,8 @@ impl<P> PluginBlock<P> {
         // LastNodeRecord apart from `self`, whose other parts the block writes.
         let shared = Arc::clone(&self.shared);
         let is_gone = shared.is_closed.load(Ordering::Acquire)
-            || shared.shape_count.load(Ordering::Acquire) != self.shape_count;
+            || shared.ports_and_latency_version.load(Ordering::Acquire)
+                != self.ports_and_latency_version;
         if is_gone {
             self.release_sounding_notes(io);
             return self.silence(io);
@@ -467,7 +468,7 @@ impl<P> PluginBlock<P> {
             self.release_sounding_notes(io);
             return self.silence(io);
         }
-        let Some(mut lent) = shared.lent.try_lock() else {
+        let Some(mut lent) = shared.lent_plugin.try_lock() else {
             // Taken for a moment, to restart it or to give it values.
             shared.counters.blocks.add(Losses::lost(1));
             return self.silence(io);
@@ -543,7 +544,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         self.silence(io);
         self.release_sounding_notes(io);
-        if let Some(mut lent) = self.shared.lent.try_lock()
+        if let Some(mut lent) = self.shared.lent_plugin.try_lock()
             && lent.last_node == self.node_number
         {
             lent.playing.events_out.forget();
@@ -574,13 +575,14 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         }
         let shared = &self.shared;
         let is_gone = shared.is_closed.load(Ordering::Acquire)
-            || shared.shape_count.load(Ordering::Acquire) != self.shape_count;
+            || shared.ports_and_latency_version.load(Ordering::Acquire)
+                != self.ports_and_latency_version;
         if is_gone || !shared.has_right(self.node_number) {
             return !self.sounding_notes.is_empty();
         }
         (shared.cells.has_writes() && !shared.is_restoring.load(Ordering::Acquire))
             || shared.is_woken.load(Ordering::Acquire)
-            || shared.lent.try_lock().is_some_and(|mut lent| {
+            || shared.lent_plugin.try_lock().is_some_and(|mut lent| {
                 lent.last_node != self.node_number
                     || lent.processor.as_mut().is_some_and(P::has_pending)
             })

@@ -36,7 +36,7 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
-use crate::processor::{ConversionBuffers, Converted, PluginProcessor};
+use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// How soon the work looks again while something waits for the plugin.
@@ -49,7 +49,7 @@ pub(crate) type Processor<F> = PluginProcessor<server::Processor<F>, server::Pro
 impl<F: Float> Processor<F> {
     fn accepts(&self) -> &Accepts {
         match self {
-            Self::GraphSamples(processor) => processor.accepts(),
+            Self::InGraphSamples(processor) => processor.accepts(),
             Self::Converted(converted) => converted.processor.accepts(),
         }
     }
@@ -58,33 +58,39 @@ impl<F: Float> Processor<F> {
 /// Closes the plugin. The reply is not waited for: the server closes it.
 fn close<F: Float>(controller: Controller, processor: Processor<F>) {
     match processor {
-        PluginProcessor::GraphSamples(processor) => drop(controller.close(processor)),
+        PluginProcessor::InGraphSamples(processor) => drop(controller.close(processor)),
         PluginProcessor::Converted(converted) => drop(controller.close(converted.processor)),
     }
 }
 
 /// What [`deactivate`] returns where it could not: both halves where the server kept them, and why.
-type StillActive<F> = (Option<Box<(Controller, Processor<F>)>>, Error);
+type DeactivateError<F> = (Option<Box<(Controller, Processor<F>)>>, Error);
 
 /// Deactivates the plugin.
 fn deactivate<F: Float>(
     controller: Controller,
     processor: Processor<F>,
-) -> Result<Deactivated<Plugin>, StillActive<F>> {
+) -> Result<Deactivated<Plugin>, DeactivateError<F>> {
     match processor {
-        PluginProcessor::GraphSamples(processor) => {
+        PluginProcessor::InGraphSamples(processor) => {
             controller.deactivate(processor).recv().map_err(|failed| {
                 let (kept, error) = failed.into_parts();
-                let kept = kept.map(|(c, p)| Box::new((c, PluginProcessor::GraphSamples(p))));
+                let kept = kept.map(|(c, p)| Box::new((c, PluginProcessor::InGraphSamples(p))));
                 (kept, error)
             })
         }
         PluginProcessor::Converted(converted) => {
-            let Converted { processor, buffers } = *converted;
+            let ConvertedProcessor {
+                processor,
+                conversion_buffers,
+            } = *converted;
             controller.deactivate(processor).recv().map_err(|failed| {
                 let (kept, error) = failed.into_parts();
                 let kept = kept.map(|(controller, processor)| {
-                    let converted = Box::new(Converted { processor, buffers });
+                    let converted = Box::new(ConvertedProcessor {
+                        processor,
+                        conversion_buffers,
+                    });
                     Box::new((controller, PluginProcessor::Converted(converted)))
                 });
                 (kept, error)
@@ -100,7 +106,7 @@ async fn activate<F: Float>(
 ) -> Result<(Controller, Processor<F>), (Option<Plugin>, Error)> {
     let (plugin, refused) = match plugin.activate::<F>(setup.clone()).await {
         Ok((controller, processor)) => {
-            return Ok((controller, PluginProcessor::GraphSamples(processor)));
+            return Ok((controller, PluginProcessor::InGraphSamples(processor)));
         }
         Err(failed) => failed.into_parts(),
     };
@@ -112,8 +118,12 @@ async fn activate<F: Float>(
     }
     match plugin.activate::<f32>(setup.clone()).await {
         Ok((controller, processor)) => {
-            let buffers = ConversionBuffers::new(setup, controller.activation().layout());
-            let converted = Box::new(Converted { processor, buffers });
+            let conversion_buffers =
+                ConversionBuffers::new(setup, controller.activation().layout());
+            let converted = Box::new(ConvertedProcessor {
+                processor,
+                conversion_buffers,
+            });
             Ok((controller, PluginProcessor::Converted(converted)))
         }
         Err(failed) => Err(failed.into_parts()),
@@ -191,7 +201,7 @@ fn set_pending_values(controller: &mut Controller, state: Option<&State>) -> Res
 }
 
 /// A plugin that was just activated.
-struct Activated<F: Float> {
+struct NewActivation<F: Float> {
     controller: Controller,
     processor: Processor<F>,
     setup: Setup,
@@ -204,7 +214,7 @@ async fn activate_with_ports<F: Float>(
     mut plugin: Plugin,
     config: &HostedConfig,
     choice: &PortChoice,
-) -> Result<Activated<F>, (Option<Plugin>, Error)> {
+) -> Result<NewActivation<F>, (Option<Plugin>, Error)> {
     let ports_read = async {
         if let Some(id) = choice.config
             && plugin.current_port_config().await.unwrap_or_default() != Some(id)
@@ -225,7 +235,7 @@ async fn activate_with_ports<F: Float>(
     let layout = choice.layout.clone();
     let setup = config.setup(layout.unwrap_or_else(|| Layout::default_for(&ports)));
     let (controller, processor) = activate::<F>(plugin, &setup).await?;
-    Ok(Activated {
+    Ok(NewActivation {
         controller,
         processor,
         setup,
@@ -240,7 +250,7 @@ async fn activate_or_fall_back<F: Float>(
     config: &HostedConfig,
     wanted: &PortChoice,
     fallback: &PortChoice,
-) -> Result<(Activated<F>, Option<Error>), Error> {
+) -> Result<(NewActivation<F>, Option<Error>), Error> {
     match activate_with_ports(plugin, config, wanted).await {
         Ok(activated) => Ok((activated, None)),
         Err((Some(plugin), error)) => match activate_with_ports(plugin, config, fallback).await {
@@ -273,7 +283,7 @@ fn build_when_loaded<F: Float>(
         let infos = plugin.params().await?;
         let identity = (plugin.plugin_id(), plugin.name().to_owned());
         let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice()).await;
-        let Activated {
+        let NewActivation {
             mut controller,
             processor,
             setup,
@@ -781,13 +791,13 @@ struct PluginWork<F: Float> {
 
 /// Waits for `future` on this thread.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
-    struct Unpark(thread::Thread);
-    impl Wake for Unpark {
+    struct ThreadWaker(thread::Thread);
+    impl Wake for ThreadWaker {
         fn wake(self: Arc<Self>) {
             self.0.unpark();
         }
     }
-    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
     let mut cx = Context::from_waker(&waker);
     let mut future = pin!(future);
     loop {
@@ -847,7 +857,7 @@ impl<F: Float> PluginWork<F> {
             Report::Lost(_) => self.is_values_read_wanted = true,
             Report::Ended(exit) => {
                 *self.shared_with_work.controller.lock() = None;
-                let processor = self.shared.lent.lock().processor.take();
+                let processor = self.shared.lent_plugin.lock().processor.take();
                 drop(processor);
                 self.pending_marks.clear();
                 self.values_request = None;
@@ -859,12 +869,12 @@ impl<F: Float> PluginWork<F> {
 
     /// Takes the processor from the nodes, waiting for the block that has it.
     fn take_processor(&self) -> Option<Processor<F>> {
-        self.shared.lent.lock().processor.take()
+        self.shared.lent_plugin.lock().processor.take()
     }
 
     /// Gives the nodes the processor of a new activation.
-    fn install(&mut self, activated: Activated<F>) -> Controller {
-        let Activated {
+    fn install(&mut self, activated: NewActivation<F>) -> Controller {
+        let NewActivation {
             controller,
             processor,
             setup,
@@ -902,15 +912,15 @@ impl<F: Float> PluginWork<F> {
                 if let Some(kept) = kept {
                     let (controller, processor) = *kept;
                     *held = Some(controller);
-                    self.shared.lent.lock().processor = Some(processor);
+                    self.shared.lent_plugin.lock().processor = Some(processor);
                 }
                 return Err(error);
             }
         };
         let before = self.shared.port_choice.lock().clone();
         let current = self.shared.description.lock().port_configs.current;
-        let wanted = change.wanted(&before);
-        let fallback = change.fallback(&before, current);
+        let wanted = change.choice_to_try(&before);
+        let fallback = change.choice_if_refused(&before, current);
         let (mut activated, refused) = block_on(activate_or_fall_back::<F>(
             deactivated.plugin,
             &self.config,
@@ -922,7 +932,7 @@ impl<F: Float> PluginWork<F> {
             let _ = activated.controller.set(id, value);
         }
         if refused.is_none() {
-            *self.shared.port_choice.lock() = change.choice_after(before);
+            *self.shared.port_choice.lock() = change.choice_once_changed(before);
         }
         *held = Some(self.install(activated));
         self.is_values_read_wanted = true;
@@ -966,7 +976,7 @@ impl<F: Float> PluginWork<F> {
     fn flush_while_quiet(&mut self) {
         self.set_written_values(true);
         let shared = Arc::clone(&self.shared);
-        let Some(mut lent) = shared.lent.try_lock() else {
+        let Some(mut lent) = shared.lent_plugin.try_lock() else {
             return;
         };
         let lent = &mut *lent;
@@ -976,7 +986,7 @@ impl<F: Float> PluginWork<F> {
         shared.is_woken.store(false, Ordering::Release);
         let out: &mut Output = &mut lent.playing.output;
         match processor {
-            PluginProcessor::GraphSamples(processor) => flush(processor, out),
+            PluginProcessor::InGraphSamples(processor) => flush(processor, out),
             PluginProcessor::Converted(converted) => flush(&mut converted.processor, out),
         }
     }
@@ -996,7 +1006,7 @@ impl<F: Float> PluginWork<F> {
     }
 
     fn request_values(&mut self) {
-        let is_wanted = self.is_values_read_wanted || !self.follower.to_ask_about.is_empty();
+        let is_wanted = self.is_values_read_wanted || !self.follower.values_to_read.is_empty();
         // Once the plugin has all that was sent, so that no older value of it is read.
         if !is_wanted || self.values_request.is_some() || !self.pending_marks.is_empty() {
             return;
@@ -1007,7 +1017,7 @@ impl<F: Float> PluginWork<F> {
             let since = self.shared.cells.write_reader.lock().processed_stamp;
             self.values_request = Some((asked, since));
             self.is_values_read_wanted = false;
-            self.follower.to_ask_about.clear();
+            self.follower.values_to_read.clear();
         }
     }
 
@@ -1060,7 +1070,7 @@ impl<F: Float> PluginWork<F> {
             }
         });
         shared.is_restoring.store(false, Ordering::Release);
-        shared.change_count.fetch_add(1, Ordering::AcqRel);
+        shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
         kept
     }

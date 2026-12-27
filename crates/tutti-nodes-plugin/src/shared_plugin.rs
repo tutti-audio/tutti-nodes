@@ -51,7 +51,7 @@ pub(crate) struct ActivatedPlugin {
 }
 
 pub(crate) struct SharedPlugin<P> {
-    pub(crate) lent: Mutex<LentPlugin<P>>,
+    pub(crate) lent_plugin: Mutex<LentPlugin<P>>,
     pub(crate) cells: Arc<ParamCells>,
     pub(crate) description: Mutex<ActivatedPlugin>,
     /// What the app asked of the ports.
@@ -61,7 +61,7 @@ pub(crate) struct SharedPlugin<P> {
     pub(crate) name: String,
     /// Counts up when the plugin comes back with other ports or latency: a node made before is
     /// silent from then on.
-    pub(crate) shape_count: AtomicU32,
+    pub(crate) ports_and_latency_version: AtomicU32,
     pub(crate) tail_publisher: Mutex<Publisher<Tail>>,
     pub(crate) continuity: Continuity,
     /// The nodes prepared so far. 0 is no node.
@@ -79,7 +79,7 @@ pub(crate) struct SharedPlugin<P> {
     /// The blocks nodes have run.
     pub(crate) blocks_run: AtomicU64,
     /// What changed the plugin wholesale: restarts, restores and reloads.
-    pub(crate) change_count: AtomicU32,
+    pub(crate) plugin_change_count: AtomicU32,
     pub(crate) running: RunningReader,
     pub(crate) counters: LossCounters,
     pub(crate) losses: PluginLosses,
@@ -107,7 +107,7 @@ impl<P> SharedPlugin<P> {
         let tail = Publisher::new(description.activation.tail());
         let controlled = Vec::with_capacity(tutti_graph_node::MAX_PORTS_PER_KIND);
         Self {
-            lent: Mutex::new(LentPlugin {
+            lent_plugin: Mutex::new(LentPlugin {
                 processor: Some(processor),
                 playing,
                 last_node: 0,
@@ -119,7 +119,7 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
-            shape_count: AtomicU32::new(0),
+            ports_and_latency_version: AtomicU32::new(0),
             tail_publisher: Mutex::new(tail),
             continuity: Continuity::new(),
             node_count: AtomicU64::new(0),
@@ -129,7 +129,7 @@ impl<P> SharedPlugin<P> {
             must_release_held_notes: AtomicBool::new(false),
             is_restoring: AtomicBool::new(false),
             blocks_run: AtomicU64::new(0),
-            change_count: AtomicU32::new(0),
+            plugin_change_count: AtomicU32::new(0),
             running,
             counters,
             losses,
@@ -166,7 +166,7 @@ impl<P> SharedPlugin<P> {
     }
 
     pub(crate) fn generation(&self) -> Generation {
-        Generation::new(self.change_count.load(Ordering::Acquire))
+        Generation::new(self.plugin_change_count.load(Ordering::Acquire))
     }
 
     /// Wakes the plugin's background work. It neither locks nor allocates.
@@ -206,9 +206,10 @@ impl<P> SharedPlugin<P> {
             (is_new_shape, latency, has_new_ports)
         };
         self.publish_tail(description.activation.tail());
-        let mut lent = self.lent.lock();
+        let mut lent = self.lent_plugin.lock();
         if is_new_shape {
-            self.shape_count.fetch_add(1, Ordering::AcqRel);
+            self.ports_and_latency_version
+                .fetch_add(1, Ordering::AcqRel);
             // No node made before plays it any more.
             self.right_holder.store(0, Ordering::Release);
             let (groups, range) = (config.groups, config.bend_range);
@@ -219,7 +220,7 @@ impl<P> SharedPlugin<P> {
         }
         lent.processor = Some(processor);
         lent.last_node = 0;
-        self.change_count.fetch_add(1, Ordering::AcqRel);
+        self.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         drop(lent);
         self.wake_node_and_work();
         if is_new_shape {

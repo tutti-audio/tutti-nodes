@@ -23,7 +23,7 @@ pub(crate) enum NoticeAction {
 /// The cells to ask the plugin about: it gave a value that may be older than what the app wrote.
 #[derive(Debug, Default)]
 pub(crate) struct ValueFollower {
-    pub(crate) to_ask_about: BTreeSet<usize>,
+    pub(crate) values_to_read: BTreeSet<usize>,
 }
 
 impl ValueFollower {
@@ -43,9 +43,9 @@ impl ValueFollower {
         let is_followed = reader.follow(index, value, since);
         if is_followed || reader.writes.is_written(index) {
             // Else the plugin has the value, or is about to get the app's.
-            self.to_ask_about.remove(&index);
+            self.values_to_read.remove(&index);
         } else {
-            self.to_ask_about.insert(index);
+            self.values_to_read.insert(index);
         }
         is_followed
     }

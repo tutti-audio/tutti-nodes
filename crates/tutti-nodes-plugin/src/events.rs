@@ -98,24 +98,24 @@ struct QueuedEvents {
     /// Nothing more comes.
     is_closed: bool,
     /// Nobody will read what comes.
-    is_abandoned: bool,
+    is_receiver_dropped: bool,
     lost_events: SharedCounterWriter<Losses>,
 }
 
 #[derive(Debug)]
 pub(crate) struct EventQueue {
-    items: Mutex<QueuedEvents>,
+    queued: Mutex<QueuedEvents>,
     event_arrived: Condvar,
 }
 
 impl EventQueue {
     pub(crate) fn new(lost: SharedCounterWriter<Losses>) -> (Arc<Self>, PluginEvents) {
         let queue = Arc::new(Self {
-            items: Mutex::new(QueuedEvents {
+            queued: Mutex::new(QueuedEvents {
                 events: VecDeque::new(),
                 waker: None,
                 is_closed: false,
-                is_abandoned: false,
+                is_receiver_dropped: false,
                 lost_events: lost,
             }),
             event_arrived: Condvar::new(),
@@ -128,8 +128,8 @@ impl EventQueue {
 
     pub(crate) fn push(&self, event: PluginEvent) {
         let waker = {
-            let mut items = self.items.lock();
-            if items.is_abandoned || items.is_closed {
+            let mut items = self.queued.lock();
+            if items.is_receiver_dropped || items.is_closed {
                 return;
             }
             if items.events.len() == MAX_EVENTS {
@@ -147,7 +147,7 @@ impl EventQueue {
 
     pub(crate) fn close(&self) {
         let waker = {
-            let mut items = self.items.lock();
+            let mut items = self.queued.lock();
             items.is_closed = true;
             items.waker.take()
         };
@@ -187,12 +187,12 @@ pub struct PluginEvents {
 impl PluginEvents {
     /// Returns the next event, if one has happened. It never waits.
     pub fn try_next(&mut self) -> Option<PluginEvent> {
-        self.queue.items.lock().events.pop_front()
+        self.queue.queued.lock().events.pop_front()
     }
 
     /// Waits for the next event, or returns `None` if no more will come.
     pub fn recv(&mut self) -> Option<PluginEvent> {
-        let mut items = self.queue.items.lock();
+        let mut items = self.queue.queued.lock();
         loop {
             if let Some(event) = items.events.pop_front() {
                 return Some(event);
@@ -212,7 +212,7 @@ impl PluginEvents {
     /// [`Disconnected`](RecvTimeoutError::Disconnected) if none will.
     pub fn recv_timeout(&mut self, timeout: Duration) -> Result<PluginEvent, RecvTimeoutError> {
         let deadline = Instant::now().checked_add(timeout);
-        let mut items = self.queue.items.lock();
+        let mut items = self.queue.queued.lock();
         loop {
             if let Some(event) = items.events.pop_front() {
                 return Ok(event);
@@ -236,7 +236,7 @@ impl Stream for PluginEvents {
     type Item = PluginEvent;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<PluginEvent>> {
-        let mut items = self.queue.items.lock();
+        let mut items = self.queue.queued.lock();
         if let Some(event) = items.events.pop_front() {
             return Poll::Ready(Some(event));
         }
@@ -274,8 +274,8 @@ impl Iterator for PluginEventsIter {
 
 impl Drop for PluginEvents {
     fn drop(&mut self) {
-        let mut items = self.queue.items.lock();
-        items.is_abandoned = true;
+        let mut items = self.queue.queued.lock();
+        items.is_receiver_dropped = true;
         items.events.clear();
     }
 }
@@ -304,7 +304,7 @@ mod tests {
         queue.push(PluginEvent::Restarted);
         drop(events);
         queue.push(PluginEvent::Restarted);
-        assert!(queue.items.lock().events.is_empty());
+        assert!(queue.queued.lock().events.is_empty());
         assert_eq!(losses.events.get(), Losses::lost(10));
     }
 
@@ -314,8 +314,8 @@ mod tests {
         use std::task::Wake;
 
         #[derive(Default)]
-        struct Wakes(AtomicUsize);
-        impl Wake for Wakes {
+        struct CountingWaker(AtomicUsize);
+        impl Wake for CountingWaker {
             fn wake(self: Arc<Self>) {
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
@@ -323,7 +323,7 @@ mod tests {
 
         let (counters, _losses) = PluginLosses::new();
         let (queue, mut events) = EventQueue::new(counters.events);
-        let wakes = Arc::new(Wakes::default());
+        let wakes = Arc::new(CountingWaker::default());
         let waker = Arc::clone(&wakes).into();
         let mut cx = Context::from_waker(&waker);
         let mut poll = |events: &mut PluginEvents| Pin::new(events).poll_next(&mut cx);

@@ -268,7 +268,7 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
 impl<F: Float, S: Hosting> Drop for HostedPlugin<F, S> {
     fn drop(&mut self) {
         self.shared.is_closed.store(true, Ordering::Release);
-        let processor = self.shared.lent.lock().processor.take();
+        let processor = self.shared.lent_plugin.lock().processor.take();
         S::close(&mut self.hosting_data, processor);
     }
 }

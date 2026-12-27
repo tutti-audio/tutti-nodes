@@ -29,7 +29,7 @@ pub(crate) enum PortChange {
 
 impl PortChange {
     /// What to activate with, where the app had asked for `before`.
-    pub(crate) fn wanted(&self, before: &PortChoice) -> PortChoice {
+    pub(crate) fn choice_to_try(&self, before: &PortChoice) -> PortChoice {
         let (config, layout) = match self {
             // The instance keeps the configuration it has.
             Self::Unchanged => (None, before.layout.clone()),
@@ -40,7 +40,7 @@ impl PortChange {
     }
 
     /// What to activate with if `wanted` fails: what it had, in the configuration `current`.
-    pub(crate) fn fallback(
+    pub(crate) fn choice_if_refused(
         &self,
         before: &PortChoice,
         current: Option<PortConfigId>,
@@ -56,7 +56,7 @@ impl PortChange {
     }
 
     /// What the app has asked for once `wanted` worked.
-    pub(crate) fn choice_after(self, before: PortChoice) -> PortChoice {
+    pub(crate) fn choice_once_changed(self, before: PortChoice) -> PortChoice {
         match self {
             Self::Unchanged => before,
             Self::Select(id) => PortChoice {

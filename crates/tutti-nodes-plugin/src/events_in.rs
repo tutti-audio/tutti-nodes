@@ -24,7 +24,7 @@ use crate::hosted::Hosted;
 #[derive(Debug)]
 pub(crate) struct EventsIn {
     ports: Box<[InputPort]>,
-    /// Makes times of the frames of the node's output, for the input readers.
+    /// Makes times of the frames of the node's output, for the input input_readers.
     clock: FrameClock,
 }
 
@@ -36,10 +36,10 @@ struct InputPort {
     /// Its own, since a converter tells notes apart by group and channel and not by port.
     converter: Converter,
     /// The notes the plugin holds from this port, to end them where their note-offs will not come.
-    record: Record,
+    sent_notes: Record,
     /// One reader for each of the plugin's groups, which tells when an input that sends Active
     /// Sensing went silent.
-    readers: Box<[InputReader]>,
+    input_readers: Box<[InputReader]>,
     refused: Losses,
 }
 
@@ -47,7 +47,7 @@ impl InputPort {
     /// Pushes `event`, whose time is `now`.
     fn push<F: Float>(&mut self, plugin: &mut impl Hosted<F>, event: Timed<Ump>, now: Instant) {
         let group = event.value.group();
-        let reader = group.and_then(|group| self.readers.get_mut(usize::from(group.get())));
+        let reader = group.and_then(|group| self.input_readers.get_mut(usize::from(group.get())));
         // A System Reset turns every note off too, and no note-off follows it.
         let is_over = reader
             .and_then(|reader| reader.read(event.value, now))
@@ -56,7 +56,7 @@ impl InputPort {
             self.release(plugin, event.offset);
         }
         let (converter, port) = (&mut self.converter, self.port);
-        let sent = self.record.send(event.value, |packet| {
+        let sent = self.sent_notes.send(event.value, |packet| {
             for given in converter.convert(port, packet) {
                 plugin.event(Timed::new(event.offset, given));
             }
@@ -71,7 +71,7 @@ impl InputPort {
     /// Ends every note the plugin holds from this port, and lifts the pedals left down.
     fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
         let (converter, port) = (&mut self.converter, self.port);
-        self.record.release(|packet| {
+        self.sent_notes.release(|packet| {
             for given in converter.convert(port, packet) {
                 plugin.event(Timed::new(at, given));
             }
@@ -100,8 +100,8 @@ impl EventsIn {
                 } else {
                     converter
                 },
-                record: Record::new(notes),
-                readers: (0..groups.get())
+                sent_notes: Record::new(notes),
+                input_readers: (0..groups.get())
                     .filter_map(tutti_ump::Group::new)
                     .map(|group| InputReader::new(group, DeviceId::DEFAULT))
                     .collect(),
@@ -117,8 +117,8 @@ impl EventsIn {
     /// Whether an input that sends Active Sensing is being waited on: it may go silent, and then
     /// its notes are ended.
     pub(crate) fn is_awaiting_input(&self) -> bool {
-        let mut readers = self.ports.iter().flat_map(|port| &port.readers);
-        readers.any(|reader| reader.deadline().is_some())
+        let mut input_readers = self.ports.iter().flat_map(|port| &port.input_readers);
+        input_readers.any(|reader| reader.deadline().is_some())
     }
 
     /// Ends the notes of the inputs that went silent by the frame `until`, each at the frame it
@@ -134,7 +134,7 @@ impl EventsIn {
         for port in &mut self.ports {
             let now = clock.instant(until);
             let mut silent_since = None;
-            for reader in &mut port.readers {
+            for reader in &mut port.input_readers {
                 let Some(deadline) = reader.deadline() else {
                     continue;
                 };
@@ -216,7 +216,7 @@ impl EventsIn {
     /// Forgets the notes the plugin holds, which it was reset out of.
     pub(crate) fn clear(&mut self) {
         for port in &mut self.ports {
-            port.record.release(|_| true);
+            port.sent_notes.release(|_| true);
             port.converter.clear();
         }
     }

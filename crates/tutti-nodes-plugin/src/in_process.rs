@@ -27,7 +27,7 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
-use crate::processor::{ConversionBuffers, Converted, PluginProcessor};
+use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// The processor of a plugin in your process.
@@ -37,7 +37,7 @@ pub(crate) type Processor<F> =
 impl<F: Float> Processor<F> {
     fn accepts(&self) -> &Accepts {
         match self {
-            Self::GraphSamples(processor) => processor.accepts(),
+            Self::InGraphSamples(processor) => processor.accepts(),
             Self::Converted(converted) => converted.processor.accepts(),
         }
     }
@@ -46,32 +46,38 @@ impl<F: Float> Processor<F> {
 fn close<F: Float>(controller: Controller, processor: Processor<F>) {
     // What a plugin says as it closes is nothing to anybody.
     match processor {
-        PluginProcessor::GraphSamples(processor) => drop(controller.close(processor)),
+        PluginProcessor::InGraphSamples(processor) => drop(controller.close(processor)),
         PluginProcessor::Converted(converted) => drop(controller.close(converted.processor)),
     }
 }
 
 /// Both halves of a plugin that could not be deactivated, and why.
-type StillActive<F> = (Box<(Controller, Processor<F>)>, Error);
+type DeactivateError<F> = (Box<(Controller, Processor<F>)>, Error);
 
 /// Deactivates the plugin.
 fn deactivate<F: Float>(
     controller: Controller,
     processor: Processor<F>,
-) -> Result<Deactivated<Plugin>, StillActive<F>> {
+) -> Result<Deactivated<Plugin>, DeactivateError<F>> {
     match processor {
-        PluginProcessor::GraphSamples(processor) => {
+        PluginProcessor::InGraphSamples(processor) => {
             controller.deactivate(processor).map_err(|failed| {
                 let ((controller, processor), error) = failed.into_parts();
-                let processor = PluginProcessor::GraphSamples(processor);
+                let processor = PluginProcessor::InGraphSamples(processor);
                 (Box::new((controller, processor)), error)
             })
         }
         PluginProcessor::Converted(converted) => {
-            let Converted { processor, buffers } = *converted;
+            let ConvertedProcessor {
+                processor,
+                conversion_buffers,
+            } = *converted;
             controller.deactivate(processor).map_err(|failed| {
                 let ((controller, processor), error) = failed.into_parts();
-                let converted = Box::new(Converted { processor, buffers });
+                let converted = Box::new(ConvertedProcessor {
+                    processor,
+                    conversion_buffers,
+                });
                 (
                     Box::new((controller, PluginProcessor::Converted(converted))),
                     error,
@@ -88,7 +94,7 @@ fn activate<F: Float>(
 ) -> Result<(Controller, Processor<F>), (Plugin, Error)> {
     let (plugin, refused) = match plugin.activate::<F>(setup.clone()) {
         Ok((controller, processor)) => {
-            return Ok((controller, PluginProcessor::GraphSamples(processor)));
+            return Ok((controller, PluginProcessor::InGraphSamples(processor)));
         }
         Err(failed) => failed.into_parts(),
     };
@@ -97,8 +103,12 @@ fn activate<F: Float>(
     }
     match plugin.activate::<f32>(setup.clone()) {
         Ok((controller, processor)) => {
-            let buffers = ConversionBuffers::new(setup, controller.activation().layout());
-            let converted = Box::new(Converted { processor, buffers });
+            let conversion_buffers =
+                ConversionBuffers::new(setup, controller.activation().layout());
+            let converted = Box::new(ConvertedProcessor {
+                processor,
+                conversion_buffers,
+            });
             Ok((controller, PluginProcessor::Converted(converted)))
         }
         Err(failed) => Err(failed.into_parts()),
@@ -114,12 +124,12 @@ struct LocalPlugin {
     /// The stamp of the values that had gone to the plugin when it was last asked for notices.
     sent_stamp_before: Stamp,
     /// The blocks that had run then.
-    blocks: u64,
+    blocks_seen: u64,
 }
 
 /// What a `HostedPlugin` in your process keeps beside what its nodes borrow.
 pub struct InProcessData {
-    local: Rc<RefCell<LocalPlugin>>,
+    local_plugin: Rc<RefCell<LocalPlugin>>,
     source: PluginSource,
     host: Host,
 }
@@ -132,7 +142,7 @@ impl std::fmt::Debug for InProcessData {
 
 impl InProcessData {
     pub(crate) fn close<F: Float>(&mut self, processor: Option<Processor<F>>) {
-        if let Some(controller) = self.local.borrow_mut().controller.take() {
+        if let Some(controller) = self.local_plugin.borrow_mut().controller.take() {
             match processor {
                 Some(processor) => close(controller, processor),
                 None => drop(controller),
@@ -154,7 +164,7 @@ fn set_pending_values(controller: &mut Controller, state: Option<&State>) {
 }
 
 /// A plugin that was just activated.
-struct Activated<F: Float> {
+struct NewActivation<F: Float> {
     controller: Controller,
     processor: Processor<F>,
     setup: Setup,
@@ -166,7 +176,7 @@ fn activate_with_ports<F: Float>(
     mut plugin: Plugin,
     config: &HostedConfig,
     choice: &PortChoice,
-) -> Result<Activated<F>, (Plugin, Error)> {
+) -> Result<NewActivation<F>, (Plugin, Error)> {
     if let Some(id) = choice.config
         && plugin.current_port_config().unwrap_or_default() != Some(id)
         && let Err(error) = plugin.select_port_config(id)
@@ -185,7 +195,7 @@ fn activate_with_ports<F: Float>(
     let layout = choice.layout.clone();
     let setup = config.setup(layout.unwrap_or_else(|| Layout::default_for(&ports)));
     let (controller, processor) = activate::<F>(plugin, &setup)?;
-    Ok(Activated {
+    Ok(NewActivation {
         controller,
         processor,
         setup,
@@ -200,7 +210,7 @@ fn activate_or_fall_back<F: Float>(
     config: &HostedConfig,
     wanted: &PortChoice,
     fallback: &PortChoice,
-) -> Result<(Activated<F>, Option<Error>), Error> {
+) -> Result<(NewActivation<F>, Option<Error>), Error> {
     match activate_with_ports(plugin, config, wanted) {
         Ok(activated) => Ok((activated, None)),
         Err((plugin, error)) => match activate_with_ports(plugin, config, fallback) {
@@ -210,7 +220,7 @@ fn activate_or_fall_back<F: Float>(
     }
 }
 
-fn describe<F: Float>(activated: &Activated<F>) -> ActivatedPlugin {
+fn describe<F: Float>(activated: &NewActivation<F>) -> ActivatedPlugin {
     ActivatedPlugin {
         format: activated.controller.plugin_id().format(),
         activation: activated.controller.activation().clone(),
@@ -258,7 +268,7 @@ fn build_hosted<F: Float>(
     let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
     let cells = Arc::new(cells);
     let description = describe(&activated);
-    let Activated {
+    let NewActivation {
         controller,
         processor,
         ..
@@ -271,10 +281,10 @@ fn build_hosted<F: Float>(
         events: VecDeque::new(),
         follower: ValueFollower::default(),
         sent_stamp_before,
-        blocks: 0,
+        blocks_seen: 0,
     };
     let hosting_data = InProcessData {
-        local: Rc::new(RefCell::new(local)),
+        local_plugin: Rc::new(RefCell::new(local)),
         source,
         host,
     };
@@ -363,7 +373,7 @@ impl LocalPlugin {
         let Some(controller) = self.controller.take() else {
             return Err(gone_error("restart"));
         };
-        let Some(processor) = shared.lent.lock().processor.take() else {
+        let Some(processor) = shared.lent_plugin.lock().processor.take() else {
             self.controller = Some(controller);
             return Err(gone_error("restart"));
         };
@@ -372,14 +382,14 @@ impl LocalPlugin {
             Err((kept, error)) => {
                 let (controller, processor) = *kept;
                 self.controller = Some(controller);
-                shared.lent.lock().processor = Some(processor);
+                shared.lent_plugin.lock().processor = Some(processor);
                 return Err(error);
             }
         };
         let before = shared.port_choice.lock().clone();
         let current = shared.description.lock().port_configs.current;
-        let wanted = change.wanted(&before);
-        let fallback = change.fallback(&before, current);
+        let wanted = change.choice_to_try(&before);
+        let fallback = change.choice_if_refused(&before, current);
         let (mut activated, refused) =
             activate_or_fall_back::<F>(deactivated.plugin, config, &wanted, &fallback)?;
         for (id, value) in deactivated.pending {
@@ -387,7 +397,7 @@ impl LocalPlugin {
             let _ = activated.controller.set(id, value);
         }
         if refused.is_none() {
-            *shared.port_choice.lock() = change.choice_after(before);
+            *shared.port_choice.lock() = change.choice_once_changed(before);
         }
         self.install(shared, config, activated);
         self.read_values_into_cells(shared);
@@ -399,7 +409,7 @@ impl LocalPlugin {
         &mut self,
         shared: &SharedPlugin<Processor<F>>,
         config: &HostedConfig,
-        activated: Activated<F>,
+        activated: NewActivation<F>,
     ) {
         let description = describe(&activated);
         self.controller = Some(activated.controller);
@@ -457,7 +467,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// for a plugin in your process nothing else does these.
     pub fn try_next_event(&mut self) -> Option<PluginEvent> {
         let shared = Arc::clone(&self.shared);
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         if let Some(event) = local.events.pop_front() {
             return Some(event);
         }
@@ -484,8 +494,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
                 NoticeAction::Nothing => {}
             }
         }
-        let to_ask_about: Vec<usize> = local.follower.to_ask_about.iter().copied().collect();
-        for index in to_ask_about {
+        let values_to_read: Vec<usize> = local.follower.values_to_read.iter().copied().collect();
+        for index in values_to_read {
             let id = shared.cells.parameters[index].id;
             let value = local.controller.as_mut().and_then(|c| c.value(id).ok());
             if let Some(value) = value {
@@ -494,7 +504,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
         }
         let blocks = shared.blocks_run.load(Ordering::Acquire);
-        let is_at_rest = std::mem::replace(&mut local.blocks, blocks) == blocks;
+        let is_at_rest = std::mem::replace(&mut local.blocks_seen, blocks) == blocks;
         let is_waiting = shared.cells.has_writes() || shared.is_woken.load(Ordering::Acquire);
         if is_waiting {
             local.set_written_values(&shared, is_at_rest);
@@ -505,7 +515,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns the plugin's state, to save with your project. What you wrote to its cells before
     /// is in it.
     pub fn save(&self) -> Reply<State> {
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
         let state = match local.controller.as_mut() {
             Some(controller) => controller.save(StatePurpose::Project),
@@ -518,7 +528,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// is replaced. The reply is answered when it returns, and names no cell then.
     pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
         let shared = &self.shared;
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         shared.cells.write_reader.lock().writes.forget_writes();
         let Some(controller) = local.controller.as_mut() else {
             return Reply::ready(Err(gone_error("restore")));
@@ -530,7 +540,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let since = shared.cells.write_reader.lock().writes.stamp();
         let event = local.follower.follow_values(shared, &values, since);
         shared.cells.write_reader.lock().processed_stamp = since;
-        shared.change_count.fetch_add(1, Ordering::AcqRel);
+        shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
         Reply::ready(Ok(match event {
             PluginEvent::ValuesRead { newer_writes } => newer_writes,
@@ -551,7 +561,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         );
         let (shared, local) = (
             Arc::clone(&self.shared),
-            Rc::clone(&self.hosting_data.local),
+            Rc::clone(&self.hosting_data.local_plugin),
         );
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
@@ -567,7 +577,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             if shared.is_closed.load(Ordering::Acquire) {
                 return Err(gone_error("reload"));
             }
-            let old_processor = shared.lent.lock().processor.take();
+            let old_processor = shared.lent_plugin.lock().processor.take();
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
                 close(old, processor);
             }
@@ -616,7 +626,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     }
 
     fn change_ports(&self, change: PortChange) -> Reply<()> {
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         Reply::ready(local.restart(&self.shared, &self.config, change))
     }
 
@@ -646,7 +656,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns, for each parameter, whether a value can be written to it, and why not.
     #[must_use]
     pub fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         local
             .controller
             .as_mut()
@@ -656,7 +666,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns the parameter that bypasses the plugin, if it has one.
     #[must_use]
     pub fn bypass_param(&self) -> Option<ParamId> {
-        let local = self.hosting_data.local.borrow();
+        let local = self.hosting_data.local_plugin.borrow();
         local.controller.as_ref().and_then(Controller::bypass_param)
     }
 
@@ -704,7 +714,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns the plugin's editor, its window, or `None` if it has none, or while it reloads.
     #[must_use]
     pub fn editor(&mut self) -> Option<Editor<'_>> {
-        Rc::get_mut(&mut self.hosting_data.local)?
+        Rc::get_mut(&mut self.hosting_data.local_plugin)?
             .get_mut()
             .controller
             .as_mut()?
@@ -716,7 +726,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         call: &str,
         ask: impl FnOnce(&mut Controller) -> Result<T, Error>,
     ) -> Reply<T> {
-        let mut local = self.hosting_data.local.borrow_mut();
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
         Reply::ready(match local.controller.as_mut() {
             Some(controller) => ask(controller),
             None => Err(gone_error(call)),
