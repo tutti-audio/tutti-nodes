@@ -85,8 +85,10 @@ impl KeptEvents {
     }
 }
 
-/// The events the plugin had no room for in a call, which it is given first in its next, in
-/// their order: a note-off among them is not lost.
+/// The events the plugin had no room for in a call, which it is given first in its later ones, in
+/// their order, as many in each as it has room for: a note-off among them is not lost. The wait
+/// ends when all have gone, when the plugin refuses a whole block, or when there is no room here,
+/// and then the plugin is reset.
 #[derive(Debug)]
 struct DueEvents {
     /// It is allocated once.

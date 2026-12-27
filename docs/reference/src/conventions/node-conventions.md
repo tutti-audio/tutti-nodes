@@ -2645,7 +2645,8 @@ the app's thread shall wait for the plugin.
 `a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
 `another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
 `a_held_note_goes_on`; `no_note_hangs_where_kept_events_pass_the_plugins_room`;
-`a_node_that_no_longer_plays_drops_what_it_kept`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
+`a_node_that_no_longer_plays_drops_what_it_kept`;
+`the_kept_events_of_a_removed_node_are_counted`; `the_kept_events_of_a_server_that_ended_are_counted`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
 at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the
@@ -2664,9 +2665,11 @@ write of that value shall wake the node.
 <a id="n126"></a>**N126.** The packets of an event input shall reach the plugin as its format's events, each at its
 frame, a System Exclusive message when its last packet is there. What the plugin sends shall go out as MIDI 2.0
 packets on the event output of its port, at its frame, within the declared rate, and each note it leaves on is
-ended on the wires (M74). An event the plugin has no room for in a block shall go to it at the start of the next,
-in order; one that cannot wait, as a System Exclusive message cannot, is counted in `PluginLosses::input`, and if
-more wait than the node keeps, every note the plugin has sounding is ended. A note-off the graph has no room for
+ended on the wires (M74). Events the plugin has no room for in a block shall wait, in order, and go to it at the start of
+its later calls, as many in each as it has room for, so that the last may go several blocks late. The wait ends when
+all have gone, or when more wait than the node keeps (1024): then they are thrown away and counted in
+`PluginLosses::input`, and every note the plugin has sounding is ended, in it and on the wires. One that cannot wait,
+as a System Exclusive message cannot, is counted there too. A note-off the graph has no room for
 goes out with the next block that has it, and another event it has no room for is counted in
 `PluginLosses::output`. A message the format has no event for is counted in `PluginLosses::unsupported`. The notes of an input that sends Active Sensing and goes silent
 shall be ended.
@@ -2674,7 +2677,8 @@ shall be ended.
 *Test* (`tutti-nodes-plugin`): `notes_reach_the_plugin_at_their_frames`; `sysex_reaches_the_plugin_whole`;
 `the_plugins_events_reach_the_graph`; `what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`;
 `messages_of_other_groups_are_counted`; `a_note_down_in_one_of_two_groups_is_down`;
-`a_note_off_without_room_is_sent_later`; `a_note_off_past_the_plugins_room_comes_in_the_next_block`; `the_notes_of_an_input_that_went_silent_are_ended`.
+`a_note_off_without_room_is_sent_later`; `a_note_off_past_the_plugins_room_comes_in_the_next_block`;
+`a_reset_for_overflow_ends_the_notes_on_the_wires`; `the_events_thrown_away_at_a_reset_are_counted`; `the_notes_of_an_input_that_went_silent_are_ended`.
 
 <a id="n129"></a>**N129.** A synced node shall follow each change queued on the transport on its frame: a start, a
 stop, a seek, a tempo, a meter and a loop, wherever in a block it falls and however far latency compensation has

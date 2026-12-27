@@ -25,7 +25,9 @@ pub struct PluginLosses {
     /// [`PluginEvent::Ended`](crate::PluginEvent::Ended) says, and those of a node that no longer
     /// plays it.
     pub blocks: SharedCounter<Losses>,
-    /// Events and parameter changes the plugin did not get.
+    /// Events and parameter changes the plugin did not get. Those it has no room for in a block
+    /// are not counted while they wait, which can be several blocks: each takes as many as there
+    /// is room for. If more than 1024 wait, they are lost, and counted here.
     pub input: SharedCounter<Losses>,
     /// Events the plugin sent that the graph did not get.
     pub output: SharedCounter<Losses>,
