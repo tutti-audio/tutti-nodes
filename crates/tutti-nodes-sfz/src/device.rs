@@ -291,11 +291,22 @@ impl Device {
         let _ = self.heard();
     }
 
-    /// Releases every note, as for an input that went quiet. The changes name the channels
-    /// whose damper or sostenuto it lifted, and those controllers.
-    pub(crate) fn turn_voices_off(&mut self) -> Changes {
+    /// Releases every note, as for an input that went quiet. Returns the damper and the
+    /// sostenuto, each with the channels it came up on.
+    pub(crate) fn turn_voices_off(&mut self) -> [(ControllerNumber, Set<MidiChannel>); 2] {
+        let pedals = [ControllerNumber::DAMPER_PEDAL, ControllerNumber::SOSTENUTO];
+        let down = pedals.map(|pedal| (pedal, self.down(pedal)));
         self.receiver.turn_voices_off();
-        self.heard()
+        let _ = self.heard();
+        down.map(|(pedal, down)| (pedal, down.difference(self.down(pedal))))
+    }
+
+    /// The channels whose settings read `pedal` on.
+    fn down(&self, pedal: ControllerNumber) -> Set<MidiChannel> {
+        let channels = self.channels();
+        MidiChannel::all()
+            .filter(|&each| channels.channel(each).controller(pedal).to_u7().is_on())
+            .collect()
     }
 
     /// The power-up state: the stored tuning programs are kept, but program 0 of bank 0 holds

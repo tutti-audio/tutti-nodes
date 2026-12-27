@@ -175,6 +175,32 @@ fn a_silent_input_lifts_the_damper_and_the_sostenuto_alone() {
     near(out[16_000], level(0.8));
 }
 
+/// A pedal comes up on the channels where it was down and on no other: the damper of channel 1 and
+/// the sostenuto of channel 2 leave channel 1's CC 66 unmoved, so its `stop_locc66` stops nothing.
+#[test]
+fn a_silent_input_moves_each_pedal_on_its_own_channel() {
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let sensing = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, sensing).into());
+    let text = tone(
+        5,
+        "key=60 lochan=1 hichan=1 ampeg_release=30 stop_locc66=0 stop_hicc66=0",
+    );
+    let mut rig = Rig::new(&text, config(8));
+    let events = [
+        sensing,
+        on_channel_control(0, 64, 127),
+        on_channel_control(1, 66, 127),
+        on(2, 60),
+    ];
+    let out = rig.play(17_000, &events);
+    near(out[15_800], level(0.5));
+    assert!(
+        out[16_000] > level(0.45),
+        "still releasing: {}",
+        out[16_000]
+    );
+}
+
 /// The curve of CC 7 is that of each channel, and `lochan` chooses by channel.
 #[test]
 fn each_channel_has_its_own_controllers_and_regions() {

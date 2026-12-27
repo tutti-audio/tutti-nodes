@@ -861,19 +861,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     fn silent_input(&mut self, files: &mut Files<'_, F>, frame: u64) {
-        let lifted = self.device.turn_voices_off().general_midi.universal.base;
+        let lifted = self.device.turn_voices_off();
         self.release_keys(files, frame, MidiChannel::all().collect());
         // Its pedals come up with it, which is a move of each to what reads it.
-        for channel in MidiChannel::all() {
-            if !lifted.channels.contains(channel) {
-                continue;
-            }
-            let reached = self.device.zone_of(channel);
-            for number in [ControllerNumber::DAMPER_PEDAL, ControllerNumber::SOSTENUTO] {
-                if lifted.controllers.contains(number) {
-                    let number = SourceNumber::new(u16::from(number.get()));
-                    self.moved(files, frame, channel, reached, &[number]);
-                }
+        for (pedal, channels) in lifted {
+            let number = SourceNumber::new(u16::from(pedal.get()));
+            for channel in channels {
+                let reached = self.device.zone_of(channel);
+                self.moved(files, frame, channel, reached, &[number]);
             }
         }
     }
