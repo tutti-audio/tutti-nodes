@@ -9,11 +9,11 @@ use tutti_midi1::receiver::{Config, Event, Receiver};
 use tutti_midi1::{MidiChannel, U7};
 use tutti_ump::midi2;
 
-/// The velocity of a key, in the width of the protocol its Note On came in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Strength {
+/// What a key's Note On says beside its number, in the protocol it came in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NoteOn {
     Midi1(U7),
-    Midi2(midi2::Velocity),
+    Midi2(midi2::Velocity, midi2::Attribute),
 }
 
 /// One strike of a key.
@@ -23,7 +23,19 @@ pub(crate) struct Strike {
     pub(crate) id: u64,
     pub(crate) channel: MidiChannel,
     pub(crate) key: NoteNumber,
-    pub(crate) velocity: Strength,
+    pub(crate) on: NoteOn,
+}
+
+impl Strike {
+    /// The strike `semitones` up. A note with an Attribute Pitch 7.9 sounds at that pitch and not
+    /// at its number's (M2-104 section 7.4.15), so both move; `None` if either leaves its range.
+    pub(crate) fn raised(mut self, semitones: u8) -> Option<Self> {
+        self.key = NoteNumber::new(self.key.get().checked_add(semitones)?)?;
+        if let NoteOn::Midi2(_, midi2::Attribute::Pitch7_9(pitch)) = &mut self.on {
+            *pitch = pitch.transposed(i8::try_from(semitones).ok()?)?;
+        }
+        Some(self)
+    }
 }
 
 /// The keys of one Group. Which keys the pedals keep is [`Receiver`]'s rule; the latch is added
@@ -85,19 +97,14 @@ impl Keys {
     }
 
     /// A Note On. Whether it starts a new latched chord.
-    pub(crate) fn note_on(
-        &mut self,
-        channel: MidiChannel,
-        key: NoteNumber,
-        velocity: Strength,
-    ) -> bool {
+    pub(crate) fn note_on(&mut self, channel: MidiChannel, key: NoteNumber, on: NoteOn) -> bool {
         let fresh = self.latching && self.down.is_empty();
         self.strikes += 1;
         let note = Strike {
             id: self.strikes,
             channel,
             key,
-            velocity,
+            on,
         };
         let events = self.receiver.note_on(channel, key, (), note.id).events;
         self.events.clear();
@@ -112,7 +119,7 @@ impl Keys {
             }
             let same = |note: &&mut Strike| note.channel == channel && note.key == key;
             if let Some(note) = self.latched.iter_mut().find(same) {
-                note.velocity = velocity;
+                note.on = on;
             } else {
                 if self.latched.len() >= self.capacity {
                     self.latched.remove(0);

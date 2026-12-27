@@ -10,7 +10,7 @@ use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, Losses, Normalized};
 
-use crate::common::{control, midi2, off, on};
+use crate::common::{control, midi2, off, on, on_at_pitch};
 use crate::player::*;
 
 fn steps_of(timing: StepTiming<'_>, end: u64, block: u64) -> Vec<(u64, i64)> {
@@ -581,4 +581,45 @@ fn all_sound_off_and_the_latch_let_go_of_keys_the_damper_keeps() {
         assert_eq!(ons(&out), [(0, 60), (480, 60)], "{latch} {number}");
         no_stuck_note(&out);
     }
+}
+
+/// The Note Ons of `out`, whole, with their frames.
+fn struck(out: &[(u64, Ump)]) -> Vec<(u64, Ump)> {
+    let on = |&(_, p): &(u64, Ump)| note_of(p).is_some_and(|(on, _)| on);
+    out.iter().copied().filter(on).collect()
+}
+
+/// M2-104 section 7.4.15: a note with Attribute Pitch 7.9 sounds at that pitch and not at its
+/// number's, so an octave moves both. An octave at which either leaves its range has no note.
+#[test]
+fn a_strike_keeps_its_attribute_and_an_octave_moves_its_pitch() {
+    let mut arp = arp(pattern(Pattern::Up, 2));
+    let events = [(0, on_at_pitch(60, 61))];
+    let out = render(&mut arp, &Timing::Rate(100.0), &events, 1_440);
+    assert_eq!(
+        struck(&out),
+        [
+            (0, on_at_pitch(60, 61)),
+            (480, on_at_pitch(72, 73)),
+            (960, on_at_pitch(60, 61)),
+        ]
+    );
+
+    for (key, pitch) in [(60, 120), (120, 60)] {
+        let mut arp = self::arp(pattern(Pattern::Up, 2));
+        let events = [(0, on_at_pitch(key, pitch))];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 960);
+        assert_eq!(
+            struck(&out),
+            [(0, on_at_pitch(key, pitch)), (480, on_at_pitch(key, pitch))]
+        );
+    }
+
+    let mut repeat = NoteRepeat::new(Group::MIN, 16);
+    let events = [(0, on_at_pitch(60, 61))];
+    let out = render(&mut repeat, &Timing::Rate(100.0), &events, 960);
+    assert_eq!(
+        struck(&out),
+        [(0, on_at_pitch(60, 61)), (480, on_at_pitch(60, 61))]
+    );
 }
