@@ -1915,7 +1915,7 @@ fn a_queued_stop_taken_back_leaves_no_step() {
 fn a_check_changes_nothing_until_it_is_set() {
     let mut checked = rig(playing(0, 0.0), value(rough, 0.0));
     let mut unchanged = rig(playing(0, 0.0), value(rough, 0.0));
-    let applied = checked.handle.applied();
+    let applied = checked.handle.running().generation;
     // Half a second later, so silent now.
     let later = checked.handle.check(value(rough, 1.0)).unwrap();
     for _ in 0..8 {
@@ -1929,7 +1929,7 @@ fn a_check_changes_nothing_until_it_is_set() {
     for _ in 0..8 {
         checked.block(512);
     }
-    assert_eq!(checked.handle.applied(), set);
+    assert_eq!(checked.handle.running().generation, set);
     assert_ne!(set, applied);
     assert_eq!(checked.out[0].last(), Some(&0.0));
 

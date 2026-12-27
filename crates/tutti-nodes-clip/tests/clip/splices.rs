@@ -44,9 +44,9 @@ fn a_set_crossfades_and_is_applied() {
         .handle
         .set(clip(ClipAudio::Float(negated), 0.0))
         .unwrap();
-    assert!(!rig.handle.applied().has_reached(set));
+    assert!(!rig.handle.running().generation.has_reached(set));
     rig.to(AT + 200);
-    assert!(rig.handle.applied().has_reached(set));
+    assert!(rig.handle.running().generation.has_reached(set));
     check(rig.mono_out(), AT..AT + 200, |n| {
         mix(ramp(n, 0), -ramp(n, 0), n - AT)
     });

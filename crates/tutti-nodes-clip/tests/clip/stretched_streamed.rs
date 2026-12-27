@@ -230,15 +230,15 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
 #[test]
 fn a_streamed_value_is_checked_first_and_set_later() {
     let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.25);
-    let applied = streamed.rig.handle.applied();
+    let applied = streamed.rig.handle.running().generation;
     let value = |rate| ClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
     let checked = streamed.rig.handle.check(value(2.0)).unwrap();
     streamed.to(512);
-    let before = streamed.rig.handle.applied();
+    let before = streamed.rig.handle.running().generation;
     assert_ne!(before, applied);
     let set = streamed.rig.handle.set_checked(checked);
     streamed.to(1_024);
-    assert_eq!(streamed.rig.handle.applied(), set);
+    assert_eq!(streamed.rig.handle.running().generation, set);
     let too_fast = streamed.rig.handle.check(value(5.0));
     assert!(matches!(too_fast, Err(ClipError::Speed { .. })));
 }

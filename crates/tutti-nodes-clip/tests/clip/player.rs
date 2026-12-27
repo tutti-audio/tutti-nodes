@@ -345,9 +345,11 @@ fn a_set_stops_what_sounds() {
         .handle
         .set(PlayerValue::new(ClipAudio::Float(quarter), layout(60_000)))
         .unwrap();
-    assert!(!rig.handle.applied().has_reached(generation));
+    assert!(!rig.handle.running().generation.has_reached(generation));
     rig.to(1_200);
-    assert!(rig.handle.applied().has_reached(generation));
+    assert!(rig.handle.running().generation.has_reached(generation));
+    // The first block after the set, not the last one rendered.
+    assert_eq!(rig.handle.running().since, Frame::new(640));
     check(rig.mono_out(), 0..640, |n| ramp(2 * n, 0));
     check(rig.mono_out(), 640..900, |n| {
         tail(ramp(1_280 + 2 * (n - 640), 0), n - 640)
@@ -390,7 +392,7 @@ fn is_playing_follows_the_sound() {
     let generation = rig.handle.set(whole(60_000, 1)).unwrap();
     assert!(rig.handle.is_playing(), "the node has not rendered since");
     rig.to(1_024);
-    assert!(rig.handle.applied().has_reached(generation));
+    assert!(rig.handle.running().generation.has_reached(generation));
     assert!(!rig.handle.is_playing());
 }
 

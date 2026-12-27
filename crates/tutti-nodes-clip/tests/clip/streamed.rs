@@ -589,9 +589,9 @@ fn a_source_or_a_value_the_node_cannot_play_is_refused_by_name() {
         Err(ClipError::Capacity { speed: 2.5, most })
     );
     let set = streamed.handle.set(value(100, 2.0)).unwrap();
-    assert!(!streamed.handle.applied().has_reached(set));
+    assert!(!streamed.handle.running().generation.has_reached(set));
     Rendering::over(&mut streamed.node).block(64);
-    assert!(streamed.handle.applied().has_reached(set));
+    assert!(streamed.handle.running().generation.has_reached(set));
 }
 
 /// A take far longer than the lookahead.

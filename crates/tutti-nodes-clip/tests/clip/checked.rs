@@ -41,20 +41,20 @@ fn at_speed(frames: usize, speed: f64) -> ClipValue<Streamed> {
 #[test]
 fn a_check_changes_nothing_until_it_is_set() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
-    let applied = rig.handle.applied();
+    let applied = rig.handle.running().generation;
     rig.block(512);
-    let playing_since = rig.handle.applied();
+    let playing_since = rig.handle.running().generation;
     assert_ne!(playing_since, applied);
 
     // One beat later, so silent now.
     let later = rig.handle.check(ramp_clip(1.0)).unwrap();
     rig.block(512);
     check(&rig.out[0], 0..1_024, |n| ramp(n, 0));
-    assert_eq!(rig.handle.applied(), playing_since);
+    assert_eq!(rig.handle.running().generation, playing_since);
 
     let set = rig.handle.set_checked(later);
     rig.block(512);
-    assert_eq!(rig.handle.applied(), set);
+    assert_eq!(rig.handle.running().generation, set);
     check(&rig.out[0], 1_024..1_536, |n| tail(ramp(n, 0), n - 1_024));
 }
 

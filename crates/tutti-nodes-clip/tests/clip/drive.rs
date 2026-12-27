@@ -6,7 +6,7 @@
 use arc_lend::Collector;
 use std::sync::Arc;
 #[cfg(feature = "fft")]
-use tutti_graph_node::NodeKey;
+use tutti_graph_node::{NodeKey, Running};
 
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::SampleLayout;
@@ -233,9 +233,9 @@ impl<A: Audio + Clone> ClipHandle<A> {
         self.set(value).expect("a checked value")
     }
 
-    /// The generation the node plays.
-    pub(crate) fn applied(&self) -> Generation {
-        self.controls.running().generation
+    /// The generation the node plays, and its first frame.
+    pub(crate) fn running(&self) -> Running {
+        self.controls.running()
     }
 
     /// The locate the node is ready for.
