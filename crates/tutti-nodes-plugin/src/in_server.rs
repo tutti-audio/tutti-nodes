@@ -318,7 +318,7 @@ async fn activate_or_fall_back<F: Float>(
 
 /// What a failure to make a plugin a node hands back: the plugin and its reports, unless they are
 /// gone with their server.
-type Unused = Option<(Plugin, Reports)>;
+type HandedBack = Option<(Plugin, Reports)>;
 
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
@@ -347,7 +347,7 @@ async fn build_hosted<F: Float>(
     origin: Origin,
     mut config: HostedConfig,
     queue: WorkQueue,
-) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<Unused>> {
+) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<HandedBack>> {
     let state = config.state.take();
     if let Some(state) = &state
         && let Err(error) = plugin.restore(state, StatePurpose::Project).await
