@@ -328,7 +328,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         // Read before the values it tells of.
         let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
-        let current = places.read(|table| {
+        let current = places.read(Frame::ZERO, |table| {
             let current = table.current();
             let version = table.get(current)?;
             *version.audio.try_borrow_mut().ok()? =
@@ -1151,7 +1151,8 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let engine = &mut self.engine;
         engine.paging.install();
-        self.places.read(|table| engine.block(table, io));
+        self.places
+            .read(io.output_frame(), |table| engine.block(table, io));
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));

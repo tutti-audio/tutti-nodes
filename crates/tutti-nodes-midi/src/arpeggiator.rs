@@ -300,9 +300,9 @@ struct Arp {
 }
 
 impl Stepped for Arp {
-    fn read_settings(&mut self) {
+    fn read_settings(&mut self, first: Frame) {
         self.settings = ArpSettings {
-            pattern: self.pattern.read(|pattern| *pattern),
+            pattern: self.pattern.read(first, |pattern| *pattern),
             octaves: self.octaves.load(),
             gate: self.gate.load(),
             latch: self.latch.load(),

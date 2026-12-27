@@ -5,7 +5,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Transposition;
 use tutti_param::{Controls, Param};
-use tutti_units::Semitones;
+use tutti_units::{Frame, Semitones};
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
@@ -213,7 +213,7 @@ struct Shift {
 impl Settings for Shift {
     type Map = Transposition;
 
-    fn read(&mut self, with: impl FnOnce(&Transposition)) {
+    fn read(&mut self, _: Frame, with: impl FnOnce(&Transposition)) {
         self.last = self.cell.load().get();
         // The cast saturates, and takes a NaN to 0.
         with(&Transposition(self.last.round() as i8));

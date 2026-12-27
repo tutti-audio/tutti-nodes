@@ -5,13 +5,15 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 
+use tutti_graph_node::tutti_rt_notify::Notifiers;
+use tutti_graph_node::{BackgroundWork, WorkContext};
 use tutti_graph_node::{PrepareContext, PrepareError};
-use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
+use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer, ReplacerWork};
 use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
 use tutti_param::{Controls, Param};
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, Frame};
 use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 
 use crate::feeder::SoundFontFeeder;
@@ -46,8 +48,13 @@ pub(crate) struct Source {
 impl Source {
     /// The source and the replacer of a patch whose new notes sound `bank`, and that streams by
     /// `stream`.
-    pub(crate) fn new(bank: Arc<Bank>, stream: NodeStream) -> (Self, Replacer<Bank>) {
-        let (places, replacer) = PlaceSource::new(bank);
+    pub(crate) fn new(bank: Arc<Bank>, stream: NodeStream) -> (Self, BankReplacer) {
+        let (places, replacer) = PlaceSource::new(Arc::clone(&bank));
+        let replacer = BankReplacer {
+            replacer,
+            work: places.work(),
+            given: vec![bank],
+        };
         let stream = Arc::new(stream);
         (Self { places, stream }, replacer)
     }
@@ -118,7 +125,7 @@ pub struct SoundFontHandle {
     #[controls(skip)]
     pub readings: InstrumentReadings,
     #[controls(skip)]
-    places: Replacer<Bank>,
+    places: BankReplacer,
     #[controls(skip)]
     stream: HandleStream,
 }
@@ -126,7 +133,7 @@ pub struct SoundFontHandle {
 impl SoundFontHandle {
     pub(crate) fn new(
         controls: InstrumentControls,
-        places: Replacer<Bank>,
+        places: BankReplacer,
         stream: HandleStream,
     ) -> Self {
         let InstrumentControls { level, readings } = controls;
@@ -232,7 +239,7 @@ impl SoundFontHandle {
     /// newer one. See [`set`](Self::set) for an example.
     #[must_use]
     pub fn applied(&self) -> Generation {
-        self.places.applied()
+        self.places.replacer.running().generation
     }
 
     /// Installs the waiting bank, and returns the banks no note sounds any more.
@@ -264,6 +271,38 @@ impl SoundFontHandle {
     }
 }
 
+/// The handle's side of the replacing: what gives the node a bank, and the banks it was given that
+/// it has not let go.
+#[derive(Debug)]
+pub(crate) struct BankReplacer {
+    replacer: Replacer<Bank>,
+    work: ReplacerWork<Bank>,
+    given: Vec<Arc<Bank>>,
+}
+
+impl BankReplacer {
+    fn set(&mut self, bank: Arc<Bank>) -> Generation {
+        if !self.given.iter().any(|given| Arc::ptr_eq(given, &bank)) {
+            self.given.push(Arc::clone(&bank));
+        }
+        self.replacer.set(bank)
+    }
+
+    /// Runs the replacing work once, and returns the banks the node has let go.
+    fn collect(&mut self) -> Vec<Arc<Bank>> {
+        // The work tells nobody, needs no frame and does not fail.
+        let (notifier, _) = Notifiers::new().0.notifier();
+        let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+        let _ = self.work.step(&mut cx);
+        let kept = self.work.kept();
+        let (still, gone) = std::mem::take(&mut self.given)
+            .into_iter()
+            .partition(|bank| kept.iter().any(|kept| Arc::ptr_eq(kept, bank)));
+        self.given = still;
+        gone
+    }
+}
+
 /// The audio thread's side of a SoundFont instrument's banks.
 ///
 /// It reads the table in force once a block and reports which of its banks the voices sound.
@@ -285,7 +324,8 @@ impl PatchReader<SoundFontVoice> for BankReader {
     ) -> R {
         let feed = &mut self.feed;
         self.places
-            .read(|table| block(&NewNotes(table), table, feed))
+            // The frame only says since when a bank is heard, which this node does not tell.
+            .read(Frame::ZERO, |table| block(&NewNotes(table), table, feed))
     }
 
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a SoundFontVoice>) {

@@ -6,13 +6,12 @@ use std::sync::Arc;
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
 use tutti_graph_node::{PrepareContext, PrepareError};
-use tutti_nodes_control::Replacer;
 use tutti_nodes_instrument::InstrumentPatch;
 use tutti_soundfont::{Bank, PresetBank, PresetId};
 use tutti_ump::midi1::U7;
 use tutti_voice_allocation::{Strike, VoiceSpec};
 
-use crate::banks::{BankReader, Source};
+use crate::banks::{BankReader, BankReplacer, Source};
 use crate::stream::{HandleStream, sides};
 use crate::voice::SoundFontVoice;
 
@@ -150,7 +149,7 @@ impl SoundFontPatch {
     pub(crate) fn new(
         bank: Arc<Bank>,
         polyphony: NonZeroUsize,
-    ) -> (Self, Replacer<Bank>, HandleStream) {
+    ) -> (Self, BankReplacer, HandleStream) {
         let (node, handle) = sides(&bank, polyphony);
         let (banks, places) = Source::new(bank, node);
         (Self { banks }, places, handle)

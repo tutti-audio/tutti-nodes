@@ -208,7 +208,7 @@ impl<F: Float> Node<F> for NoteRepeat {
             gate: self.gate.clone(),
             settings: RepeatSettings::default(),
         };
-        effect.read_settings();
+        effect.read_settings(Frame::ZERO);
         Ok(stepped::prepare(
             config,
             effect,
@@ -226,7 +226,7 @@ struct Repeat {
 }
 
 impl Stepped for Repeat {
-    fn read_settings(&mut self) {
+    fn read_settings(&mut self, _: Frame) {
         self.settings = RepeatSettings {
             gate: self.gate.load(),
         };

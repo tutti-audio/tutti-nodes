@@ -203,7 +203,8 @@ fn a_bank_set_before_the_node_has_run_waits_and_the_latest_wins() {
     let set = played.handle.set(Arc::clone(&latest));
     let back = played.handle.collect();
     assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &waiting));
-    assert_eq!(Arc::strong_count(&latest), 2, "still waiting");
+    // The test's, the handle's and the one that waits.
+    assert_eq!(Arc::strong_count(&latest), 3, "still waiting");
 
     // Nothing but `collect` installs it.
     played.block(&[]);
