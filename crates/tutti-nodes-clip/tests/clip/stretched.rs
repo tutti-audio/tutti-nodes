@@ -1917,3 +1917,62 @@ fn a_queued_stop_taken_back_leaves_no_step() {
         assert!(step < STEP, "{later} frames after: {step}");
     }
 }
+
+#[test]
+fn a_check_changes_nothing_until_it_is_set() {
+    let mut checked = rig(playing(0, 0.0), value(rough, 0.0));
+    let mut unchanged = rig(playing(0, 0.0), value(rough, 0.0));
+    let applied = checked.handle.applied();
+    // Half a second later, so silent now.
+    let later = checked.handle.check(value(rough, 1.0)).unwrap();
+    for _ in 0..8 {
+        checked.block(512);
+        unchanged.block(512);
+    }
+    assert!(checked.out[0].iter().any(|x| x.abs() > 0.1));
+    assert_eq!(checked.out[0], unchanged.out[0]);
+
+    let set = checked.handle.set_checked(later);
+    for _ in 0..8 {
+        checked.block(512);
+    }
+    assert_eq!(checked.handle.applied(), set);
+    assert_ne!(set, applied);
+    assert_eq!(checked.out[0].last(), Some(&0.0));
+
+    let too_fast = checked.handle.check(value(rough, 0.0).with_map(speed(5.0)));
+    assert!(matches!(too_fast, Err(ClipError::Speed { .. })));
+}
+
+#[test]
+#[should_panic(expected = "checked for a clip with other settings of the vocoder")]
+fn a_value_checked_for_another_vocoder_is_refused() {
+    let geometry = |window: usize| {
+        let window_length = WindowLength::new(Samples::new(window)).unwrap();
+        let hop = HopSize::new(Samples::new(window / 4)).unwrap();
+        let geometry = StftGeometry::new(SampleRate::HZ_48000, window_length, hop);
+        ColaGeometry::try_from(geometry).unwrap()
+    };
+    let larger = settings(1).with_geometry(geometry(2_048)).unwrap();
+    let other = rig_of(stopped(0.0), larger);
+    let checked = other.handle.check(value(tone, 0.0)).unwrap();
+    rig_of(stopped(0.0), settings(1))
+        .handle
+        .set_checked(checked);
+}
+
+#[test]
+fn a_fork_plays_the_value_that_is_set() {
+    let mut first = rig(playing(0, 0.0), value(rough, 0.0));
+    let transport = Publisher::new(playing(0, 0.0));
+    let config = RenderConfig::default();
+    let fork = first.handle.fork(&config, &transport, settings(1));
+    let (mut node, handle) = fork.unwrap();
+    let mut second = Rig::over(&mut node, handle, transport);
+    for _ in 0..8 {
+        first.block(512);
+        second.block(512);
+    }
+    assert!(first.out[0].iter().any(|x| x.abs() > 0.1));
+    assert_eq!(first.out[0], second.out[0]);
+}
