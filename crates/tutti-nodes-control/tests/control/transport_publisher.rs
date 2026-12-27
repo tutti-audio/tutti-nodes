@@ -744,3 +744,19 @@ fn a_commit_that_panics_gives_the_waiting_commands_back() {
     assert!(!plays_on(&transport, 4_799));
     assert!(plays_on(&transport, 4_800));
 }
+
+/// The graph with the lower latency was never rendered, so the nodes that run are still ahead by
+/// the longer one: the Play they computed stays on its frame.
+#[test]
+fn a_latency_lowered_and_raised_with_no_block_between_takes_nothing_back() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    let at = At::NextBlock;
+    transport.command(play(at), Frame::ZERO).unwrap();
+    transport.advance(Frame::new(4_096));
+    change_latency(&mut transport, 512, 4_096);
+    change_latency(&mut transport, 256, 4_096);
+    change_latency(&mut transport, 4_800, 4_096);
+    assert!(!plays_on(&transport, 9_599));
+    assert!(plays_on(&transport, 9_600));
+}

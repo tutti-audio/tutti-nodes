@@ -26,6 +26,9 @@ struct LowerLatency {
     latency: Samples,
     /// The first frame that was not rendered or being rendered when the graph was committed.
     after: Frame,
+    /// Whether no frame was rendered while it was committed, here and at each lower latency not
+    /// taken before it. The graph that runs then surely still has the longer latency.
+    is_unrun: bool,
 }
 
 /// Plays, stops and moves through a song, and hands every change to the nodes that follow it.
@@ -323,6 +326,12 @@ impl TransportPublisher {
     /// effect sooner than that stays where it is, whether or not
     /// [`advance`](Self::advance) has passed it.
     ///
+    /// There is one case in which a command that a node has computed may still be moved later. It
+    /// takes three things: a lower latency is committed while frames are rendered, then a longer
+    /// one than that before any further frame, and the renderer did not take the lower graph in
+    /// between. The publisher cannot tell whether it did, and takes it that it did. To keep
+    /// clear of it, render a block between lowering the latency and raising it.
+    ///
     /// # Errors
     ///
     /// Returns what `commit` returns. The latency then stays as it was, and so do the commands
@@ -369,15 +378,19 @@ impl TransportPublisher {
     ) -> Result<T, E> {
         let first = reachable();
         self.drop_old_latency(first);
-        // The latency of the graph as it runs. The one that counts may still be longer.
+        // The latency of the graph committed last. The one that counts may still be longer.
         let of_graph = self
             .lower_latency
             .map_or(self.latency, |lower| lower.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
-        // sent, and nothing that waits may start in a frame that graph has passed. The graph that
-        // runs has computed up to its own latency: what one before it computed further ahead,
-        // while a longer latency still counts, is not heard.
-        let held = (latency > of_graph).then(|| self.machine.hold(first + of_graph));
+        // sent, and nothing that waits may start in a frame that graph has passed. The nodes that
+        // run have computed up to their own latency: what an older graph computed further ahead
+        // is not heard. While the graph committed last cannot have run, theirs is the longer one.
+        let computed_ahead = match self.lower_latency {
+            Some(lower) if lower.is_unrun => self.latency,
+            _ => of_graph,
+        };
+        let held = (latency > of_graph).then(|| self.machine.hold(first + computed_ahead));
         if let Some(held) = &held
             && *self.published.current() != *held.transport()
         {
@@ -391,8 +404,12 @@ impl TransportPublisher {
         match &committed {
             Ok(Ok(_)) => {
                 self.latency = self.latency.max(latency);
-                self.lower_latency =
-                    (latency < self.latency).then_some(LowerLatency { latency, after });
+                let is_unrun = after == first && self.lower_latency.is_none_or(|l| l.is_unrun);
+                self.lower_latency = (latency < self.latency).then_some(LowerLatency {
+                    latency,
+                    after,
+                    is_unrun,
+                });
             }
             // The graph may or may not have changed: the longer latency is safe for both.
             Err(_) if latency > of_graph => {
