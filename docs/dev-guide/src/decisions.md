@@ -550,6 +550,10 @@ A bank is set while the node renders: see M93 and M94. The audio thread clones, 
   replaced only by giving the processor back first, which costs a gap and the sounding notes.
 - **Only the parameters the app names get a control input**: a plugin may have thousands and a node at most 64 ports of
   a kind. The others are set through their cells.
+- **An app sets a plugin up before the node takes it over** (`from_plugin`), as for ARA. A method for each thing a
+  format lets a host do between loading and activating was rejected: the app has all of them on the `Plugin`.
+- **A plugin handed over is not loaded again.** `reload` and `try_clone_offline` are errors: the node has no source
+  to load from, and a new instance would lack what the app did to this one.
 - **One offset input for each**, not one for automation and one for modulation.
 - **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
   not reset a plugin when the song jumps.

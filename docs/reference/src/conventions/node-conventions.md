@@ -2604,12 +2604,15 @@ given to the plugin when it is written.
 <a id="n122"></a>**N122.** The node of a plugin in a server shall wait for each block, and at most as long as the
 limit the app gave it. This is the exception R42 of the graph reference makes for a node whose sound another
 process makes: the audio thread waits for it nowhere else, and the wait has a bound. A block that is not there by
-then, one the plugin fails and one of a server that has ended shall be silence, and counted in
-the plugin's losses (`PluginLosses::blocks`). A server that has ended is not waited for. After a block the plugin did not take or
+then, one the plugin fails, one of a server that has ended and one the node has to do without the plugin, as while
+it restarts, shall be silence. All are counted in the plugin's losses (`PluginLosses::blocks`), except those after
+the server ended, which `PluginEvent::Ended` tells of. A server that has ended is not waited for. After a block the plugin did not take or
 failed, the plugin is reset, and the notes it had sounding are ended on the wires.
 
 *Test* (`tutti-nodes-plugin`): `a_late_block_is_silent_and_counted`; `a_server_that_ended_is_silence`;
 `a_failed_block_is_silent_and_counted`; `a_limit_without_end_waits_for_the_block`;
+`the_silent_blocks_of_a_restart_are_counted`; `an_export_counts_the_silent_blocks_of_a_restart`;
+`a_silent_block_while_values_are_given_is_counted`;
 `the_notes_of_a_server_that_ended_are_ended`; `the_notes_of_a_plugin_that_was_dropped_are_ended`.
 
 <a id="n123"></a>**N123.** The node shall report idle only after a block with silence and no event on its inputs
@@ -2634,13 +2637,15 @@ second `prepare` shall be refused, and so shall a sample rate, a render mode or 
 activated for. A plugin whose latency or ports change shall be silent until a node made for them replaces the old
 one (`PluginEvent::NeedsNewNode`). A node that cannot have the plugin for a block, as while it restarts, shall give
 it the events of that block at the start of the next one in which it can, in order, or else end every note it has
-sounding. The plugin's background work shall give the plugin its values only while none of its nodes is in a graph. No call on
+sounding. A node that stops playing the plugin, or is removed, shall drop the events it kept and end those notes.
+The plugin's background work shall give the plugin its values only while none of its nodes is in a graph. No call on
 the app's thread shall wait for the plugin.
 
 *Test* (`tutti-nodes-plugin`): `the_events_of_a_restart_are_played_after_it`;
 `a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
 `another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
-`a_held_note_goes_on`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
+`a_held_note_goes_on`; `no_note_hangs_where_kept_events_pass_the_plugins_room`;
+`a_node_that_no_longer_plays_drops_what_it_kept`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
 at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the
@@ -2659,15 +2664,17 @@ write of that value shall wake the node.
 <a id="n126"></a>**N126.** The packets of an event input shall reach the plugin as its format's events, each at its
 frame, a System Exclusive message when its last packet is there. What the plugin sends shall go out as MIDI 2.0
 packets on the event output of its port, at its frame, within the declared rate, and each note it leaves on is
-ended on the wires (M74). A note-off that finds no room goes out with the next block that has it. A message the
-format has no event for is counted in `PluginLosses::unsupported`, and an event that finds no room in
-`PluginLosses::input` or `PluginLosses::output`. The notes of an input that sends Active Sensing and goes silent
+ended on the wires (M74). An event the plugin has no room for in a block shall go to it at the start of the next,
+in order; one that cannot wait, as a System Exclusive message cannot, is counted in `PluginLosses::input`, and if
+more wait than the node keeps, every note the plugin has sounding is ended. A note-off the graph has no room for
+goes out with the next block that has it, and another event it has no room for is counted in
+`PluginLosses::output`. A message the format has no event for is counted in `PluginLosses::unsupported`. The notes of an input that sends Active Sensing and goes silent
 shall be ended.
 
 *Test* (`tutti-nodes-plugin`): `notes_reach_the_plugin_at_their_frames`; `sysex_reaches_the_plugin_whole`;
 `the_plugins_events_reach_the_graph`; `what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`;
 `messages_of_other_groups_are_counted`; `a_note_down_in_one_of_two_groups_is_down`;
-`a_note_off_without_room_is_sent_later`; `the_notes_of_an_input_that_went_silent_are_ended`.
+`a_note_off_without_room_is_sent_later`; `a_note_off_past_the_plugins_room_comes_in_the_next_block`; `the_notes_of_an_input_that_went_silent_are_ended`.
 
 <a id="n129"></a>**N129.** A synced node shall follow each change queued on the transport on its frame: a start, a
 stop, a seek, a tempo, a meter and a loop, wherever in a block it falls and however far latency compensation has

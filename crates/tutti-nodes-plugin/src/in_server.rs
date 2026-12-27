@@ -448,9 +448,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// from then on is background work of `queue`, so serve the queue. What happens to it comes
     /// as the second value.
     ///
-    /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue). It closes
-    /// when that graph is dropped, and then the plugin gets no more work: the events end, and
-    /// [`save`](Self::save), [`restore`](Self::restore) and restarts no longer happen.
+    /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue).
+    /// It closes when that graph is dropped, and then the plugin gets no more work: the events end,
+    /// and [`save`](Self::save), [`restore`](Self::restore) and restarts no longer happen.
     ///
     /// # Errors
     ///
