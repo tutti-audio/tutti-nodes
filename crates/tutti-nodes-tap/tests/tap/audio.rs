@@ -440,3 +440,115 @@ fn a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames() {
     assert_eq!(frames_of(&spans).len(), 40);
     assert!(frames_of(&spans).iter().all(|f| f.1 == 0.0 && f.2 == 0.0));
 }
+
+/// The left channel of the recording from `*next` on, read with `read_from` into a buffer of `room`
+/// frames until there is no more, and how many of its frames were silence for want of sound.
+fn follow(reader: &mut AudioTapReader<f32>, next: &mut Frame, room: usize) -> (Vec<f32>, usize) {
+    let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(room));
+    let (mut left, mut lost) = (Vec::new(), 0);
+    loop {
+        // What is left from a call before must not pass for sound.
+        for channel in 0..2 {
+            buffer.as_planes_mut().plane_mut(channel).fill(-1.0);
+        }
+        let Pull::Ready(filled) = reader.read_from(*next, buffer.as_planes_mut()) else {
+            return (left, lost);
+        };
+        left.extend_from_slice(&buffer.as_planes().plane(0)[..filled.frames.get()]);
+        lost += filled.lost.get();
+        *next += filled.frames;
+    }
+}
+
+/// The left channel of output frames `frames`, silent in `silent`.
+fn expected(frames: std::ops::Range<u64>, silent: &[(u64, u64)]) -> Vec<f32> {
+    frames
+        .map(|frame| {
+            let is_silent = silent.iter().any(|&(from, to)| (from..to).contains(&frame));
+            if is_silent { 0.0 } else { sample(0, frame) }
+        })
+        .collect()
+}
+
+#[test]
+fn read_from_puts_silence_where_frames_were_lost_so_the_rest_stays_in_its_place() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut next = Frame::ZERO;
+    // 0..10 fit and 10..16 are lost, with nothing after them yet.
+    fill(&mut rig, port, 16, 0);
+    run(&mut rig, 16, 0);
+    assert_eq!(
+        follow(&mut reader, &mut next, 3),
+        (expected(0..16, &[(10, 16)]), 6)
+    );
+    // Lost whole blocks after that: known without a span after them.
+    fill(&mut rig, port, 10, 16);
+    run(&mut rig, 10, 16);
+    fill(&mut rig, port, 4, 26);
+    run(&mut rig, 4, 26);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(16..30, &[(26, 30)]), 4)
+    );
+    // And the sound after the hole lands where it belongs, counted once.
+    fill(&mut rig, port, 8, 30);
+    run(&mut rig, 8, 30);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(30..38, &[]), 0)
+    );
+    assert_eq!(reader.losses(), Losses::lost(10));
+}
+
+#[test]
+fn read_from_fills_a_jump_forward_with_silence_and_drops_what_a_jump_back_repeats() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    for (start, frames) in [(4u64, 4usize), (12, 4), (14, 6)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    }
+    // Nothing was recorded for 0..4 and 8..12, and 14..16 came twice.
+    let mut next = Frame::ZERO;
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(0..20, &[(0, 4), (8, 12)]), 8)
+    );
+}
+
+#[test]
+fn read_from_drops_what_is_before_the_frame_it_is_asked_for_and_ends_with_the_tap() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut buffer = PlanesBuf::<f32>::zero(ChannelCount::STEREO, Samples::new(8));
+    assert_eq!(reader.first_frame(), None);
+    assert_eq!(
+        reader.read_from(Frame::ZERO, buffer.as_planes_mut()),
+        Pull::Starved
+    );
+    fill(&mut rig, port, 16, 100);
+    run(&mut rig, 16, 100);
+    assert_eq!(reader.first_frame(), Some(Frame::new(100)));
+    let mut next = Frame::new(106);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(106..116, &[]), 0)
+    );
+    assert_eq!(reader.first_frame(), None);
+    assert!(!reader.is_closed());
+    fill(&mut rig, port, 4, 116);
+    run(&mut rig, 4, 116);
+    drop(rig);
+    drop(tap);
+    assert!(reader.is_closed());
+    // Asking for a frame past all of it drops the rest.
+    assert_eq!(
+        reader.read_from(Frame::new(200), buffer.as_planes_mut()),
+        Pull::Ended
+    );
+    assert_eq!(reader.available(), Samples::ZERO);
+}

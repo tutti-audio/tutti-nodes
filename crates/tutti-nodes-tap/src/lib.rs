@@ -100,7 +100,7 @@ mod audio;
 mod event;
 mod pull;
 
-pub use audio::{AudioTap, AudioTapReader, MARKS, Span};
+pub use audio::{AudioTap, AudioTapReader, Filled, MARKS, Span};
 pub use event::{EventTap, EventTapReader, TapEvent};
 pub use pull::Pull;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
