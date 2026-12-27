@@ -52,7 +52,7 @@ impl KeptEvents {
 
     /// Keeps the events of the block at the node's event inputs `ports`, and returns how many
     /// there was no room for. After one of those, none is kept: they would come out of order.
-    pub(crate) fn keep<F: Float>(&mut self, ports: &[EventInput], io: &Io<'_, '_, F>) -> u64 {
+    pub(crate) fn keep_block<F: Float>(&mut self, ports: &[EventInput], io: &Io<'_, '_, F>) -> u64 {
         // The graph refuses a node with more ports than this.
         let mut waiting: ArrayVec<Peekable<_>, MAX_PORTS_PER_KIND> = ports
             .iter()
@@ -268,7 +268,7 @@ impl EventsIn {
 
     /// Gives the plugin the events of a node that could not give them in their block, all at the
     /// start of this one, at the frame `start`, and in their order.
-    pub(crate) fn replay<F: Float>(
+    pub(crate) fn replay_events<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
         kept: &KeptEvents,

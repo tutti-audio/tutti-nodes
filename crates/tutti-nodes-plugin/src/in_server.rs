@@ -58,7 +58,7 @@ enum ControllerSlot {
 }
 
 impl ControllerSlot {
-    fn controller(&mut self) -> Option<&mut Controller> {
+    fn controller_here(&mut self) -> Option<&mut Controller> {
         match self {
             Self::Here(controller) => Some(controller),
             Self::Restarting(_) | Self::Gone => None,
@@ -192,7 +192,7 @@ enum WorkRequest {
 /// What the `HostedPlugin` and its work share.
 struct SharedWithWork {
     controller: Mutex<ControllerSlot>,
-    answers: Mutex<ActivationAnswers>,
+    activation_answers: Mutex<ActivationAnswers>,
     /// `None` once no work will take one: what is asked then is answered with an error at once.
     requests: Mutex<Option<VecDeque<WorkRequest>>>,
     events: Arc<EventQueue>,
@@ -376,7 +376,7 @@ fn build_when_loaded<F: Float>(
         let (events, app_events) = EventQueue::new(shared.counters.events.clone());
         let shared_with_work = Arc::new(SharedWithWork {
             controller: Mutex::new(ControllerSlot::Here(controller)),
-            answers: Mutex::new(answers),
+            activation_answers: Mutex::new(answers),
             requests: Mutex::new(Some(VecDeque::new())),
             events,
             is_closed: AtomicBool::new(false),
@@ -594,7 +594,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// plugin said when it was last activated.
     #[must_use]
     pub fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
-        let answers = self.hosting_data.shared_with_work.answers.lock();
+        let answers = self.hosting_data.shared_with_work.activation_answers.lock();
         let writable = answers.writable.iter();
         writable
             .map(|(id, why)| {
@@ -611,7 +611,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     pub fn bypass_param(&self) -> Option<ParamId> {
         self.hosting_data
             .shared_with_work
-            .answers
+            .activation_answers
             .lock()
             .bypass_param
     }
@@ -702,7 +702,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     pub fn editor(&self) -> Option<PluginEditor<'_, F>> {
         let shared_with_work = &self.hosting_data.shared_with_work;
         let is_gone = matches!(*shared_with_work.controller.lock(), ControllerSlot::Gone);
-        let has_editor = !is_gone && shared_with_work.answers.lock().has_editor;
+        let has_editor = !is_gone && shared_with_work.activation_answers.lock().has_editor;
         has_editor.then_some(PluginEditor { plugin: self })
     }
 
@@ -844,7 +844,7 @@ impl<F: Float> PluginEditor<'_, F> {
     pub fn is_open(&self) -> bool {
         let mut controller = self.plugin.hosting_data.shared_with_work.controller.lock();
         controller
-            .controller()
+            .controller_here()
             .and_then(Controller::editor)
             .is_some_and(|mut editor| editor.is_open())
     }
@@ -998,7 +998,7 @@ impl<F: Float> PluginWork<F> {
             return;
         }
         if let Some(controller) = controller.as_mut() {
-            *self.shared_with_work.answers.lock() = ActivationAnswers::new(controller);
+            *self.shared_with_work.activation_answers.lock() = ActivationAnswers::new(controller);
         }
         let answers: Vec<_> = calls
             .into_iter()
@@ -1106,7 +1106,7 @@ impl<F: Float> PluginWork<F> {
     fn set_written_values(&mut self, is_all: bool) {
         let shared_with_work = Arc::clone(&self.shared_with_work);
         let mut slot = shared_with_work.controller.lock();
-        let Some(controller) = slot.controller() else {
+        let Some(controller) = slot.controller_here() else {
             return;
         };
         let cells = &self.shared.cells;
@@ -1171,7 +1171,7 @@ impl<F: Float> PluginWork<F> {
         // With no controller, or one that takes no mark, there is none to wait for: asking
         // again would be at once, for ever.
         self.marked_stamp = sent;
-        if let Some(controller) = self.shared_with_work.controller.lock().controller()
+        if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
             && let Ok(mark) = controller.mark()
         {
             self.pending_marks.push_back((mark, sent));
@@ -1184,7 +1184,7 @@ impl<F: Float> PluginWork<F> {
         if !is_wanted || self.values_request.is_some() || !self.pending_marks.is_empty() {
             return;
         }
-        if let Some(controller) = self.shared_with_work.controller.lock().controller()
+        if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
             && let Ok(asked) = controller.read_values()
         {
             let since = self.shared.cells.write_reader.lock().processed_stamp;
@@ -1200,7 +1200,7 @@ impl<F: Float> PluginWork<F> {
         self.set_written_values(true);
         let saving = {
             let mut slot = self.shared_with_work.controller.lock();
-            let controller = slot.controller().ok_or_else(|| gone_error("save"))?;
+            let controller = slot.controller_here().ok_or_else(|| gone_error("save"))?;
             controller.save(StatePurpose::Project)
         };
         let state = saving.recv()?;
@@ -1213,14 +1213,18 @@ impl<F: Float> PluginWork<F> {
         let shared_with_work = Arc::clone(&self.shared_with_work);
         let restoring = {
             let mut slot = shared_with_work.controller.lock();
-            let controller = slot.controller().ok_or_else(|| gone_error("restore"))?;
+            let controller = slot
+                .controller_here()
+                .ok_or_else(|| gone_error("restore"))?;
             shared.is_restoring.store(true, Ordering::Release);
             shared.cells.write_reader.lock().writes.forget_writes();
             controller.restore(state, StatePurpose::Project)
         };
         let restored = restoring.recv().and_then(|_| {
             let mut slot = shared_with_work.controller.lock();
-            let controller = slot.controller().ok_or_else(|| gone_error("restore"))?;
+            let controller = slot
+                .controller_here()
+                .ok_or_else(|| gone_error("restore"))?;
             controller.read_values()
         });
         if restored.is_ok() {

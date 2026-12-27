@@ -390,7 +390,7 @@ impl<P> PluginBlock<P> {
 
     /// Keeps the events of a block in which the plugin is out of reach for a moment.
     fn keep_events<F: Float>(&mut self, io: &Io<'_, '_, F>) {
-        let lost = self.kept_events.keep(&self.node.event_inputs, io);
+        let lost = self.kept_events.keep_block(&self.node.event_inputs, io);
         if lost > 0 {
             self.shared.counters.input.add(Losses::lost(lost));
         }
@@ -419,7 +419,7 @@ impl<P> PluginBlock<P> {
     }
 
     /// Counts the node out of the plugin's live ones, once.
-    fn leave(&mut self) {
+    fn leave_live_nodes(&mut self) {
         if std::mem::take(&mut self.is_counted)
             && self
                 .shared
@@ -532,7 +532,7 @@ impl<P> PluginBlock<P> {
             self.release_sounding_notes(io);
             return self.silence(io);
         }
-        if !shared.rights.has(self.node_number) {
+        if !shared.rights.has_right(self.node_number) {
             // Another node plays the plugin. The notes this one sent it get no note-off from
             // here again.
             if std::mem::take(&mut self.has_run_plugin) {
@@ -603,7 +603,9 @@ impl<P> PluginBlock<P> {
             playing.events_in.release(plugin, Samples::ZERO);
         }
         if !self.kept_events.is_empty() {
-            playing.events_in.replay(plugin, &self.kept_events, start);
+            playing
+                .events_in
+                .replay_events(plugin, &self.kept_events, start);
             // A note-off may be among what there was no room for.
             if self.kept_events.has_overflowed {
                 playing.events_in.release(plugin, Samples::ZERO);
@@ -657,7 +659,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     /// The node is removed: the notes on its wires end here, and those sounding in the plugin in
     /// the plugin's next block, whichever node runs it.
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        self.leave();
+        self.leave_live_nodes();
         self.silence(io);
         self.release_sounding_notes(io);
         if let Some(mut lent) = self.shared.lent_plugin.try_lock()
@@ -665,7 +667,8 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         {
             lent.playing.events_out.forget();
         }
-        if self.shared.rights.give_up(self.node_number) && std::mem::take(&mut self.has_run_plugin)
+        if self.shared.rights.give_up_right(self.node_number)
+            && std::mem::take(&mut self.has_run_plugin)
         {
             self.shared
                 .must_release_sounding_notes
@@ -683,7 +686,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     }
 
     fn adopted(&mut self, _: Generation) {
-        self.shared.rights.take(self.node_number);
+        self.shared.rights.take_right(self.node_number);
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
@@ -697,7 +700,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         let is_gone = shared.is_closed.load(Ordering::Acquire)
             || shared.ports_and_latency_version.load(Ordering::Acquire)
                 != self.ports_and_latency_version;
-        if is_gone || !shared.rights.has(self.node_number) {
+        if is_gone || !shared.rights.has_right(self.node_number) {
             return !self.sounding_notes.is_empty();
         }
         (shared.cells.has_writes() && !shared.is_restoring.load(Ordering::Acquire))
@@ -713,8 +716,8 @@ impl<P> Drop for PluginBlock<P> {
     /// A node dropped without a final call, as with its whole graph, leaves notes sounding in the
     /// plugin. Off the audio thread.
     fn drop(&mut self) {
-        self.leave();
-        if self.shared.rights.give_up(self.node_number) && self.has_run_plugin {
+        self.leave_live_nodes();
+        if self.shared.rights.give_up_right(self.node_number) && self.has_run_plugin {
             self.shared
                 .must_release_sounding_notes
                 .store(true, Ordering::Release);

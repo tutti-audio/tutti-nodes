@@ -228,7 +228,7 @@ impl<P> SharedPlugin<P> {
             self.ports_and_latency_version
                 .store(version, Ordering::Release);
             // No node made before plays it any more.
-            self.rights.revoke();
+            self.rights.revoke_right();
             let (groups, range) = (config.groups, config.bend_range);
             let counters = self.counters.clone();
             let mut playing = PlayingPlugin::new(&description, groups, range, counters);

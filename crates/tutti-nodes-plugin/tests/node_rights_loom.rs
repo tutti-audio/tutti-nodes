@@ -17,20 +17,20 @@ use node_rights::NodeRights;
 fn the_newer_node_has_the_right_in_every_order() {
     loom::model(|| {
         let rights = Arc::new(NodeRights::new());
-        rights.take(1);
+        rights.take_right(1);
         let older = {
             let rights = Arc::clone(&rights);
             thread::spawn(move || {
-                let _ = rights.has(1);
-                rights.give_up(1);
+                let _ = rights.has_right(1);
+                rights.give_up_right(1);
                 // It may ask once more, as `wakes` does.
-                let _ = rights.has(1);
+                let _ = rights.has_right(1);
             })
         };
-        rights.take(2);
+        rights.take_right(2);
         older.join().unwrap();
-        assert!(rights.has(2));
-        assert!(!rights.has(1));
+        assert!(rights.has_right(2));
+        assert!(!rights.has_right(1));
     });
 }
 
@@ -39,14 +39,14 @@ fn the_newer_node_has_the_right_in_every_order() {
 fn giving_up_takes_from_nobody_else() {
     loom::model(|| {
         let rights = Arc::new(NodeRights::new());
-        rights.take(2);
+        rights.take_right(2);
         let older = {
             let rights = Arc::clone(&rights);
-            thread::spawn(move || assert!(!rights.give_up(1)))
+            thread::spawn(move || assert!(!rights.give_up_right(1)))
         };
-        assert!(rights.has(2));
+        assert!(rights.has_right(2));
         older.join().unwrap();
-        assert!(rights.has(2));
+        assert!(rights.has_right(2));
     });
 }
 
@@ -77,17 +77,17 @@ fn every_node_is_counted_once() {
 fn a_node_made_after_a_revoke_takes_the_right() {
     loom::model(|| {
         let rights = Arc::new(NodeRights::new());
-        rights.take(1);
+        rights.take_right(1);
         let older = {
             let rights = Arc::clone(&rights);
             thread::spawn(move || {
-                let _ = rights.has(1);
+                let _ = rights.has_right(1);
             })
         };
-        rights.revoke();
-        rights.take(2);
+        rights.revoke_right();
+        rights.take_right(2);
         older.join().unwrap();
-        assert!(rights.has(2));
-        assert!(!rights.has(1));
+        assert!(rights.has_right(2));
+        assert!(!rights.has_right(1));
     });
 }
