@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Breaking:** `SoundFontHandle` is `SoundFontControls`.
+- **Breaking:** what the instrument has lost is read by `SoundFontControls::losses`, a `SoundFontLosses`, in place of its `readings`. `missing` is in `Samples`.
 - `SoundFontControls` is `Clone`, and `set` takes `&self`: a clone controls the same node.
 - **Breaking:** the node hands the graph one background work, from `Node::take_work`, which lets a newly set bank in, lets go of one no note sounds and reads the pages of streamed banks. `SoundFontHandle::collect`, `SoundFontHandle::feeder` and `SoundFontFeeder` are gone, with the re-exports of `FeedError`, `SourcePanicked` and `VoiceFilled`. Run the graph's work. A sample that fails to read is reported once, as a `WorkError` with its name; `SoundFontControls::retry` opens it again, and `SoundFontControls::page_bytes` says what the pages take.
 - **Breaking:** `running()` replaces `applied()` on the controls. It returns a `Running`: the number of the bank new notes sound, and the first frame a block ran with it. Nothing is running before a block has.

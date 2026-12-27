@@ -274,7 +274,7 @@ impl<F: Float + Into<f64>> Played<F> {
     }
 
     fn missing(&self) -> u64 {
-        self.controls.readings.missing.get().lost
+        self.controls.losses().missing.get() as u64
     }
 }
 

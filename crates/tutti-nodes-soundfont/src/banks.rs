@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
+use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
-use tutti_units::{Amplitude, Frame};
+use tutti_units::{Amplitude, Frame, Losses, Samples};
 use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 
 use crate::patch::voices;
@@ -138,9 +138,9 @@ pub struct SoundFontControls {
     ///
     /// It is [`InstrumentControls::level`].
     pub level: Param<Amplitude>,
-    /// What the instrument has counted.
+    /// The controls of the instrument, for what it has lost.
     #[controls(skip)]
-    pub readings: InstrumentReadings,
+    instrument: InstrumentControls,
     #[controls(skip)]
     places: Replacer<Bank>,
     #[controls(skip)]
@@ -153,10 +153,9 @@ impl SoundFontControls {
         places: Replacer<Bank>,
         stream: VoiceReadingHandle,
     ) -> Self {
-        let InstrumentControls { level, readings } = instrument;
         Self {
-            level,
-            readings,
+            level: instrument.level.clone(),
+            instrument,
             places,
             stream,
         }
@@ -270,6 +269,31 @@ impl SoundFontControls {
         self.places.running()
     }
 
+    /// Returns what the instrument has been short of or has left out, since it was made.
+    ///
+    /// Read it from any thread.
+    ///
+    /// # Examples
+    ///
+    /// See the [crate page](crate#examples) for a bank that loads.
+    ///
+    /// ```
+    /// use tutti_nodes_soundfont::{SoundFontControls, SoundFontLosses};
+    ///
+    /// /// Whether the instrument has sounded everything it was asked to.
+    /// fn whole(controls: &SoundFontControls) -> bool {
+    ///     controls.losses() == SoundFontLosses::default()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn losses(&self) -> SoundFontLosses {
+        let losses = self.instrument.losses();
+        SoundFontLosses {
+            unsent_replies: losses.unsent_replies,
+            missing: losses.missing,
+        }
+    }
+
     /// Has the node's work open again the samples that failed to read.
     ///
     /// The graph reports each failure once, as a [`WorkError`](tutti_graph_node::WorkError) with
@@ -287,6 +311,24 @@ impl SoundFontControls {
     pub fn page_bytes(&self) -> usize {
         self.stream.page_bytes()
     }
+}
+
+/// What a SoundFont instrument has been short of or has left out, since it was made.
+///
+/// The counts only grow.
+///
+/// # Examples
+///
+/// See [`SoundFontControls::losses`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SoundFontLosses {
+    /// Replies not sent because
+    /// [`REPLIES_PER_BLOCK`](tutti_nodes_instrument::REPLIES_PER_BLOCK) had gone out, counted as
+    /// `refused`.
+    pub unsent_replies: Losses,
+    /// Frames the voices played without their sample because a page was late.
+    pub missing: Samples,
 }
 
 /// The audio thread's side of a SoundFont instrument's banks.

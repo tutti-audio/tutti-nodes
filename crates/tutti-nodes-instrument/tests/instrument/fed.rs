@@ -198,7 +198,7 @@ fn a_feed_has_every_voice_and_changes_no_sample() {
         assert_eq!(got, want, "pieces of {piece}");
         assert_eq!(feed.seen.numbers.load(Ordering::Relaxed), 0b11);
         assert_eq!(feed.seen.short.load(Ordering::Relaxed), 0);
-        assert_eq!(controls.readings.missing.get().lost, 0);
+        assert_eq!(controls.losses().missing, Samples::ZERO);
     }
 }
 
@@ -270,5 +270,5 @@ fn the_frames_voices_miss_are_counted() {
         3,
     );
     assert!(left.iter().all(|&x| x > 0.0), "the fed voice sounds");
-    assert_eq!(controls.readings.missing.get().lost, 3 * 64);
+    assert_eq!(controls.losses().missing, Samples::new(3 * 64));
 }

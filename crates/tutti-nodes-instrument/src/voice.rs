@@ -150,7 +150,7 @@ pub trait InstrumentVoice: NoteVoice + Clone + Send + 'static {
     /// Returns how many frames the voice has played without its data since it was made.
     ///
     /// The count only grows. The instrument adds it to
-    /// [`InstrumentReadings::missing`](crate::InstrumentReadings::missing). Zero, the default, for
+    /// [`InstrumentLosses::missing`](crate::InstrumentLosses::missing). Zero, the default, for
     /// a voice that is never late.
     fn missing(&self) -> Samples {
         Samples::ZERO

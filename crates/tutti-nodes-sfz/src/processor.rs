@@ -1096,8 +1096,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         for slot in &mut self.voices.pool.slots {
             let missing = slot.voice.missing().get();
             if missing > slot.counted {
-                let late = (missing - slot.counted) as u64;
-                self.counters.missing.add(Losses::lost(late));
+                let late = Samples::new(missing - slot.counted);
+                self.counters.missing.add(late);
                 slot.counted = missing;
             }
         }

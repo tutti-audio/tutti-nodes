@@ -215,7 +215,7 @@
 //!
 //! A page that is late fades its voice to silence over 64 frames, and back once it arrives; the
 //! voice keeps its time.
-//! [`InstrumentReadings::missing`](tutti_nodes_instrument::InstrumentReadings::missing) counts the
+//! [`SoundFontLosses::missing`] counts the
 //! frames. With the work never run, notes sound what is in memory and then silence.
 //!
 //! A file that fails silences only the voices that read it past memory. The work reports it once,
@@ -261,7 +261,7 @@ use tutti_nodes_instrument::Instrument;
 use tutti_soundfont::Bank;
 use tutti_voice_allocation::VoiceConfig;
 
-pub use banks::{BankReader, BankTable, BanksInUse, SoundFontControls};
+pub use banks::{BankReader, BankTable, BanksInUse, SoundFontControls, SoundFontLosses};
 pub use patch::{SoundFontPatch, preset};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

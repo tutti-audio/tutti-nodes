@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Breaking:** `SfzHandle` is `SfzControls`.
+- **Breaking:** what the node has lost is read by `SfzControls::losses`, an `SfzLosses`; `SfzReadings` keeps `sounding` alone. `missing` is in `Samples`, and `transport_losses` is `transport`.
 - `SfzControls` is `Clone`, and every method takes `&self`: a clone controls the same node. **Breaking:** `loaded()` returns the `Arc` by value.
 - **Breaking:** the node hands the graph one background work, from `Node::take_work`, which lets a newly set instrument in, lets go of one no note sounds and reads the pages of streamed recordings. `SfzHandle::collect`, `SfzHandle::feeder` and `SfzFeeder` are gone, with the re-exports of `FeedError`, `SourcePanicked` and `VoiceFilled`. Run the graph's work. A recording that fails to read is reported once, as a `WorkError` with its path; `SfzControls::retry` opens it again, and `SfzControls::page_bytes` says what the pages take.
 - **Breaking:** `running()` replaces `applied()` on the controls. It returns a `Running`: the number of the instrument new notes sound, and the first frame a block ran with it. Nothing is running before a block has.

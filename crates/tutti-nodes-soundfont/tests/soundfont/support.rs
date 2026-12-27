@@ -254,3 +254,12 @@ pub(crate) fn streams(
     }
     streams
 }
+
+/// The packets of a Bulk Tuning Dump Request of program 0 to all devices, at `frame`.
+pub(crate) fn request(frame: u64) -> impl Iterator<Item = Timed<Ump>> {
+    const BYTES: &[u8] = &[0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7];
+    let message = sysex7::Message::try_from(BYTES).expect("a System Exclusive message");
+    message
+        .packets(Group::MIN)
+        .map(move |packet| timed(frame, packet))
+}

@@ -97,7 +97,7 @@ impl<'a, W, F> Sources<'a, W, F> {
 #[derive(Debug)]
 pub(crate) struct Slot<F: Float> {
     pub(crate) voice: Voice<F>,
-    /// What of [`Voice::missing`] the node's readings have.
+    /// What of [`Voice::missing`] the node's losses have.
     pub(crate) counted: usize,
     pub(crate) sounding: Option<Sounding>,
     /// What the device last said of the note the voice sounds.

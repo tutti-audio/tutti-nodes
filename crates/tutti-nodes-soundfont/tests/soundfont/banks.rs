@@ -12,16 +12,17 @@ use tutti_graph_node::{
     Alignment, Arrival, BackgroundWork, Node, OutputFrame, PrepareError, RenderConfig,
 };
 use tutti_nodes_contract::midi::{first_address, midi1_ump, timed};
+use tutti_nodes_instrument::REPLIES_PER_BLOCK;
 use tutti_nodes_soundfont::{
-    BanksInUse, SoundFontControls, SoundFontInstrument, soundfont_instrument,
+    BanksInUse, SoundFontControls, SoundFontInstrument, SoundFontLosses, soundfont_instrument,
 };
 use tutti_soundfont::Bank;
 use tutti_ump::Ump;
 use tutti_ump::midi1::{U7, channel_voice};
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, Losses, Samples};
 
 use crate::support::{
-    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, rules, serve, zone,
+    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, request, rules, serve, zone,
 };
 
 /// The blocks by which every gain has arrived and a released note has ended.
@@ -330,6 +331,17 @@ fn a_program_the_new_bank_lacks_is_silent_until_a_bank_has_it() {
         note,
         "the channel kept its program",
     );
+}
+
+#[test]
+fn a_reply_past_the_replies_a_block_takes_is_counted() {
+    let mut played = Played::new(half());
+    assert_eq!(played.controls.losses(), SoundFontLosses::default());
+    let events: Vec<_> = (0..=REPLIES_PER_BLOCK).flat_map(|_| request(0)).collect();
+    played.block(&events);
+    let mut lost = SoundFontLosses::default();
+    lost.unsent_replies = Losses::refused(1);
+    assert_eq!(played.controls.losses(), lost);
 }
 
 #[test]

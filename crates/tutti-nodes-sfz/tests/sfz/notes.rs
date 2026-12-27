@@ -103,8 +103,8 @@ fn a_region_of_a_message_past_the_voices_is_counted() {
     let mut rig = Rig::new(&text, config(2));
     near(steady(&mut rig, &[on(0, 60)]), 2.0 * level(0.1));
     assert_eq!(rig.controls.readings.sounding.get(), 2);
-    assert_eq!(rig.controls.readings.unvoiced.get(), Losses::refused(1));
-    assert_eq!(rig.controls.readings.stolen.get(), Losses::evicted(0));
+    assert_eq!(rig.controls.losses().unvoiced, Losses::refused(1));
+    assert_eq!(rig.controls.losses().stolen, Losses::evicted(0));
 }
 
 /// The strikes of a message past the node's voices are as if the file did not have their
@@ -119,14 +119,14 @@ fn a_strike_past_the_voices_turns_nothing_off() {
     let mut rig = Rig::new(&text, config(2));
     steady(&mut rig, &[on(0, 60)]);
     near(rig.play(256, &[on(0, 70)])[255], 0.0);
-    assert_eq!(rig.controls.readings.unvoiced.get(), Losses::refused(1));
-    assert_eq!(rig.controls.readings.stolen.get(), Losses::evicted(1));
+    assert_eq!(rig.controls.losses().unvoiced, Losses::refused(1));
+    assert_eq!(rig.controls.losses().stolen, Losses::evicted(1));
 
     // With room, the same group turns the note off, over its own time.
     let mut roomy = Rig::new(&text, config(8));
     steady(&mut roomy, &[on(0, 60)]);
     assert!(roomy.play(256, &[on(0, 70)])[255] > 0.1);
-    assert_eq!(roomy.controls.readings.unvoiced.get(), Losses::refused(0));
+    assert_eq!(roomy.controls.losses().unvoiced, Losses::refused(0));
 }
 
 /// A voice turned off no longer counts, so the region that turned it off has a voice.
@@ -136,6 +136,6 @@ fn a_voice_turned_off_leaves_room() {
     let mut rig = Rig::new(&text, config(1));
     steady(&mut rig, &[on(0, 60)]);
     rig.play(64, &[off(0, 60), on(1, 60)]);
-    assert_eq!(rig.controls.readings.unvoiced.get(), Losses::refused(0));
+    assert_eq!(rig.controls.losses().unvoiced, Losses::refused(0));
     assert_eq!(rig.controls.readings.sounding.get(), 2);
 }

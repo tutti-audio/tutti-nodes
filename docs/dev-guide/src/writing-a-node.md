@@ -20,7 +20,7 @@ A node has three types.
 3. **The processor.** What `prepare` builds. It does the work, on the audio thread.
 
 `new` returns `(node, controls)`. What the app only reads (counts, meters) goes in a `readings` field of the
-value it gets back.
+value it gets back. An instrument gives its losses as one value from `losses()`.
 
 ## `prepare`: declare the ports
 
