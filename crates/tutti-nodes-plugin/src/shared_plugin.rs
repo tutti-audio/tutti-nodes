@@ -266,3 +266,42 @@ impl<P> SharedPlugin<P> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a drop during a restart relies on: nothing is installed in a closed plugin.
+    #[test]
+    fn a_closed_plugin_takes_no_processor() {
+        let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+        let description = ActivatedPlugin {
+            format: Format::Clap,
+            activation: Activation::new(
+                Default::default(),
+                Tail::Finite(Default::default()),
+                Default::default(),
+                Default::default(),
+            )
+            .expect("no ports"),
+            accepts: Default::default(),
+            setup: config.setup(Default::default()),
+            port_configs: Default::default(),
+            is_converted: false,
+            ports_and_latency_version: 0,
+        };
+        let id: PluginId = "clap:a.test".parse().expect("an id");
+        let shared = crate::plugin::shared_plugin(
+            (),
+            &config,
+            description.clone(),
+            (id, String::new()),
+            Arc::new(ParamCells::new(Vec::new())),
+            PluginLosses::new(),
+        );
+        shared.is_closed.store(true, Ordering::Release);
+        shared.lent_plugin.lock().processor = None;
+        assert!(shared.install_processor((), &config, description).is_err());
+        assert!(shared.lent_plugin.lock().processor.is_none());
+    }
+}

@@ -96,6 +96,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let every_hosting = cases![
         a_note_off_past_the_plugins_room_comes_in_the_next_block,
         a_count_of_the_nodes_is_not_counted_again_after_a_restart,
+        a_reset_for_overflow_ends_the_notes_on_the_wires,
+        the_events_thrown_away_at_a_reset_are_counted,
         a_control_input_moves_its_parameter,
         a_control_that_is_refused_is_an_error,
         notes_reach_the_plugin_at_their_frames,
@@ -149,7 +151,9 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_silent_block_while_values_are_given_is_counted,
         no_note_hangs_where_kept_events_pass_the_plugins_room,
         a_node_that_no_longer_plays_drops_what_it_kept,
-        a_restart_whose_server_ends_answers_its_calls
+        a_restart_whose_server_ends_answers_its_calls,
+        the_kept_events_of_a_removed_node_are_counted,
+        the_kept_events_of_a_server_that_ended_are_counted
     ];
     #[cfg(not(target_os = "linux"))]
     let of_linux: [(&str, Run); 0] = [];
@@ -1931,4 +1935,121 @@ fn a_count_of_the_nodes_is_not_counted_again_after_a_restart(app: &App, hosting:
     app.set_layout(plugin, layout).expect("it restarts");
     player.play(&[]);
     assert_eq!(losses.unsupported.get().total(), 1);
+}
+
+/// Sixty controller changes, more than a plugin with room for one takes in a block.
+fn controller_flood() -> Vec<Timed<Ump>> {
+    (0..60)
+        .map(|i| timed(0, note(control_change(1, i))))
+        .collect()
+}
+
+/// The plugin starts notes of its own; more events then wait for room than there is place for, and
+/// the plugin is reset, after which it sends no note-off for them.
+fn a_reset_for_overflow_ends_the_notes_on_the_wires(app: &App, hosting: Hosting) {
+    if !has_room_to_overflow(hosting) {
+        return;
+    }
+    let mut case = case(hosting, word::EMIT);
+    case.in_events = 1;
+    let Made { mut node, .. } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let flood = controller_flood();
+    let mut heard = Vec::new();
+    for _ in 0..40 {
+        player.play(&flood);
+        heard.extend(player.notes_out().into_iter().map(|(_, _, what)| what));
+    }
+    let on = heard.iter().filter(|(what, _)| *what == "on").count();
+    let off = heard.iter().filter(|(what, _)| *what == "off").count();
+    // The plugin itself ends one of the two it starts each block; the reset ends what sounds.
+    assert!(
+        off > 40,
+        "the reset ended none of the notes on the wire: {on} on, {off} off"
+    );
+}
+
+/// The events that waited for room and were thrown away at the reset are lost, and counted.
+fn the_events_thrown_away_at_a_reset_are_counted(app: &App, hosting: Hosting) {
+    if !has_room_to_overflow(hosting) {
+        return;
+    }
+    let mut case = case(hosting, word::NOTES);
+    case.in_events = 1;
+    let Made {
+        mut node, losses, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let flood = controller_flood();
+    // Sixty in and one out a block: the 1024 places are full in the eighteenth.
+    for _ in 0..18 {
+        player.play(&flood);
+    }
+    player.play(&[]);
+    assert_eq!(losses.input.get().total(), 18 * 60 - 18);
+}
+
+/// Whether controller changes can pass the room for events: a VST 3 plugin takes them as parameter
+/// changes, and one in your process has room for those.
+fn has_room_to_overflow(hosting: Hosting) -> bool {
+    hosting.format != Format::Au && (hosting.format != Format::Vst3 || hosting.in_server)
+}
+
+/// A node that holds a Note Off for a restarting plugin is removed.
+#[cfg(target_os = "linux")]
+fn the_kept_events_of_a_removed_node_are_counted(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        losses,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+    during_a_restart(app, plugin, || {
+        player.play(&[timed(0, note(note_off(60)))]);
+        let output = OutputFrame::new(
+            Frame::new(player.frame),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        player
+            .rig
+            .end(Samples::new(BLOCK), output)
+            .expect("it ends");
+    });
+    assert_eq!(
+        losses.input.get().total(),
+        1,
+        "the Note Off that was dropped"
+    );
+}
+
+/// A node holds a Note Off for a restarting plugin whose server then ends.
+#[cfg(target_os = "linux")]
+fn the_kept_events_of_a_server_that_ended_are_counted(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::NOTES);
+    case.own_server = true;
+    let Made {
+        mut node,
+        plugin,
+        losses,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+    app.signal_server(plugin, "-STOP");
+    app.start_restart(plugin);
+    std::thread::sleep(Duration::from_millis(200));
+    player.play(&[timed(0, note(note_off(60)))]);
+    app.kill_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended { .. }));
+    player.play(&[]);
+    assert_eq!(
+        losses.input.get().total(),
+        1,
+        "the Note Off that was dropped"
+    );
 }
