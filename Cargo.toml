@@ -150,9 +150,9 @@ assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "8f18be8a41c1ae73f9b9460d61d48ce3a5b32ac5", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "fe553102e4bbfff7d9fa87ac8668f828062d3ac9", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "8f18be8a41c1ae73f9b9460d61d48ce3a5b32ac5", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "fe553102e4bbfff7d9fa87ac8668f828062d3ac9", version = "0.1.0" }
 libtest-mimic = { version = "0.8.1" }
 tempfile = { version = "3.10" }
 # A list of a fixed room, for the ports of a block.
