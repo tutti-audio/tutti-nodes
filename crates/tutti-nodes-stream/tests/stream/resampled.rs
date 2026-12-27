@@ -108,3 +108,66 @@ fn a_source_that_ends_early_ends_the_read_there_and_reading_through_never_seeks_
     assert_eq!(read(&mut resampled, 512, usize::MAX).len(), 20_000);
     assert_eq!(seeks.get(), 0, "reading through never seeks the source");
 }
+
+/// The numbers of a linear congruential generator, from a seed.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) as usize) % bound.max(1)
+    }
+}
+
+#[test]
+fn a_source_that_ends_early_reads_like_one_of_its_real_length_wherever_it_is_read_from() {
+    const RATES: [(u32, u32); 5] = [
+        (24_000, 48_000),
+        (48_000, 24_000),
+        (44_100, 48_000),
+        (48_000, 44_100),
+        (8_000, 48_000),
+    ];
+    let mut random = Random(1);
+    for case in 0..300 {
+        let (from, to) = RATES[random.below(RATES.len())];
+        let held = 1 + random.below(20_000);
+        let stated = held + random.below(40_000);
+        let samples = sine(997.0, from, held);
+        let whole = MemorySource::new(mono::<f32>(&samples, from));
+        let mut whole = Resampled::new(whole, rate(to)).unwrap();
+        let truth = read(&mut whole, 4_096, usize::MAX);
+        let source = Short {
+            inner: MemorySource::new(mono::<f32>(&samples, from)),
+            stated,
+            seeks: Rc::default(),
+        };
+        let mut short = Resampled::new(source, rate(to)).unwrap();
+        let block = 1 + random.below(10_000);
+        let mut at = 0;
+        for step in 0..12 {
+            if step > 0 && random.below(3) == 0 {
+                // Near the real end, on either side, or anywhere.
+                at = match random.below(3) {
+                    0 => truth.len().saturating_sub(random.below(3_000)),
+                    1 => truth.len() + random.below(9_000),
+                    _ => random.below(truth.len() + 1),
+                };
+                short.seek(Frame::new(at as u64)).unwrap();
+            }
+            let got = read(&mut short, block, block);
+            let expected = &truth[at.min(truth.len())..(at + block).min(truth.len())];
+            assert!(
+                got == expected,
+                "case {case} step {step}: {from} to {to}, holds {held} of {stated}, \
+                 {block} frames from {at}: got {}, expected {}",
+                got.len(),
+                expected.len()
+            );
+            at += got.len();
+        }
+    }
+}

@@ -164,7 +164,10 @@ impl<F: Float + rubato::Sample> Converter<F> {
                     .expect("the block is whole frames of the source's width");
             let read = source.read(room)?.get().min(want - got);
             if read == 0 {
-                self.ended = Some(self.converted(start + got));
+                // The block after the one the source ended in starts past the end and reads
+                // nothing: the least of the two is the end.
+                let end = self.converted(start + got);
+                self.ended = Some(self.ended.map_or(end, |least| least.min(end)));
                 break;
             }
             got += read;
@@ -228,8 +231,12 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
         let Some(converter) = &mut self.converter else {
             return self.source.seek(frame);
         };
-        // The source is moved by the read that needs it. A source that ended early is tried again.
-        converter.ended = None;
+        // The source is moved by the read that needs it. A source that ended early is tried again,
+        // and the block kept from it, silence past the end, goes with what was known of it.
+        if converter.ended.take().is_some() {
+            converter.cached = None;
+            converter.next = None;
+        }
         self.position = frame;
         Ok(())
     }
