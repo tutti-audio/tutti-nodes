@@ -27,8 +27,8 @@
 //! `cargo run --release -p tutti-nodes-clip --example many_clips`
 
 use std::collections::BTreeMap;
-use std::error::Error;
 use std::convert::Infallible;
+use std::error::Error;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, MaxBlock};
 use tutti_graph::{Generation, Graph, NodeKey, Port, Renderer, Wire};

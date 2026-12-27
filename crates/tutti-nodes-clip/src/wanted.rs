@@ -6,9 +6,9 @@
 //! a line, so one place of the clip states the interval the whole piece reads.
 
 use crate::check::Prepared;
+use crate::check::Sound;
 use crate::place::{State, next_cut, path_rate, place};
 use crate::processor::AHEAD;
-use crate::check::Sound;
 use core::ops::Range;
 use tutti_buffers::Float;
 use tutti_dsp_sample::PlaybackPosition;

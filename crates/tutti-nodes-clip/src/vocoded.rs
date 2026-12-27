@@ -24,7 +24,7 @@ use crate::value::ClipMap;
 use core::ops::Range;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition};
-use tutti_dsp_stft::{FftFloat, PlacedVocoder, TransientDetector, Transients, HopOffset};
+use tutti_dsp_stft::{FftFloat, HopOffset, PlacedVocoder, TransientDetector, Transients};
 use tutti_rt_metrics::CounterWriter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, Losses, SampleRate, Samples};

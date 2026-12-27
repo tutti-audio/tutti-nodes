@@ -270,7 +270,17 @@ impl Default for ClipPitch {
 /// What a [`Clip`](crate::Clip) plays, and where and how.
 ///
 /// A clip starts with one, and [`ClipControls::set`](crate::ClipControls::set) gives a playing
-/// clip another.
+/// clip another. A trim of a take is another config over the same sound, which costs nothing to
+/// clone.
+///
+/// # Gain and fades
+///
+/// Each frame is its sample times the [gain](Self::with_gain) times the
+/// [fade-in](Self::with_fade_in) and the [fade-out](Self::with_fade_out) at its place from the
+/// clip's start and end. So a seek, a loop and an export to a file give the same figures.
+///
+/// Fades that overlap multiply. Two clips with a linear fade-out and a linear fade-in over the
+/// same frames add up to one.
 ///
 /// # Examples
 ///

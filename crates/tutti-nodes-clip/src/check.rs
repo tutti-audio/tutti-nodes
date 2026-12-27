@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use tutti_buffers::{Float, InterleavedMut, SignalSpec};
-use tutti_nodes_stream::{ClipSource, Resampled};
 use tutti_dsp_interpolation::WindowedSinc;
 use tutti_dsp_sample::{
     BandLimit, Direction, Interpolation, LoopMode, ReadRate, SampleLayout, SampleReader,
 };
 use tutti_dsp_window::CosineWindow;
+use tutti_nodes_stream::{ClipSource, Resampled};
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
 use tutti_timeline::{TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
@@ -109,7 +109,7 @@ fn same_map(a: Option<&ClipMap>, b: Option<&ClipMap>) -> bool {
     }
 }
 
-/// A [`ClipValue`] with what the control side builds from it.
+/// A config with what the control side builds from it.
 pub(crate) struct Prepared<F: Float, A = Sound<F>> {
     pub(crate) audio: A,
     pub(crate) reader: SampleReader,
@@ -153,7 +153,7 @@ pub(crate) struct Checked<F: Float> {
 }
 
 /// The frames that a sound of `frames` at `from` has when read at `to`, as
-/// [`Resampled`](tutti_nodes_stream::Resampled) counts them.
+/// [`Resampled`] counts them.
 pub(crate) fn frames_at(frames: Samples, from: SampleRate, to: SampleRate) -> Samples {
     if from == to {
         return frames;

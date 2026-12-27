@@ -4,19 +4,19 @@
 //! so a clip over pages with every page in renders what a clip over memory renders.
 
 use crate::check::{Prepared, Sound};
-use crate::place::{State, path_rate};
 use crate::config::ClipFloat;
+use crate::place::{State, path_rate};
 use crate::processor::AHEAD;
 use crate::streamed::{Needed, StreamState};
 use crate::work::ClipWork;
 use arc_lend::Reader;
 use core::ops::Range;
+use std::sync::Arc;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
 use tutti_nodes_stream::Pages;
 use tutti_nodes_stream::tutti_dsp_paging::Slots;
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
-use std::sync::Arc;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_notify::Notifier;
 use tutti_timeline::Transport;
@@ -162,7 +162,6 @@ impl<F: ClipFloat> Paged<F> {
             notifier.notify();
         }
     }
-
 }
 
 impl<F: ClipFloat> Drain for Paged<F> {
@@ -229,13 +228,7 @@ impl<F: ClipFloat> Material<F> for Paged<F> {
             .all(|span| present(self.pages.slots(), page, span))
     }
 
-    fn ready(
-        &mut self,
-        transport: &Transport,
-        value: u64,
-        stopped: bool,
-        starved: bool,
-    ) -> bool {
+    fn ready(&mut self, transport: &Transport, value: u64, stopped: bool, starved: bool) -> bool {
         if !stopped {
             return !starved;
         }

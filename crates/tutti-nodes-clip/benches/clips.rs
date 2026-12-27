@@ -5,7 +5,7 @@ use arc_lend::Publisher;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::sync::Arc;
-use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Planes};
+use tutti_buffers::{AudioBuf, ChannelCount, Planes};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};

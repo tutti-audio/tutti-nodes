@@ -248,7 +248,10 @@ impl<F: ClipFloat> ClipWork<F> {
         let parts = &mut self.parts;
         !planned.follows(&parts.transport.current())
             || parts.values.peek(|value| value.number) != planned.value
-            || parts.cues.peek_with_generation(|_, generation| generation.get()) != planned.cues
+            || parts
+                .cues
+                .peek_with_generation(|_, generation| generation.get())
+                != planned.cues
             || parts.missing.get().get() != self.missed
     }
 
@@ -324,7 +327,11 @@ impl<F: ClipFloat> ClipWork<F> {
             cues: cue_generation,
         });
         let mut ahead = Wanted::new(&self.spans);
-        let mut targets: Vec<_> = self.targets.iter().map(|spans| Wanted::new(spans)).collect();
+        let mut targets: Vec<_> = self
+            .targets
+            .iter()
+            .map(|spans| Wanted::new(spans))
+            .collect();
         let filled = self.parts.feeder.fill(&mut ahead, &mut targets);
         let memory = self.parts.feeder.buffers() * self.parts.page_bytes;
         self.parts.state.memory.store(memory, Relaxed);
@@ -423,7 +430,10 @@ impl<F: ClipFloat> BackgroundWork for ClipWork<F> {
                 runs_out: self.runs_out(),
             };
         }
-        let playing = self.planned.as_ref().is_some_and(|planned| !planned.stopped);
+        let playing = self
+            .planned
+            .as_ref()
+            .is_some_and(|planned| !planned.stopped);
         let wait = match self.next {
             Next::Soon => SOON,
             _ if playing => WHILE_PLAYING,

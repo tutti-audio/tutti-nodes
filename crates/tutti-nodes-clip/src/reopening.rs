@@ -132,9 +132,8 @@ impl<F: Float> Reopening<F> {
             };
             call(open)
         });
-        let result = ran.unwrap_or_else(|panic| {
-            Err(WorkError::new(Panicked(panic.message().to_owned())))
-        });
+        let result =
+            ran.unwrap_or_else(|panic| Err(WorkError::new(Panicked(panic.message().to_owned()))));
         match &result {
             Ok(_) => {
                 if let Some(source) = &self.source {

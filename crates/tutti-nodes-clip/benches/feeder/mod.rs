@@ -1,12 +1,13 @@
 //! The reading of streamed clips run by hand, between blocks: these benches render faster than
 //! real time, which a graph's queue does not.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, Readiness,
     WorkContext,
 };
 use tutti_nodes_clip::{Clip, ClipControls};
+use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Notifier, Notifiers};
 use tutti_units::Frame;
 
@@ -24,7 +25,7 @@ impl Node<f32> for Fed {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let prepared = self.clip.prepare(cx)?;
-        *self.work.lock().unwrap() = Node::<f32>::take_work(&mut self.clip);
+        *self.work.lock() = Node::<f32>::take_work(&mut self.clip);
         Ok(prepared)
     }
 
@@ -43,7 +44,7 @@ pub(crate) struct Feeder {
 impl Feeder {
     /// Reads until the clip's work has nothing to do at once. A loaded clip has none.
     pub(crate) fn fill(&mut self) {
-        let mut work = self.work.lock().unwrap();
+        let mut work = self.work.lock();
         let Some(work) = work.as_mut() else {
             return;
         };

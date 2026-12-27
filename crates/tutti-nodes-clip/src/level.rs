@@ -5,14 +5,14 @@ use tutti_units::{Gain, Seconds};
 
 /// A fade of a clip: how long it lasts, and the curve it follows.
 ///
-/// A fade-in ([`ClipValue::with_fade_in`](crate::ClipValue::with_fade_in)) runs the curve forward
+/// A fade-in ([`ClipConfig::with_fade_in`](crate::ClipConfig::with_fade_in)) runs the curve forward
 /// from the clip's first frame. A fade-out
-/// ([`ClipValue::with_fade_out`](crate::ClipValue::with_fade_out)) runs it backward, to silence on
-/// the clip's end. [`Law::Hold`] is silence and then full at once, a step.
+/// ([`ClipConfig::with_fade_out`](crate::ClipConfig::with_fade_out)) runs it backward, to silence
+/// on the clip's end. [`Law::Hold`] is silence and then full at once, a step.
 ///
 /// # Examples
 ///
-/// See [`ClipValue`](crate::ClipValue#examples).
+/// See [`ClipConfig`](crate::ClipConfig#examples).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipFade {
@@ -25,7 +25,7 @@ pub struct ClipFade {
 impl ClipFade {
     /// Creates a fade of `length` along the curve `law`.
     ///
-    /// See [`ClipValue`](crate::ClipValue#examples).
+    /// See [`ClipConfig`](crate::ClipConfig#examples).
     #[must_use]
     pub fn new(length: Seconds, law: Law) -> Self {
         Self { length, law }

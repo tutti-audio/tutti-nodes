@@ -2,18 +2,17 @@
 //!
 //! `cargo bench -p tutti-nodes-clip --features fft --bench stretched -- <speed> <kind> [clips]`
 //! renders `clips` stereo clips, 32 unless given, at `speed` in blocks of 64 frames on one thread,
-//! their transients kept. A kind of `kept` keeps their pitch. They all start on one beat
-//! while the transport rolls, so their pages come in together and their primings fall in the
-//! same blocks: it reports the blocks from a lookahead before that beat, which hold the
-//! primings, the blocks about the beat,
-//! those from a second after it, and the resident memory a clip adds.
-//! `plain` in place of `kept` renders as many clips that follow their speed, to compare. `seek` after
-//! the count goes on to seek the rolling transport 200 times, half a second apart, by a
-//! [`Machine`]'s commands as an app does, and reports the blocks that hear of a seek and the 100
-//! after each. `queued` in its place queues each seek 8 192 frames ahead, and `loop` loops two
-//! beats of the clips for as many wraps: each reports the blocks before a jump, which hold the
-//! priming for it, the blocks of the jumps and the 100 after each. `memory` after any of the three
-//! renders clips of the take in memory, which have their audio wherever they are moved to.
+//! their transients kept. A kind of `kept` keeps their pitch. They all start on one beat while the
+//! transport rolls, so their pages come in together and their primings fall in the same blocks: it
+//! reports the blocks from a lookahead before that beat, which hold the primings, the blocks about
+//! the beat, those from a second after it, and the resident memory a clip adds. `plain` in place of
+//! `kept` renders as many clips that follow their speed, to compare. `seek` after the count goes on
+//! to seek the rolling transport 200 times, half a second apart, by a [`Machine`]'s commands as an
+//! app does, and reports the blocks that hear of a seek and the 100 after each. `queued` in its
+//! place queues each seek 8 192 frames ahead, and `loop` loops two beats of the clips for as many
+//! wraps: each reports the blocks before a jump, which hold the priming for it, the blocks of the
+//! jumps and the 100 after each. `memory` after any of the three renders clips of the take in
+//! memory, which have their audio wherever they are moved to.
 
 mod feeder;
 
@@ -159,11 +158,9 @@ fn main() {
             ClipSound::from(Arc::clone(&take))
         } else {
             let audio = Arc::clone(&take);
-            ClipSound::streamed(move || {
-                Ok::<_, Infallible>(MemorySource::new(Arc::clone(&audio)))
-            })
-            .expect("a source")
-            .with_capacity(capacity)
+            ClipSound::streamed(move || Ok::<_, Infallible>(MemorySource::new(Arc::clone(&audio))))
+                .expect("a source")
+                .with_capacity(capacity)
         };
         let pitch = if plain {
             ClipPitch::default()

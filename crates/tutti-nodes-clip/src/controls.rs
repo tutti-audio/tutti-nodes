@@ -75,8 +75,8 @@ impl<F: ClipFloat> Controls<F> {
     /// Why `new` cannot be played by the node built for `old`.
     fn check_node(&self, old: &ClipConfig<F>, new: &ClipConfig<F>) -> Result<(), ClipError> {
         let sound = |config: &ClipConfig<F>| config.sound.clone();
-        let is_other_stream = (old.sound.is_streamed() || new.sound.is_streamed())
-            && sound(old) != sound(new);
+        let is_other_stream =
+            (old.sound.is_streamed() || new.sound.is_streamed()) && sound(old) != sound(new);
         let is_other_pitch = match (old.pitch, new.pitch) {
             (ClipPitch::FollowsSpeed(_), ClipPitch::FollowsSpeed(_)) => false,
             #[cfg(feature = "fft")]
@@ -250,6 +250,10 @@ impl<F: ClipFloat> ClipControls<F> {
     /// [`ClipError::NeedsNewNode`] for a config that this node cannot play at all: a sound with
     /// other channels, another streamed sound, another kind of pitch or another vocoder. Make a
     /// new [`Clip`] for it.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the config is given back, as `SendError` gives back its value"
+    )]
     pub fn set(
         &self,
         config: ClipConfig<F>,
@@ -266,9 +270,8 @@ impl<F: ClipFloat> ClipControls<F> {
             }
         };
         let old = &current.config;
-        let is_other = old.sound != config.sound
-            || old.layout != config.layout
-            || old.pitch != config.pitch;
+        let is_other =
+            old.sound != config.sound || old.layout != config.layout || old.pitch != config.pitch;
         current.content += u64::from(is_other);
         current.place += u64::from(is_placed_elsewhere(&current.config, &config));
         current.number += 1;
@@ -286,9 +289,7 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Returns the [`ClipError`] that `set` would refuse it with.
     pub fn check(&self, config: &ClipConfig<F>) -> Result<(), ClipError> {
         let controls = &*self.controls;
-        controls
-            .check(&controls.current.lock(), config)
-            .map(|_| ())
+        controls.check(&controls.current.lock(), config).map(|_| ())
     }
 
     /// Returns the config set last.
@@ -394,4 +395,3 @@ impl<F: ClipFloat> ClipControls<F> {
         Ok((clip, controls))
     }
 }
-

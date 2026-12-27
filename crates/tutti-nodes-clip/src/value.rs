@@ -1,21 +1,20 @@
-//! [`ClipValue`]: what a clip plays and where on the transport it plays it.
+//! The audio in memory a clip reads, and how it is read.
 
 use core::fmt;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, I24, PlanesMut};
 use tutti_dsp_interpolation::Modulation;
 use tutti_dsp_sample::{
-    Interpolation, PlaybackPosition, Read, ReadError, ReadRate,
-    SamplePoint, SampleReader,
+    Interpolation, PlaybackPosition, Read, ReadError, ReadRate, SamplePoint, SampleReader,
 };
 use tutti_timeline::TimeMap;
 use tutti_units::{Beat, SampleRate, Samples, Seconds};
 
 /// The audio a clip plays. It is shared, so a clone is cheap.
 ///
-/// A trim of a take is another [`ClipValue`] over the same audio. The audio is at your program's
-/// sample rate, which [`set`](crate::ClipHandle::set) checks: convert audio at another rate once,
-/// before (`tutti-nodes-stream`).
+/// It makes a [`ClipSound`](crate::ClipSound) by `From`. The audio is at your program's sample
+/// rate, which [`Clip::new`](crate::Clip::new) checks: convert audio at another rate once, before
+/// (`tutti-nodes-stream`).
 ///
 /// Float audio is of the graph's float `F`. Audio of the other float width cannot be given.
 pub enum ClipAudio<F: Float> {
@@ -42,11 +41,12 @@ macro_rules! each_format {
 }
 
 impl<F: Float> ClipAudio<F> {
-    /// Returns the number of channels.
+    /// The layout of the channels.
     pub(crate) fn channel_map(&self) -> ChannelMap {
         each_format!(self, audio => audio.spec().channels)
     }
 
+    /// Returns the number of channels.
     #[must_use]
     pub fn channels(&self) -> ChannelCount {
         each_format!(self, audio => audio.spec().channels.channels())
@@ -154,7 +154,7 @@ impl<F: Float> fmt::Debug for ClipAudio<F> {
 ///     ],
 ///     SecondsPerBeat::new(0.4).unwrap(), // seconds of source per beat after the last marker
 /// )?;
-/// let map = ClipMap::from(warp); // or give `warp` to `ClipValue::with_map`
+/// let map = ClipMap::from(warp); // or give `warp` to `ClipConfig::with_map`
 /// assert!(matches!(map, ClipMap::Beats(_)));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

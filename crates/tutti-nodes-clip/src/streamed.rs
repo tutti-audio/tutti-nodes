@@ -110,10 +110,10 @@ impl StreamState {
 /// has rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB (0.9 MiB)
 /// for what is about to sound, and none while it is further off than the lookahead.
 ///
-/// Each place playback can jump to where it sounds adds at most 8 (512 KiB): the loop's start while a loop is on, a
-/// queued jump, and each cue. While seeks come faster than pages load, the pages of places left
-/// stay until a `fill` has nothing more to read. A clip can then have 31 buffers, and 8 more for
-/// each cue there is room for.
+/// Each place playback can jump to where it sounds adds at most 8 (512 KiB): the loop's start while
+/// a loop is on, a queued jump, and each cue. While seeks come faster than pages load, the pages of
+/// places left stay until a `fill` has nothing more to read. A clip can then have 31 buffers, and 8
+/// more for each cue there is room for.
 ///
 /// The memory grows with the channels, the lookahead, the margin, the cues and the fastest speed,
 /// up to the source's own pages and two more.
@@ -139,11 +139,12 @@ pub struct StreamCapacity {
     /// than the source needs keeps no more than the source's pages. A stretched clip plans as
     /// far ahead as its priming takes where this is shorter.
     pub lookahead: Seconds,
-    /// How much is kept loaded from each place playback can jump to on, so that playback can jump there without
-    /// waiting and the feeder has that long to read what follows: finite, and zero or longer.
+    /// How much is kept loaded from each place playback can jump to on, so that playback can jump
+    /// there without waiting and the feeder has that long to read what follows: finite, and zero or
+    /// longer.
     pub margin: Seconds,
-    /// How many cues [`ClipControls::set_cues`](crate::ClipControls::set_cues) takes at most. Each has slots for its
-    /// margin, as the loop's start and a queued jump have.
+    /// How many cues [`ClipControls::set_cues`](crate::ClipControls::set_cues) takes at most. Each
+    /// has slots for its margin, as the loop's start and a queued jump have.
     pub cues: usize,
     /// The fastest the clip is read, in source frames an output frame: a value that reads faster
     /// is refused.
