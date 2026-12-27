@@ -12,7 +12,7 @@
 //! A 440 Hz tone at half of full scale goes to a speaker, with a peak meter beside it:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_meter::tutti_units::{Amplitude, Frame, Hz};
 //! use tutti_nodes_meter::{Level, LevelMeter};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -27,14 +27,14 @@
 //!
 //! // Add the two nodes and a speaker, each under a key you choose.
 //! let (tone_key, meter_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let [signal, _time] = graph.add(meter_key, meter)?.audio_inputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(meter_key, meter)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // The tone feeds both the speaker and the meter.
-//! let tone_out = Port::new(tone_key, tone_out);
-//! graph.connect(Wire::audio(tone_out, speaker))?;
-//! graph.connect(Wire::audio(tone_out, Port::new(meter_key, signal)))?;
+//! graph.connect_audio(tone_key, speaker)?;
+//! graph.connect_audio(tone_key, meter_key)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 10 ms.

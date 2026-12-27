@@ -27,7 +27,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 Record a tenth of a second of a 440 Hz tone into memory:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_tap::tutti_buffers::PlanesBuf;
 use tutti_nodes_tap::tutti_units::{Amplitude, Hz};
@@ -43,14 +43,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tap, mut reader) = AudioTap::new(ChannelMap::MONO, Samples::new(48_000));
 
     let (tone_key, tap_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let [tap_in] = graph.add(tap_key, tap)?.audio_inputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.add(tone_key, tone)?;
+    graph.add(tap_key, tap)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
 
     // Whatever feeds the speaker also feeds the tap.
-    let tone_out = Port::new(tone_key, tone_out);
-    graph.connect(Wire::audio(tone_out, speaker))?;
-    graph.connect(Wire::audio(tone_out, Port::new(tap_key, tap_in)))?;
+    graph.connect_audio(tone_key, speaker)?;
+    graph.connect_audio(tone_key, tap_key)?;
     graph.commit()?;
 
     let mut played = Vec::new();

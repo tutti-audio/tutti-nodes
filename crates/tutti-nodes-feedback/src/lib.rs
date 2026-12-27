@@ -12,8 +12,8 @@
 //!
 //! ```
 //! use tutti_graph::{
-//!     AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
-//!     PrepareError, Processor, Samples, Wire,
+//!     AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, PrepareContext,
+//!     PrepareError, Processor, Samples,
 //! };
 //! use tutti_nodes_feedback::feedback;
 //!
@@ -55,16 +55,16 @@
 //! // The two ends of the loop, 512 frames apart.
 //! let (send, back) = feedback(ChannelMap::MONO, Samples::new(512))?;
 //! let (click_key, send_key, back_key) = (NodeKey::new(1), NodeKey::new(2), NodeKey::new(3));
-//! let [click] = graph.add(click_key, Click)?.audio_outputs().indices()?;
-//! let [send_in] = graph.add(send_key, send)?.audio_inputs().indices()?;
-//! let [back_out] = graph.add(back_key, back)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(4), ChannelMap::MONO)?;
+//! graph.add(click_key, Click)?;
+//! graph.add(send_key, send)?;
+//! graph.add(back_key, back)?;
+//! let speaker = NodeKey::new(4);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // The click goes into the loop. What comes back is heard, and goes round again.
-//! let into_send = Port::new(send_key, send_in);
-//! graph.connect(Wire::audio(Port::new(click_key, click), into_send))?;
-//! graph.connect(Wire::audio(Port::new(back_key, back_out), into_send))?;
-//! graph.connect(Wire::audio(Port::new(back_key, back_out), speaker))?;
+//! graph.connect_audio(click_key, send_key)?;
+//! graph.connect_audio(back_key, send_key)?;
+//! graph.connect_audio(back_key, speaker)?;
 //! graph.commit()?; // both ends in one commit
 //!
 //! let mut heard = Vec::new();

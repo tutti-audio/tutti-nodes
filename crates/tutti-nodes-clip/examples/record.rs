@@ -19,8 +19,7 @@
 
 use std::error::Error;
 use tutti_buffers::{AudioBuf, ChannelMap, Interleaved, MaxBlock, Planes, PlanesMut};
-use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::AudioInput;
+use tutti_graph::{Graph, NodeKey, Renderer};
 use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
 use tutti_nodes_inlet::{Inlet, InletWriter};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
@@ -172,10 +171,8 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
     for (key, (start, audio)) in (2..).zip(recorder.passes(&transport)?) {
         let (node, _controls) = Clip::new(&app.transport, ClipConfig::new(audio, start))?;
         let key = NodeKey::new(key);
-        let declared = app.graph.add(key, node).map_err(|e| e.to_string())?;
-        let [out] = declared.audio_outputs().indices()?;
-        app.graph
-            .connect(Wire::audio(Port::new(key, out), app.speaker))?;
+        app.graph.add(key, node).map_err(|e| e.to_string())?;
+        app.graph.connect_audio(key, app.speaker)?;
     }
     app.graph.commit()?;
     app.render()?;
@@ -197,7 +194,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
 struct App {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
-    speaker: Port<AudioInput>,
+    speaker: NodeKey,
     /// Stands for the device's input: the app pushes what arrives, block by block.
     input: InletWriter<f32>,
     transport: TransportPublisher,
@@ -213,7 +210,8 @@ impl App {
             .max_block(MaxBlock::new(Samples::new(BLOCK)).ok_or("a block")?)
             .build()?;
         let mut graph = parts.graph;
-        let speaker = graph.add_output(NodeKey::new(u64::MAX), ChannelMap::STEREO)?;
+        let speaker = NodeKey::new(u64::MAX);
+        graph.add_output(speaker, ChannelMap::STEREO)?;
         let (inlet, input) = Inlet::new(
             ChannelMap::STEREO,
             Samples::new(BLOCK),
@@ -221,11 +219,9 @@ impl App {
         );
         let (tap, reader) = AudioTap::new(ChannelMap::STEREO, ring);
         let (source, sink) = (NodeKey::new(0), NodeKey::new(1));
-        let declared = graph.add(source, inlet).map_err(|e| e.to_string())?;
-        let [from] = declared.audio_outputs().indices()?;
-        let declared = graph.add(sink, tap).map_err(|e| e.to_string())?;
-        let [to] = declared.audio_inputs().indices()?;
-        graph.connect(Wire::audio(Port::new(source, from), Port::new(sink, to)))?;
+        graph.add(source, inlet).map_err(|e| e.to_string())?;
+        graph.add(sink, tap).map_err(|e| e.to_string())?;
+        graph.connect_audio(source, sink)?;
         graph.commit()?;
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),

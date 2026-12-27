@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A saw wave sings "ah":
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_resonator::tutti_units::{Amplitude, Hz};
 use tutti_nodes_resonator::{FormantFilter, Voice, Vowel};
@@ -39,13 +39,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Add the two nodes and a speaker, and wire them in a row.
     let (buzz_key, mouth_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [buzz_out] = graph.add(buzz_key, buzz)?.audio_outputs().indices()?;
-    let ports = graph.add(mouth_key, mouth)?;
-    let [source, _mix] = ports.audio_inputs().indices()?;
-    let [mouth_out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(buzz_key, buzz_out), Port::new(mouth_key, source)))?;
-    graph.connect(Wire::audio(Port::new(mouth_key, mouth_out), speaker))?;
+    graph.add(buzz_key, buzz)?;
+    graph.add(mouth_key, mouth)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(buzz_key, mouth_key)?;
+    graph.connect_audio(mouth_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: compute one second.

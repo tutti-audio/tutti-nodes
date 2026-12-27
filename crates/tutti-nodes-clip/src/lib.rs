@@ -11,7 +11,7 @@
 //!
 //! ```
 //! use std::sync::Arc;
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_clip::tutti_buffers::AudioBuf;
 //! use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
@@ -37,9 +37,10 @@
 //! let (clip, controls) = Clip::new(&transport, config)?;
 //!
 //! let key = NodeKey::new(1);
-//! let [out] = graph.add(key, clip)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+//! graph.add(key, clip)?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread.

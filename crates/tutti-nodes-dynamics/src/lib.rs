@@ -33,17 +33,17 @@
 //! knobs.release.store(Seconds::new(1.0)); // and come back slowly
 //!
 //! let (music_key, voice_key, ducker_key) = (NodeKey::new(1), NodeKey::new(2), NodeKey::new(3));
-//! let [music_out] = graph.add(music_key, music)?.audio_outputs().indices()?;
+//! graph.add(music_key, music)?;
 //! let [voice_out] = graph.add(voice_key, voice)?.audio_outputs().indices()?;
 //! let ports = graph.add(ducker_key, ducker)?;
 //! // The signal, the side-chain, then one control input per knob.
-//! let [signal, side_chain, ..] = ports.audio_inputs().indices::<7>()?;
-//! let [ducker_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(4), ChannelMap::MONO)?;
+//! let [_signal, side_chain, ..] = ports.audio_inputs().indices::<7>()?;
+//! let speaker = NodeKey::new(4);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // The music goes through the compressor to the speaker.
-//! graph.connect(Wire::audio(Port::new(music_key, music_out), Port::new(ducker_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(ducker_key, ducker_out), speaker))?;
+//! graph.connect_audio(music_key, ducker_key)?;
+//! graph.connect_audio(ducker_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play half a second, and note the loudest sample of its last 100 ms.

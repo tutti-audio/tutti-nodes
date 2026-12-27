@@ -9,7 +9,7 @@
 //! tone plays:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_gain::Gain;
 //! use tutti_nodes_gain::tutti_units::{Amplitude, Db, Hz};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -23,15 +23,14 @@
 //!
 //! // Add the two nodes and a speaker, each under a key you choose.
 //! let (tone_key, gain_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(gain_key, gain)?;
-//! let [signal, _control] = ports.audio_inputs().indices()?;
-//! let [gain_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(gain_key, gain)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // Wire them: tone to gain, gain to speaker.
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(gain_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(gain_key, gain_out), speaker))?;
+//! graph.connect_audio(tone_key, gain_key)?;
+//! graph.connect_audio(gain_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 10 ms, and note the loudest sample.

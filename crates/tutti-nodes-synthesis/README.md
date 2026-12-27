@@ -23,7 +23,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A bright FM tone:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_synthesis::tutti_units::{Hz, ModulationIndex};
 use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
 
@@ -38,9 +38,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Add the voice and a speaker, and wire them.
     let voice_key = NodeKey::new(1);
-    let [voice_out] = graph.add(voice_key, voice)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(voice_key, voice_out), speaker))?;
+    graph.add(voice_key, voice)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(voice_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: compute 100 ms.

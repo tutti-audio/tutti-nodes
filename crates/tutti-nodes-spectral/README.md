@@ -26,7 +26,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A 440 Hz tone comes out an octave higher:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_spectral::tutti_units::{Amplitude, Hz, Mix, Semitones};
 use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
@@ -43,13 +43,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PitchShifter::new(ChannelMap::MONO, window, hop, Semitones::new(12.0), Mix::WET)?;
 
     let (tone_key, shifter_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let ports = graph.add(shifter_key, shifter)?;
-    let [signal, _semitones, _mix] = ports.audio_inputs().indices()?;
-    let [out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(shifter_key, signal)))?;
-    graph.connect(Wire::audio(Port::new(shifter_key, out), speaker))?;
+    graph.add(tone_key, tone)?;
+    graph.add(shifter_key, shifter)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(tone_key, shifter_key)?;
+    graph.connect_audio(shifter_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: play one second.

@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A loud tone through a compressor:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_dynamics::tutti_units::{Amplitude, Db, Hz};
 use tutti_nodes_dynamics::{Compressor, Key};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -40,13 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Add the two nodes and a speaker, and wire them in a row.
     let (tone_key, comp_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let ports = graph.add(comp_key, compressor)?;
-    let [signal, ..] = ports.audio_inputs().indices::<6>()?;
-    let [comp_out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(comp_key, signal)))?;
-    graph.connect(Wire::audio(Port::new(comp_key, comp_out), speaker))?;
+    graph.add(tone_key, tone)?;
+    graph.add(comp_key, compressor)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(tone_key, comp_key)?;
+    graph.connect_audio(comp_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: compute one second.

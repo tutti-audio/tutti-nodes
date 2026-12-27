@@ -12,7 +12,7 @@
 //! the crate makes itself, so it needs no recordings:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_inlet::EventInlet;
 //! use tutti_nodes_sfz::tutti_ump::midi1::channel_voice::{self, NoteNumber};
 //! use tutti_nodes_sfz::tutti_ump::midi1::{MidiChannel, U7};
@@ -46,16 +46,14 @@
 //! let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());
 //!
 //! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [midi_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
-//! let ports = graph.add(instrument_key, instrument)?;
-//! let [midi_in] = ports.event_inputs().indices()?;
-//! // The first output is the notes. The other four feed effects.
-//! let [notes, ..] = ports.audio_outputs().indices::<5>()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+//! graph.add(inlet_key, inlet)?;
+//! graph.add(instrument_key, instrument)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::STEREO)?;
 //!
-//! let from = Port::new(inlet_key, midi_out);
-//! graph.connect(Wire::event(from, Port::new(instrument_key, midi_in)))?;
-//! graph.connect(Wire::audio(Port::new(instrument_key, notes), speaker))?;
+//! graph.connect_events(inlet_key, instrument_key)?;
+//! // The first output is the notes, so it is the one wired. The other four feed effects.
+//! graph.connect_audio(instrument_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // Press A4 (key 69) at the first frame. A *frame* is one time step of audio.
@@ -86,32 +84,22 @@
 //!
 //! # Loading your own files
 //!
-//! Load off the audio thread, from text parsed with `tutti-sfz-file`. You say where the recordings
-//! are by implementing `tutti_sfz::SampleSource`, here for a folder. Turn on the feature for the
-//! file type, such as `decode-wav`:
+//! Load off the audio thread, from text parsed with `tutti-sfz-file`. A
+//! [`Folder`](tutti_sfz::Folder) is the folder an instrument's file is in: it gives the parser the
+//! text of each `#include` and the loader its recordings. A name in the file can lead out of the
+//! folder, so read what `Folder` says before you open an instrument from a stranger. Turn on the
+//! feature for the file type, such as `decode-wav`:
 //!
 //! ```no_run
-//! use std::fs::File;
-//! use std::path::PathBuf;
 //! use tutti_nodes_sfz::{LoadSfz, LoadedSfz};
-//! use tutti_nodes_sfz::tutti_sfz::SampleSource;
-//! use tutti_nodes_sfz::tutti_sfz_file::{Limits, NoIncludes, Text};
+//! use tutti_nodes_sfz::tutti_sfz::Folder;
+//! use tutti_nodes_sfz::tutti_sfz_file::Limits;
 //!
-//! struct Folder(PathBuf);
-//!
-//! impl SampleSource for Folder {
-//!     type Reader<'a> = File;
-//!     type Error = std::io::Error;
-//!
-//!     fn open(&self, path: &Text) -> Result<File, Self::Error> {
-//!         File::open(self.0.join(path.to_string_lossy().as_ref()))
-//!     }
-//! }
-//!
-//! fn load(folder: PathBuf) -> Result<std::sync::Arc<LoadedSfz<f32>>, Box<dyn std::error::Error>> {
-//!     let text = std::fs::read(folder.join("piano.sfz"))?;
-//!     let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(&text, &mut NoIncludes, &Limits::default())?;
-//!     let loaded = LoadSfz::new(sfz, Folder(folder)).run()?;
+//! fn load(path: &str) -> Result<std::sync::Arc<LoadedSfz<f32>>, Box<dyn std::error::Error>> {
+//!     let mut folder = Folder::new(path);
+//!     let text = std::fs::read(folder.path().join("piano.sfz"))?;
+//!     let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(&text, &mut folder, &Limits::default())?;
+//!     let loaded = LoadSfz::new(sfz, folder).run()?;
 //!     // A region whose recording could not be had or decoded is left out, and listed here.
 //!     println!("{:?}", loaded.bank().skipped());
 //!     Ok(loaded)

@@ -9,7 +9,7 @@
 //! to the middle while it plays:
 //!
 //! ```
-//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{Graph, NodeKey, Samples};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_spatial::tutti_buffers::ChannelMap;
 //! use tutti_nodes_spatial::tutti_units::{Amplitude, Hz, Pan};
@@ -24,15 +24,14 @@
 //!
 //! // Add the two nodes and a stereo speaker pair, each under a key you choose.
 //! let (tone_key, pan_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(pan_key, panner)?;
-//! let [source, _control] = ports.audio_inputs().indices()?;
-//! let [pair] = ports.audio_outputs().indices()?; // one port of two channels
-//! let speakers = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(pan_key, panner)?;
+//! let speakers = NodeKey::new(3);
+//! graph.add_output(speakers, ChannelMap::STEREO)?;
 //!
 //! // Wire them: tone to panner, panner to speakers.
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(pan_key, source)))?;
-//! graph.connect(Wire::audio(Port::new(pan_key, pair), speakers))?;
+//! graph.connect_audio(tone_key, pan_key)?;
+//! graph.connect_audio(pan_key, speakers)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: the loudest sample of each speaker over 10 ms.

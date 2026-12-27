@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tutti_graph::{
-    AudioOutput, BackgroundWork, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port,
-    PrepareContext, PrepareError, Processor, Samples, Wire,
+    AudioOutput, BackgroundWork, ChannelMap, Declaration, Graph, Io, Node, NodeKey, PrepareContext,
+    PrepareError, Processor, Samples,
 };
 use tutti_music::MeterMap;
 use tutti_nodes_control::{PlaceReader, PlaceSource, TransportPublisher};
@@ -125,9 +125,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         sounds,
         strikes: Arc::clone(&strikes),
     };
-    let [out] = graph.add(key, node)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+    graph.add(key, node)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(key, speaker)?;
 
     // Each change of the graph is committed through the transport, which then knows how late the
     // graph is. This instrument adds no latency.

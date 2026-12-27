@@ -12,7 +12,7 @@
 //! tenth of a second, 4800 frames at 48 kHz:
 //!
 //! ```
-//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{Graph, NodeKey, Samples};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_reverb::Freeverb;
 //! use tutti_nodes_reverb::tutti_buffers::ChannelMap;
@@ -28,15 +28,14 @@
 //!
 //! // Add the two nodes and a stereo speaker pair, each under a key you choose.
 //! let (tone_key, room_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(room_key, room)?;
-//! let [signal, ..] = ports.audio_inputs().indices::<6>()?; // then five control inputs
-//! let [wet] = ports.audio_outputs().indices()?;
-//! let speakers = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(room_key, room)?;
+//! let speakers = NodeKey::new(3);
+//! graph.add_output(speakers, ChannelMap::STEREO)?;
 //!
 //! // Wire them: tone to reverb, reverb to speakers.
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(room_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(room_key, wet), speakers))?;
+//! graph.connect_audio(tone_key, room_key)?;
+//! graph.connect_audio(room_key, speakers)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play, and note the loudest sample of the left speaker.

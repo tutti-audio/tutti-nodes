@@ -10,7 +10,7 @@
 //! Samples written by a producer come out of the graph, one for one:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, SampleRate, Samples};
 //! use tutti_nodes_inlet::Inlet;
 //! use tutti_nodes_inlet::tutti_buffers::Interleaved;
 //!
@@ -21,9 +21,10 @@
 //! let (inlet, mut writer) =
 //!     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(4096), SampleRate::HZ_48000);
 //! let inlet_key = NodeKey::new(1);
-//! let [inlet_out] = graph.add(inlet_key, inlet)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(inlet_key, inlet_out), speaker))?;
+//! graph.add(inlet_key, inlet)?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(inlet_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // The producer's side: write some sound. This never waits.

@@ -31,8 +31,8 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, MaxBlock};
-use tutti_graph::{Generation, Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, RenderMode};
+use tutti_graph::{Generation, Graph, NodeKey, Renderer};
+use tutti_graph_node::RenderMode;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{CLIP_FADE, Clip, ClipConfig, ClipControls, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
@@ -112,7 +112,7 @@ struct App {
     sound: ClipSound,
     graph: Graph<f32>,
     renderer: Renderer<f32>,
-    speaker: Port<AudioInput>,
+    speaker: NodeKey,
     transport: TransportPublisher,
     /// Each command sent, with the frame it was sent at.
     commands: Vec<(usize, Command)>,
@@ -135,7 +135,8 @@ impl App {
             .mode(RenderMode::Offline)
             .build()?;
         let mut graph = parts.graph;
-        let speaker = graph.add_output(NodeKey::new(u64::MAX), ChannelMap::MONO)?;
+        let speaker = NodeKey::new(u64::MAX);
+        graph.add_output(speaker, ChannelMap::MONO)?;
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
             Default::default(),
@@ -232,10 +233,8 @@ impl App {
         // The key is the clip's place in the list. Inputs are summed in the order of their
         // sources' keys, so which clips came in first does not show in the output.
         let key = NodeKey::new(index as u64);
-        let declaration = self.graph.add(key, node).map_err(|e| e.to_string())?;
-        let [out] = declaration.audio_outputs().indices()?;
-        self.graph
-            .connect(Wire::audio(Port::new(key, out), self.speaker))?;
+        self.graph.add(key, node).map_err(|e| e.to_string())?;
+        self.graph.connect_audio(key, self.speaker)?;
         Ok(Live {
             controls,
             played_until: 0,

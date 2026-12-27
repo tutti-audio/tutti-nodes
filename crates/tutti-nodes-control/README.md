@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A node with one control, run in a graph:
 
 ```rust
-use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{Graph, NodeKey, Samples};
 use tutti_nodes_control::Offset;
 use tutti_graph::{
     AudioOutput, ChannelMap, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -74,9 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
     let knob = Param::new(Gain::new(0.25));
     let key = NodeKey::new(1);
-    let [out] = graph.add(key, Level(knob.clone()))?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+    graph.add(key, Level(knob.clone()))?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(key, speaker)?;
     graph.commit()?;
 
     // From any thread: turn the knob.

@@ -17,8 +17,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
-use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, Node};
+use tutti_graph::{Graph, NodeKey, Renderer};
+use tutti_graph_node::Node;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{Clip, ClipConfig, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
@@ -73,7 +73,7 @@ fn constant_audio(level: f32, seconds: usize) -> Arc<AudioBuf<f32>> {
 struct PacedGraph {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
-    speaker: Port<AudioInput>,
+    speaker: NodeKey,
     /// The frames rendered.
     frames_rendered: usize,
     started: Instant,
@@ -82,10 +82,8 @@ struct PacedGraph {
 impl PacedGraph {
     fn add_clip(&mut self, key: u64, node: impl Node<f32> + 'static) -> Result<(), Box<dyn Error>> {
         let key = NodeKey::new(key);
-        let declaration = self.graph.add(key, node).map_err(|e| e.to_string())?;
-        let [out] = declaration.audio_outputs().indices()?;
-        self.graph
-            .connect(Wire::audio(Port::new(key, out), self.speaker))?;
+        self.graph.add(key, node).map_err(|e| e.to_string())?;
+        self.graph.connect_audio(key, self.speaker)?;
         Ok(())
     }
 
@@ -128,7 +126,8 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
         .max_block(MaxBlock::new(Samples::new(BLOCK)).ok_or("a block")?)
         .build()?;
     let mut graph = parts.graph;
-    let speaker = graph.add_output(NodeKey::new(0), ChannelMap::MONO)?;
+    let speaker = NodeKey::new(0);
+    graph.add_output(speaker, ChannelMap::MONO)?;
     let mut device = PacedGraph {
         graph,
         renderer: parts.renderer,

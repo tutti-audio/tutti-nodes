@@ -21,11 +21,10 @@
 //!
 //! // Add the tone and a speaker, each under a key you choose.
 //! let tone_key = NodeKey::new(1);
-//! let ports = graph.add(tone_key, tone)?;
-//! let [pitch, _volume] = ports.audio_inputs().indices()?;
-//! let [tone_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), speaker))?;
+//! let [pitch, _volume] = graph.add(tone_key, tone)?.audio_inputs().indices()?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(tone_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play one second, and count the cycles of the wave.
@@ -47,6 +46,7 @@
 //! let [slow_out] = graph.add(slow_key, slow)?.audio_outputs().indices()?;
 //!
 //! // On the pitch input, +1 is an octave up and -1 an octave down.
+//! // A control input is never the main input, so this wire names its two ports.
 //! graph.connect(Wire::audio(Port::new(slow_key, slow_out), Port::new(tone_key, pitch)))?;
 //! graph.commit()?;
 //!

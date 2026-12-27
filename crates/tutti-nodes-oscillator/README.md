@@ -24,7 +24,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 One second of a 440 Hz tone:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_oscillator::tutti_units::{Amplitude, Hz};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 
@@ -37,9 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Add the tone and a speaker, each under a key you choose, and wire them.
     let tone_key = NodeKey::new(1);
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), speaker))?;
+    graph.add(tone_key, tone)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(tone_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: compute one second.
