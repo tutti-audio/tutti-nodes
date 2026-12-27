@@ -6,7 +6,7 @@ use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::Instance;
-use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
+use tutti_nodes_instrument::{Instrument, InstrumentConfig, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
 use tutti_units::{Hz, Normalized, Seconds, Semitones};
@@ -29,9 +29,11 @@ fn tuned() -> Instrument<SynthVoice, MelodicPatch> {
     controls.cutoff.store(Hz::new(440.0));
     controls.attack.store(Seconds::new(0.0));
     controls.sustain.store(Normalized::MAX);
-    Instrument::new(rules(4), MelodicPatch, voice)
-        .0
-        .with_tuning(a432())
+    let config = InstrumentConfig {
+        tuning: Some(a432()),
+        ..rules(4).into()
+    };
+    Instrument::new(config, MelodicPatch, voice).0
 }
 
 /// The frequency `node` settles at over the second half of a second, given `events`.

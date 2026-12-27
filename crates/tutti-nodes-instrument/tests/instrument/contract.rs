@@ -14,7 +14,8 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_instrument::{
-    Instrument, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter, SynthVoice, Unison, Wave,
+    Instrument, InstrumentConfig, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter,
+    SynthVoice, Unison, Wave,
 };
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;
@@ -52,11 +53,17 @@ fn played<F: Float>() -> Instance<F> {
     Instance::new(instrument(4)).with_events(0, phrase())
 }
 
+/// Four voices built with a tuning.
+fn tuned() -> InstrumentConfig {
+    InstrumentConfig {
+        tuning: Some(KeyTable::equal_temperament()),
+        ..rules(4).into()
+    }
+}
+
 fn played_synth<F: Float>() -> Instance<F> {
     // Built with a tuning, so that each System Reset of the phrase stores it again.
-    let node = Instrument::new(rules(4), MelodicPatch, SynthVoice::new().0)
-        .0
-        .with_tuning(KeyTable::equal_temperament());
+    let node = Instrument::new(tuned(), MelodicPatch, SynthVoice::new().0).0;
     Instance::new(node).with_events(0, phrase())
 }
 
@@ -76,9 +83,7 @@ fn played_subtractive<F: Float>() -> Instance<F> {
         .lfo_pulse_width
         .store(Normalized::new(0.2).unwrap());
     controls.wave_1.store(Wave::Pulse);
-    let node = Instrument::new(rules(4), MelodicPatch, voice)
-        .0
-        .with_tuning(KeyTable::equal_temperament());
+    let node = Instrument::new(tuned(), MelodicPatch, voice).0;
     Instance::new(node).with_events(0, phrase())
 }
 

@@ -257,9 +257,8 @@ mod voice;
 
 use std::sync::Arc;
 
-use tutti_nodes_instrument::Instrument;
+use tutti_nodes_instrument::{Instrument, InstrumentConfig};
 use tutti_soundfont::Bank;
-use tutti_voice_allocation::VoiceConfig;
 
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontControls, SoundFontLosses};
 pub use patch::{SoundFontPatch, preset};
@@ -300,30 +299,30 @@ pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 
 /// Creates a node that plays `bank`, and its controls.
 ///
-/// The controls move the node's level and give it another bank while it plays. `rules` says how
+/// The controls move the node's level and give it another bank while it plays. `config` is an
+/// [`InstrumentConfig`], or a [`VoiceConfig`](tutti_voice_allocation::VoiceConfig), which says how
 /// many notes can sound at once, among other things.
 ///
 /// It is [`Instrument::new`] with a [`SoundFontPatch`] of the bank and a [`SoundFontVoice`], with
-/// [`VoiceConfig::exclusive_groups`] turned on in `rules`, which a region's exclusive class needs
-/// (SoundFont 2.04 section 8.1.2, generator 57).
+/// [`VoiceConfig::exclusive_groups`](tutti_voice_allocation::VoiceConfig::exclusive_groups) turned
+/// on in the config's voices, which a region's exclusive class needs (SoundFont 2.04 section 8.1.2,
+/// generator 57).
 ///
-/// The percussion presets sound on a Rhythm Channel. `rules.rhythm_channels`, a Bank Select of 78H
-/// on a switchable channel or a General MIDI System On makes a channel one.
+/// The percussion presets sound on a Rhythm Channel. `config.voices.rhythm_channels`, a Bank Select
+/// of 78H on a switchable channel or a General MIDI System On makes a channel one.
 ///
 /// # Examples
 ///
 /// See the [crate page](crate#examples), which loads a bank and plays it.
 #[must_use]
 pub fn soundfont_instrument(
-    rules: VoiceConfig,
+    config: impl Into<InstrumentConfig>,
     bank: Arc<Bank>,
 ) -> (SoundFontInstrument, SoundFontControls) {
     let (patch, places, stream) = SoundFontPatch::new(bank);
-    let (node, instrument) = Instrument::new(
-        rules.with_exclusive_groups(true),
-        patch,
-        SoundFontVoice::new(),
-    );
+    let mut config = config.into();
+    config.voices = config.voices.with_exclusive_groups(true);
+    let (node, instrument) = Instrument::new(config, patch, SoundFontVoice::new());
     (node, SoundFontControls::new(instrument, places, stream))
 }
 

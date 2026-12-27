@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `soundfont_instrument` takes an `InstrumentConfig`, or a `VoiceConfig` as before.
 - **Breaking:** `SoundFontHandle` is `SoundFontControls`.
 - **Breaking:** what the instrument has lost is read by `SoundFontControls::losses`, a `SoundFontLosses`, in place of its `readings`. `missing` is in `Samples`.
 - `SoundFontControls` is `Clone`, and `set` takes `&self`: a clone controls the same node.
