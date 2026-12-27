@@ -7,7 +7,7 @@ use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut, SignalSpec};
 use tutti_nodes_stream::{ClipSource, MemorySource, Resampled};
 use tutti_units::{Frame, Samples};
 
-use crate::support::{convert, mono, rate, sine};
+use crate::support::{Script, convert, mono, rate, sine};
 
 /// `frames` frames from where the source is, in reads of `block`.
 fn read<S: ClipSource<f32>>(source: &mut S, block: usize, frames: usize) -> Vec<f32>
@@ -170,4 +170,18 @@ fn a_source_that_ends_early_reads_like_one_of_its_real_length_wherever_it_is_rea
             at += got.len();
         }
     }
+}
+
+#[test]
+fn a_source_error_leaves_the_position_after_the_frames_written() {
+    let samples = sine(440.0, 44_100, 40_000);
+    let mut source = Script::new(&samples, 44_100);
+    source.breaks_at = Some(20_000);
+    let mut resampled = Resampled::new(source, rate(48_000)).unwrap();
+    let mut buffer = vec![-1.0f32; 30_000];
+    let out = InterleavedMut::new(&mut buffer, ChannelCount::MONO).unwrap();
+    assert!(resampled.read(out).is_err());
+    let written = buffer.iter().position(|&x| x == -1.0).unwrap();
+    assert!(written > 10_000, "{written}");
+    assert_eq!(resampled.position(), Frame::new(written as u64));
 }

@@ -258,7 +258,11 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F,
         while done < wanted {
             let at = start + done + converter.delay;
             let index = at / converter.block.output;
-            converter.load(&mut self.source, index)?;
+            if let Err(error) = converter.load(&mut self.source, index) {
+                // The frames already in `out` count, as `ClipSource::read` promises.
+                self.position = Frame::new((start + done) as u64);
+                return Err(error);
+            }
             let available = converter.ended.unwrap_or(length);
             let offset = at % converter.block.output;
             let take = (converter.block.output - offset)
