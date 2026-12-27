@@ -453,3 +453,33 @@ fn a_silent_input_lifts_the_pedals_outputs() {
     }
     assert_stream(&streams[2], |n| stepped(&[(3, 1.0)], 0.0, n), 1e-12, "CC 1");
 }
+
+/// A controller that was never sent is 0, whatever a routing or a change of zone does to the
+/// channel's settings: the start they hold for it is not a value anybody sent.
+#[test]
+fn a_controller_never_sent_stays_at_zero() {
+    let route = |frame, number| {
+        sysex(
+            frame,
+            &[0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, number, 2, 0x40, 0xF7],
+        )
+    };
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    // Routed elsewhere, routed itself, and left again; then CC 75 is sent and a Lower Zone of
+    // seven channels is configured (RPN 6), which clears its channels.
+    let mut events = route(10, 16);
+    events.extend(route(20, 74));
+    events.extend(route(30, 16));
+    events.push(midi1_cc(40, 75, 127));
+    events.extend([(101, 0), (100, 6), (6, 7)].map(|(number, value)| midi1_cc(50, number, value)));
+    let streams = play([controller_signal(74), controller_signal(75)], events, 2);
+    assert_stream(&streams[0], |_| 0.0, 1e-12, "CC 74");
+    let cleared = [(40, 1.0), (50, 0.0)];
+    assert_stream(&streams[1], |n| stepped(&cleared, 0.0, n), 1e-12, "CC 75");
+}

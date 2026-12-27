@@ -258,8 +258,8 @@ fn bends(changes: &Changes, channel: MidiChannel) -> bool {
 }
 
 /// The value `signal` takes from the last message, of `channel`, `None` if the message did not
-/// move it or it is the pitch bend ([`bends`]).
-fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
+/// move it or it is the pitch bend ([`bends`]). `current` is the channel the output's value is of.
+fn moved(signal: Signal, voice: &Voice, channel: MidiChannel, current: MidiChannel) -> Option<f64> {
     let changes = voice.changes();
     let told = changes.general_midi.universal.base;
     let moved = match signal {
@@ -277,10 +277,27 @@ fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
         | Signal::NoteController(_)
         | Signal::NoteAssignable(_) => false,
     };
-    if !moved && !changes.reset.contains(channel) {
-        return None;
+    if moved || (changes.reset.contains(channel) && has_value(signal, voice.channel(channel))) {
+        return acting(signal, voice, channel);
     }
-    acting(signal, voice, channel)
+    // A cleared channel has no value of a controller: the output that showed one of it is as new.
+    (changes.reset.contains(channel) && channel == current).then_some(0.0)
+}
+
+/// Whether `signal` has a value in `settings` without a message that sends it: a default of its
+/// own, or a controller the channel has received. A new output is 0, and the start its settings
+/// hold for a controller nobody sent is not to move it.
+fn has_value(signal: Signal, settings: &ChannelSettings) -> bool {
+    match signal {
+        Signal::Controller(number) => {
+            kept(signal, settings).is_some()
+                || [Some(number), number.lsb()]
+                    .into_iter()
+                    .flatten()
+                    .any(|number| settings.last_received(number).is_some())
+        }
+        _ => true,
+    }
 }
 
 /// The value `signal` has in `channel` as its settings act, `None` for a signal that is not a
@@ -316,7 +333,7 @@ impl Output {
                     if bends(&voice.changes(), channel) {
                         self.channel = channel;
                     }
-                } else if let Some(value) = moved(self.signal, voice, channel) {
+                } else if let Some(value) = moved(self.signal, voice, channel, self.channel) {
                     self.channel = channel;
                     self.value = value;
                 }
@@ -326,6 +343,7 @@ impl Output {
                 let routes = voice.changes().general_midi.universal.routes;
                 if matches!(self.signal, Signal::Controller(_))
                     && routes.contains(self.channel)
+                    && has_value(self.signal, voice.channel(self.channel))
                     && let Some(value) = acting(self.signal, voice, self.channel)
                 {
                     self.value = value;
@@ -345,7 +363,7 @@ impl Output {
     /// Takes the value of what a silent input lifted, such as the damper, in the output's
     /// channel.
     fn silenced(&mut self, voice: &Voice) {
-        if let Some(value) = moved(self.signal, voice, self.channel) {
+        if let Some(value) = moved(self.signal, voice, self.channel, self.channel) {
             self.value = value;
         }
     }
