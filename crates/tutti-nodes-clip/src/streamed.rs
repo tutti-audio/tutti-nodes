@@ -517,7 +517,8 @@ pub enum Filled {
 /// Your program runs it. It starts no thread, and each [`fill`](Self::fill) is one bounded step, at
 /// most one page read. It reads the transport and the value the node reads, and where the node is,
 /// so you need not tell it of a seek or a `set`. It plans again only when one of these changes, so
-/// the calls between two blocks plan once.
+/// the calls between two blocks plan once. A frame given to [`advance_to`](Self::advance_to) counts
+/// as where the node is.
 ///
 /// # Examples
 ///
@@ -781,8 +782,10 @@ impl<F: Float, T: ClipSource<F>> ClipFeeder<F, T> {
     /// one, while the transport plays. Otherwise its first frames there are silent, until it has
     /// rendered a block and more pages are filled.
     ///
-    /// Count the frames that come out of the graph. A node before others with latency is ahead of
-    /// them, which the feeder finds out itself.
+    /// Count the frames that come out of the graph, with the same `frame` until it has rendered
+    /// more. In a graph with latency, every clip is ahead of that by the latency, which the feeder
+    /// knows once the node has rendered. So if the latency is about as long as the lookahead, the
+    /// first blocks of a new clip can still miss frames.
     ///
     /// # Examples
     ///
