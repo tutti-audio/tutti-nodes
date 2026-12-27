@@ -303,7 +303,10 @@ impl StreamLayout {
         });
         // A vocoder's priming waits for its pages, so they are planned as far ahead as it takes.
         let primes = reach.map_or(0, |reach| (reach.lead + max_block) as u64 + BEYOND);
-        let window = capacity.window(rate).max(primes);
+        // All of a block is read before it renders, so it is planned whole, with what a node
+        // composes past it, whatever the lookahead says.
+        let block = max_block as u64 + BEYOND;
+        let window = capacity.window(rate).max(block).max(primes);
         Self {
             window,
             slots: capacity.slots(window, beside),

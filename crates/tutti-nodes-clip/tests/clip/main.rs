@@ -10,6 +10,7 @@ mod drive;
 mod fades;
 mod graph;
 mod locate;
+mod offline;
 mod pins;
 mod placement;
 mod player;

@@ -141,8 +141,10 @@ pub struct StreamCapacity {
     /// The frames of a page, a power of two: what one step of reading reads.
     pub page: NonZeroUsize,
     /// How far ahead of the playhead the source is read: finite, and zero or longer. One longer
-    /// than the source needs keeps no more than the source's pages. A stretched clip plans as
-    /// far ahead as its priming takes where this is shorter.
+    /// than the source needs keeps no more than the source's pages.
+    ///
+    /// A clip reads at least as far ahead as the longest block of its graph, and a stretched clip
+    /// as far as its priming takes, where this is shorter.
     pub lookahead: Seconds,
     /// How much is kept loaded from each place playback can jump to on, so that playback can jump
     /// there without waiting and the feeder has that long to read what follows: finite, and zero or
