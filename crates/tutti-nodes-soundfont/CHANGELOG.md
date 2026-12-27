@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `soundfont_instrument` takes an `InstrumentConfig`, or a `VoiceConfig` as before.
+- `SoundFontControls::fork` returns another node with the bank set last, the config the node was made with and the level as they are now.
 - **Breaking:** `SoundFontHandle` is `SoundFontControls`.
 - **Breaking:** what the instrument has lost is read by `SoundFontControls::losses`, a `SoundFontLosses`, in place of its `readings`. `missing` is in `Samples`.
 - `SoundFontControls` is `Clone`, and `set` takes `&self`: a clone controls the same node.

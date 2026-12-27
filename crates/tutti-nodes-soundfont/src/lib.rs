@@ -319,11 +319,12 @@ pub fn soundfont_instrument(
     config: impl Into<InstrumentConfig>,
     bank: Arc<Bank>,
 ) -> (SoundFontInstrument, SoundFontControls) {
-    let (patch, places, stream) = SoundFontPatch::new(bank);
+    let (patch, places, stream) = SoundFontPatch::new(Arc::clone(&bank));
     let mut config = config.into();
     config.voices = config.voices.with_exclusive_groups(true);
     let (node, instrument) = Instrument::new(config, patch, SoundFontVoice::new());
-    (node, SoundFontControls::new(instrument, places, stream))
+    let controls = SoundFontControls::new(instrument, places, stream, config, bank);
+    (node, controls)
 }
 
 #[cfg(doctest)]
