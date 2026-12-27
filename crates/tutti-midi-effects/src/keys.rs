@@ -138,7 +138,7 @@ impl Keys {
         self.take_events();
     }
 
-    /// A pedal, or Reset All Controllers.
+    /// A pedal, Reset All Controllers or All Notes Off.
     pub(crate) fn pedal(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
         let events = self.receiver.control_change(channel, controller, value);
         self.events.clear();
@@ -147,19 +147,18 @@ impl Keys {
     }
 
     /// A controller that stops the notes of `channel`. A release leaves those a pedal keeps, a cut
-    /// lets all go and the pedals with them; the latch empties either way.
+    /// lets all go; the latch empties either way, and the pedals stay where they are.
     pub(crate) fn stop(&mut self, channel: MidiChannel, stop: Stop) {
-        let events = match stop {
+        match stop {
             // The mode messages release as All Notes Off does. The keys keep their mode.
-            Stop::Release => {
+            Stop::Release => self.pedal(channel, ControllerNumber::ALL_NOTES_OFF, U7::MIN),
+            // Every strike of the channel ends, so none is left to take from the events.
+            Stop::Cut => {
                 self.receiver
-                    .control_change(channel, ControllerNumber::ALL_NOTES_OFF, U7::MIN)
+                    .control_change(channel, ControllerNumber::ALL_SOUND_OFF, U7::MIN);
+                self.down.retain(|note| note.channel != channel);
             }
-            Stop::Cut => self.receiver.turn_voices_off(channel),
-        };
-        self.events.clear();
-        self.events.extend_from_slice(events);
-        self.take_events();
+        }
         self.latched.retain(|note| note.channel != channel);
     }
 

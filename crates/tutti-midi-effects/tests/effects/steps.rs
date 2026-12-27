@@ -529,8 +529,9 @@ fn hold_2_goes_through_and_leaves_the_key_set_alone() {
     no_stuck_note(&out);
 }
 
-/// MIDI 1.0, Channel Mode Messages: All Notes Off, and each mode message, which does the same, leaves
-/// a note that the damper keeps until the pedal comes up. The mode of the keys does not change: both keys struck afterwards are down, and both come up.
+/// MIDI 1.0, Channel Mode Messages: All Notes Off, and each mode message, which does the same,
+/// leaves a note that the damper keeps until the pedal comes up. The mode of the keys does not
+/// change: both keys struck afterwards are down, and both come up.
 #[test]
 fn a_key_the_damper_keeps_stays_through_all_notes_off_until_the_pedal_is_up() {
     for number in 123..=127 {
@@ -622,4 +623,26 @@ fn a_strike_keeps_its_attribute_and_an_octave_moves_its_pitch() {
         struck(&out),
         [(0, on_at_pitch(60, 61)), (480, on_at_pitch(60, 61))]
     );
+}
+
+/// All Sound Off ends the notes and says nothing of the pedals: the damper that is down keeps a key
+/// struck afterwards.
+#[test]
+fn the_damper_stays_down_through_all_sound_off() {
+    let events = [
+        (0, control(64, 127)),
+        (100, control(120, 0)),
+        (700, on(60)),
+        (710, off(60)),
+        (1_500, control(64, 0)),
+    ];
+    let mut arp = arp(ArpSettings::default());
+    let mut repeat = NoteRepeat::new(Group::MIN, 16);
+    for out in [
+        render(&mut arp, &Timing::Rate(100.0), &events, 3_000),
+        render(&mut repeat, &Timing::Rate(100.0), &events, 3_000),
+    ] {
+        assert_eq!(ons(&out), [(700, 60), (1_180, 60)]);
+        no_stuck_note(&out);
+    }
 }

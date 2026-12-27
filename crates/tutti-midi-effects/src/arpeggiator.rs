@@ -79,8 +79,8 @@ impl Default for ArpSettings {
 /// Each key is a *step* of a [`StepClock`](crate::StepClock): at a rate of your choosing, or on the
 /// beats of a transport. Each note has the channel, velocity, attribute and protocol of its key,
 /// and exactly one Note Off. An octave moves an Attribute Pitch 7.9 with the note number; a note
-/// whose number would pass 127, or whose pitch would leave its range, is left out of that octave. Every other message of the Group, and
-/// every other Group, goes through.
+/// whose number would pass 127, or whose pitch would leave its range, is left out of that octave.
+/// Every other message of the Group, and every other Group, goes through.
 ///
 /// # Driving it
 ///
@@ -95,8 +95,9 @@ impl Default for ArpSettings {
 ///
 /// The *set* is the keys down, and those the Damper or Sostenuto pedal keeps. The pedals are read
 /// and not sent on. All Notes Off and the mode messages release the keys, so those a pedal keeps
-/// stay until it comes up; All Sound Off and System Reset empty the set. Each of them empties the
-/// latched chord and ends the sounding note.
+/// stay until it comes up. All Sound Off empties the set and leaves the pedals where they are;
+/// System Reset empties it and lifts them. Each of these empties the latched chord and ends the
+/// sounding note.
 ///
 /// With the latch on, a chord stays when its keys are up. A key struck when none is down starts a
 /// new chord.
@@ -234,7 +235,8 @@ impl Arpeggiator {
 
     /// Gives `emit` what ends every note sounding, those made and those passed through.
     ///
-    /// The arpeggiator does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
+    /// The arpeggiator does not change (see
+    /// [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
     ///
     /// # Examples
     ///
@@ -307,7 +309,8 @@ impl Arpeggiator {
 
 impl Choose for Order {
     fn choose(&mut self, notes: &[Strike], index: i64, chosen: &mut Vec<Strike>) {
-        // A pass up is the keys of each octave in turn; only the octave of the step is put in order.
+        // A pass up is the keys of each octave in turn; only the octave of the step is put in
+        // order.
         let octave_of = |octave: u8| {
             notes
                 .iter()
