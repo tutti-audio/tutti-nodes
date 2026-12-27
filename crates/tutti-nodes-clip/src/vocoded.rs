@@ -213,7 +213,7 @@ pub(crate) struct VocoderRenderer<F: Float + FftFloat> {
     channels: ChannelCount,
     vocoders: [PrimableVocoder<F>; 2],
     /// The vocoder whose side sounds, or is primed to.
-    active: usize,
+    active_vocoder_index: usize,
     /// The output frame the other vocoder was switched away from at: it has the frames before it,
     /// which may be composed again.
     switched_at: Option<Frame>,
@@ -965,7 +965,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         Self {
             channels,
             vocoders: [primable(), primable()],
-            active: 0,
+            active_vocoder_index: 0,
             switched_at: None,
             primed_jump_index: None,
             jump_search: None,
@@ -989,11 +989,11 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     }
 
     fn active_vocoder(&mut self) -> &mut PrimableVocoder<F> {
-        &mut self.vocoders[self.active]
+        &mut self.vocoders[self.active_vocoder_index]
     }
 
     fn spare_vocoder(&mut self) -> &mut PrimableVocoder<F> {
-        &mut self.vocoders[self.active ^ 1]
+        &mut self.vocoders[self.active_vocoder_index ^ 1]
     }
 
     /// Forgets both vocoders and what they were for.
@@ -1017,7 +1017,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             && spare.first_index == index
             && (position - spare.first_position).unsigned_abs() < (1u128 << 32)
         {
-            self.active ^= 1;
+            self.active_vocoder_index ^= 1;
             self.switched_at = Some(frame);
             (self.primed_jump_index, self.fill) = (None, None);
             self.needs_fill = false;
@@ -1351,7 +1351,7 @@ where
     ) -> bool {
         // A vocoder's side ends at every jump: the frames after it are another vocoder's, or
         // the source's under a unit-step fill. So it does where small moves add up to one.
-        let primable = &self.vocoders[self.active];
+        let primable = &self.vocoders[self.active_vocoder_index];
         let added_up = || match (primable.origin, primable.next_jump) {
             (IndexOrigin::RollStart(roll), Some(jump)) => {
                 at.get() as i64 - roll.since.get() as i64 == jump.first_index
@@ -1389,7 +1389,7 @@ where
             let moved = (now.position - then.position) as f64 / COUNTS_PER_FRAME;
             // The frame is of the vocoder from before a jump that has not come out.
             let before = self.switched_at.is_some_and(|at| from < at);
-            let primable = &mut self.vocoders[self.active ^ usize::from(before)];
+            let primable = &mut self.vocoders[self.active_vocoder_index ^ usize::from(before)];
             if !primable.try_follow_move(moved, now.step / COUNTS_PER_FRAME) {
                 self.needs_fill = true;
             }
@@ -1401,7 +1401,7 @@ where
         // before it are the other vocoder's again.
         if self.switched_at.is_some_and(|at| from < at) {
             self.primed_jump_index = Some(self.active_vocoder().first_index);
-            self.active ^= 1;
+            self.active_vocoder_index ^= 1;
             self.switched_at = None;
         }
     }
@@ -1452,11 +1452,11 @@ where
         // The frames before a switch are the other vocoder's, and so is what is run on from it.
         let now = match self.switched_at {
             Some(at) if side.first_frame < at || side.is_old_side && side.first_frame == at => {
-                self.active ^ 1
+                self.active_vocoder_index ^ 1
             }
-            _ => self.active,
+            _ => self.active_vocoder_index,
         };
-        let current = now == self.active;
+        let current = now == self.active_vocoder_index;
         // A unit-step fill in hand goes on for its roll. Past where the vocoder took over, and past
         // what may be composed again, it is done; so it is once the vocoder has taken over where
         // the path moves, which is then a move of the vocoder's and starts a unit-step fill of its

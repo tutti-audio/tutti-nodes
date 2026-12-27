@@ -15,7 +15,7 @@ use tutti_rt_metrics::{
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Beat, Losses, SampleRate, Samples};
 
-use crate::check::{CheckedConfig, PublishedConfig, check, is_clip_moved, prepare_config};
+use crate::check::{CheckedConfig, PublishedConfig, check_config, is_clip_moved, prepare_config};
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
 use crate::error::ClipError;
 use crate::node::Clip;
@@ -30,7 +30,7 @@ pub(crate) struct ClipControlsCell<F: Float> {
     pub(crate) channels: ChannelMap,
     pub(crate) transport: TransportSource,
     pub(crate) published_configs: Setting<PublishedConfig<F>>,
-    current: Mutex<CurrentConfig<F>>,
+    current_config: Mutex<CurrentConfig<F>>,
     pub(crate) cues: Setting<Box<[Beat]>>,
     pub(crate) stream_state: Arc<StreamState>,
     pub(crate) out_of_range: Counter<Samples>,
@@ -72,7 +72,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     }
 
     pub(crate) fn config(&self) -> ClipConfig<F> {
-        self.current.lock().config.clone()
+        self.current_config.lock().config.clone()
     }
 
     /// Why `new` cannot be played by the node built for `old`.
@@ -98,14 +98,14 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         Ok(())
     }
 
-    fn check(
+    fn check_for_node(
         &self,
         current: &CurrentConfig<F>,
         config: &ClipConfig<F>,
     ) -> Result<CheckedConfig<F>, ClipError> {
         self.check_node_can_play(&current.config, config)?;
         let transport = self.transport.current();
-        check(
+        check_config(
             config,
             self.session,
             &transport,
@@ -144,7 +144,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let now = transport.current();
     let session = now.sample_rate();
     crate::check::check_sound(&config.sound, session)?;
-    let checked = check(&config, session, &now, None)?;
+    let checked = check_config(&config, session, &now, None)?;
     let stored = ClipControlsCell::published_config(&config, &checked, session, (0, 0, 0));
     let (_, out_of_range) = counter();
     let (_, other_rate) = counter();
@@ -156,7 +156,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
         channels: config.sound.channels(),
         transport,
         published_configs: Setting::new(stored),
-        current: Mutex::new(CurrentConfig {
+        current_config: Mutex::new(CurrentConfig {
             config,
             last_band_limit: checked.band_limit,
             config_version: 0,
@@ -277,8 +277,8 @@ impl<F: ClipFloat> ClipControls<F> {
         config: ClipConfig<F>,
     ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
         let controls = &*self.controls;
-        let mut current = controls.current.lock();
-        let checked = match controls.check(&current, &config) {
+        let mut current = controls.current_config.lock();
+        let checked = match controls.check_for_node(&current, &config) {
             Ok(checked) => checked,
             Err(reason) => {
                 return Err(SetError::Refused {
@@ -312,7 +312,9 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Returns the [`ClipError`] that `set` would refuse it with.
     pub fn check(&self, config: &ClipConfig<F>) -> Result<(), ClipError> {
         let controls = &*self.controls;
-        controls.check(&controls.current.lock(), config).map(|_| ())
+        controls
+            .check_for_node(&controls.current_config.lock(), config)
+            .map(|_| ())
     }
 
     /// Returns the config set last.

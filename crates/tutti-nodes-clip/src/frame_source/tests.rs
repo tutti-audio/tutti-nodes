@@ -1,7 +1,7 @@
 //! A loom model of the order a processor takes its arrivals and its publications in, over a ring
 //! with `rtrb`'s release and acquire in its place: `rtrb` is not built on loom's atomics.
 
-use super::{Drain, drain_then_borrow};
+use super::{DrainArrivals, drain_then_borrow};
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicUsize, Ordering};
 use loom::thread;
@@ -19,7 +19,7 @@ struct Arrivals {
     installed: usize,
 }
 
-impl Drain for Arrivals {
+impl DrainArrivals for Arrivals {
     fn drain(&mut self) {
         if self.ring.tail.load(Ordering::Acquire) == 1 {
             self.installed = self.ring.place.load(Ordering::Relaxed);

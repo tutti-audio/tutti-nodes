@@ -192,11 +192,11 @@ impl<F: ClipFloat> Clip<F> {
         let losses = controls.transport_losses.0.clone();
         let transport = SyncedTransport::new(controls.transport.clone(), losses, cx)
             .map_err(PrepareError::failed)?;
-        let mut values = controls.published_configs.reader(cx);
+        let mut published_configs = controls.published_configs.reader(cx);
         let (audio_version, placement_version) =
-            values.peek(|value| (value.audio_version, value.placement_version));
+            published_configs.peek(|value| (value.audio_version, value.placement_version));
         let processor = ClipProcessor {
-            values,
+            published_configs,
             transport,
             playback: ClipPlayback {
                 clip_renderer,
@@ -219,7 +219,7 @@ impl<F: ClipFloat> Clip<F> {
 
     /// The pages of a streamed sound and the work that fills them, which the node keeps for
     /// itself in an offline render.
-    fn paged_material(
+    fn new_pages_and_work(
         &mut self,
         cx: &mut PrepareContext<'_>,
         config: &ClipConfig<F>,
@@ -253,7 +253,7 @@ impl<F: ClipFloat> Clip<F> {
         let work = Box::new(ClipWork::new(ClipWorkParts {
             feeder,
             transport: controls.transport.clone(),
-            values: controls.published_configs.reader(cx),
+            published_configs: controls.published_configs.reader(cx),
             cues: controls.cues.reader(cx),
             node_position: seen,
             stopped_needs: needed.clone(),
@@ -357,7 +357,7 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
         match (config.pitch, config.sound.is_streamed()) {
             (ClipPitch::FollowsSpeed(_), false) => self.build(cx, DirectRenderer, AudioInMemory),
             (ClipPitch::FollowsSpeed(_), true) => {
-                let paged = self.paged_material(cx, &config)?;
+                let paged = self.new_pages_and_work(cx, &config)?;
                 self.build(cx, DirectRenderer, paged)
             }
             #[cfg(feature = "fft")]
@@ -368,7 +368,7 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {
                 let clip_renderer = self.new_vocoder(cx, &settings)?;
-                let paged = self.paged_material(cx, &config)?;
+                let paged = self.new_pages_and_work(cx, &config)?;
                 self.build(cx, clip_renderer, paged)
             }
         }

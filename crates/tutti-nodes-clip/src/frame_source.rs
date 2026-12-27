@@ -23,7 +23,7 @@ use tutti_timeline::Transport;
 use tutti_units::{Frame, ReadPosition, Samples};
 
 /// Something that frames arrive in from another thread.
-pub(crate) trait Drain {
+pub(crate) trait DrainArrivals {
     /// Takes in what has arrived.
     fn drain(&mut self);
 }
@@ -33,7 +33,7 @@ pub(crate) trait Drain {
 /// Whoever sends to `arrivals` read the publications before it sent, so what is borrowed after
 /// the drain is at least as new as what it saw: a page it took out of a slot is not one that the
 /// borrowed values still need for an older reading.
-pub(crate) fn drain_then_borrow<D: Drain + ?Sized, T>(
+pub(crate) fn drain_then_borrow<D: DrainArrivals + ?Sized, T>(
     arrivals: &mut D,
     borrow: impl FnOnce(&mut D) -> T,
 ) -> T {
@@ -42,7 +42,7 @@ pub(crate) fn drain_then_borrow<D: Drain + ?Sized, T>(
 }
 
 /// Where a processor reads a clip's frames from.
-pub(crate) trait FrameSource<F: Float>: Drain + Send + 'static {
+pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
     /// The audio a value of the clip holds.
     type Audio: Send + Sync + 'static;
 
@@ -119,7 +119,7 @@ pub(crate) trait FrameSource<F: Float>: Drain + Send + 'static {
 /// The audio a value holds.
 pub(crate) struct AudioInMemory;
 
-impl Drain for AudioInMemory {
+impl DrainArrivals for AudioInMemory {
     fn drain(&mut self) {}
 }
 
@@ -179,7 +179,7 @@ impl<F: ClipFloat> AudioInPages<F> {
     }
 }
 
-impl<F: ClipFloat> Drain for AudioInPages<F> {
+impl<F: ClipFloat> DrainArrivals for AudioInPages<F> {
     fn drain(&mut self) {
         self.pages.drain();
     }

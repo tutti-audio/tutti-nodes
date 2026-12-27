@@ -65,7 +65,7 @@ impl LastPlan {
 pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) feeder: Feeder<F, ResampledClipSource<F>>,
     pub(crate) transport: TransportSource,
-    pub(crate) values: Published<PublishedConfig<F>>,
+    pub(crate) published_configs: Published<PublishedConfig<F>>,
     pub(crate) cues: Published<Box<[Beat]>>,
     /// Where the node is: see [`AudioInPages`](crate::frame_source::AudioInPages).
     pub(crate) node_position: Gauge<u64>,
@@ -258,7 +258,8 @@ impl<F: ClipFloat> ClipWork<F> {
         };
         let parts = &mut self.parts;
         !last_plan.is_of_transport(&parts.transport.current())
-            || parts.values.peek(|value| value.config_version) != last_plan.config_version
+            || parts.published_configs.peek(|value| value.config_version)
+                != last_plan.config_version
             || parts
                 .cues
                 .peek_with_generation(|_, generation| generation.get())
@@ -293,7 +294,7 @@ impl<F: ClipFloat> ClipWork<F> {
         let (last_plan, covered) = (&self.last_plan, &mut self.sent_until);
         let (spans, targets) = (&mut self.planned_spans, &mut self.jump_target_spans);
         let (window_of_spans, first) = (&mut self.planned_extent, &mut self.stopped_span_count);
-        let (number, cue_generation) = self.parts.values.peek(|value| {
+        let (number, cue_generation) = self.parts.published_configs.peek(|value| {
             cues.peek_with_generation(|cues, generation| {
                 let generation = generation.get();
                 let same = last_plan.as_ref().is_some_and(|last_plan| {
@@ -362,7 +363,7 @@ impl<F: ClipFloat> ClipWork<F> {
         Ok(filled)
     }
 
-    fn error(&self) -> WorkError {
+    fn feeder_error(&self) -> WorkError {
         let error = match self.parts.feeder.fault() {
             Some(Fault::Source(error)) => error.clone(),
             Some(Fault::EndedEarly { frame }) => WorkError::new(SourceEndedEarly(*frame)),
@@ -393,7 +394,7 @@ impl<F: ClipFloat> ClipWork<F> {
             Ok(FillProgress::Complete) => self.next_step = NextStep::Later,
             Err(FeedError::ReaderDropped) => self.is_processor_gone = true,
             Err(FeedError::SourceFailed) => {
-                let error = self.error();
+                let error = self.feeder_error();
                 self.parts.stream_state.set_failed(error.clone());
                 return Err(error);
             }

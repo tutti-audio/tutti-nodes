@@ -389,7 +389,7 @@ impl<F: Float> AudioTapReader<F> {
             return Pull::Starved;
         }
         let start = next.start;
-        self.copy(&mut into, 0, take);
+        self.copy_queued_frames(&mut into, 0, take);
         let gap = self.previous_end.map_or(Samples::ZERO, |end| {
             Samples::new(start.get().saturating_sub(end.get()) as usize)
         });
@@ -478,7 +478,7 @@ impl<F: Float> AudioTapReader<F> {
                 // count of lost frames does not say where: the output frame may have gone back.
                 if self.previous_end.is_some() {
                     let silent = frames_between(at, last_block_end).min(room);
-                    silence(&mut into, filled, silent);
+                    write_silence(&mut into, filled, silent);
                     filled += silent;
                     lost += silent;
                 }
@@ -486,16 +486,16 @@ impl<F: Float> AudioTapReader<F> {
             };
             if next.start < at {
                 let behind = frames_between(next.start, at).min(next.frames);
-                self.skip(behind);
+                self.drop_queued_frames(behind);
                 self.count_dequeued_frames(next.start, behind);
             } else if next.start > at {
                 let silent = frames_between(at, next.start).min(room);
-                silence(&mut into, filled, silent);
+                write_silence(&mut into, filled, silent);
                 filled += silent;
                 lost += silent;
             } else {
                 let take = next.frames.min(room);
-                self.copy(&mut into, filled, take);
+                self.copy_queued_frames(&mut into, filled, take);
                 self.count_dequeued_frames(next.start, take);
                 filled += take;
             }
@@ -557,7 +557,7 @@ impl<F: Float> AudioTapReader<F> {
     }
 
     /// Takes `frames` out of the queue into `into`, at `offset`. They must be there.
-    fn copy(&mut self, into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
+    fn copy_queued_frames(&mut self, into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
         let channels = self.channels.count();
         if let Ok(chunk) = self.samples.read_chunk(frames * channels) {
             let (head, tail) = chunk.as_slices();
@@ -574,7 +574,7 @@ impl<F: Float> AudioTapReader<F> {
     }
 
     /// Drops `frames` from the queue. They must be there.
-    fn skip(&mut self, frames: usize) {
+    fn drop_queued_frames(&mut self, frames: usize) {
         if let Ok(chunk) = self.samples.read_chunk(frames * self.channels.count()) {
             chunk.commit_all();
         }
@@ -603,7 +603,7 @@ fn frames_between(start: Frame, end: Frame) -> usize {
     usize::try_from(end.get().saturating_sub(start.get())).unwrap_or(usize::MAX)
 }
 
-fn silence<F: Float>(into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
+fn write_silence<F: Float>(into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
     for channel in 0..into.channels().count() {
         into.plane_mut(channel)[offset..offset + frames].fill(F::default());
     }

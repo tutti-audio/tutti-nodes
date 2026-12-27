@@ -231,7 +231,7 @@ fn read_requirements(pitch: ClipPitch) -> (ClipInterpolation, ReadRequirements) 
 
 /// Checks `config` for a clip that plays at `session` along `transport`. `band` is the sinc built
 /// last, which is used again if it fits.
-pub(crate) fn check<F: Float>(
+pub(crate) fn check_config<F: Float>(
     config: &ClipConfig<F>,
     session: SampleRate,
     transport: &Transport,

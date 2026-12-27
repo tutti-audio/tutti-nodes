@@ -1,7 +1,7 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
 use crate::check::{PreparedConfig, PublishedConfig};
-use crate::frame_source::{Drain, FrameSource, drain_then_borrow};
+use crate::frame_source::{DrainArrivals, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
@@ -729,7 +729,7 @@ pub(crate) fn transport_to_prepare_for(transport: &Transport, frame: Frame) -> &
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M> = DirectRenderer>
 {
-    pub(crate) values: Published<PublishedConfig<F, M::Audio>>,
+    pub(crate) published_configs: Published<PublishedConfig<F, M::Audio>>,
     pub(crate) transport: SyncedTransport,
     pub(crate) playback: ClipPlayback<F, M, E>,
 }
@@ -752,7 +752,7 @@ pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M
     pub(crate) sleep: WakeCondition,
 }
 
-impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Drain for ClipPlayback<F, M, E> {
+impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> DrainArrivals for ClipPlayback<F, M, E> {
     fn drain(&mut self) {
         self.frame_source.drain();
     }
@@ -874,15 +874,15 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
         let from = io.output_frame();
         let block = from..from + io.block_frames();
         let Self {
-            values,
+            published_configs,
             transport,
-            playback: node,
+            playback,
         } = self;
-        node.frame_source.read_ahead_offline(from);
-        drain_then_borrow(node, |node| {
-            values.read_new(from, |value, set| {
+        playback.frame_source.read_ahead_offline(from);
+        drain_then_borrow(playback, |playback| {
+            published_configs.read_new(from, |value, set| {
                 transport.read_new(block, |transport, moved| {
-                    node.process(io, value, transport, (moved, set));
+                    playback.process(io, value, transport, (moved, set));
                 });
             });
         });
@@ -910,7 +910,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
     fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
         self.playback.sleep.is_due(output_frame, block_frames)
             || self.transport.wakes(output_frame, block_frames)
-            || self.values.written()
+            || self.published_configs.written()
             || self.playback.frame_source.has_arrivals()
     }
 }
