@@ -543,6 +543,40 @@ pub(super) fn initial_values(bend_range: Semitones) -> ChannelSettings {
     INITIAL_VALUES.with_pitch_bend_sensitivity(bend_range)
 }
 
+impl VoiceConfig {
+    /// Returns the modes of an instrument with these rules: General MIDI 2's rules act from
+    /// power-up, and it starts with settings of its own, such as
+    /// [`bend_range`](Self::bend_range). The allocator's receiver is built with them.
+    ///
+    /// Give them to what has to know what the instrument behind it does, such as a clip player.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_voice_allocation::{Modes, VoiceConfig};
+    ///
+    /// // A General MIDI System On is acted on, and GM System Off returns to the device's own
+    /// // start.
+    /// let modes = VoiceConfig::default().modes();
+    /// assert!(matches!(modes, Modes::GeneralMidiWithOwnStart(..)));
+    /// ```
+    #[must_use]
+    pub fn modes(&self) -> Modes {
+        Modes::GeneralMidiWithOwnStart(
+            InitializedMode {
+                initial_values: initial_values(self.bend_range),
+                mono: self.mode != Mode::Poly,
+                rhythm_channels: self.rhythm_channels,
+            },
+            GeneralMidi::Level2(
+                Level2::new()
+                    .with_switchable_channels(self.switchable_channels)
+                    .with_recommended_ignores(self.recommended_ignores),
+            ),
+        )
+    }
+}
+
 /// What the receiver is built with for `rules`.
 pub(super) fn receiver_config(rules: VoiceConfig) -> Config {
     // Room for the voices and for one key of each note number; what is past it is counted.
@@ -558,16 +592,5 @@ pub(super) fn receiver_config(rules: VoiceConfig) -> Config {
         .with_device(rules.device)
         // An instrument of its own reads them: SoundFont's generators are set by NRPN.
         .with_nrpn()
-        .with_modes(Modes::GeneralMidiWithOwnStart(
-            InitializedMode {
-                initial_values: initial_values(rules.bend_range),
-                mono: rules.mode != Mode::Poly,
-                rhythm_channels: rules.rhythm_channels,
-            },
-            GeneralMidi::Level2(
-                Level2::new()
-                    .with_switchable_channels(rules.switchable_channels)
-                    .with_recommended_ignores(rules.recommended_ignores),
-            ),
-        ))
+        .with_modes(rules.modes())
 }

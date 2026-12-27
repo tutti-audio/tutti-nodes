@@ -192,6 +192,19 @@
 //! # }
 //! ```
 //!
+//! # What the instrument does with General MIDI
+//!
+//! Its `VoiceConfig` says it. Give its modes to what
+//! has to know, such as a clip player:
+//!
+//! ```
+//! use tutti_nodes_soundfont::tutti_voice_allocation::{Modes, VoiceConfig};
+//!
+//! let rules = VoiceConfig::default();
+//! // The instrument you make with `rules` acts on a General MIDI System On.
+//! assert!(matches!(rules.modes(), Modes::GeneralMidiWithOwnStart(..)));
+//! ```
+//!
 //! With no late page the output is exactly that of the bank loaded whole.
 //!
 //! A page that is late fades its voice to silence over 64 frames, and back once it arrives; the

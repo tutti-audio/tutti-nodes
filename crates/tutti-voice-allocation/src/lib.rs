@@ -108,7 +108,7 @@ pub use tutti_general_midi;
 pub use tutti_general_midi::channel::Role;
 pub use tutti_general_midi::key_based_instrument_control::Controls;
 pub use tutti_general_midi::mpe::Changes;
-pub use tutti_general_midi::receiver::Program;
+pub use tutti_general_midi::receiver::{Modes, Program};
 pub use tutti_general_midi::{chorus, reverb};
 pub use tutti_midi_receiver::ChannelSettings;
 pub use tutti_midi_receiver::NoteControl;

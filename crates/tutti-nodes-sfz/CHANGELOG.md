@@ -9,3 +9,4 @@
 - After Reset All Controllers a 14-bit controller and its LSB read as the pair's value, not each as 7 bits.
 - A silent input (Active Sensing) lets CC 65, 67 and 68 go too, with the pedals.
 - A key struck a fifth time while still down leaves the first strike's voices at their key's pitch.
+- `SfzConfig::MODES` says the modes of the instrument, and `Modes` is re-exported.

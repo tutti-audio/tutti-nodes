@@ -8,7 +8,7 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_midi1::U14;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::system::{self, RealTime};
-use tutti_nodes_sfz::{SfzConfig, SfzNode};
+use tutti_nodes_sfz::{Modes, SfzConfig, SfzNode};
 use tutti_ump::midi2::{
     Attribute, BendValue, ChannelVoice, ControlValue, PerNoteManagement, Pitch,
     RegisteredPerNoteController, Velocity,
@@ -361,6 +361,7 @@ fn a_general_midi_system_on_leaves_the_tuning() {
 /// level, its tuning and the Master Volume.
 #[test]
 fn a_general_midi_system_message_changes_nothing() {
+    assert!(matches!(SfzConfig::MODES, Modes::Own(..)));
     // General MIDI 2's square law: the square of the value's share of the largest.
     let volume = (f64::from(0x2000) / 16_383.0).powi(2);
     for system in [0x01, 0x03, 0x02] {

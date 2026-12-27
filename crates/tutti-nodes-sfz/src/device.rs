@@ -3,16 +3,16 @@
 //! notes the node's voices sound.
 //!
 //! The pedals and modes are the file's, so the receiver keeps them and applies none
-//! ([`PedalsAndModes::Keep`]). The device is no General MIDI one: it reads no GM System message.
+//! ([`SfzConfig::MODES`]). The device is no General MIDI one: it reads no GM System message.
 
 use core::num::NonZeroUsize;
 
 use tutti_general_midi::mpe::{Changes, Receiver};
-use tutti_general_midi::receiver::{Config, InitializedMode, Modes};
+use tutti_general_midi::receiver::Config;
 use tutti_midi_receiver::{Event, NoteControl, NoteEvent, Receiver as ChannelVoices};
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::{self, NoteNumber};
-use tutti_midi1::receiver::{Event as NoteRule, PedalsAndModes};
+use tutti_midi1::receiver::Event as NoteRule;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_mpe::Zones;
 use tutti_sfz::{NoteRecord, Selector, Tuning};
@@ -23,6 +23,7 @@ use tutti_universal_sysex::device_control::master::Master;
 use tutti_universal_sysex::tuning::{Capacity, KeyTable};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
+use crate::SfzConfig;
 use crate::room::Room;
 
 /// A full Per-Note Pitch Bend until RPN 00/07 says otherwise: the instruments' allocator's.
@@ -157,7 +158,7 @@ impl Device {
             PER_NOTE_BEND_RANGE,
             Capacity::DEFAULT,
         )
-        .with_modes(Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep))
+        .with_modes(SfzConfig::MODES)
         .with_device(device);
         let receiver = Receiver::new(group, config).with_initialized_layout(zones);
         let places = notes.saturating_add(Selector::WAITING).get();

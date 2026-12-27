@@ -8,6 +8,7 @@
 - A Member Channel of an MPE zone has its bend in each of its notes, not in `channel_pitch`, which has its tuning alone.
 - An allocator keeps `polyphony + 128` notes; keys past them are counted in `losses`.
 - An allocator reads NRPN (SoundFont's generators are set by it).
+- `VoiceConfig::modes` says what an instrument of those rules does with General MIDI.
 - A MIDI 2.0 Note On at velocity 0 starts its voice at velocity 0, not 1: the instrument's velocity curve says how the softest note sounds.
 - The crate is `tutti-voicing` of tutti-midi under its new name.
 - `MasterGain` and `master_gain` are gone: `master` gives the levels, and the instrument applies them.

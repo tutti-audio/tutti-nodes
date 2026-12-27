@@ -18,8 +18,8 @@ use tutti_universal_sysex::tuning::{
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, general_information, gm, universal};
 use tutti_voice_allocation::{
-    ChannelSettings, DeviceId, Patch, Role, Strike, VoiceAllocator, VoiceCommand, VoiceConfig,
-    VoiceSpec,
+    ChannelSettings, DeviceId, Modes, Patch, Role, Strike, VoiceAllocator, VoiceCommand,
+    VoiceConfig, VoiceSpec,
 };
 
 fn control_change(n: u8, value7: u32) -> ChannelVoice {
@@ -242,4 +242,23 @@ fn a_dump_request_for_this_device_is_answered() {
         ))
     ));
     assert_eq!(ask(&mut core, OWN), None);
+}
+
+/// What [`VoiceConfig::modes`] says of General MIDI is what the allocator does: a System On
+/// returns a controller to the start unless the modes are the device's own alone.
+#[test]
+fn a_general_midi_system_on_does_what_the_modes_say() {
+    let rules = VoiceConfig::default();
+    let acts = !matches!(rules.modes(), Modes::Own(..));
+    let mut core = VoiceAllocator::new(rules);
+    let volume = ControllerNumber::CHANNEL_VOLUME;
+    let start = core.channel(MidiChannel::MIN).controller(volume);
+    let change = ChannelVoice::control_change(volume, ControlValue::MAX);
+    receive(&mut core, 0, change);
+    let system_on = general_midi(gm::Mode::Level2SystemOn);
+    apply_universal(&mut core, ALL, system_on);
+    assert_eq!(
+        core.channel(MidiChannel::MIN).controller(volume) == start,
+        acts
+    );
 }

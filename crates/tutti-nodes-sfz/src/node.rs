@@ -7,7 +7,9 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
+use tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode};
+use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
 use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
@@ -141,6 +143,24 @@ pub struct SfzConfig {
     /// temperament for every key. A table is built from pitches by [`KeyTable::from_pitches`].
     /// [Tuning](SfzNode#tuning) says what keeps it and what replaces it.
     pub tuning: Option<KeyTable>,
+}
+
+impl SfzConfig {
+    /// The modes of an SFZ instrument, whatever its configuration: its own and no General MIDI,
+    /// with the pedals and Channel Mode messages kept and applied by the file's rules. The
+    /// node's receiver is built with them.
+    ///
+    /// Give them to what has to know what the instrument behind it does, such as a clip player.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::{Modes, SfzConfig};
+    ///
+    /// // A General MIDI System On is ignored.
+    /// assert!(matches!(SfzConfig::MODES, Modes::Own(..)));
+    /// ```
+    pub const MODES: Modes = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
 }
 
 impl Default for SfzConfig {

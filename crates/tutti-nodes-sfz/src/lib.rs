@@ -218,6 +218,9 @@ pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
 pub use tutti_buffers;
 /// The sample types a sampler plays through, re-exported.
 pub use tutti_dsp_sample;
+/// The modes and rules of General MIDI, re-exported.
+pub use tutti_general_midi;
+pub use tutti_general_midi::receiver::Modes;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
