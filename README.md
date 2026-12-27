@@ -19,8 +19,8 @@ A part is called a *node*. Nodes live in an audio graph, from [tutti-graph](http
 [dependencies]
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "7359f9da00ae0102a8dfcbe2386c6df0af930713" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "1abac986f9b3b7e860d2b5729c21b6efb1ebfd86" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "904b8f5c8c208befd5711492754c29d9c914fc47" }
 ```
 
 Each `rev` must be the one in this repository's [`Cargo.toml`](Cargo.toml), or Cargo builds two copies of a crate whose types do not match.

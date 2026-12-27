@@ -446,7 +446,7 @@ impl Device {
         let told = [channel, manager].into_iter().any(|each| {
             let settings = channels.channel(each);
             settings
-                .last_told(ControllerNumber::SOUND_CONTROLLER_5)
+                .last_received(ControllerNumber::SOUND_CONTROLLER_5)
                 .is_some()
         });
         Some(Zoned {

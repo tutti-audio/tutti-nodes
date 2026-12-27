@@ -4,6 +4,8 @@
 mod filter;
 mod oscillator;
 
+use std::sync::Arc;
+
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::{Lerp, Ramp};
 use tutti_dsp_noise::Noise;
@@ -522,7 +524,8 @@ fn between(from: f64, to: f64, frame: usize) -> f64 {
 /// into both filters of a unison, 3 dB down in each.
 #[derive(Clone, Debug)]
 pub struct SubtractiveVoice<F: VoiceFilter> {
-    controls: SubtractiveControls<F>,
+    /// Shared by the voices, so that the number of controls does not make a voice larger.
+    controls: Arc<SubtractiveControls<F>>,
     filter: F,
     rate: SampleRate,
     pitch: GlidingPitch,
@@ -661,7 +664,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             fresh: true,
             states: Default::default(),
             strip: ChannelStrip::new(rate),
-            controls: controls.clone(),
+            controls: Arc::new(controls.clone()),
         };
         (voice, controls)
     }
