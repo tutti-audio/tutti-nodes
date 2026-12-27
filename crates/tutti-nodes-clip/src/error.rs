@@ -1,7 +1,7 @@
 //! [`ClipError`].
 
 use tutti_buffers::ChannelCount;
-use tutti_dsp_sample::{BandLimitError, ReadRate};
+use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
 use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
@@ -35,6 +35,12 @@ pub enum ClipError {
         /// The session's.
         session: SampleRate,
     },
+    /// The audio cannot be laid out, for example because it is empty or too long.
+    ///
+    /// [`set`](crate::ClipHandle::set) does not return this. It is for a program that makes the
+    /// [`SampleLayout`](tutti_dsp_sample::SampleLayout) as a part of setting the clip.
+    #[error("the audio cannot be laid out: {0}")]
+    Audio(#[from] LayoutError),
     /// The layout is of a sample of another length than the audio.
     #[error("a layout of {layout} frames does not fit audio of {audio}")]
     Layout {

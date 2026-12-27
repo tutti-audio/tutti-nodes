@@ -96,3 +96,11 @@ fn a_value_checked_for_a_higher_speed_is_refused() {
     let value = streamed(1_000, 4.0).check(at_speed(1_000, 3.0)).unwrap();
     streamed(1_000, 2.0).set_checked(value);
 }
+
+#[test]
+fn maps_with_the_same_segments_are_equal() {
+    let map = |speed| at_speed(100, speed).map().cloned();
+    assert_eq!(map(1.0), map(1.0));
+    assert_ne!(map(1.0), map(2.0));
+    assert_ne!(map(1.0), Some(beat_map(1.0).into()));
+}

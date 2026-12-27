@@ -156,7 +156,7 @@ impl<F: Float> fmt::Debug for ClipAudio<F> {
 /// assert!(matches!(map, ClipMap::Beats(_)));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClipMap {
     /// Over seconds from the clip's start, by the tempo map in force: the source plays at the
