@@ -8,17 +8,13 @@ use tutti_graph_node::{
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::sender::Record;
 use tutti_ump::translation::Translation;
-use tutti_ump::{Message, Ump, byte_stream};
+use tutti_ump::{Message, Midi1Messages, Ump};
 use tutti_units::Losses;
 
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, releases};
 use tutti_param::Controls;
-
-/// The most MIDI 1.0 messages one MIDI 2.0 message becomes: the four Control Changes of a
-/// Registered or Assignable Controller (M2-104 Appendix D.2.3).
-const MOST_MESSAGES: u32 = 4;
 
 /// Translates MIDI 2.0 messages to MIDI 1.0, for gear that only speaks the older version.
 ///
@@ -44,7 +40,7 @@ const MOST_MESSAGES: u32 = 4;
 ///
 /// # Ports
 ///
-/// One event input and one event output, with room for four events for each input event.
+/// One event input and one event output, with room for five events for each input event.
 ///
 /// # Latency, tail and idle
 ///
@@ -168,7 +164,7 @@ impl<F: Float> Node<F> for ToMidi1 {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Declaration::new();
         let input = ports.event_input();
-        let rate = RelativeRate::new(FixedRate::ZERO).with_term(input, MOST_MESSAGES);
+        let rate = RelativeRate::new(FixedRate::ZERO).with_term(input, Midi1Messages::MAX as u32);
         let output = ports.event_output(rate);
         let sent = keep_for(&mut ports, self.capacity);
         let processor = ToMidi1Processor {
@@ -201,14 +197,9 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
                 refused += u64::from(!taken);
             };
             match packet.decode() {
-                Ok(message @ Message::Midi2ChannelVoice(address, _)) => {
-                    match message.to_midi1(extremes) {
-                        // Each is one whole channel voice message, so each is read.
-                        Ok(messages) => messages
-                            .filter_map(|bytes| {
-                                byte_stream::parse_exact(address.group, bytes.as_slice())
-                            })
-                            .for_each(|message| send(Ump::from(message))),
+                Ok(message @ Message::Midi2ChannelVoice(..)) => {
+                    match message.to_midi1_messages(extremes) {
+                        Ok(messages) => messages.for_each(|message| send(Ump::from(message))),
                         Err(_) => untranslatable += 1,
                     }
                 }
