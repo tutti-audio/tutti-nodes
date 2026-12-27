@@ -224,12 +224,11 @@ impl Device {
     /// The channels a Control Change of `channel` is of: itself, and from a Manager Channel
     /// every channel of its zone.
     pub(crate) fn zone_of(&self, channel: MidiChannel) -> Set<MidiChannel> {
-        if self.manager(channel) != Some(channel) {
+        let zone = self.channels().managed_by(channel);
+        if zone.is_empty() {
             return Set::from([channel]);
         }
-        MidiChannel::all()
-            .filter(|&each| self.manager(each) == Some(channel))
-            .collect()
+        zone
     }
 
     /// A MIDI 1.0 message as its MIDI 2.0 one, `None` for part of a sequence that is not

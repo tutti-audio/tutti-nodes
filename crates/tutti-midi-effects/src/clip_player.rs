@@ -6,9 +6,9 @@ use core::ops::Range;
 use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::Ump;
 use tutti_units::{Frame, Losses};
-use tutti_universal_sysex::tuning::Capacity;
+use tutti_universal_sysex::tuning::{self, Capacity};
 
-use crate::chase::{Budget, Chase, Progress, waits_for_tunings};
+use crate::chase::{Budget, Chase, Progress};
 use crate::clip::ClipTimeline;
 use crate::reading::default_modes;
 use tutti_general_midi::receiver::Modes;
@@ -514,7 +514,7 @@ impl ClipPlayer {
         let position = transport.position_at(span.start).beat;
         let tunings_to_come = self.chase.progress() == Progress::Tunings;
         while let Some(&(beat, packet)) = clip.packets().get(self.cursor) {
-            if tunings_to_come && waits_for_tunings(packet) {
+            if tunings_to_come && tuning::may_use_program(packet) {
                 break;
             }
             let at = if beat <= position {

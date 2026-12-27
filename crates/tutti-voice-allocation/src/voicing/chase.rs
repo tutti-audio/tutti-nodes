@@ -1,7 +1,5 @@
 //! The messages that bring another receiver to this one's state, and the translation of MIDI 1.0.
 
-use core::ops::ControlFlow;
-
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
@@ -48,15 +46,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// allocator.chase(Group::MIN, |_packet| packets += 1);
     /// assert!(packets <= VoiceAllocator::chase_messages(VoiceConfig::default()));
     /// ```
-    pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        let mut told = Checkpoint::new(self.receiver.general_midi().config())
-            .with_initialized_layout(self.layout_at_power_up);
-        let mut cursor = ChaseCursor::default().with_group(group);
-        // The record has this receiver's room, and the walk breaks nowhere.
-        let _ = self.receiver.chase_paced(&mut told, &mut cursor, |packet| {
-            emit(packet);
-            ControlFlow::Continue(())
-        });
+    pub fn chase(&self, group: Group, emit: impl FnMut(Ump)) {
+        self.receiver.chase_in(group, emit);
     }
 
     /// Reads a MIDI 1.0 channel message as the MIDI 2.0 message [`receive`](Self::receive) takes.

@@ -100,7 +100,7 @@ use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::key_based_instrument_control::Controls;
-use tutti_general_midi::mpe::{Changes, ChaseCursor, Checkpoint, Receiver};
+use tutti_general_midi::mpe::{Changes, Receiver};
 use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2, Modes, Program};
 use tutti_general_midi::{INITIAL_VALUES, chorus, portamento_time, reverb};
 use tutti_midi_receiver::{
@@ -248,9 +248,6 @@ pub struct VoiceAllocator<L = Zones> {
     /// and is, the per-note controllers, the tuning programs and the Master
     /// settings, each note known by its strike's id.
     receiver: Receiver<NoteId, L>,
-    /// What the last message [`receive`](Self::receive) read reaches.
-    /// The zones the receiver starts in, which a chase's record starts in too.
-    layout_at_power_up: Option<L>,
     /// The events of the message being read.
     received: Vec<Event<NoteId>>,
     /// What that message changed.
@@ -300,7 +297,6 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
         Self {
             rules: self.rules,
             receiver: self.receiver.clone(),
-            layout_at_power_up: self.layout_at_power_up,
             received: Vec::with_capacity(self.received.capacity()),
             changes: self.changes,
             device_reset: self.device_reset,
@@ -377,7 +373,6 @@ impl<L: Layout> VoiceAllocator<L> {
         let events = Receiver::<NoteId, L>::max_events(&config);
         Self {
             receiver,
-            layout_at_power_up: layout,
             received: Vec::with_capacity(events),
             changes: Changes::default(),
             device_reset: false,

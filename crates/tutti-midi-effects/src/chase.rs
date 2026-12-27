@@ -7,9 +7,6 @@ use core::ops::ControlFlow;
 
 use tutti_general_midi::mpe::{self, ChaseCursor};
 use tutti_general_midi::receiver::Modes;
-use tutti_midi1::channel_voice;
-use tutti_midi1::parameter_number::Rpn;
-use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::stream::Protocol;
 use tutti_ump::{Form, Group, Message, Ump};
 use tutti_universal_sysex::tuning::Capacity;
@@ -135,28 +132,6 @@ pub(crate) struct Chase {
     open: bool,
     /// The packets of a stop that the output refused.
     refused: u64,
-}
-
-/// Whether `packet`, an event of the clip, may depend on a tuning program that is yet to be
-/// sent, or write one that would then be written over: a System Exclusive message, a tuning
-/// selection, or a MIDI 1.0 Data Entry, which may be one.
-pub(crate) fn waits_for_tunings(packet: Ump) -> bool {
-    match packet.decode() {
-        Ok(Message::SysEx7(..)) => true,
-        Ok(Message::Midi1ChannelVoice(
-            _,
-            channel_voice::Message::ControlChange { controller, .. },
-        )) => matches!(controller.get(), 6 | 38 | 96 | 97),
-        Ok(Message::Midi2ChannelVoice(
-            _,
-            ChannelVoice::RegisteredController { controller, .. }
-            | ChannelVoice::RelativeRegisteredController { controller, .. },
-        )) => matches!(
-            controller,
-            Rpn::TUNING_PROGRAM_SELECT | Rpn::TUNING_BANK_SELECT
-        ),
-        _ => false,
-    }
 }
 
 impl Told {

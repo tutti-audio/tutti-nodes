@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_general_midi::effect_send;
 use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
-use tutti_general_midi::pan::stereo_position_from_steps;
+use tutti_general_midi::pan::stereo_position_from_msb;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
 use tutti_soundfont::{
     Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, Playhead, RegionId, Strike, Voice,
@@ -361,9 +361,7 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
         value.map(|value| Normalized::clamped(effect_send::level(value.into()).get()))
     };
     let pan = controls.pan.map_or(Bipolar::NEUTRAL, |value| {
-        // A 7-bit value is the 14-bit one with a zero LSB.
-        let position = stereo_position_from_steps(f64::from(value.get()) * 128.0);
-        Bipolar::clamped(position.get())
+        Bipolar::clamped(stereo_position_from_msb(value).get())
     });
     // The LFO swings the level either side of the middle by half of what it takes away, in
     // decibels, and the gain is moved down by as much, so the top of the swing is the note.
