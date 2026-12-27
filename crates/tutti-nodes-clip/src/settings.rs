@@ -2,7 +2,7 @@
 
 use crate::check::{ReadRequirements, VocoderReadRange};
 use crate::error::ClipError;
-use crate::processor::AHEAD;
+use crate::processor::COMPOSE_AHEAD_FRAMES;
 use tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, Transients, WindowLength};
 use tutti_units::{SampleRate, Samples};
 
@@ -20,7 +20,7 @@ const VOCODER_SPEED_RANGE: (f64, f64) = (0.25, 4.0);
 /// the first output composed ahead reach, a margin past them, and a window and three hops more.
 pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
     let margin = window + 2 * hop;
-    speed * (AHEAD + window / 2 + margin + window) + window + 3 * hop
+    speed * (COMPOSE_AHEAD_FRAMES + window / 2 + margin + window) + window + 3 * hop
 }
 
 /// How the vocoder of a clip that keeps its pitch ([`ClipPitch::Kept`](crate::ClipPitch::Kept))
@@ -239,7 +239,7 @@ impl VocoderSettings {
     pub fn lead(&self, max_block: Samples) -> Samples {
         let (window, hop) = self.shape();
         // The frames that lie over the first output composed ahead.
-        let frames = (window + AHEAD - 2) / hop + 1;
+        let frames = (window + COMPOSE_AHEAD_FRAMES - 2) / hop + 1;
         // What the detector reads before them, at each speed a step takes a number of hops at.
         let detector = (1..=FASTEST)
             .map(|speed| {
@@ -249,7 +249,7 @@ impl VocoderSettings {
             })
             .max()
             .unwrap_or(0);
-        Samples::new((detector + frames) * hop + AHEAD + max_block.get())
+        Samples::new((detector + frames) * hop + COMPOSE_AHEAD_FRAMES + max_block.get())
     }
 
     /// What a vocoder built so reads beside a clip's path, looking for transients or not.

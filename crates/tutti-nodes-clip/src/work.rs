@@ -16,10 +16,10 @@ use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
 use crate::check::{LoadedAudio, PreparedConfig, PublishedConfig};
 use crate::config::ClipFloat;
-use crate::processor::{Roll, prepares_for};
+use crate::processor::{TransportRoll, transport_to_prepare_for};
 use crate::reopening::ReopeningSource;
 use crate::streamed::{READ_MARGIN_FRAMES, StoppedNeeds, StreamState};
-use crate::wanted::wanted;
+use crate::wanted::spans_read;
 
 /// What a streamed clip reads: its source at the graph's rate.
 pub(crate) type ResampledClipSource<F> = ResampledSource<F, ReopeningSource<F>>;
@@ -138,7 +138,9 @@ impl PlanInput<'_> {
         let end = Frame::new(u64::MAX);
         let jump = transport
             .spans(from..end)
-            .find(|(_, then)| Roll::of(then).is_some_and(|roll| Some(roll) != Roll::of(now)))
+            .find(|(_, then)| {
+                TransportRoll::of(then).is_some_and(|roll| Some(roll) != TransportRoll::of(now))
+            })
             .map(|(span, then)| (then, then.position_at(span.start).beat));
         let cues = cues.iter().map(|beat| (now, *beat));
         for (then, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
@@ -150,7 +152,7 @@ impl PlanInput<'_> {
             };
             let mut spans = Vec::new();
             if let Ok(there) = then.clone().with_playback(playing) {
-                wanted(&there, clip, 0..self.jump_margin_frames, &mut spans);
+                spans_read(&there, clip, 0..self.jump_margin_frames, &mut spans);
             }
             targets.push(spans);
         }
@@ -177,7 +179,7 @@ impl PlanInput<'_> {
             let playing = Playback::Playing { since, from };
             now.clone().with_playback(playing).ok()
         };
-        let next = prepares_for(transport, Frame::new(from));
+        let next = transport_to_prepare_for(transport, Frame::new(from));
         // What a stopped transport's play reads first is planned first: the margin from its place,
         // or the lookahead where that is shorter. The node is prepared once it has it.
         if transport.at(Frame::new(from)).roll_frame().is_none() {
@@ -187,24 +189,27 @@ impl PlanInput<'_> {
             let first =
                 since..since.saturating_add(self.jump_margin_frames.min(self.lookahead_frames));
             match next.roll_frame() {
-                Some(_) => wanted(next, clip, first, spans),
+                Some(_) => spans_read(next, clip, first, spans),
                 None => play(next, Frame::new(from))
-                    .map_or(to, |rolls| wanted(&rolls, clip, first, spans)),
+                    .map_or(to, |rolls| spans_read(&rolls, clip, first, spans)),
             };
         }
         let first = spans.len();
         for (span, now) in transport.spans(Frame::new(from)..Frame::new(to)) {
             let (start, end) = (span.start.get(), span.end.get());
             if now.roll_frame().is_some() {
-                let reached = wanted(now, clip, start..end, spans);
+                let reached = spans_read(now, clip, start..end, spans);
                 if reached < end {
                     return (reached, first);
                 }
-            } else if prepares_for(transport, span.start).roll_frame().is_none() {
+            } else if transport_to_prepare_for(transport, span.start)
+                .roll_frame()
+                .is_none()
+            {
                 // It stays stopped.
                 let last = transport.at(Frame::new(u64::MAX));
                 let reached = play(last, span.start)
-                    .map_or(to, |rolls| wanted(&rolls, clip, start..to, spans));
+                    .map_or(to, |rolls| spans_read(&rolls, clip, start..to, spans));
                 return (reached, first);
             }
         }
@@ -248,16 +253,16 @@ impl<F: ClipFloat> ClipWork<F> {
 
     /// Returns whether something has changed that the last plan did not know.
     fn is_plan_outdated(&mut self) -> bool {
-        let Some(planned) = &self.last_plan else {
+        let Some(last_plan) = &self.last_plan else {
             return true;
         };
         let parts = &mut self.parts;
-        !planned.is_of_transport(&parts.transport.current())
-            || parts.values.peek(|value| value.config_version) != planned.config_version
+        !last_plan.is_of_transport(&parts.transport.current())
+            || parts.values.peek(|value| value.config_version) != last_plan.config_version
             || parts
                 .cues
                 .peek_with_generation(|_, generation| generation.get())
-                != planned.cues_generation
+                != last_plan.cues_generation
             || parts.frames_not_loaded.get().get() != self.not_loaded_seen
     }
 
@@ -277,7 +282,7 @@ impl<F: ClipFloat> ClipWork<F> {
         // The plan is kept while the transport, the value and the window stay. Stopped with
         // nothing queued, it reads the same from any frame.
         let start = (!stopped || now.next_change().is_some()).then_some(from);
-        let aim = PlanInput {
+        let input = PlanInput {
             transport: &transport,
             rate: self.parts.rate,
             lookahead_frames: self.parts.lookahead_frames,
@@ -285,32 +290,32 @@ impl<F: ClipFloat> ClipWork<F> {
         };
         let cues = &mut self.parts.cues;
         let needed = &self.parts.stopped_needs;
-        let (planned, covered) = (&self.last_plan, &mut self.sent_until);
+        let (last_plan, covered) = (&self.last_plan, &mut self.sent_until);
         let (spans, targets) = (&mut self.planned_spans, &mut self.jump_target_spans);
         let (window_of_spans, first) = (&mut self.planned_extent, &mut self.stopped_span_count);
         let (number, cue_generation) = self.parts.values.peek(|value| {
             cues.peek_with_generation(|cues, generation| {
                 let generation = generation.get();
-                let same = planned.as_ref().is_some_and(|planned| {
-                    planned.is_of_transport(&transport)
-                        && planned.config_version == value.config_version
-                        && planned.stopped == stopped
+                let same = last_plan.as_ref().is_some_and(|last_plan| {
+                    last_plan.is_of_transport(&transport)
+                        && last_plan.config_version == value.config_version
+                        && last_plan.stopped == stopped
                 });
                 if !same {
                     *covered = None;
                 }
                 // New cues, and a queued change that has come, change the targets and nothing of
                 // what is about to sound.
-                let aimed = same
-                    && planned.as_ref().is_some_and(|planned| {
-                        planned.cues_generation == generation && planned.change_count == changes
+                let same_targets = same
+                    && last_plan.as_ref().is_some_and(|last_plan| {
+                        last_plan.cues_generation == generation && last_plan.change_count == changes
                     });
                 let clip = value.clip.as_ref();
-                if !aimed {
-                    aim.jump_targets(clip, cues, node, targets);
+                if !same_targets {
+                    input.jump_targets(clip, cues, node, targets);
                 }
                 if !same || window_of_spans.0 != start {
-                    let (to, needs) = aim.plan_reads(clip, from, spans);
+                    let (to, needs) = input.plan_reads(clip, from, spans);
                     *window_of_spans = (start, to - from);
                     *first = needs;
                 }
@@ -453,7 +458,7 @@ impl<F: ClipFloat> BackgroundWork for ClipWork<F> {
         let playing = self
             .last_plan
             .as_ref()
-            .is_some_and(|planned| !planned.stopped);
+            .is_some_and(|last_plan| !last_plan.stopped);
         let wait = match self.next_step {
             NextStep::Soon => NO_ROOM_INTERVAL,
             _ if playing => CHECK_INTERVAL_PLAYING,

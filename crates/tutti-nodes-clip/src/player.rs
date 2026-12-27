@@ -21,10 +21,10 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 
 /// The most frames read in one piece, and the length of an old side.
-const PIECE: usize = FADE_LENGTH.get();
+const RENDER_PIECE_FRAMES: usize = FADE_LENGTH.get();
 
 /// A trigger or release input at or above this is high.
-const HIGH: f64 = 0.5;
+const TRIGGER_THRESHOLD: f64 = 0.5;
 
 /// What a [`Player`] plays: audio, and the layout it is read by.
 ///
@@ -69,13 +69,13 @@ impl<F: Float> PlayerValue<F> {
 }
 
 /// A [`PlayerValue`] as the node reads it.
-struct Loaded<F: Float> {
+struct LoadedSound<F: Float> {
     audio: ClipAudio<F>,
     /// A reader at the start of the region, which a trigger copies.
     start: SampleReader,
     /// A reader of the whole file in the direction of play: what the old side of an end is read
     /// by, so that an end of the region inside the file fades.
-    whole: SampleReader,
+    whole_reader: SampleReader,
 }
 
 /// A preview player: audio in memory, started by a signal and not by the song.
@@ -157,7 +157,7 @@ pub struct Player<F: Float> {
     rate: SampleRate,
     channels: ChannelMap,
     speed: Param<PlaybackRate>,
-    values: Setting<Option<Loaded<F>>>,
+    values: Setting<Option<LoadedSound<F>>>,
     playing: Gauge<bool>,
 }
 
@@ -204,7 +204,7 @@ impl<F: Float> Player<F> {
 #[derive(Controls)]
 pub struct PlayerHandle<F: Float> {
     #[controls(skip)]
-    values: Setting<Option<Loaded<F>>>,
+    values: Setting<Option<LoadedSound<F>>>,
     #[controls(skip)]
     channels: ChannelMap,
     #[controls(skip)]
@@ -281,10 +281,10 @@ impl<F: Float> PlayerHandle<F> {
         let whole = SampleLayout::new(layout.frames())
             .and_then(|whole| whole.with_direction(layout.direction()))
             .map_err(|_| misfit)?;
-        Ok(self.values.set(Some(Loaded {
+        Ok(self.values.set(Some(LoadedSound {
             audio,
             start: SampleReader::new(layout),
-            whole: SampleReader::new(whole),
+            whole_reader: SampleReader::new(whole),
         })))
     }
 
@@ -353,14 +353,14 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
         ports.set_final_call(FixedRate::ZERO);
         let values = self.values.reader(cx);
         let channels = self.channels.channels();
-        let buffer = || vec![F::ZERO; channels.count() * PIECE].into_boxed_slice();
+        let buffer = || vec![F::ZERO; channels.count() * RENDER_PIECE_FRAMES].into_boxed_slice();
         let processor = PlayerProcessor {
             trigger,
             release,
             speed,
             output,
             values,
-            sound: Sound {
+            sound: PlayingVoice {
                 channels,
                 reader: None,
                 splice: Splice::new(channels),
@@ -381,7 +381,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
 
 /// What a player is playing, and the buffers it reads into. Every buffer is planar, at the
 /// stride of the frames it is used at.
-struct Sound<F: Float> {
+struct PlayingVoice<F: Float> {
     channels: ChannelCount,
     /// `None` while nothing plays.
     reader: Option<SampleReader>,
@@ -425,8 +425,8 @@ fn read<F: Float + SamplePoint<F>>(
     done.map_or(0, |read| read.frames.get())
 }
 
-impl<F: Float + SamplePoint<F>> Sound<F> {
-    /// Writes to `into` the [`PIECE`] frames `reader` goes on to give at the last speed.
+impl<F: Float + SamplePoint<F>> PlayingVoice<F> {
+    /// Writes to `into` the [`RENDER_PIECE_FRAMES`] frames `reader` goes on to give at the last speed.
     fn run_on(
         audio: &ClipAudio<F>,
         mut reader: SampleReader,
@@ -435,20 +435,27 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         channels: ChannelCount,
         into: &mut [F],
     ) {
-        read(audio, &mut reader, rate, &[offset; PIECE], channels, into);
+        read(
+            audio,
+            &mut reader,
+            rate,
+            &[offset; RENDER_PIECE_FRAMES],
+            channels,
+            into,
+        );
     }
 
-    /// Hands `self.side`, [`PIECE`] frames, to the splice as an old side.
+    /// Hands `self.side`, [`RENDER_PIECE_FRAMES`] frames, to the splice as an old side.
     fn join(&mut self, entry: Entry) {
         // The buffer is of the splice's width and of its length, which it refuses nothing of.
         if let Ok(old) = Planes::new(&self.side, self.channels) {
             let _ = self.splice.jump(old, entry);
         }
-        self.tail = PIECE;
+        self.tail = RENDER_PIECE_FRAMES;
     }
 
     /// Starts again from the start of `loaded`, on the next frame.
-    fn trigger(&mut self, loaded: &Loaded<F>) {
+    fn trigger(&mut self, loaded: &LoadedSound<F>) {
         match self.reader.take() {
             Some(reader) => Self::run_on(
                 &loaded.audio,
@@ -487,11 +494,11 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
     }
 
     /// Drops the reader: the old side reads on through the file from where it stopped.
-    fn finish(&mut self, loaded: &Loaded<F>) {
+    fn finish(&mut self, loaded: &LoadedSound<F>) {
         let Some(reader) = self.reader.take() else {
             return;
         };
-        let mut whole = loaded.whole.clone();
+        let mut whole = loaded.whole_reader.clone();
         whole.locate(reader.position());
         Self::run_on(
             &loaded.audio,
@@ -507,7 +514,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
     /// Writes the frames `span` of `out`, no event among them.
     fn render(
         &mut self,
-        loaded: Option<&Loaded<F>>,
+        loaded: Option<&LoadedSound<F>>,
         offsets: &[F],
         span: Range<usize>,
         out: &mut PlanesMut<'_, F>,
@@ -515,7 +522,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         let width = self.channels.count();
         let mut at = span.start;
         while at < span.end {
-            let len = PIECE.min(span.end - at);
+            let len = RENDER_PIECE_FRAMES.min(span.end - at);
             let side = &mut self.side[..width * len];
             let Some((loaded, reader)) = loaded.zip(self.reader.as_mut()) else {
                 side.fill(F::ZERO);
@@ -560,8 +567,8 @@ struct PlayerProcessor<F: Float> {
     release: AudioInput,
     speed: Control<PlaybackRate>,
     output: AudioOutput,
-    values: Published<Option<Loaded<F>>>,
-    sound: Sound<F>,
+    values: Published<Option<LoadedSound<F>>>,
+    sound: PlayingVoice<F>,
     trigger_high: bool,
     release_high: bool,
     playing: GaugeWriter<bool>,
@@ -572,7 +579,7 @@ fn rose<F: Float>(high: &mut bool, level: F) -> bool {
     let level: f64 = level.into();
     let was = *high;
     if !level.is_nan() {
-        *high = level >= HIGH;
+        *high = level >= TRIGGER_THRESHOLD;
     }
     *high && !was
 }
@@ -615,7 +622,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
             }
             sound.render(loaded, offsets, done..frames, &mut out);
             if let Some((loaded, reader)) = loaded.zip(sound.reader.as_ref()) {
-                Sound::run_on(
+                PlayingVoice::run_on(
                     &loaded.audio,
                     reader.clone(),
                     sound.rate,
@@ -640,7 +647,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
         self.playing.set(false);
         let mut out = io.audio_output(self.output);
         let frames = out.frames().get();
-        let faded = frames.min(PIECE);
+        let faded = frames.min(RENDER_PIECE_FRAMES);
         let width = self.sound.channels.count();
         for c in 0..width {
             out.plane_mut(c).fill(F::ZERO);
@@ -648,7 +655,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
         for c in 0..width {
             let side = &mut self.sound.side[c * faded..(c + 1) * faded];
             if self.sound.reader.is_some() {
-                side.copy_from_slice(&self.sound.ahead[c * PIECE..][..faded]);
+                side.copy_from_slice(&self.sound.ahead[c * RENDER_PIECE_FRAMES..][..faded]);
             } else {
                 side.fill(F::ZERO);
             }

@@ -65,7 +65,7 @@ impl<F: Float> ClipAudio<F> {
     }
 
     /// Whether `other` is the same buffer, not an equal one.
-    pub(crate) fn same(&self, other: &Self) -> bool {
+    pub(crate) fn is_same_audio(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Float(a), Self::Float(b)) => Arc::ptr_eq(a, b),
             (Self::I16(a), Self::I16(b)) => Arc::ptr_eq(a, b),

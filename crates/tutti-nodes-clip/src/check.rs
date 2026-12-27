@@ -15,9 +15,9 @@ use tutti_units::{Beat, BeatDuration, Frame, SampleRate, SampleSpan, Samples, Se
 
 use crate::config::{ClipConfig, ClipPitch, ClipSound, SoundKind, rescale_layout};
 use crate::error::ClipError;
-use crate::level::Level;
-use crate::place::{SHORTEST_SEGMENT, beat_segment_frames};
-use crate::processor::AHEAD;
+use crate::level::GainEnvelope;
+use crate::place::{MIN_SEGMENT_FRAMES, beat_segment_frames};
+use crate::processor::COMPOSE_AHEAD_FRAMES;
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
 
 /// What a processor reads from: loaded audio, or `None` for the pages of a source.
@@ -77,10 +77,11 @@ impl VocoderReadRange {
     /// The source past the path of a frame that is read before it sounds.
     pub(crate) fn frames_after(self, rate: f64) -> i128 {
         if !self.has_transient_detector {
-            return self.frames_each_side(rate) + Self::to_fixed_point(rate * AHEAD as f64);
+            return self.frames_each_side(rate)
+                + Self::to_fixed_point(rate * COMPOSE_AHEAD_FRAMES as f64);
         }
         let margin = self.window + 2 * self.hop;
-        let past = (AHEAD + self.window / 2 + margin) as f64;
+        let past = (COMPOSE_AHEAD_FRAMES + self.window / 2 + margin) as f64;
         Self::to_fixed_point(rate * past + 2.0 * self.hop as f64)
     }
 }
@@ -121,9 +122,9 @@ pub(crate) struct PreparedConfig<F: Float, A = LoadedAudio<F>> {
     pub(crate) length: Option<BeatDuration>,
     pub(crate) map: Option<ClipMap>,
     /// The source time of the region's start, which a clip with no map starts at.
-    pub(crate) origin: f64,
+    pub(crate) region_start_seconds: f64,
     pub(crate) band_limit: Option<Arc<BandLimit<F>>>,
-    pub(crate) level: Level,
+    pub(crate) envelope: GainEnvelope,
     /// The slowest and fastest speeds the node reads at.
     pub(crate) speeds: (f64, f64),
     /// What a vocoder over the clip reads beside its path, `None` for a clip read directly.
@@ -334,9 +335,9 @@ pub(crate) fn prepare_config<F: Float, A>(
         start: config.start,
         length: config.length,
         map: config.map.clone(),
-        origin: first as f64 / session.get(),
+        region_start_seconds: first as f64 / session.get(),
         band_limit: checked.band_limit.clone(),
-        level: Level::new(config.gain, config.fade_in, config.fade_out, session.get()),
+        envelope: GainEnvelope::new(config.gain, config.fade_in, config.fade_out, session.get()),
         speeds: checked.requirements.speeds,
         vocoder_read_range: checked.requirements.vocoder_read_range,
     }
@@ -381,7 +382,7 @@ fn fastest_speed<F: Float>(
             }
             fastest = fastest.max(speed);
         }
-        match frames.filter(|frames| *frames < SHORTEST_SEGMENT - 1e-6) {
+        match frames.filter(|frames| *frames < MIN_SEGMENT_FRAMES - 1e-6) {
             Some(frames) => Err(ClipError::ShortSegment {
                 segment,
                 frames: SampleSpan::clamped(frames),

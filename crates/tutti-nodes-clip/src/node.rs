@@ -17,8 +17,10 @@ use crate::check::LoadedAudio;
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
 use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_controls_cell};
 use crate::error::ClipError;
-use crate::material::{Material, Memory, Paged};
-use crate::processor::{ClipProcessor, Direct, Engine, Playing, Sleep, Voice};
+use crate::material::{AudioInMemory, AudioInPages, FrameSource};
+use crate::processor::{
+    ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, SplicedOutput, WakeCondition,
+};
 use crate::streamed::{READ_MARGIN_FRAMES, StreamCapacity};
 use crate::work::{ClipWork, ClipWorkParts};
 
@@ -173,8 +175,8 @@ impl<F: ClipFloat> Clip<F> {
         material: M,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError>
     where
-        M: Material<F, Audio = LoadedAudio<F>>,
-        E: Engine<F, M>,
+        M: FrameSource<F, Audio = LoadedAudio<F>>,
+        E: ClipRenderer<F, M>,
     {
         let controls = &*self.controls;
         let in_use = || PrepareError::failed(ClipError::InUse);
@@ -195,17 +197,17 @@ impl<F: ClipFloat> Clip<F> {
         let processor = ClipProcessor {
             values,
             transport,
-            node: Playing {
+            playback: ClipPlayback {
                 engine,
                 output,
                 material,
                 content,
                 place,
-                voice: Voice::new(controls.channels.channels()),
+                voice: SplicedOutput::new(controls.channels.channels()),
                 out_of_range,
                 other_rate,
                 prepared,
-                sleep: Sleep::UNTIL_NEWS,
+                sleep: WakeCondition::UNTIL_PUBLICATION,
             },
         };
         controls
@@ -220,7 +222,7 @@ impl<F: ClipFloat> Clip<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
         config: &ClipConfig<F>,
-    ) -> Result<Paged<F>, PrepareError> {
+    ) -> Result<AudioInPages<F>, PrepareError> {
         let controls = &*self.controls;
         let SoundKind::Streamed(sound, capacity) = &config.sound.kind else {
             unreachable!("the caller has matched a streamed sound");
@@ -269,16 +271,16 @@ impl<F: ClipFloat> Clip<F> {
             self.work = Some(work);
             None
         };
-        Ok(Paged {
+        Ok(AudioInPages {
             pages,
-            at,
-            page,
-            window: layout.lookahead_frames,
-            missing: starved,
-            notify: notifier,
-            state: Arc::clone(&controls.stream_state),
-            work: kept,
-            needed: cx.reader(&needed),
+            node_position: at,
+            page_frames: page,
+            lookahead_frames: layout.lookahead_frames,
+            not_loaded_counter: starved,
+            work_notifier: notifier,
+            stream_state: Arc::clone(&controls.stream_state),
+            own_work: kept,
+            stopped_needs: cx.reader(&needed),
         })
     }
 }
@@ -352,15 +354,15 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
         self.work = None;
         let config = self.controls.config();
         match (config.pitch, config.sound.is_streamed()) {
-            (ClipPitch::FollowsSpeed(_), false) => self.build(cx, Direct, Memory),
+            (ClipPitch::FollowsSpeed(_), false) => self.build(cx, DirectRenderer, AudioInMemory),
             (ClipPitch::FollowsSpeed(_), true) => {
                 let paged = self.paged_material(cx, &config)?;
-                self.build(cx, Direct, paged)
+                self.build(cx, DirectRenderer, paged)
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), false) => {
                 let engine = self.new_vocoder(cx, &settings)?;
-                self.build(cx, engine, Memory)
+                self.build(cx, engine, AudioInMemory)
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {
@@ -386,11 +388,11 @@ impl<F: ClipFloat> Clip<F> {
         &self,
         cx: &mut PrepareContext<'_>,
         settings: &crate::settings::VocoderSettings,
-    ) -> Result<crate::vocoded::Vocoded<F>, PrepareError> {
+    ) -> Result<crate::vocoded::VocoderRenderer<F>, PrepareError> {
         let Some(late) = self.controls.unprepared_starts.reopen() else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
-        Ok(crate::vocoded::Vocoded::new(
+        Ok(crate::vocoded::VocoderRenderer::new(
             self.controls.channels.channels(),
             settings,
             cx.config().sample_rate(),

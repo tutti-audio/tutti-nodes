@@ -2,7 +2,7 @@
 //! clip, so that what a frame reads does not depend on where blocks are cut.
 
 use crate::check::PreparedConfig;
-use crate::processor::Roll;
+use crate::processor::TransportRoll;
 use crate::value::ClipMap;
 use tutti_buffers::Float;
 use tutti_dsp_sample::{ReadRate, SampleReader};
@@ -11,44 +11,44 @@ use tutti_timeline::{Run, TimeAxis, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, ReadPosition, Samples, Seconds};
 
 /// The output frames a segment of a time map lasts at the least.
-pub(crate) const SHORTEST_SEGMENT: f64 = 64.0;
+pub(crate) const MIN_SEGMENT_FRAMES: f64 = 64.0;
 
 /// The frames between two places the transport is asked its [`Run`]s from, counted from the roll
 /// frame, as the transport's own cuts in a tempo ramp are: the line a frame is read on then does
 /// not depend on the block it is in.
-const CELL: u64 = 64;
+const RUN_GRID_FRAMES: u64 = 64;
 
-const COUNTS: f64 = ReadPosition::COUNTS_PER_FRAME;
+const COUNTS_PER_FRAME: f64 = ReadPosition::COUNTS_PER_FRAME;
 
 /// Positions closer than this, a thousandth of a source frame, are one: what rounding moves.
-const SAME: u128 = (COUNTS / 1000.0) as u128;
+const SAME_POSITION_COUNTS: u128 = (COUNTS_PER_FRAME / 1000.0) as u128;
 
 /// A position this close to a whole frame, in frames, is that frame.
-const WHOLE: f64 = 1.0 / 65_536.0;
+const WHOLE_FRAME_TOLERANCE: f64 = 1.0 / 65_536.0;
 
 /// Factors closer than this are one: what rounding moves.
-const LEVEL: f64 = 1e-6;
+const GAIN_TOLERANCE: f64 = 1e-6;
 
 /// How far, in frames, a place may fall short of a frame and still be on it.
-const ON_FRAME: f64 = 1e-6;
+const FRAME_BOUNDARY_TOLERANCE: f64 = 1e-6;
 
 /// What a clip is at one output frame.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct State {
+pub(crate) struct FrameState {
     /// Whether the clip reads its audio here.
     pub(crate) sounds: bool,
     /// Whether it is silent because its segment is out of range or short under the tempo.
-    pub(crate) refused: bool,
+    pub(crate) is_speed_refused: bool,
     /// Whether it is silent because the pages it reads, or runs on to, are not in.
-    pub(crate) absent: bool,
+    pub(crate) is_not_loaded: bool,
     /// Whether it is a frame to count as missing: absent, with no old side fading over it.
-    pub(crate) missed: bool,
+    pub(crate) counts_as_not_loaded: bool,
     /// Whether the transport's position jumps onto this frame.
-    jumped: bool,
+    is_position_jump: bool,
     /// Whether a queued change of the transport takes effect on this frame.
-    changed: bool,
+    is_transport_change: bool,
     /// Whether that change starts, stops or moves the transport.
-    pub(crate) located: bool,
+    pub(crate) is_locate: bool,
     /// The segment of the time map in force.
     segment: u32,
     /// The position read, in counts of `2^-32` source frames from the sample's first frame in
@@ -57,43 +57,47 @@ pub(crate) struct State {
     /// The counts the position moves by to the next frame.
     pub(crate) step: f64,
     /// The frames from the clip's first frame to this one.
-    pub(crate) since: i64,
+    pub(crate) frames_since_start: i64,
     /// The frames from this one to the clip's end, past any a clip without one reaches.
-    pub(crate) until: i64,
+    pub(crate) frames_until_end: i64,
     /// The factor on what is read: the clip's gain and fades here.
-    pub(crate) level: f64,
+    pub(crate) gain: f64,
 }
 
-impl State {
+impl FrameState {
     /// Where the path of this frame is `frames` frames on.
-    pub(crate) fn run_on(&self, frames: usize) -> i128 {
+    pub(crate) fn position_after(&self, frames: usize) -> i128 {
         self.position + (self.step * frames as f64).round() as i128
     }
 
     /// Where the path of this frame was `frames` frames before.
-    pub(crate) fn run_on_back(&self, frames: usize) -> i128 {
+    pub(crate) fn position_before(&self, frames: usize) -> i128 {
         self.position - (self.step * frames as f64).round() as i128
     }
 
     /// Whether the side starts where its material starts, whose attack a fade would blunt.
-    pub(crate) fn starts_the_sample(&self) -> bool {
-        self.sounds && self.position <= SAME as i128
+    pub(crate) fn is_at_sample_start(&self) -> bool {
+        self.sounds && self.position <= SAME_POSITION_COUNTS as i128
     }
 
     /// Whether `other` sounds as this does.
-    pub(crate) fn sounds_as(&self, other: &Self) -> bool {
+    pub(crate) fn sounds_same_as(&self, other: &Self) -> bool {
         self.sounds == other.sounds
-            && (!self.sounds || (self.reads_as(other) && (self.level - other.level).abs() <= LEVEL))
+            && (!self.sounds
+                || (self.reads_same_position(other)
+                    && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
     }
 
     /// Whether both read the same place of the source.
-    pub(crate) fn reads_as(&self, other: &Self) -> bool {
-        self.sounds && other.sounds && self.position.abs_diff(other.position) <= SAME
+    pub(crate) fn reads_same_position(&self, other: &Self) -> bool {
+        self.sounds
+            && other.sounds
+            && self.position.abs_diff(other.position) <= SAME_POSITION_COUNTS
     }
 
     /// Whether `next`, the frame after this one, is another side: the clip starts or stops
     /// sounding, its map jumps, or the transport jumps and the position with it.
-    pub(crate) fn jumps_to(&self, next: &Self, map: Option<&ClipMap>) -> bool {
+    pub(crate) fn is_jump_to(&self, next: &Self, map: Option<&ClipMap>) -> bool {
         if self.sounds != next.sounds {
             return true;
         }
@@ -107,22 +111,28 @@ impl State {
                 Some(ClipMap::Beats(map)) => (from + 1..=to).any(|i| map.jumps_at(i)),
                 None => false,
             };
-        mapped || ((next.jumped || next.changed) && self.run_on(1).abs_diff(next.position) > SAME)
+        mapped
+            || ((next.is_position_jump || next.is_transport_change)
+                && self.position_after(1).abs_diff(next.position) > SAME_POSITION_COUNTS)
     }
 
     /// The source frames by which a change of the transport that moves nothing on purpose, of its
     /// tempo, meter or loop, takes the path of this frame elsewhere at `next`, the frame after it.
     /// `None` where no such change takes effect.
     #[cfg(feature = "fft")]
-    pub(crate) fn moved_to(&self, next: &Self) -> Option<f64> {
-        let moves = self.sounds && next.sounds && next.changed && !next.located && !next.jumped;
-        moves.then(|| (next.position - self.run_on(1)) as f64 / COUNTS)
+    pub(crate) fn source_frames_moved_to(&self, next: &Self) -> Option<f64> {
+        let moves = self.sounds
+            && next.sounds
+            && next.is_transport_change
+            && !next.is_locate
+            && !next.is_position_jump;
+        moves.then(|| (next.position - self.position_after(1)) as f64 / COUNTS_PER_FRAME)
     }
 }
 
 /// The first output frame from `at` on at which `clip` may sound, and the transport in force there,
 /// its queued changes taken as they come. `None` where it never does.
-pub(crate) fn next_sound<'a, F: Float, A>(
+pub(crate) fn next_sounding_frame<'a, F: Float, A>(
     transport: &'a Transport,
     clip: &PreparedConfig<F, A>,
     at: Frame,
@@ -131,7 +141,7 @@ pub(crate) fn next_sound<'a, F: Float, A>(
         .spans(at..Frame::new(u64::MAX))
         .filter(|(_, now)| now.roll_frame().is_some())
         .find_map(|(span, now)| {
-            let sounds = next_sound_under(now, clip, span.start)?;
+            let sounds = next_sounding_frame_without_queued(now, clip, span.start)?;
             (sounds < span.end).then_some((sounds, now))
         })
 }
@@ -139,14 +149,14 @@ pub(crate) fn next_sound<'a, F: Float, A>(
 /// The first output frame from `at` on at which `clip` may sound under a rolling `transport` with
 /// nothing queued: `at` itself inside its window with its audio not run out, else where playback
 /// next gets into the window, at the clip's start or by a loop's wrap onto a beat inside it.
-fn next_sound_under<F: Float, A>(
+fn next_sounding_frame_without_queued<F: Float, A>(
     transport: &Transport,
     clip: &PreparedConfig<F, A>,
     at: Frame,
 ) -> Option<Frame> {
     let end = clip.length.map(|length| clip.start + length);
     let inside = |beat: Beat| beat >= clip.start && end.is_none_or(|end| beat < end);
-    if inside(transport.position_at(at).beat) && !spent(transport, clip, at) {
+    if inside(transport.position_at(at).beat) && !has_audio_run_out(transport, clip, at) {
         return Some(at);
     }
     let wraps_to = transport
@@ -163,9 +173,13 @@ fn next_sound_under<F: Float, A>(
 /// Whether the audio of `clip` has run out at `at` for as long as playback goes on from there: it
 /// is past its end on the line that lasts, the only one of a clip without a time map or the last
 /// segment of a map that does not turn back.
-fn spent<F: Float, A>(transport: &Transport, clip: &PreparedConfig<F, A>, at: Frame) -> bool {
-    let mut state = [State::default()];
-    place_under(transport, Some(clip), at, &mut state, &mut 0);
+fn has_audio_run_out<F: Float, A>(
+    transport: &Transport,
+    clip: &PreparedConfig<F, A>,
+    at: Frame,
+) -> bool {
+    let mut state = [FrameState::default()];
+    states_without_queued(transport, Some(clip), at, &mut state, &mut 0);
     let [state] = state;
     let last = match &clip.map {
         None => 0,
@@ -173,21 +187,21 @@ fn spent<F: Float, A>(transport: &Transport, clip: &PreparedConfig<F, A>, at: Fr
         Some(ClipMap::Beats(map)) => map.segments().len() - 1,
     };
     // A frame the window reaches has some of it left: `until` is 0 where nothing was placed.
-    state.until > 0
+    state.frames_until_end > 0
         && !state.sounds
-        && !state.refused
+        && !state.is_speed_refused
         && state.segment as usize == last
         && state.step >= 0.0
 }
 
 /// The read rate of a path that moves `step` counts a frame.
-pub(crate) fn path_rate(step: f64) -> ReadRate {
-    ReadRate::clamped(step.abs() / COUNTS)
+pub(crate) fn read_rate_of_step(step: f64) -> ReadRate {
+    ReadRate::clamped(step.abs() / COUNTS_PER_FRAME)
 }
 
 /// The source frames read for each output frame by a segment of `slope` over an axis that moves
 /// `per_frame` in a frame.
-fn rate_of(slope: f64, per_frame: f64, sample_rate: f64) -> f64 {
+fn source_frames_per_output_frame(slope: f64, per_frame: f64, sample_rate: f64) -> f64 {
     slope * per_frame * sample_rate
 }
 
@@ -209,7 +223,11 @@ pub(crate) fn beat_segment_frames(
 }
 
 /// The segment of `map` at `x`, and its source time and slope there.
-fn on_map<A: TimeAxis>(map: &TimeMap<A>, x: A::Offset, hint: &mut usize) -> (usize, f64, f64)
+fn map_segment_at<A: TimeAxis>(
+    map: &TimeMap<A>,
+    x: A::Offset,
+    hint: &mut usize,
+) -> (usize, f64, f64)
 where
     A::Slope: tutti_units::Quantity,
 {
@@ -221,32 +239,32 @@ where
 
 /// Writes to `states` what `clip` is at each frame from `from` on, under the transport in force
 /// there.
-pub(crate) fn place<F: Float, A>(
+pub(crate) fn states_along_transport<F: Float, A>(
     transport: &Transport,
     clip: Option<&PreparedConfig<F, A>>,
     from: Frame,
-    states: &mut [State],
+    states: &mut [FrameState],
     hint: &mut usize,
 ) {
     let mut prior = transport.at(Frame::new(from.get().saturating_sub(1)));
     let index = |frame: Frame| (frame.get() - from.get()) as usize;
     for (span, now) in transport.spans(from..from + Samples::new(states.len())) {
         let states = &mut states[index(span.start)..index(span.end)];
-        place_under(now, clip, span.start, states, hint);
+        states_without_queued(now, clip, span.start, states, hint);
         if !core::ptr::eq(prior, now) {
-            states[0].changed = true;
-            states[0].located = Roll::of(prior) != Roll::of(now);
+            states[0].is_transport_change = true;
+            states[0].is_locate = TransportRoll::of(prior) != TransportRoll::of(now);
         }
         prior = now;
     }
 }
 
 /// [`place`] under `transport` as if nothing were queued.
-fn place_under<F: Float, A>(
+fn states_without_queued<F: Float, A>(
     transport: &Transport,
     clip: Option<&PreparedConfig<F, A>>,
     from: Frame,
-    states: &mut [State],
+    states: &mut [FrameState],
     hint: &mut usize,
 ) {
     let mut view = transport.tempo_map().view(transport.sample_rate());
@@ -257,11 +275,11 @@ fn place_under<F: Float, A>(
     // Each turn moves `frame` to the next cell.
     while frame < end {
         let next = if frame >= grid {
-            grid + ((frame - grid) / CELL + 1) * CELL
+            grid + ((frame - grid) / RUN_GRID_FRAMES + 1) * RUN_GRID_FRAMES
         } else {
-            grid - (grid - frame - 1) / CELL * CELL
+            grid - (grid - frame - 1) / RUN_GRID_FRAMES * RUN_GRID_FRAMES
         };
-        let cell = Frame::new(next.saturating_sub(CELL));
+        let cell = Frame::new(next.saturating_sub(RUN_GRID_FRAMES));
         for run in transport.runs(cell..Frame::new(next)) {
             let frames = run.frames();
             let begin = frames.start.get().max(frame);
@@ -270,14 +288,14 @@ fn place_under<F: Float, A>(
                 continue;
             }
             let into = &mut states[(begin - first) as usize..(stop - first) as usize];
-            let clock = Clock {
+            let clock = FrameClock {
                 start: frames.start.get(),
-                base: run.seconds_at(frames.start).get(),
+                start_seconds: run.seconds_at(frames.start).get(),
                 seconds_per_frame: run.seconds_per_frame().get(),
                 jumped: run.jumped(),
-                beats: Beats::Run(&run),
+                beats: BeatSource::Run(&run),
             };
-            place_stretch(&mut view, &clock, clip, begin, into, hint);
+            states_on_clock(&mut view, &clock, clip, begin, into, hint);
         }
         frame = next;
     }
@@ -285,16 +303,16 @@ fn place_under<F: Float, A>(
 
 /// The time of a stretch of frames: from `start`, `base` seconds of the tempo map, moving on by
 /// `seconds_per_frame`.
-struct Clock<'a> {
+struct FrameClock<'a> {
     start: u64,
-    base: f64,
+    start_seconds: f64,
     seconds_per_frame: f64,
     jumped: bool,
-    beats: Beats<'a>,
+    beats: BeatSource<'a>,
 }
 
 /// The beats of a [`Clock`]'s frames.
-enum Beats<'a> {
+enum BeatSource<'a> {
     /// A run's own.
     Run(&'a Run),
     /// The tempo map's, at the clock's seconds.
@@ -302,7 +320,7 @@ enum Beats<'a> {
     Tempo,
 }
 
-impl Clock<'_> {
+impl FrameClock<'_> {
     /// The beat at `frame` and the beats a frame moves on by.
     #[cfg_attr(
         not(feature = "fft"),
@@ -310,10 +328,11 @@ impl Clock<'_> {
     )]
     fn beat_at(&self, view: &mut TempoView<'_>, frame: u64) -> (Beat, f64) {
         match self.beats {
-            Beats::Run(run) => (run.beat_at(Frame::new(frame)), run.beats_per_frame().get()),
+            BeatSource::Run(run) => (run.beat_at(Frame::new(frame)), run.beats_per_frame().get()),
             #[cfg(feature = "fft")]
-            Beats::Tempo => {
-                let seconds = self.base + (frame - self.start) as f64 * self.seconds_per_frame;
+            BeatSource::Tempo => {
+                let seconds =
+                    self.start_seconds + (frame - self.start) as f64 * self.seconds_per_frame;
                 let beat = view.beat_at_seconds(Seconds::new(seconds));
                 (
                     beat,
@@ -325,20 +344,20 @@ impl Clock<'_> {
 }
 
 /// [`place`] for the frames of one [`Clock`], from `begin`.
-fn place_stretch<F: Float, A>(
+fn states_on_clock<F: Float, A>(
     view: &mut TempoView<'_>,
-    clock: &Clock<'_>,
+    clock: &FrameClock<'_>,
     clip: Option<&PreparedConfig<F, A>>,
     begin: u64,
-    states: &mut [State],
+    states: &mut [FrameState],
     hint: &mut usize,
 ) {
     let start = clock.start;
     let jumped = |frame: u64| clock.jumped && frame == start;
     for (i, state) in states.iter_mut().enumerate() {
-        *state = State {
-            jumped: jumped(begin + i as u64),
-            ..State::default()
+        *state = FrameState {
+            is_position_jump: jumped(begin + i as u64),
+            ..FrameState::default()
         };
     }
     let seconds_per_frame = clock.seconds_per_frame;
@@ -347,16 +366,21 @@ fn place_stretch<F: Float, A>(
         return;
     };
     let rate = 1.0 / seconds_per_frame;
-    let base = clock.base;
+    let start_seconds = clock.start_seconds;
     // The first frame at or after a time of the tempo map, counted from the first of this stretch.
-    let frame_of = |seconds: Seconds| ((seconds.get() - base) * rate - ON_FRAME).ceil() as i64;
+    let frame_of = |seconds: Seconds| {
+        ((seconds.get() - start_seconds) * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64
+    };
     let opens = frame_of(view.seconds_at(clip.start));
     let closes = clip.length.map_or(i64::MAX, |length| {
         frame_of(view.seconds_at(clip.start + length))
     });
     // The beat of the clip's first frame, which a beat map counts from.
-    let origin = matches!(clip.map, Some(ClipMap::Beats(_)))
-        .then(|| view.beat_at_seconds(Seconds::new(base + opens as f64 * seconds_per_frame)));
+    let origin = matches!(clip.map, Some(ClipMap::Beats(_))).then(|| {
+        view.beat_at_seconds(Seconds::new(
+            start_seconds + opens as f64 * seconds_per_frame,
+        ))
+    });
     // The segment last found short or not.
     let mut checked = None;
     for (i, state) in states.iter_mut().enumerate() {
@@ -367,43 +391,56 @@ fn place_stretch<F: Float, A>(
         }
         let elapsed = (after - opens) as f64 * seconds_per_frame;
         let (segment, source, slope, per_frame) = match &clip.map {
-            None => (0, clip.origin + elapsed, 1.0, seconds_per_frame),
+            None => (
+                0,
+                clip.region_start_seconds + elapsed,
+                1.0,
+                seconds_per_frame,
+            ),
             Some(ClipMap::Seconds(map)) => {
-                let (index, source, slope) = on_map(map, Seconds::new(elapsed), hint);
+                let (index, source, slope) = map_segment_at(map, Seconds::new(elapsed), hint);
                 (index, source, slope, seconds_per_frame)
             }
             Some(ClipMap::Beats(map)) => {
                 let origin = origin.unwrap_or(clip.start);
                 let (beat, per_frame) = clock.beat_at(view, frame);
                 let beats = (beat - origin).get().max(0.0);
-                let (index, source, slope) = on_map(map, BeatDuration::new(beats), hint);
+                let (index, source, slope) = map_segment_at(map, BeatDuration::new(beats), hint);
                 let short = match checked {
                     Some((at, short)) if at == index => short,
                     _ => {
                         let short = beat_segment_frames(view, clip.start, map, index, rate)
-                            .is_some_and(|frames| frames < SHORTEST_SEGMENT - ON_FRAME);
+                            .is_some_and(|frames| {
+                                frames < MIN_SEGMENT_FRAMES - FRAME_BOUNDARY_TOLERANCE
+                            });
                         checked = Some((index, short));
                         short
                     }
                 };
-                if short || !clip.can_read_at_speed(rate_of(slope, per_frame, rate)) {
-                    state.refused = true;
+                if short
+                    || !clip
+                        .can_read_at_speed(source_frames_per_output_frame(slope, per_frame, rate))
+                {
+                    state.is_speed_refused = true;
                     continue;
                 }
                 (index, source, slope, per_frame)
             }
         };
         let mut at = source * rate;
-        if (at - at.round()).abs() < WHOLE {
+        if (at - at.round()).abs() < WHOLE_FRAME_TOLERANCE {
             at = at.round();
         }
-        state.since = after.saturating_sub(opens);
-        state.until = closes.saturating_sub(after);
-        state.level = clip.level.at(state.since, state.until);
+        state.frames_since_start = after.saturating_sub(opens);
+        state.frames_until_end = closes.saturating_sub(after);
+        state.gain = clip
+            .envelope
+            .factor_at(state.frames_since_start, state.frames_until_end);
         state.segment = segment as u32;
-        state.position = (at * COUNTS).round() as i128;
-        state.step = rate_of(slope, per_frame, rate) * COUNTS;
-        state.sounds = state.position < 0 || !ended(clip.reader.clone(), state.position);
+        state.position = (at * COUNTS_PER_FRAME).round() as i128;
+        state.step = source_frames_per_output_frame(slope, per_frame, rate) * COUNTS_PER_FRAME;
+        state.sounds =
+            state.position < 0 || !is_past_layout_end(clip.reader.clone(), state.position);
     }
 }
 
@@ -411,29 +448,29 @@ fn place_stretch<F: Float, A>(
 /// started to play from `beat` at frame 0, without a loop: what a stopped transport's clip is
 /// primed by.
 #[cfg(feature = "fft")]
-pub(crate) fn place_from<F: Float, A>(
+pub(crate) fn states_from_beat<F: Float, A>(
     transport: &Transport,
     clip: &PreparedConfig<F, A>,
     beat: Beat,
     from: u64,
-    states: &mut [State],
+    states: &mut [FrameState],
     hint: &mut usize,
 ) {
     let mut view = transport.tempo_map().view(transport.sample_rate());
-    let clock = Clock {
+    let clock = FrameClock {
         start: 0,
-        base: view.seconds_at(beat).get(),
+        start_seconds: view.seconds_at(beat).get(),
         seconds_per_frame: 1.0 / transport.sample_rate().get(),
         jumped: false,
-        beats: Beats::Tempo,
+        beats: BeatSource::Tempo,
     };
-    place_stretch(&mut view, &clock, Some(clip), from, states, hint);
+    states_on_clock(&mut view, &clock, Some(clip), from, states, hint);
 }
 
 /// The first frame after `at`, a frame of `run`, where `clip` opens or closes or its map goes on
 /// to another segment: up to it the clip's position moves on one line. The run's end where there
 /// is none.
-pub(crate) fn next_cut<F: Float, A>(
+pub(crate) fn next_path_break<F: Float, A>(
     view: &mut TempoView<'_>,
     run: &Run,
     clip: &PreparedConfig<F, A>,
@@ -446,9 +483,11 @@ pub(crate) fn next_cut<F: Float, A>(
         return end;
     }
     let rate = 1.0 / seconds_per_frame;
-    let base = run.seconds_at(frames.start).get();
+    let start_seconds = run.seconds_at(frames.start).get();
     // As `place_stretch` counts them, from the run's first frame.
-    let frame_of = |seconds: Seconds| ((seconds.get() - base) * rate - ON_FRAME).ceil() as i64;
+    let frame_of = |seconds: Seconds| {
+        ((seconds.get() - start_seconds) * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64
+    };
     let opens = frame_of(view.seconds_at(clip.start));
     let after = (at - start) as i64;
     let cut = |frame: i64| start.saturating_add(u64::try_from(frame).unwrap_or(0));
@@ -468,12 +507,15 @@ pub(crate) fn next_cut<F: Float, A>(
             map.segments()
                 .iter()
                 .skip(index + 1)
-                .map(|next| opens + (next.start.get() * rate - ON_FRAME).ceil() as i64)
+                .map(|next| {
+                    opens + (next.start.get() * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64
+                })
                 .find(|frame| *frame > after)
         }
         Some(ClipMap::Beats(map)) => {
-            let origin =
-                view.beat_at_seconds(Seconds::new(base + opens as f64 * seconds_per_frame));
+            let origin = view.beat_at_seconds(Seconds::new(
+                start_seconds + opens as f64 * seconds_per_frame,
+            ));
             let beats = (run.beat_at(Frame::new(at)) - origin).get().max(0.0);
             let index = map.segment_at(BeatDuration::new(beats), &mut 0);
             map.segments()
@@ -492,7 +534,7 @@ pub(crate) fn next_cut<F: Float, A>(
 }
 
 /// Whether nothing of `reader`'s layout sounds at `position`, which is not negative.
-fn ended(mut reader: SampleReader, position: i128) -> bool {
+fn is_past_layout_end(mut reader: SampleReader, position: i128) -> bool {
     reader.locate(ReadPosition::new(
         u64::try_from(position).unwrap_or(u64::MAX),
     ));

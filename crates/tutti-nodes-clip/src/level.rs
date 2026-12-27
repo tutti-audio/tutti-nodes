@@ -34,14 +34,14 @@ impl ClipFade {
 
 /// A clip's gain and fades at the session's rate.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Level {
+pub(crate) struct GainEnvelope {
     gain: f64,
     /// Each fade's length in frames, and its curve.
     fade_in: Option<(f64, Law)>,
     fade_out: Option<(f64, Law)>,
 }
 
-impl Level {
+impl GainEnvelope {
     pub(crate) fn new(
         gain: Gain,
         fade_in: Option<ClipFade>,
@@ -61,7 +61,7 @@ impl Level {
 
     /// The factor of the frame `since` frames after the clip's first and `until` frames before
     /// its end. A frame at or past the end is where a fade-out has reached silence.
-    pub(crate) fn at(&self, since: i64, until: i64) -> f64 {
+    pub(crate) fn factor_at(&self, since: i64, until: i64) -> f64 {
         // A law clamps its argument to 0..=1.
         let curve = |fade: Option<(f64, Law)>, frames: i64| {
             fade.map_or(1.0, |(length, law)| law.eval_in(frames as f64 / length))

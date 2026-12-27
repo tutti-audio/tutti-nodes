@@ -13,11 +13,11 @@ use tutti_rt_notify::Notifier;
 use tutti_timeline::Transport;
 use tutti_units::{Samples, Seconds};
 
-use crate::processor::AHEAD;
+use crate::processor::COMPOSE_AHEAD_FRAMES;
 
 /// Source frames beyond what was asked for that a read may touch: the frames composed ahead, at
 /// the highest speed a fade reads at.
-pub(crate) const READ_MARGIN_FRAMES: u64 = 3 * AHEAD as u64;
+pub(crate) const READ_MARGIN_FRAMES: u64 = 3 * COMPOSE_AHEAD_FRAMES as u64;
 
 /// The places a streamed clip keeps loaded besides the cues.
 pub(crate) const LOOP_AND_SEEK_TARGETS: usize = 2;

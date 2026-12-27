@@ -182,7 +182,7 @@ impl<F: Float> Clone for ClipSound<F> {
 impl<F: Float> PartialEq for ClipSound<F> {
     fn eq(&self, other: &Self) -> bool {
         match (&self.kind, &other.kind) {
-            (SoundKind::Loaded(a), SoundKind::Loaded(b)) => a.same(b),
+            (SoundKind::Loaded(a), SoundKind::Loaded(b)) => a.is_same_audio(b),
             (SoundKind::Streamed(a, c), SoundKind::Streamed(b, d)) => Arc::ptr_eq(a, b) && c == d,
             _ => false,
         }
