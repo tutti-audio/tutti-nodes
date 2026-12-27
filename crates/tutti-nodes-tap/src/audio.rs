@@ -9,7 +9,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::Handoff;
-use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Samples};
 
@@ -137,11 +137,13 @@ impl<F: Float> AudioTap<F> {
         let (samples, drain) = RingBuffer::new(channels.interleaved_len(Samples::new(frames)));
         let (marks, drain_marks) = RingBuffer::new(MARKS);
         let (lost, losses) = counter::<Samples>();
+        let (heard, heard_to) = gauge(0);
         let writer = Writer {
             channels,
             samples,
             marks,
             lost,
+            heard,
             written: 0,
             lost_count: 0,
             marked_lost: 0,
@@ -152,6 +154,7 @@ impl<F: Float> AudioTap<F> {
             samples: drain,
             marks: drain_marks,
             losses,
+            heard_to,
             read: 0,
             pending: None,
             stamp: None,
@@ -190,6 +193,8 @@ struct Writer<F: Float> {
     samples: Producer<F>,
     marks: Producer<Mark>,
     lost: CounterWriter<Samples>,
+    /// The output frame after the last block, whether it was accepted or lost.
+    heard: GaugeWriter<u64>,
     /// The frames accepted so far.
     written: u64,
     /// The frames lost so far.
@@ -249,6 +254,8 @@ impl<F: Float> Processor<F> for Tap<F> {
             fence(Ordering::Release);
             w.lost.add(Samples::new(lost as usize));
         }
+        // After the block's frames: whoever reads this finds them in the queue.
+        w.heard.set((start + Samples::new(frames)).get());
     }
 }
 
@@ -289,6 +296,8 @@ pub struct AudioTapReader<F: Float> {
     samples: Consumer<F>,
     marks: Consumer<Mark>,
     losses: Counter<Samples>,
+    /// The output frame after the tap's last block.
+    heard_to: Gauge<u64>,
     /// The frames read so far.
     read: u64,
     /// The next mark not yet reached.
@@ -461,16 +470,14 @@ impl<F: Float> AudioTapReader<F> {
         let mut lost = 0;
         while filled < capacity {
             let at = from + Samples::new(filled);
-            // Read before the queue: what is lost from here on can come after sound that is not
-            // in the queue yet.
-            let lost_by_now = self.losses.get().get() as u64;
+            // Read before the queue: the frames of a block that ends by here are in it, or lost.
+            let heard_to = Frame::new(self.heard_to.get());
             let room = capacity - filled;
             let Some(next) = self.next_recorded() else {
-                // The queue is empty. What was lost since the last frame read followed it.
-                if let Some(end) = self.previous_end {
-                    let unread = lost_by_now.saturating_sub(self.read_lost);
-                    let known = end + Samples::saturating_from(unread);
-                    let silent = frames_between(at, known).min(room);
+                // The queue is empty, so what the tap heard and is not read yet was lost. The
+                // count of lost frames does not say where: the output frame may have gone back.
+                if self.previous_end.is_some() {
+                    let silent = frames_between(at, heard_to).min(room);
                     silence(&mut into, filled, silent);
                     filled += silent;
                     lost += silent;

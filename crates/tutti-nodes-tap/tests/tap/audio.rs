@@ -556,3 +556,28 @@ fn read_from_drops_what_is_before_the_frame_it_is_asked_for_and_ends_with_the_ta
     );
     assert_eq!(reader.available(), Samples::ZERO);
 }
+
+/// A latency drop during an overrun: the output frame goes back while the queue is full. The frames
+/// lost twice over are silent once, and what is recorded after them is heard.
+#[test]
+fn read_from_is_right_when_the_output_frame_goes_back_while_frames_are_lost() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(2));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    // 100..102 fit, 102..111 are lost, then 103..109 are lost again.
+    for (start, frames) in [(100u64, 11usize), (103, 6)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    }
+    let mut next = Frame::new(100);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(100..109, &[(102, 109)]), 7)
+    );
+    fill(&mut rig, port, 2, 109);
+    run(&mut rig, 2, 109);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(109..111, &[]), 0)
+    );
+}
