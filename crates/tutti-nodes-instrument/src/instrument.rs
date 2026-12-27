@@ -745,6 +745,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             setting,
             controls,
             missing,
+            sounding,
             ..
         } = self;
         for (control, &value) in controls.iter_mut().zip(setting.iter()) {
@@ -757,7 +758,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         table.retain(|played, allocator| {
             played.heard |= frames > 0;
             let channel = VoiceChannel::new(
-                Modulation::from_channel(allocator, played.channel),
+                sounding[played.channel.index()],
                 allocator.channel(played.channel),
                 allocator,
                 played.channel,
