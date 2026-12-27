@@ -41,6 +41,8 @@ tutti-buffers.workspace = true
 tutti-events.workspace = true
 # `Ump`, the events of the graph.
 tutti-ump.workspace = true
+# The ranges a channel starts with.
+tutti-midi-receiver.workspace = true
 tutti-midi1.workspace = true
 # `SharedCounter`, the counts the app reads.
 tutti-rt-metrics.workspace = true

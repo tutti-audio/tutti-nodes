@@ -211,7 +211,7 @@ impl VoiceConfig {
             exclusive_groups: false,
             sostenuto: true,
             redamper: false,
-            bend_range: Semitones::new(2.0),
+            bend_range: ChannelSettings::DEFAULT.pitch_bend_sensitivity(),
             per_note_bend_range: ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
             rhythm_channels: Set::EMPTY,
             switchable_channels: Level2::new().switchable_channels,

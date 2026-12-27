@@ -10,6 +10,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
 };
+use tutti_midi_receiver::ChannelSettings;
 use tutti_nodes_control::{Control, Ports, Published, SyncedTransport, TransportSource};
 use tutti_param::Param;
 use tutti_plugin::param::ParamId;
@@ -275,7 +276,7 @@ impl<P: Send> PluginNode<P> {
             counters,
             params: Vec::new(),
             groups: GroupsSpanned::MIN,
-            bend_range: Semitones::new(48.0),
+            bend_range: ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
         };
         (node, controls)
     }
