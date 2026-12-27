@@ -6,6 +6,7 @@ use alloc::boxed::Box;
 use core::ops::ControlFlow;
 
 use tutti_general_midi::mpe::{self, ChaseCursor};
+use tutti_general_midi::receiver::Modes;
 use tutti_midi1::channel_voice;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_ump::midi2::ChannelVoice;
@@ -115,6 +116,8 @@ struct Walk {
 
 /// What a clip has told the channels up to a position, and what is yet to be sent of it.
 pub(crate) struct Chase {
+    /// The room for tuning programs, and the modes, that it was made with.
+    made: (Capacity, Modes),
     reading: Reading,
     told: Box<[Told]>,
     /// Bit `g`: the output was sent something of Group `g` since it was last at the start.
@@ -177,18 +180,19 @@ impl Told {
 }
 
 impl Chase {
-    /// A chase for receivers with room for `tuning`. Allocates; nothing else does.
-    pub(crate) fn new(tuning: Capacity) -> Self {
+    /// A chase for receivers in `modes` with room for `tuning`. Allocates; nothing else does.
+    pub(crate) fn new(tuning: Capacity, modes: Modes) -> Self {
         let told = (0..16)
             .filter_map(Group::new)
             .map(|group| Told {
-                record: Box::new(mpe::Checkpoint::new(config(tuning))),
+                record: Box::new(mpe::Checkpoint::new(config(tuning, modes))),
                 reader: universal::Reader::new(group, DeviceId::DEFAULT),
             })
             .collect();
         const { assert!(GROUPS == 16) };
         Self {
-            reading: Reading::new(tuning),
+            made: (tuning, modes),
+            reading: Reading::new(tuning, modes),
             told,
             sounding: 0,
             tuned: 0,
@@ -200,6 +204,11 @@ impl Chase {
             open: false,
             refused: 0,
         }
+    }
+
+    /// The room for tuning programs, and the modes, it was made with.
+    pub(crate) const fn made_with(&self) -> (Capacity, Modes) {
+        self.made
     }
 
     /// What the receiver reading the clip refused, and the output of a stop, cumulative.
@@ -518,7 +527,9 @@ impl Chase {
     fn load(&mut self, clip: &ClipTimeline, group: usize, end: usize, budget: &mut Budget) -> bool {
         let index = clip.index();
         let uses = index.groups & (1 << group) != 0;
-        let checkpoint = if uses {
+        // Checkpoints read in other modes are not what this receiver would have: the clip is
+        // read from its start.
+        let checkpoint = if uses && index.modes == self.made.1 {
             index
                 .checkpoints
                 .partition_point(|checkpoint| checkpoint.read <= end)

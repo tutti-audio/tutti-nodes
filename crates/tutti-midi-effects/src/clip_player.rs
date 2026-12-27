@@ -10,6 +10,8 @@ use tutti_universal_sysex::tuning::Capacity;
 
 use crate::chase::{Budget, Chase, Progress, waits_for_tunings};
 use crate::clip::ClipTimeline;
+use crate::reading::default_modes;
+use tutti_general_midi::receiver::Modes;
 use tutti_ump::sender::{Counts, Relay};
 
 /// Plays a [`ClipTimeline`] under a transport: each event on the frame playback reaches its beat.
@@ -32,7 +34,8 @@ use tutti_ump::sender::{Counts, Relay};
 ///
 /// # What a chase sends
 ///
-/// A General MIDI 2 MPE receiver reads the clip. For each Group the player also keeps a record of what the
+/// A General MIDI 2 MPE receiver reads the clip, in the modes the player is given
+/// ([`with_modes`](Self::with_modes)). For each Group the player also keeps a record of what the
 /// output was sent of it, and a chase sends what the record lacks, so what the output already has
 /// does not go again. Each Group's is written as
 /// [`chase_paced`](tutti_general_midi::mpe::Receiver::chase_paced) writes it: the System message,
@@ -63,7 +66,8 @@ use tutti_ump::sender::{Counts, Relay};
 ///
 /// A Group's chase reads the status at the checkpoint before the position, then the clip's events
 /// since. Those are at most 1 024 steps, or one for each message of that status over all Groups,
-/// whichever is more.
+/// whichever is more. In a clip made for other modes than the player's
+/// ([`ClipTimeline::with_modes`]) it reads from the start.
 ///
 /// So the chase is done in the call of the jump, and the notes of the new position are on their
 /// frames, when three things hold: that status takes at most 2 000 messages, what is sent before
@@ -79,7 +83,8 @@ use tutti_ump::sender::{Counts, Relay};
 /// # Stopping
 ///
 /// A stop drops what is still to be sent of a chase, ends every sounding note, lifts the pedals
-/// and switches, and returns everything the output was sent to where a receiver starts: the bend, the pressure and every controller the clip moved among it (MIDI 1.0
+/// and switches, and returns everything the output was sent to where a receiver of the player's
+/// modes starts: the bend, the pressure and every controller the clip moved among it (MIDI 1.0
 /// Detailed Specification, "Stop Message"). A large return, of many tuning programs, goes over
 /// calls as a chase does, while the transport is stopped. A play after it sends what the first
 /// play did.
@@ -186,7 +191,7 @@ impl ClipPlayer {
         Self {
             sender: Relay::new(notes),
             jumps: RunCursor::default(),
-            chase: Chase::new(Capacity::DEFAULT),
+            chase: Chase::new(Capacity::DEFAULT, default_modes()),
             cursor: 0,
             playing: false,
             lost: 0,
@@ -194,6 +199,40 @@ impl ClipPlayer {
             midi1: false,
             refused: 0,
         }
+    }
+
+    /// Returns the player reading its clip as a device of `modes` does. It allocates.
+    ///
+    /// Give the modes of the receiver the output goes to: a chase tells it what such a receiver
+    /// keeps of the clip before the position. Without this it is a General MIDI 2 device and
+    /// nothing else ([`Modes::GeneralMidi`]), to which GM2 System On in a clip is a reset.
+    ///
+    /// | The instrument | Its modes |
+    /// |---|---|
+    /// | A General MIDI 2 synthesizer and nothing else | [`Modes::GeneralMidi`], the default |
+    /// | One with its own settings, in General MIDI after a System On | [`Modes::OwnAndGeneralMidi`] |
+    /// | One with its own settings and General MIDI's rules from the start | [`Modes::GeneralMidiWithOwnStart`] |
+    /// | A sampler with no General MIDI, an SFZ instrument among them | [`Modes::Own`] |
+    ///
+    /// Give the same to the clips ([`ClipTimeline::with_modes`]), so that a jump in a long one
+    /// does not read it from its start.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{ClipPlayer, ClipTimeline};
+    /// use tutti_midi_effects::tutti_general_midi::receiver::{InitializedMode, Modes};
+    /// use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
+    ///
+    /// // An SFZ instrument plays the output: GM System On means nothing to it.
+    /// let sfz = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    /// let player = ClipPlayer::new(128).with_modes(sfz);
+    /// let clip = ClipTimeline::default().with_modes(sfz);
+    /// ```
+    #[must_use]
+    pub fn with_modes(mut self, modes: Modes) -> Self {
+        self.chase = Chase::new(self.chase.made_with().0, modes);
+        self
     }
 
     /// Returns the player with room in its chases for `tuning`'s tuning programs. It allocates.
@@ -220,7 +259,7 @@ impl ClipPlayer {
     /// ```
     #[must_use]
     pub fn with_tuning(mut self, tuning: Capacity) -> Self {
-        self.chase = Chase::new(tuning);
+        self.chase = Chase::new(tuning, self.chase.made_with().1);
         self
     }
 

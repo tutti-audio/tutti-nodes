@@ -4,11 +4,12 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use tutti_general_midi::receiver::Modes;
 use tutti_general_midi::tutti_midi_receiver::ParserState;
 use tutti_ump::{Message, Ump};
 use tutti_universal_sysex::tuning::{Capacity, Count};
 
-use crate::reading::{GROUPS, MESSAGE_STEPS, Reading};
+use crate::reading::{GROUPS, MESSAGE_STEPS, Reading, default_modes};
 
 /// The steps between two checkpoints of a clip, at the least.
 pub(crate) const CHECKPOINT_STEPS: usize = 1024;
@@ -28,13 +29,25 @@ pub(crate) struct Checkpoint {
     pub(crate) groups: Box<[GroupState]>,
 }
 
-#[derive(Default)]
 pub(crate) struct Index {
+    /// The modes its checkpoints are read in: they hold for a player of these alone.
+    pub(crate) modes: Modes,
     /// Bit `g`: the clip has a message of Group `g` that a chase reads.
     pub(crate) groups: u16,
     /// Bit `g`: the clip stores a tuning program on Group `g`.
     pub(crate) tuned: u16,
     pub(crate) checkpoints: Box<[Checkpoint]>,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            modes: default_modes(),
+            groups: 0,
+            tuned: 0,
+            checkpoints: Box::default(),
+        }
+    }
 }
 
 /// Where Group `group` stands among those of `groups`.
@@ -47,15 +60,16 @@ fn group_of(packet: Ump) -> Option<usize> {
 }
 
 impl Index {
-    /// Reads `chased`, the events of a clip that a chase reads. Allocates.
-    pub(crate) fn new(chased: &[Ump]) -> Self {
+    /// Reads `chased`, the events of a clip that a chase reads, in `modes`. Allocates.
+    pub(crate) fn new(chased: &[Ump], modes: Modes) -> Self {
         let groups = chased
             .iter()
             .filter_map(|&packet| group_of(packet))
             .fold(0_u16, |groups, group| groups | 1 << group);
-        let (tuned, banks) = tunings(chased);
-        let checkpoints = checkpoints(chased, groups, banks);
+        let (tuned, banks) = tunings(chased, modes);
+        let checkpoints = checkpoints(chased, groups, banks, modes);
         Self {
+            modes,
             groups,
             tuned,
             checkpoints,
@@ -65,7 +79,7 @@ impl Index {
 
 /// Returns the Groups whose messages store a tuning program, and how many tuning banks the clip
 /// names.
-fn tunings(chased: &[Ump]) -> (u16, u8) {
+fn tunings(chased: &[Ump], modes: Modes) -> (u16, u8) {
     const ONE: Capacity = Capacity::new(Count::new(1).unwrap(), Count::new(1).unwrap());
     // The receivers translate the MIDI 1.0 messages: each keeps its Group's parser state.
     let mut readings: [Option<Reading>; GROUPS] = core::array::from_fn(|_| None);
@@ -74,7 +88,7 @@ fn tunings(chased: &[Ump]) -> (u16, u8) {
         let Some(group) = group_of(packet) else {
             continue;
         };
-        let reading = readings[group].get_or_insert_with(|| Reading::new(ONE));
+        let reading = readings[group].get_or_insert_with(|| Reading::new(ONE, modes));
         if let Some((bank, _)) = reading.feed(packet).stored {
             tuned |= 1 << group;
             banks = banks.max(bank.get().saturating_add(1));
@@ -91,7 +105,7 @@ fn tunings(chased: &[Ump]) -> (u16, u8) {
 /// The checkpoints of `chased`: one each [`CHECKPOINT_STEPS`] steps at the least, and no oftener
 /// than the steps it takes to restore the one before, so that together they take room in
 /// proportion to the clip.
-fn checkpoints(chased: &[Ump], groups: u16, banks: u8) -> Box<[Checkpoint]> {
+fn checkpoints(chased: &[Ump], groups: u16, banks: u8, modes: Modes) -> Box<[Checkpoint]> {
     let mut checkpoints = Vec::new();
     // A clip shorter than one spacing has none, and allocates no receiver.
     if chased.len() <= CHECKPOINT_STEPS / MESSAGE_STEPS {
@@ -102,7 +116,7 @@ fn checkpoints(chased: &[Ump], groups: u16, banks: u8) -> Box<[Checkpoint]> {
     };
     let tuning = Capacity::new(banks, programs);
     let mut readings: Vec<Reading> = (0..groups.count_ones())
-        .map(|_| Reading::new(tuning))
+        .map(|_| Reading::new(tuning, modes))
         .collect();
     let (mut since, mut last) = (0_usize, 0);
     for (read, &packet) in (1..).zip(chased) {

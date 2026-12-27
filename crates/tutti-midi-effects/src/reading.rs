@@ -20,15 +20,20 @@ pub(crate) const GROUPS: usize = 16;
 /// times the work of a Control Change.
 pub(crate) const MESSAGE_STEPS: usize = 64;
 
-/// The configuration of a receiver that reads a clip, with room for `tuning`.
-pub(crate) fn config(tuning: Capacity) -> Config {
-    // What a Rhythm Channel ignores is for the instrument downstream to say.
+/// The modes a clip is read in where an app names none: a General MIDI 2 device and nothing
+/// else. What a Rhythm Channel ignores is for the instrument downstream to say.
+pub(crate) const fn default_modes() -> Modes {
     let level = Level2::new().with_recommended_ignores(false);
+    Modes::GeneralMidi(GeneralMidi::Level2(level))
+}
+
+/// The configuration of a receiver that reads a clip in `modes`, with room for `tuning`.
+pub(crate) fn config(tuning: Capacity, modes: Modes) -> Config {
     // It plays no note: the room for one is what it takes at the least. A clip's SoundFont
     // generators are NRPNs, which are chased as any setting.
     let bend = ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity();
     Config::new(NonZeroUsize::MIN, bend, tuning)
-        .with_modes(Modes::GeneralMidi(GeneralMidi::Level2(level)))
+        .with_modes(modes)
         .with_nrpn()
 }
 
@@ -49,9 +54,9 @@ pub(crate) struct Reading {
 
 impl Reading {
     /// Allocates.
-    pub(crate) fn new(tuning: Capacity) -> Self {
+    pub(crate) fn new(tuning: Capacity, modes: Modes) -> Self {
         Self {
-            receiver: Box::new(Receiver::new(Group::MIN, config(tuning))),
+            receiver: Box::new(Receiver::new(Group::MIN, config(tuning, modes))),
             readers: (0..16)
                 .filter_map(Group::new)
                 .map(|group| universal::Reader::new(group, DeviceId::DEFAULT))

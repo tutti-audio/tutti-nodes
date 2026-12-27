@@ -407,7 +407,8 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 - A clip is a `tutti-midi-file` timeline, checked and in order, published as a `ClipTimeline`. `deny.toml` allows
   BSD-3-Clause for `encoding_rs`, which comes with `tutti-midi-file`.
-- The chase is the paced walk of the receiver that reads the clip (a General MIDI 2 MPE one), fed the clip's events before the position. Every Group the clip uses is
+- The chase is the paced walk of the receiver that reads the clip (a General MIDI 2 MPE one, in the modes of the
+  instrument), fed the clip's events before the position. Every Group the clip uses is
   chased (*owner*), so the player takes no Group. A clip keeps checkpoints of its status, so a jump reads from the one
   before the position.
 - A receiver downstream is not fresh, so the player keeps, for each Group, a record of what it sent. A chase sends

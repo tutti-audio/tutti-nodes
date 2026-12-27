@@ -113,6 +113,8 @@ pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
 pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
+/// The General MIDI receiver a [`ClipPlayer`] reads its clip with, for the modes it is given.
+pub use tutti_general_midi;
 /// Clips and MIDI files, whose timelines a [`ClipTimeline`] is made from.
 pub use tutti_midi_file;
 /// Sets of MIDI channels and other small values, re-exported.

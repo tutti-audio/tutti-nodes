@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_general_midi::channel::Role;
-use tutti_general_midi::receiver::{Config, GeneralMidi, Level2, Modes, Receiver};
+use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2, Modes, Receiver};
 use tutti_general_midi::tutti_midi_receiver::{ChannelItem, ChannelValue};
 use tutti_general_midi::{chorus, reverb, slot_path};
 use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData, Timeline};
@@ -18,6 +18,7 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::data_types::U28;
 use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::parameter_number::Rpn;
+use tutti_midi1::receiver::PedalsAndModes;
 use tutti_midi1::{MidiChannel, U7, U14};
 use tutti_midi1::{channel_voice, system};
 use tutti_music::MeterMap;
@@ -1207,6 +1208,54 @@ fn a_stop_or_a_jump_among_the_unselected_programs_starts_from_the_new_place() {
         );
         let heard = told(out.iter().map(|sent| sent.1));
         assert_reads_as(&heard, &told([]), "from the new place");
+    }
+}
+
+/// A MIDI 1.0 clip that sets Volume on beat 1, then General MIDI 2 System On, and `after` more
+/// messages of Expression on another Channel.
+fn volume_then_system_on(after: u16) -> Vec<(f64, Ump)> {
+    let system_on = sysex7::Payload::try_from([0x7E, 0x7F, 0x09, 0x03].as_slice()).unwrap();
+    let mut packets = vec![(0.5, control(7, 40))];
+    packets.extend(sysex7::Packets::from_payload(Group::MIN, system_on).map(|p| (0.75, p)));
+    packets.extend((0..after).map(|n| {
+        let value = U7::new((n % 128) as u8).unwrap();
+        let change = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::EXPRESSION,
+            value,
+        };
+        let address = Address {
+            group: Group::MIN,
+            channel: MidiChannel::new(1).unwrap(),
+        };
+        (1.0, Ump::from(Message::midi1(address, change)))
+    }));
+    packets
+}
+
+/// A device of its own mode ignores GM System On, so a chase for one still has what the clip set
+/// before it, in a long clip as in a short one and whether or not the clip was made for it.
+#[test]
+fn a_chase_reads_the_clip_as_a_receiver_of_the_players_modes_does() {
+    let own = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    for after in [0, 3_000] {
+        let clip = clip(&volume_then_system_on(after));
+        for (modes, clip, kept) in [
+            (None, clip.clone(), false),
+            (Some(own), clip.clone(), true),
+            (Some(own), clip.clone().with_modes(own), true),
+        ] {
+            let mut player = player();
+            if let Some(modes) = modes {
+                player = player.with_modes(modes);
+            }
+            let out = play(&mut player, &clip, &from_beat_4(), 8 * BLOCK);
+            let volume = out.iter().any(|sent| sent.1 == control(7, 40));
+            assert_eq!(volume, kept, "{after} after, {modes:?}");
+            let system_on = out
+                .iter()
+                .any(|sent| matches!(sent.1.decode(), Ok(Message::SysEx7(..))));
+            assert_eq!(system_on, !kept, "{after} after, {modes:?}");
+        }
     }
 }
 

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
+use tutti_general_midi::receiver::Modes;
 use tutti_midi_file::{clip, smf};
 use tutti_midi1::channel_voice;
 use tutti_ump::midi2::ChannelVoice;
@@ -13,6 +14,7 @@ use tutti_ump::{Message, Ump};
 use tutti_units::Beat;
 
 use crate::index::Index;
+use crate::reading::default_modes;
 
 /// The packets of a clip, checked and put in order: what a [`ClipPlayer`](crate::ClipPlayer) plays.
 ///
@@ -87,6 +89,37 @@ impl ClipTimeline {
     /// bounds the calls a seek takes.
     pub const CAPACITY: usize = 1 << 16;
 
+    /// Returns the clip worked out for players of `modes`
+    /// ([`ClipPlayer::with_modes`](crate::ClipPlayer::with_modes)). It allocates.
+    ///
+    /// A clip is made with what a jump in it reads, a few states of a receiver along it, and
+    /// those hold for one [`Modes`]: a General MIDI 2
+    /// device and nothing else, unless given here. A player of other modes plays the clip
+    /// rightly all the same, but reads it from its start at each jump, which in a long clip
+    /// takes more calls.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClipTimeline;
+    /// use tutti_midi_effects::tutti_general_midi::receiver::{InitializedMode, Modes};
+    /// use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
+    ///
+    /// let own = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    /// let clip = ClipTimeline::default().with_modes(own);
+    /// assert!(clip.packets().is_empty());
+    /// ```
+    #[must_use]
+    pub fn with_modes(mut self, modes: Modes) -> Self {
+        let read: Vec<Ump> = self
+            .chased
+            .iter()
+            .map(|&place| self.packets[place as usize].1)
+            .collect();
+        self.index = Arc::new(Index::new(&read, modes));
+        self
+    }
+
     /// Returns the packets, in the order they are played.
     ///
     /// # Examples
@@ -145,7 +178,7 @@ impl ClipTimeline {
             packets,
             chased,
             midi1,
-            index: Arc::new(Index::new(&read)),
+            index: Arc::new(Index::new(&read, default_modes())),
         })
     }
 }
