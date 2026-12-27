@@ -580,3 +580,17 @@ fn beside_a_slow_source_a_clip_loses_nothing() {
         thread.join().unwrap();
     }
 }
+
+/// Removing a clip from the graph closes its source, though its controls are still held.
+#[test]
+fn a_removed_clip_closes_its_source() {
+    let (mut app, _transport, _controls, switch) = app();
+    app.run(2);
+    let with_a_source = Arc::strong_count(&switch);
+    app.graph.remove(NodeKey::new(1)).unwrap();
+    app.graph.commit().unwrap();
+    app.run(8);
+    app.graph.reclaim();
+    app.run(1);
+    assert_eq!(Arc::strong_count(&switch), with_a_source - 1);
+}
