@@ -3,7 +3,7 @@
 
 use crate::support::{RATE, play_shaped, play_unwired, table};
 use tutti_nodes_contract::{Shape, Source, assert_near};
-use tutti_nodes_oscillator::{MinBlepSynced, MinBlepWave, OscillatorWave, SyncedOscillator};
+use tutti_nodes_oscillator::{MinBlepWave, OscillatorWave, SyncedOscillator};
 use tutti_units::{Amplitude, Hz};
 
 const SHAPE: Shape = Shape {
@@ -37,8 +37,8 @@ fn polyblep(wave: OscillatorWave) -> SyncedOscillator<f64> {
     .0
 }
 
-fn minblep() -> MinBlepSynced<f64> {
-    MinBlepSynced::new(
+fn minblep() -> SyncedOscillator<f64> {
+    SyncedOscillator::with_min_blep(
         MinBlepWave::Saw,
         table(),
         Hz::new(RATE / MASTER),

@@ -9,6 +9,7 @@ Record what an audio graph plays, or read the notes it sends, from outside the a
 - Take MIDI events out of the graph, to send or to save.
 - Every sample and event is stamped with the moment it is played.
 - A reader that falls behind loses data, and can tell how much. The audio never waits.
+- `read_from` writes silence where sound was lost, so what follows stays at its output frame.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
@@ -69,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A tenth of a second, sample for sample what the speaker got.
     assert_eq!(recording.len(), 4_800);
     assert_eq!(recording, played);
-    assert_eq!(reader.losses().lost, 0);
+    assert_eq!(reader.losses().get(), 0);
     Ok(())
 }
 ```

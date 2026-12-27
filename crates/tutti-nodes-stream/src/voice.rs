@@ -8,7 +8,7 @@
 
 mod work;
 
-pub use work::{VoiceWork, VoiceWorkHandle};
+pub use work::{VoiceReadingHandle, VoiceReadingWork};
 
 use std::borrow::Cow;
 use std::fmt;
@@ -60,7 +60,7 @@ const SPARES: usize = 8;
 /// use tutti_buffers::{ChannelCount, SampleFormat};
 /// use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
 /// use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
-/// use tutti_nodes_stream::{VoiceFeeder, VoiceFilled, VoiceSource};
+/// use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoiceSource};
 /// use tutti_units::{Amplitude, Samples, Seconds};
 ///
 /// const LENGTH: usize = 100_000;
@@ -98,7 +98,7 @@ const SPARES: usize = 8;
 ///     fn name(&self, _: SampleId) -> Option<&'static str> {
 ///         Some("ramp")
 ///     }
-///     fn name_text<'a>(name: &'a &'static str) -> std::borrow::Cow<'a, str> {
+///     fn name_to_text<'a>(name: &'a &'static str) -> std::borrow::Cow<'a, str> {
 ///         (*name).into()
 ///     }
 ///     fn open(&self, _: SampleId) -> Result<((), SampleFormat), Infallible> {
@@ -135,7 +135,7 @@ const SPARES: usize = 8;
 /// // Audio side, at the end of a block: voice 0 is playing.
 /// pages.state(0, Some(1));
 /// // Loading side: one page at a time, until there is nothing more to read.
-/// while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
+/// while matches!(feeder.fill()?, VoiceFillProgress::PageSent { .. }) {}
 /// // Audio side, before the next block.
 /// pages.install();
 /// assert_eq!(pages.window(0).view(SAMPLE, &Nothing).get(0, 500), Some(500));
@@ -198,8 +198,8 @@ pub trait VoiceSource {
     /// See the [trait's example](VoiceSource#examples).
     fn name(&self, sample: SampleId) -> Option<Self::Name>;
 
-    /// Returns `name` as text, which a [`VoiceWork`] names a failed file by.
-    fn name_text(name: &Self::Name) -> Cow<'_, str>;
+    /// Returns `name` as text, which a [`VoiceReadingWork`] names a failed file by.
+    fn name_to_text(name: &Self::Name) -> Cow<'_, str>;
 
     /// Opens the file of `sample`, and returns it with the format of its pages.
     ///
@@ -236,19 +236,19 @@ pub trait VoiceSource {
 /// voice lacks a page it is one [lead](VoiceSource::lead). A program that runs many feeders orders
 /// them by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum VoiceFilled {
+pub enum VoiceFillProgress {
     /// A page was read. Call again.
-    Read {
+    PageSent {
         /// The time left.
         within: Seconds,
     },
-    /// A wanted page has no slot or no buffer until the node answers: a block must render.
-    Waiting {
+    /// A requested page has no slot or no buffer until the node answers: a block must render.
+    WaitingForReader {
         /// The time left.
         within: Seconds,
     },
-    /// Every page wanted has been sent. The node has them from its next block on.
-    Ready {
+    /// Every requested page has been sent. The node has them from its next block on.
+    Complete {
         /// The time left.
         within: Seconds,
     },
@@ -277,7 +277,7 @@ struct Feed<V> {
     /// asked for.
     spans: [Vec<Range<Samples>>; HORIZONS.len()],
     worked: [bool; HORIZONS.len()],
-    /// Everything it wants has been sent, and nothing has changed since.
+    /// Every page it asks for has been sent, and nothing has changed since.
     done: bool,
 }
 
@@ -303,7 +303,7 @@ impl Urgent {
 /// What the plan of one voice says.
 #[derive(Clone, Copy, PartialEq)]
 enum Lacks {
-    /// Every page wanted has been sent.
+    /// Every requested page has been sent.
     Nothing,
     /// A page is to be read.
     Page,
@@ -312,17 +312,17 @@ enum Lacks {
 }
 
 /// The name and the fault of a file that newly failed.
-type NewFault<S> = (
+type UnreportedFault<S> = (
     <S as VoiceSource>::Name,
     Arc<Fault<<S as VoiceSource>::Error>>,
 );
 
 /// A file that failed, and whether the work has reported it.
-struct Failed<N, E: std::error::Error + 'static> {
+struct FailedFile<N, E: std::error::Error + 'static> {
     sample: SampleId,
     name: N,
     fault: Arc<Fault<E>>,
-    taken: bool,
+    is_reported: bool,
 }
 
 /// The loading side of an instrument's samples. Its other side is the [`VoicePages`] the node
@@ -352,9 +352,9 @@ pub struct VoiceFeeder<S: VoiceSource> {
     /// The page buffers alive, here and on the node's side.
     pages: usize,
     open: Vec<Open<S::File>>,
-    faults: Vec<Failed<S::Name, S::Error>>,
+    faults: Vec<FailedFile<S::Name, S::Error>>,
     /// Set by the pages' side when it sends a state or an answer.
-    pending: Arc<AtomicBool>,
+    has_unread_messages: Arc<AtomicBool>,
     steps: u64,
 }
 
@@ -385,7 +385,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         let (swaps, to_read) = RingBuffer::new(room);
         let (answering, answers) = RingBuffer::new(room);
         let (writer, states) = seq_slots(voices);
-        let pending = Arc::new(AtomicBool::new(false));
+        let has_unread_messages = Arc::new(AtomicBool::new(false));
         let feeder = Self {
             source,
             states,
@@ -404,7 +404,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
             pages: 0,
             open: Vec::new(),
             faults: Vec::new(),
-            pending: Arc::clone(&pending),
+            has_unread_messages: Arc::clone(&has_unread_messages),
             steps: 0,
         };
         let pages = VoicePages {
@@ -415,8 +415,8 @@ impl<S: VoiceSource> VoiceFeeder<S> {
             swaps: to_read,
             answers: answering,
             kept: None,
-            pending,
-            sent: false,
+            has_unread_messages,
+            wake_requested: false,
         };
         (feeder, pages)
     }
@@ -446,16 +446,16 @@ impl<S: VoiceSource> VoiceFeeder<S> {
     }
 
     /// Returns a file that has failed and was not returned before: each fault once.
-    fn take_new_fault(&mut self) -> Option<NewFault<S>> {
-        let failed = self.faults.iter_mut().find(|failed| !failed.taken)?;
-        failed.taken = true;
+    fn take_unreported_fault(&mut self) -> Option<UnreportedFault<S>> {
+        let failed = self.faults.iter_mut().find(|failed| !failed.is_reported)?;
+        failed.is_reported = true;
         Some((failed.name.clone(), Arc::clone(&failed.fault)))
     }
 
     /// Returns whether the [`VoicePages`] have sent a state or an answer since the last
     /// [`fill`](Self::fill): a step then has something new to work from.
-    fn is_pending(&self) -> bool {
-        self.pending.load(Ordering::Acquire)
+    fn has_unread_messages(&self) -> bool {
+        self.has_unread_messages.load(Ordering::Acquire)
     }
 
     /// Forgets the faults, so that the next steps open those files again.
@@ -479,24 +479,24 @@ impl<S: VoiceSource> VoiceFeeder<S> {
 
     /// Loads one step of what the voices read next: at most one page read and sent.
     ///
-    /// Call it again at once while it returns [`VoiceFilled::Read`]. After [`VoiceFilled::Ready`],
-    /// come back after a while, a quarter of the lead. After [`VoiceFilled::Waiting`], after a
+    /// Call it again at once while it returns [`VoiceFillProgress::PageSent`]. After [`VoiceFillProgress::Complete`],
+    /// come back after a while, a quarter of the lead. After [`VoiceFillProgress::WaitingForReader`], after a
     /// block's time.
     ///
     /// # Errors
     ///
-    /// Returns [`FeedError::Detached`] once the [`VoicePages`] are dropped. A file that fails is
+    /// Returns [`FeedError::ReaderDropped`] once the [`VoicePages`] are dropped. A file that fails is
     /// not an error of the step: see [`faults`](Self::faults).
     ///
     /// # Examples
     ///
     /// See [`VoiceSource`](VoiceSource#examples).
-    pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
+    pub fn fill(&mut self) -> Result<VoiceFillProgress, FeedError> {
         if self.swaps.is_abandoned() {
-            return Err(FeedError::Detached);
+            return Err(FeedError::ReaderDropped);
         }
         // Before the states and answers are taken: what is sent from here on counts anew.
-        self.pending.swap(false, Ordering::AcqRel);
+        self.has_unread_messages.swap(false, Ordering::AcqRel);
         self.steps = self.steps.wrapping_add(1);
         self.answered();
         self.take_states();
@@ -539,20 +539,20 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         if let Some(urgent) = first {
             let within = before(lead, urgent.horizon);
             return Ok(if self.load(urgent) {
-                VoiceFilled::Read { within }
+                VoiceFillProgress::PageSent { within }
             } else {
-                VoiceFilled::Waiting { within }
+                VoiceFillProgress::WaitingForReader { within }
             });
         }
         if let Some(horizon) = waiting {
-            return Ok(VoiceFilled::Waiting {
+            return Ok(VoiceFillProgress::WaitingForReader {
                 within: before(lead, horizon),
             });
         }
         if idle && self.voices.iter().all(|v| v.planner.unanswered() == 0) {
             self.drop_spares();
         }
-        Ok(VoiceFilled::Ready { within: lead })
+        Ok(VoiceFillProgress::Complete { within: lead })
     }
 
     /// Takes the node's answers, and the pages they bring back.
@@ -621,7 +621,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
                 feed.worked[horizon] = true;
             }
         }
-        // A shorter plan would empty slots that the whole plan wants.
+        // A shorter plan would empty slots that the whole plan uses.
         let whole = to == HORIZONS.len() - 1;
         for _ in 0..=Window::SLOTS {
             let mut plan = feed.planner.plan();
@@ -681,9 +681,9 @@ impl<S: VoiceSource> VoiceFeeder<S> {
             }
         };
         let file = &mut self.open[at].file;
-        let wanted = frames.end.get() - frames.start.get();
+        let requested_frames = frames.end.get() - frames.start.get();
         let failed = match Fuse::new().run(|| S::read(file, frames.start, &mut filling)) {
-            Fused::Ran(Ok(read)) if read.get() >= wanted => None,
+            Fused::Ran(Ok(read)) if read.get() >= requested_frames => None,
             // What was read is sent.
             Fused::Ran(Ok(read)) => {
                 filling.truncate(read);
@@ -755,11 +755,11 @@ impl<S: VoiceSource> VoiceFeeder<S> {
             self.close(at);
         }
         if let Some(name) = self.source.name(sample) {
-            self.faults.push(Failed {
+            self.faults.push(FailedFile {
                 sample,
                 name,
                 fault: Arc::new(fault),
-                taken: false,
+                is_reported: false,
             });
         }
     }
@@ -832,9 +832,9 @@ pub struct VoicePages<V: Pod> {
     /// An answer the ring had no room for, which a swap a slot sees to it never happens.
     kept: Option<VoiceSwap>,
     /// Shared with the feeder: whether something was sent since its last step began.
-    pending: Arc<AtomicBool>,
-    /// Whether something was sent since the last [`take_sent`](Self::take_sent).
-    sent: bool,
+    has_unread_messages: Arc<AtomicBool>,
+    /// Whether something was sent since the last [`take_wake_request`](Self::take_wake_request).
+    wake_requested: bool,
 }
 
 impl<V: Pod> fmt::Debug for VoicePages<V> {
@@ -882,14 +882,14 @@ impl<V: Pod> VoicePages<V> {
 
     /// Marks that the feeder has something to take.
     fn send(&mut self) {
-        self.sent = true;
-        self.pending.store(true, Ordering::Release);
+        self.wake_requested = true;
+        self.has_unread_messages.store(true, Ordering::Release);
     }
 
     /// Returns whether a state or an answer was sent to the feeder since the last call.
     ///
     /// Call it once a block, and wake the thread that runs [`VoiceFeeder::fill`] when it says
-    /// `true`. It does not allocate or wait. A [`VoiceWork`] then has a step to take.
+    /// `true`. It does not allocate or wait. A [`VoiceReadingWork`] then has a step to take.
     ///
     /// ```
     /// # use std::num::NonZeroUsize;
@@ -911,7 +911,7 @@ impl<V: Pod> VoicePages<V> {
     /// #     fn upcoming(&self, _: &u64, _: f64, _: &mut Vec<Range<Samples>>) {}
     /// #     fn paged(&self, _: SampleId) -> Option<PagedSample<'_>> { None }
     /// #     fn name(&self, _: SampleId) -> Option<()> { None }
-    /// #     fn name_text(_: &()) -> std::borrow::Cow<'_, str> { "".into() }
+    /// #     fn name_to_text(_: &()) -> std::borrow::Cow<'_, str> { "".into() }
     /// #     fn open(&self, _: SampleId) -> Result<((), SampleFormat), std::io::Error> {
     /// #         Err(std::io::ErrorKind::NotFound.into())
     /// #     }
@@ -924,14 +924,14 @@ impl<V: Pod> VoicePages<V> {
     /// #     }
     /// # }
     /// let (_feeder, mut pages) = VoiceFeeder::new(NoFiles, 4);
-    /// assert!(!pages.take_sent());
+    /// assert!(!pages.take_wake_request());
     /// pages.state(0, Some(7));
-    /// assert!(pages.take_sent());
-    /// assert!(!pages.take_sent());
+    /// assert!(pages.take_wake_request());
+    /// assert!(!pages.take_wake_request());
     /// ```
     #[must_use]
-    pub fn take_sent(&mut self) -> bool {
-        core::mem::take(&mut self.sent)
+    pub fn take_wake_request(&mut self) -> bool {
+        core::mem::take(&mut self.wake_requested)
     }
 
     /// Returns `true` if pages have arrived that [`install`](Self::install) has not taken.

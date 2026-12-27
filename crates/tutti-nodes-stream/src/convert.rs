@@ -114,6 +114,7 @@ enum Stop<S, K> {
     Source(S),
     EndedEarly,
     Sink(K),
+    OutOfMemory(std::collections::TryReserveError),
 }
 
 /// What one read of the source gave.
@@ -125,13 +126,13 @@ struct Pulled<S, K> {
 }
 
 /// The blocks a conversion between two different rates uses, in frames.
-struct Blocks {
-    input: usize,
-    output: usize,
+pub(crate) struct Blocks {
+    pub(crate) input: usize,
+    pub(crate) output: usize,
 }
 
 /// The greatest common divisor.
-const fn gcd(mut a: usize, mut b: usize) -> usize {
+pub(crate) const fn gcd(mut a: usize, mut b: usize) -> usize {
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -139,7 +140,7 @@ const fn gcd(mut a: usize, mut b: usize) -> usize {
 }
 
 /// A rate as the whole number of hertz the resampler takes.
-fn hertz(rate: SampleRate) -> Option<usize> {
+pub(crate) fn hertz(rate: SampleRate) -> Option<usize> {
     let hz = rate.get();
     // A rate is positive, so a whole one in range is at least 1.
     (hz.fract() == 0.0 && hz <= f64::from(u32::MAX)).then_some(hz as usize)
@@ -147,7 +148,7 @@ fn hertz(rate: SampleRate) -> Option<usize> {
 
 /// The blocks for a ratio `up / down` in lowest terms: an even multiple of each, so the
 /// resampler's delay, half a block, is a whole number of frames on both sides.
-fn blocks(up: usize, down: usize) -> Option<Blocks> {
+pub(crate) fn blocks(up: usize, down: usize) -> Option<Blocks> {
     let times = BLOCK_AT_LOWER_RATE
         .div_ceil(up.min(down))
         .next_multiple_of(2);
@@ -297,6 +298,37 @@ where
         Samples::new(self.written)
     }
 
+    /// Returns how much of the conversion is done, from 0 to 1.
+    ///
+    /// This is [`written`](Self::written) over [`length`](Self::length), for a progress bar. A
+    /// conversion of nothing is done.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use tutti_buffers::{AudioBuf, ChannelCount};
+    /// use tutti_nodes_stream::{Conversion, MemorySource};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let file = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.0; 400]);
+    /// let out = AudioBuf::<f32>::new(ChannelCount::MONO, SampleRate::HZ_48000);
+    /// let mut conversion = Conversion::<f32, _, _>::new(MemorySource::new(file), out)?
+    ///     .with_chunk(NonZeroUsize::new(100).unwrap());
+    /// assert_eq!(conversion.progress(), 0.0);
+    /// conversion.step()?;
+    /// assert_eq!(conversion.progress(), 0.25);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        if self.length == 0 {
+            1.0
+        } else {
+            (self.written as f64 / self.length as f64) as f32
+        }
+    }
+
     /// Returns the source and the sink.
     ///
     /// See [`with_chunk`](Self::with_chunk) for an example.
@@ -371,6 +403,7 @@ where
                     Stop::Source(error) => Cause::Source(error),
                     Stop::EndedEarly => Cause::SourceEndedEarly,
                     Stop::Sink(error) => Cause::Sink(error),
+                    Stop::OutOfMemory(error) => Cause::OutOfMemory(error),
                 };
                 Err(self.failure(cause))
             }
@@ -394,6 +427,8 @@ where
     /// tail.
     fn advance(&mut self) -> Result<(), Stop<S::Error, K::Error>> {
         if self.state == State::New {
+            let length = Samples::new(self.length);
+            self.sink.try_reserve(length).map_err(Stop::OutOfMemory)?;
             self.source.seek(Frame::new(0)).map_err(Stop::Source)?;
             self.state = State::Reading;
         }
@@ -402,11 +437,14 @@ where
         let frames = self.frames();
         let mut budget = self.chunk.get();
         while budget > 0 && self.read < frames {
-            let want = budget.min(block - self.filled).min(frames - self.read);
-            let Pulled { frames: got, stop } = self.pull(want);
-            self.filled += got;
-            self.read += got;
-            budget -= got;
+            let step_frames = budget.min(block - self.filled).min(frames - self.read);
+            let Pulled {
+                frames: frames_read,
+                stop,
+            } = self.pull(step_frames);
+            self.filled += frames_read;
+            self.read += frames_read;
+            budget -= frames_read;
             if let Some(stop) = stop {
                 // What came before is converted as though the source ended there. A sink that
                 // refuses it too leaves `written` short; the source's error is the cause.
@@ -423,30 +461,30 @@ where
         Ok(())
     }
 
-    /// Reads `want` frames into the block, after those in it.
-    fn pull(&mut self, want: usize) -> Pulled<S::Error, K::Error> {
+    /// Reads `frames` frames into the block, after those in it.
+    fn pull(&mut self, frames: usize) -> Pulled<S::Error, K::Error> {
         let width = self.channels.count();
-        let room = &mut self.input[self.filled * width..(self.filled + want) * width];
+        let room = &mut self.input[self.filled * width..(self.filled + frames) * width];
         let room = InterleavedMut::new(room, self.channels)
             .expect("the block is whole frames of the source's width");
         let before = self.source.position();
         match self.source.read(room) {
-            Ok(got) if got.get() == 0 => Pulled {
+            Ok(read) if read.get() == 0 => Pulled {
                 frames: 0,
                 stop: Some(Stop::EndedEarly),
             },
-            Ok(got) => Pulled {
-                frames: got.get().min(want),
+            Ok(read) => Pulled {
+                frames: read.get().min(frames),
                 stop: None,
             },
             Err(error) => {
-                let got = self
+                let frames_read = self
                     .source
                     .position()
                     .checked_samples_since(before)
                     .map_or(0, Samples::get);
                 Pulled {
-                    frames: got.min(want),
+                    frames: frames_read.min(frames),
                     stop: Some(Stop::Source(error)),
                 }
             }

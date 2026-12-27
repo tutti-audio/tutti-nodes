@@ -5,11 +5,11 @@ use arc_lend::Publisher;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::sync::Arc;
-use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Planes};
+use tutti_buffers::{AudioBuf, ChannelCount, Planes};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipInterpolation, ClipMap, ClipValue};
+use tutti_nodes_clip::{Clip, ClipConfig, ClipInterpolation, ClipMap, ClipPitch};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples, Seconds};
@@ -59,11 +59,11 @@ fn clips(map: ClipMap, interpolation: ClipInterpolation) -> Vec<NodeRig<f32>> {
     (0..CLIPS)
         .map(|_| {
             let config = RenderConfig::default();
-            let (mut node, mut handle) = Clip::<f32>::new(&config, ChannelMap::STEREO, &transport);
-            let value = ClipValue::new(ClipAudio::Float(take.clone()), layout, Beat::ZERO)
+            let value = ClipConfig::new(take.clone(), Beat::ZERO)
+                .with_layout(layout)
                 .with_map(map.clone())
-                .with_interpolation(interpolation);
-            handle.set(value).expect("a clip");
+                .with_pitch(ClipPitch::FollowsSpeed(interpolation));
+            let (mut node, _controls) = Clip::new(&transport, value).expect("a clip");
             NodeRig::prepare(&mut node, config).expect("a node")
         })
         .collect()

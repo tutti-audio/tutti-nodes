@@ -1,35 +1,32 @@
 //! What stretched streamed clips cost a block, and what one holds.
 //!
-//! `cargo bench -p tutti-nodes-clip --features fft --bench stretched -- <speed> <offsets> [clips]`
+//! `cargo bench -p tutti-nodes-clip --features fft --bench stretched -- <speed> <kind> [clips]`
 //! renders `clips` stereo clips, 32 unless given, at `speed` in blocks of 64 frames on one thread,
-//! their transients kept and their hop offsets `spread` or `equal`. They all start on one beat
-//! while the transport rolls, so their pages come in together and their primings fall in the
-//! same blocks: it reports the blocks from a lookahead before that beat, which hold the
-//! primings, the blocks about the beat,
-//! those from a second after it, and the resident memory a clip adds.
-//! `plain` in place of the offsets renders as many [`StreamedClip`]s, to compare. `seek` after
-//! the count goes on to seek the rolling transport 200 times, half a second apart, by a
-//! [`Machine`]'s commands as an app does, and reports the blocks that hear of a seek and the 100
-//! after each. `queued` in its place queues each seek 8 192 frames ahead, and `loop` loops two
-//! beats of the clips for as many wraps: each reports the blocks before a jump, which hold the
-//! priming for it, the blocks of the jumps and the 100 after each. `memory` after any of the three
-//! renders [`StretchedClip`]s of the take in memory, which have their audio wherever they are
-//! moved to.
+//! their transients kept. A kind of `kept` keeps their pitch. They all start on one beat while the
+//! transport rolls, so their pages come in together and their primings fall in the same blocks: it
+//! reports the blocks from a lookahead before that beat, which hold the primings, the blocks about
+//! the beat, those from a second after it, and the resident memory a clip adds. `plain` in place of
+//! `kept` renders as many clips that follow their speed, to compare. `seek` after the count goes on
+//! to seek the rolling transport 200 times, half a second apart, by a [`Machine`]'s commands as an
+//! app does, and reports the blocks that hear of a seek and the 100 after each. `queued` in its
+//! place queues each seek 8 192 frames ahead, and `loop` loops two beats of the clips for as many
+//! wraps: each reports the blocks before a jump, which hold the priming for it, the blocks of the
+//! jumps and the 100 after each. `memory` after any of the three renders clips of the take in
+//! memory, which have their audio wherever they are moved to.
+
+mod feeder;
 
 use arc_lend::Publisher;
+use feeder::{ClipFeeder, split_for_hand_feeding};
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, MaxBlock, Planes};
-use tutti_dsp_sample::{ReadRate, SampleLayout};
+use tutti_dsp_sample::ReadRate;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    ClipAudio, ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StretchedClip,
-    StretchedClipValue, StretchedStreamedClip, VocoderSettings,
-};
+use tutti_nodes_clip::{Clip, ClipConfig, ClipPitch, ClipSound, StreamCapacity, VocoderSettings};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{
     At, Command, LoopRegion, Machine, Playback, SecondsPerSecond, Segment, TimeMap, Transport,
@@ -92,19 +89,17 @@ fn spread(times: &mut [u64]) -> String {
     )
 }
 
-type Feeder = ClipFeeder<f32, MemorySource<f32>>;
-
 fn main() {
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| !arg.starts_with("--"))
         .collect();
-    let (speed, offsets, clips) = match args.as_slice() {
-        [speed, offsets] => (speed, offsets.as_str(), 32),
-        [speed, offsets, clips, ..] => (
+    let (speed, kind, clips) = match args.as_slice() {
+        [speed, kind] => (speed, kind.as_str(), 32),
+        [speed, kind, clips, ..] => (
             speed,
-            offsets.as_str(),
-            clips.parse().expect("a number of clips"),
+            kind.as_str(),
+            clips.parse::<u32>().expect("a number of clips"),
         ),
         // Without a speed there is nothing to measure, as when a build runs every bench.
         _ => return,
@@ -118,7 +113,7 @@ fn main() {
     };
     let memory = args.get(4).is_some_and(|arg| arg == "memory");
     let speed: f64 = speed.parse().expect("a speed");
-    let plain = offsets == "plain";
+    let plain = kind == "plain";
 
     let take = source();
     let parts = Graph::<f32>::builder()
@@ -149,68 +144,38 @@ fn main() {
         slope: SecondsPerSecond::new(speed).expect("a speed"),
     }])
     .expect("a map");
-    let layout = SampleLayout::new(Samples::new(FRAMES)).expect("a layout");
     let start = Beat::new(2.0 * (START / RATE) as f64);
     let capacity = StreamCapacity {
         max_speed: ReadRate::clamped(speed.max(2.0)),
         ..StreamCapacity::default()
     };
-    let config = RenderConfig::default();
 
     let before = resident();
-    let mut feeders: Vec<Feeder> = Vec::new();
-    // Each clip's frames missing and primings late, which keeps its handle too.
-    let mut handles: Vec<Box<dyn Fn() -> (u64, u64)>> = Vec::new();
+    let mut feeders: Vec<ClipFeeder> = Vec::new();
     for index in 0..clips {
         let key = NodeKey::new(1 + u64::from(index));
-        let source = MemorySource::new(Arc::clone(&take));
-        let declaration = if memory {
-            let offset = if offsets == "equal" { 0 } else { index };
-            let (node, mut handle) = StretchedClip::<f32>::new(
-                &config,
-                ChannelMap::STEREO,
-                &transport,
-                VocoderSettings::new(HopOffset::spread(offset)),
-            );
-            let audio = ClipAudio::Float(Arc::clone(&take));
-            let value = StretchedClipValue::new(audio, layout, start).with_map(map.clone());
-            handle.set(value).expect("a value");
-            handles.push(Box::new(move || {
-                (0, handle.readings.late_primings.get().lost)
-            }));
-            graph.add(key, node).map_err(|error| error.to_string())
-        } else if plain {
-            let (node, mut handle, feeder) =
-                StreamedClip::<f32>::new(&config, ChannelMap::STEREO, &transport, source, capacity)
-                    .expect("a clip");
-            let value = ClipValue::streamed(layout, start).with_map(map.clone());
-            handle.set(value).expect("a value");
-            feeders.push(feeder);
-            handles.push(Box::new(move || (handle.readings.missing.get().lost, 0)));
-            graph.add(key, node).map_err(|error| error.to_string())
+        let sound = if memory {
+            ClipSound::from(Arc::clone(&take))
         } else {
-            let offset = if offsets == "equal" { 0 } else { index };
-            let (node, mut handle, feeder) = StretchedStreamedClip::<f32>::new(
-                &config,
-                ChannelMap::STEREO,
-                &transport,
-                source,
-                VocoderSettings::new(HopOffset::spread(offset)),
-                capacity,
-            )
-            .expect("a clip");
-            let value = StretchedClipValue::streamed(layout, start).with_map(map.clone());
-            handle.set(value).expect("a value");
-            feeders.push(feeder);
-            handles.push(Box::new(move || {
-                (
-                    handle.readings.missing.get().lost,
-                    handle.readings.late_primings.get().lost,
-                )
-            }));
-            graph.add(key, node).map_err(|error| error.to_string())
-        }
-        .expect("a node");
+            let audio = Arc::clone(&take);
+            ClipSound::streamed(move || Ok::<_, Infallible>(MemorySource::new(Arc::clone(&audio))))
+                .expect("a source")
+                .with_capacity(capacity)
+        };
+        let pitch = if plain {
+            ClipPitch::default()
+        } else {
+            ClipPitch::Kept(VocoderSettings::new())
+        };
+        let config = ClipConfig::new(sound, start)
+            .with_map(map.clone())
+            .with_pitch(pitch);
+        let (node, feeder) = split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
+        feeders.push(feeder);
+        let declaration = graph
+            .add(key, node)
+            .map_err(|error| error.to_string())
+            .expect("a node");
         let [out] = declaration.audio_outputs().indices().expect("one output");
         graph
             .connect(Wire::audio(Port::new(key, out), speaker))
@@ -222,9 +187,7 @@ fn main() {
     for block in 0..8 * RATE / BLOCK {
         // The feeders run about every 10 ms of audio.
         if block % 8 == 0 {
-            for feeder in &mut feeders {
-                while matches!(feeder.fill().expect("a fill"), Filled::Read { .. }) {}
-            }
+            feeders.iter_mut().for_each(ClipFeeder::fill);
         }
         let now = Instant::now();
         renderer.render(Samples::new(BLOCK), |_, _, planes| {
@@ -270,9 +233,7 @@ fn main() {
         }
         for block in first..first + 200 * every {
             if block % 8 == 0 {
-                for feeder in &mut feeders {
-                    while matches!(feeder.fill().expect("a fill"), Filled::Read { .. }) {}
-                }
+                feeders.iter_mut().for_each(ClipFeeder::fill);
             }
             let now = Frame::new((block * BLOCK) as u64);
             if jumps != Some("loop") && block % every == 0 {
@@ -322,7 +283,7 @@ fn main() {
             }
         }
     }
-    println!("speed {speed}, {offsets}, {clips} clips");
+    println!("speed {speed}, {kind}, {clips} clips");
     println!("  priming: {}", spread(&mut priming));
     println!("  about the start: {}", spread(&mut starting));
     println!("  steady: {}", spread(&mut steady));
@@ -333,14 +294,18 @@ fn main() {
         println!("  the block of a jump: {}", spread(&mut seeked));
         println!("  the blocks after a jump: {}", spread(&mut after));
     }
+    let held: usize = feeders.iter().map(|f| f.controls.memory_used()).sum();
     println!(
-        "  resident {:.0} KiB a clip, {} page buffers",
+        "  resident {:.0} KiB a clip, {:.0} KiB of pages a clip",
         (resident() - before) / f64::from(clips),
-        feeders.iter().map(Feeder::buffers).sum::<usize>()
+        held as f64 / 1_024.0 / f64::from(clips)
     );
-    let (missing, late) = handles
-        .iter()
-        .map(|read| read())
-        .fold((0, 0), |sum, clip| (sum.0 + clip.0, sum.1 + clip.1));
+    let (missing, late) = feeders.iter().fold((0, 0), |sum, feeder| {
+        let losses = feeder.controls.losses();
+        (
+            sum.0 + losses.not_loaded.get(),
+            sum.1 + losses.unprepared_starts.lost,
+        )
+    });
     println!("  missing {missing} frames, late primings {late}");
 }

@@ -52,7 +52,7 @@
 //! // A tenth of a second, sample for sample what the speaker got.
 //! assert_eq!(recording.len(), 4_800);
 //! assert_eq!(recording, played);
-//! assert_eq!(reader.losses().lost, 0);
+//! assert_eq!(reader.losses().get(), 0);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -77,7 +77,14 @@
 //! Everything read is stamped with its *output frame*, the position of the sample in what the graph
 //! plays. A recording therefore lines up with what was heard.
 //!
-//! A tap never rests, so a recording has no holes in its silences.
+//! [`AudioTapReader::pull`] gives the frames as they were recorded, a span at a time. For a
+//! recording that keeps its place, such as a file beside other tracks,
+//! [`AudioTapReader::read_from`] gives the sound from one output frame on, with silence where the
+//! tap has none. [`AudioTapReader::first_frame`] says which frame the oldest sound waiting is, to
+//! start from. It only looks: who waits for sound to begin must still read, or the queue fills and
+//! the newest sound is lost.
+//!
+//! A tap never rests, so silence is recorded too.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!
@@ -100,7 +107,7 @@ mod audio;
 mod event;
 mod pull;
 
-pub use audio::{AudioTap, AudioTapReader, MARKS, Span};
+pub use audio::{AudioTap, AudioTapReader, MARKS, Span, TapRead};
 pub use event::{EventTap, EventTapReader, TapEvent};
 pub use pull::Pull;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

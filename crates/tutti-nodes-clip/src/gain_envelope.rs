@@ -5,14 +5,14 @@ use tutti_units::{Gain, Seconds};
 
 /// A fade of a clip: how long it lasts, and the curve it follows.
 ///
-/// A fade-in ([`ClipValue::with_fade_in`](crate::ClipValue::with_fade_in)) runs the curve forward
+/// A fade-in ([`ClipConfig::with_fade_in`](crate::ClipConfig::with_fade_in)) runs the curve forward
 /// from the clip's first frame. A fade-out
-/// ([`ClipValue::with_fade_out`](crate::ClipValue::with_fade_out)) runs it backward, to silence on
-/// the clip's end. [`Law::Hold`] is silence and then full at once, a step.
+/// ([`ClipConfig::with_fade_out`](crate::ClipConfig::with_fade_out)) runs it backward, to silence
+/// on the clip's end. [`Law::Hold`] is silence and then full at once, a step.
 ///
 /// # Examples
 ///
-/// See [`ClipValue`](crate::ClipValue#examples).
+/// See [`ClipConfig`](crate::ClipConfig#examples).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipFade {
@@ -25,7 +25,7 @@ pub struct ClipFade {
 impl ClipFade {
     /// Creates a fade of `length` along the curve `law`.
     ///
-    /// See [`ClipValue`](crate::ClipValue#examples).
+    /// See [`ClipConfig`](crate::ClipConfig#examples).
     #[must_use]
     pub fn new(length: Seconds, law: Law) -> Self {
         Self { length, law }
@@ -34,14 +34,14 @@ impl ClipFade {
 
 /// A clip's gain and fades at the session's rate.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Level {
+pub(crate) struct GainEnvelope {
     gain: f64,
     /// Each fade's length in frames, and its curve.
     fade_in: Option<(f64, Law)>,
     fade_out: Option<(f64, Law)>,
 }
 
-impl Level {
+impl GainEnvelope {
     pub(crate) fn new(
         gain: Gain,
         fade_in: Option<ClipFade>,
@@ -61,7 +61,7 @@ impl Level {
 
     /// The factor of the frame `since` frames after the clip's first and `until` frames before
     /// its end. A frame at or past the end is where a fade-out has reached silence.
-    pub(crate) fn at(&self, since: i64, until: i64) -> f64 {
+    pub(crate) fn factor_at(&self, since: i64, until: i64) -> f64 {
         // A law clamps its argument to 0..=1.
         let curve = |fade: Option<(f64, Law)>, frames: i64| {
             fade.map_or(1.0, |(length, law)| law.eval_in(frames as f64 / length))

@@ -4,7 +4,7 @@
 use bytemuck::{Pod, Zeroable};
 use tutti_buffers::Float;
 use tutti_graph_node::tutti_rt_notify::Notifier;
-use tutti_nodes_stream::{VoiceFeeder, VoiceFilled, VoicePages};
+use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
 use tutti_sfz::{Bank, Playhead, ReaderState, Window};
 use tutti_units::{Amplitude, SampleRate};
 
@@ -50,7 +50,7 @@ pub(crate) fn is_streamed(bank: &Bank) -> bool {
 /// Where a processor's pages are read.
 pub(crate) enum Reader<F: Float> {
     /// By the node's work, which this wakes.
-    Work(Notifier),
+    BackgroundWork(Notifier),
     /// By the processor itself, in an offline render, before each piece it renders.
     Offline(Box<VoiceFeeder<SfzSource<F>>>),
 }
@@ -85,8 +85,8 @@ impl<F: Float> Paging<F> {
 
     /// Wakes the work where the block sent it something.
     pub(crate) fn wake_reader(&mut self) {
-        if let Reader::Work(notifier) = &self.reader
-            && self.pages.take_sent()
+        if let Reader::BackgroundWork(notifier) = &self.reader
+            && self.pages.take_wake_request()
         {
             notifier.notify();
         }
@@ -105,7 +105,7 @@ impl<F: Float> Paging<F> {
             for _ in 0..steps {
                 let filled = feeder.fill();
                 self.pages.install();
-                if matches!(filled, Ok(VoiceFilled::Ready { .. }) | Err(_)) {
+                if matches!(filled, Ok(VoiceFillProgress::Complete { .. }) | Err(_)) {
                     break;
                 }
             }

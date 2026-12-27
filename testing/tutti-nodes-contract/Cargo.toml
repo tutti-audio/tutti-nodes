@@ -12,7 +12,7 @@ publish = false
 workspace = true
 
 [features]
-# The nodes that need an FFT feature of their crate: `ConvolutionReverb`, `Hrtf`, `PitchShifter` and `StretchedClip`, for the cases
+# The nodes that need an FFT feature of their crate: `ConvolutionReverb`, `Hrtf`, `PitchShifter` and a clip that keeps its pitch, for the cases
 # of the `breach` tests.
 fft = [
     "tutti-nodes-clip/fft",
@@ -46,6 +46,8 @@ tutti-music.workspace = true
 [dev-dependencies]
 # The lock of what a test shares.
 tutti-rt-lock.workspace = true
+# The notifier a streamed clip is read with by hand.
+tutti-rt-notify.workspace = true
 # `Sample`, which a row's float is for the following inlet.
 rubato.workspace = true
 tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }

@@ -9,9 +9,9 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::Handoff;
-use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// How many breaks in a recording the tap can note before you read past them.
 ///
@@ -61,7 +61,7 @@ struct Mark {
 /// # Latency, tail and idle
 ///
 /// The tap adds no latency and has no tail. It never rests, since a skipped block would be an
-/// unmarked hole in the recording.
+/// unmarked gap in the recording.
 ///
 /// # Preparing it again
 ///
@@ -94,7 +94,7 @@ struct Mark {
 /// };
 /// assert_eq!(span.start, Frame::ZERO);
 /// assert_eq!(buffer.as_planes().plane(0)[..span.frames.get()], [1.0, 2.0, 3.0, 4.0]);
-/// assert_eq!(reader.losses().lost, 2);
+/// assert_eq!(reader.losses().get(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -136,12 +136,14 @@ impl<F: Float> AudioTap<F> {
         let frames = capacity.get().max(1);
         let (samples, drain) = RingBuffer::new(channels.interleaved_len(Samples::new(frames)));
         let (marks, drain_marks) = RingBuffer::new(MARKS);
-        let (lost, losses) = counter::<Losses>();
+        let (lost, losses) = counter::<Samples>();
+        let (block_end, last_block_end) = gauge(0);
         let writer = Writer {
             channels,
             samples,
             marks,
             lost,
+            block_end,
             written: 0,
             lost_count: 0,
             marked_lost: 0,
@@ -152,6 +154,7 @@ impl<F: Float> AudioTap<F> {
             samples: drain,
             marks: drain_marks,
             losses,
+            last_block_end,
             read: 0,
             pending: None,
             stamp: None,
@@ -189,7 +192,9 @@ struct Writer<F: Float> {
     channels: ChannelCount,
     samples: Producer<F>,
     marks: Producer<Mark>,
-    lost: CounterWriter<Losses>,
+    lost: CounterWriter<Samples>,
+    /// The output frame after the last block, whether it was accepted or lost.
+    block_end: GaugeWriter<u64>,
     /// The frames accepted so far.
     written: u64,
     /// The frames lost so far.
@@ -247,8 +252,10 @@ impl<F: Float> Processor<F> for Tap<F> {
             w.lost_count += lost;
             // Whoever reads this count finds the frames accepted before the loss in the queue.
             fence(Ordering::Release);
-            w.lost.add(Losses::lost(lost));
+            w.lost.add(Samples::new(lost as usize));
         }
+        // After the block's frames: whoever reads this finds them in the queue.
+        w.block_end.set((start + Samples::new(frames)).get());
     }
 }
 
@@ -272,12 +279,25 @@ pub struct Span {
     pub lost: Samples,
 }
 
+/// What one call to [`AudioTapReader::read_from`] wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TapRead {
+    /// How many frames were written into the buffer, from its start.
+    pub frames: Samples,
+    /// How many of them are silence, because the tap has no sound for their output frames: lost
+    /// to a full queue, skipped by a jump of the output frame, or before the first block that the
+    /// tap recorded.
+    pub lost: Samples,
+}
+
 /// The reading end of an [`AudioTap`]. No call on it waits.
 pub struct AudioTapReader<F: Float> {
     channels: ChannelCount,
     samples: Consumer<F>,
     marks: Consumer<Mark>,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
+    /// The output frame after the tap's last block.
+    last_block_end: Gauge<u64>,
     /// The frames read so far.
     read: u64,
     /// The next mark not yet reached.
@@ -313,7 +333,7 @@ impl<F: Float> AudioTapReader<F> {
     ///
     /// The count is in the `lost` field, only grows, and is not reset by reading it.
     #[must_use]
-    pub fn losses(&self) -> Losses {
+    pub fn losses(&self) -> Samples {
         self.losses.get()
     }
 
@@ -326,7 +346,7 @@ impl<F: Float> AudioTapReader<F> {
     /// Moves the oldest recorded frames into `into`, and says where they belong.
     ///
     /// It fills at most the length of `into`, and stops at a break in the recording, so one
-    /// [`Span`] never crosses a hole. Call it until it stops returning [`Pull::Ready`]. The rest of
+    /// [`Span`] never crosses a gap. Call it until it stops returning [`Pull::Ready`]. The rest of
     /// `into` is left as it was, and an `into` of no frames gets [`Pull::Starved`].
     ///
     /// # Panics
@@ -354,21 +374,172 @@ impl<F: Float> AudioTapReader<F> {
             self.channels,
             "the buffer has the width of the tap"
         );
-        // Marks are read after the frames are counted: the writer notes a span before it commits
-        // its frames, so a counted frame has its mark.
         // A tap gone is read before the frames are counted, so frames written before it went are
         // counted.
-        let abandoned = self.samples.is_abandoned();
+        let is_closed = self.is_closed();
+        let Some(next) = self.next_recorded_span() else {
+            return if is_closed && self.available().is_zero() {
+                Pull::Ended
+            } else {
+                Pull::Starved
+            };
+        };
+        let take = next.frames.min(into.frames().get());
+        if take == 0 {
+            return Pull::Starved;
+        }
+        let start = next.start;
+        self.copy_queued_frames(&mut into, 0, take);
+        let gap = self.previous_end.map_or(Samples::ZERO, |end| {
+            Samples::new(start.get().saturating_sub(end.get()) as usize)
+        });
+        let frames = Samples::new(take);
+        let lost = Samples::new((self.stamp_lost - self.read_lost) as usize);
+        self.count_dequeued_frames(start, take);
+        Pull::Ready(Span {
+            start,
+            frames,
+            gap,
+            lost,
+        })
+    }
+
+    /// Writes the recording from output frame `from` on into `into`, leaving no frame out: the
+    /// first frame of `into` is frame `from`, and where the tap has no sound there is silence.
+    ///
+    /// This is the call for a recording that must stay in its place, such as one written to a
+    /// file beside other tracks. Call it with where you got to, which is `from` plus
+    /// [`TapRead::frames`], until it stops returning [`Pull::Ready`].
+    ///
+    /// It returns [`Pull::Starved`] while nothing is known about frame `from` yet, and
+    /// [`Pull::Ended`] once the tap is gone and nothing from `from` on is left. Frames that it has
+    /// gone past are dropped: a later call that asks for them gets silence. The frames of `into`
+    /// past [`TapRead::frames`] are left as they were.
+    ///
+    /// Where the output frame goes back, as after a plugin in the graph loses latency, the frames
+    /// for an output frame that was read already are dropped.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `into` does not have the tap's [`channels`](Self::channels).
+    ///
+    /// # Examples
+    ///
+    /// A queue with room for 4 frames gets a block of 6 and then, after it was read, one of 2. The
+    /// 2 frames that did not fit are silence:
+    ///
+    /// ```
+    /// use tutti_buffers::{ChannelMap, PlanesBuf};
+    /// use tutti_nodes_tap::{AudioTap, TapRead, Pull};
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_graph_node::testing::NodeRig;
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+    /// # let at = |frame| OutputFrame::new(frame, Alignment::ZERO, Arrival::ZERO);
+    ///
+    /// let (mut tap, mut reader) = AudioTap::<f32>::new(ChannelMap::MONO, Samples::new(4));
+    /// let mut rig = NodeRig::prepare(&mut tap, RenderConfig::default())?;
+    /// let [signal] = rig.declaration().audio_inputs().indices()?;
+    /// let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(16));
+    /// let mut next = Frame::ZERO;
+    ///
+    /// rig.audio_input_mut(signal).plane_mut(0)[..6].fill(1.0);
+    /// rig.run(Samples::new(6), at(Frame::ZERO))?;
+    /// let Pull::Ready(read) = reader.read_from(next, buffer.as_planes_mut()) else {
+    ///     panic!("six frames are known");
+    /// };
+    /// assert_eq!(read, TapRead { frames: Samples::new(6), lost: Samples::new(2) });
+    /// assert_eq!(buffer.as_planes().plane(0)[..6], [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+    /// next += read.frames;
+    ///
+    /// rig.run(Samples::new(2), at(next))?;
+    /// let Pull::Ready(read) = reader.read_from(next, buffer.as_planes_mut()) else {
+    ///     panic!("two more frames were recorded");
+    /// };
+    /// assert_eq!(read, TapRead { frames: Samples::new(2), lost: Samples::ZERO });
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn read_from(&mut self, from: Frame, mut into: PlanesMut<'_, F>) -> Pull<TapRead> {
+        assert_eq!(
+            into.channels(),
+            self.channels,
+            "the buffer has the width of the tap"
+        );
+        let capacity = into.frames().get();
+        let is_closed = self.is_closed();
+        let mut filled = 0;
+        let mut lost = 0;
+        while filled < capacity {
+            let at = from + Samples::new(filled);
+            // Read before the queue: the frames of a block that ends by here are in it, or lost.
+            let last_block_end = Frame::new(self.last_block_end.get());
+            let room = capacity - filled;
+            let Some(next) = self.next_recorded_span() else {
+                // The queue is empty, so what the tap heard and is not read yet was lost. The
+                // count of lost frames does not say where: the output frame may have gone back.
+                if self.previous_end.is_some() {
+                    let silent = frames_between(at, last_block_end).min(room);
+                    write_silence(&mut into, filled, silent);
+                    filled += silent;
+                    lost += silent;
+                }
+                break;
+            };
+            if next.start < at {
+                let behind = frames_between(next.start, at).min(next.frames);
+                self.drop_queued_frames(behind);
+                self.count_dequeued_frames(next.start, behind);
+            } else if next.start > at {
+                let silent = frames_between(at, next.start).min(room);
+                write_silence(&mut into, filled, silent);
+                filled += silent;
+                lost += silent;
+            } else {
+                let take = next.frames.min(room);
+                self.copy_queued_frames(&mut into, filled, take);
+                self.count_dequeued_frames(next.start, take);
+                filled += take;
+            }
+        }
+        if filled > 0 {
+            Pull::Ready(TapRead {
+                frames: Samples::new(filled),
+                lost: Samples::new(lost),
+            })
+        } else if capacity > 0 && is_closed && self.available().is_zero() {
+            Pull::Ended
+        } else {
+            Pull::Starved
+        }
+    }
+
+    /// Returns the output frame of the oldest frame waiting in the queue, such as to start a
+    /// recording with what the tap has.
+    ///
+    /// It takes nothing out of the queue. While you wait for sound to begin, go on reading, or the
+    /// queue fills and the newest frames are lost.
+    #[must_use]
+    pub fn first_frame(&mut self) -> Option<Frame> {
+        self.next_recorded_span().map(|next| next.start)
+    }
+
+    /// Returns whether the tap's node no longer exists, so that nothing more is recorded. What
+    /// was recorded before can still be read.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.samples.is_abandoned()
+    }
+
+    /// Returns the frames at the front of the queue that follow each other, or `None` if there is
+    /// none.
+    fn next_recorded_span(&mut self) -> Option<RecordedSpan> {
+        // Marks are read after the frames are counted: the writer notes a span before it commits
+        // its frames, so a counted frame has its mark.
         let available = self.available().get();
         if self.pending.is_none() {
             self.pending = self.marks.pop().ok();
         }
         if available == 0 {
-            return if abandoned {
-                Pull::Ended
-            } else {
-                Pull::Starved
-            };
+            return None;
         }
         while let Some(mark) = self.pending
             && mark.first_accepted == self.read
@@ -377,23 +548,21 @@ impl<F: Float> AudioTapReader<F> {
             self.stamp_lost = mark.lost_before;
             self.pending = self.marks.pop().ok();
         }
-        let Some(start) = self.stamp else {
-            return Pull::Starved;
-        };
+        let start = self.stamp?;
         let to_mark = self.pending.map_or(u64::MAX, |mark| {
             mark.first_accepted.saturating_sub(self.read)
         });
-        let take = available
-            .min(into.frames().get())
-            .min(usize::try_from(to_mark).unwrap_or(usize::MAX));
-        if take == 0 {
-            return Pull::Starved;
-        }
+        let frames = available.min(usize::try_from(to_mark).unwrap_or(usize::MAX));
+        (frames > 0).then_some(RecordedSpan { start, frames })
+    }
+
+    /// Takes `frames` out of the queue into `into`, at `offset`. They must be there.
+    fn copy_queued_frames(&mut self, into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
         let channels = self.channels.count();
-        if let Ok(chunk) = self.samples.read_chunk(take * channels) {
+        if let Ok(chunk) = self.samples.read_chunk(frames * channels) {
             let (head, tail) = chunk.as_slices();
             let mut values = head.iter().chain(tail);
-            for frame in 0..take {
+            for frame in offset..offset + frames {
                 for channel in 0..channels {
                     if let Some(&value) = values.next() {
                         into.plane_mut(channel)[frame] = value;
@@ -402,20 +571,40 @@ impl<F: Float> AudioTapReader<F> {
             }
             chunk.commit_all();
         }
-        let gap = self.previous_end.map_or(Samples::ZERO, |end| {
-            Samples::new(start.get().saturating_sub(end.get()) as usize)
-        });
-        let frames = Samples::new(take);
-        self.read += take as u64;
-        self.stamp = Some(start + frames);
-        self.previous_end = self.stamp;
-        let lost = Samples::new((self.stamp_lost - self.read_lost) as usize);
+    }
+
+    /// Drops `frames` from the queue. They must be there.
+    fn drop_queued_frames(&mut self, frames: usize) {
+        if let Ok(chunk) = self.samples.read_chunk(frames * self.channels.count()) {
+            chunk.commit_all();
+        }
+    }
+
+    /// Counts `frames` that left the queue, of which the first was at output frame `start`.
+    fn count_dequeued_frames(&mut self, start: Frame, frames: usize) {
+        self.read += frames as u64;
+        let end = start + Samples::new(frames);
+        self.stamp = Some(end);
+        self.previous_end = Some(end);
         self.read_lost = self.stamp_lost;
-        Pull::Ready(Span {
-            start,
-            frames,
-            gap,
-            lost,
-        })
+    }
+}
+
+/// Frames at the front of the queue, without a break.
+#[derive(Clone, Copy)]
+struct RecordedSpan {
+    /// The output frame of the first.
+    start: Frame,
+    frames: usize,
+}
+
+/// How far `end` is past `start`, or 0 if it is not.
+fn frames_between(start: Frame, end: Frame) -> usize {
+    usize::try_from(end.get().saturating_sub(start.get())).unwrap_or(usize::MAX)
+}
+
+fn write_silence<F: Float>(into: &mut PlanesMut<'_, F>, offset: usize, frames: usize) {
+    for channel in 0..into.channels().count() {
+        into.plane_mut(channel)[offset..offset + frames].fill(F::default());
     }
 }

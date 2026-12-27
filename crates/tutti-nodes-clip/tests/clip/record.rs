@@ -18,7 +18,7 @@ fn a_take_over_a_loop_comes_out_where_it_was_played() {
     }
     let played = app::record_and_play(Samples::new(8 * app::BLOCK), 4).unwrap();
     assert_eq!((played.from, played.to), (FROM, TO));
-    assert_eq!(played.lost.lost, 0);
+    assert_eq!(played.lost, Samples::ZERO);
     for frame in FROM..TO {
         let expected = [app::performed(frame, 0), app::performed(frame, 1)];
         assert_eq!(played.out[frame as usize], expected, "frame {frame}");
@@ -43,7 +43,7 @@ fn a_full_tap_counts_its_losses_and_keeps_the_rest_in_place() {
     }
     assert!(silent > 0, "nothing was lost");
     assert!(
-        silent <= played.lost.lost,
+        silent <= played.lost.get(),
         "{silent} silent frames uncounted"
     );
 }

@@ -17,7 +17,7 @@ use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, SyncedTransport,
     TransportSource,
 };
-use tutti_nodes_stream::{VoiceFeeder, VoiceWork, VoiceWorkHandle};
+use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{
     Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
@@ -399,7 +399,7 @@ pub struct SfzNode<F> {
     sounding: Gauge<u32>,
     counters: SfzCounters,
     /// What the handle and the work share.
-    stream: VoiceWorkHandle,
+    stream: VoiceReadingHandle,
     /// The work of the processor made last, until it is taken.
     work: Option<Box<dyn BackgroundWork>>,
 }
@@ -482,7 +482,7 @@ pub struct SfzHandle<F> {
     #[controls(skip)]
     count: u64,
     #[controls(skip)]
-    stream: VoiceWorkHandle,
+    stream: VoiceReadingHandle,
 }
 
 impl<F> fmt::Debug for SfzHandle<F> {
@@ -538,7 +538,7 @@ impl<F: Float> SfzNode<F> {
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
-        let stream = VoiceWorkHandle::default();
+        let stream = VoiceReadingHandle::default();
         let handle = SfzHandle {
             level: level.clone(),
             config,
@@ -914,9 +914,9 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             (Reader::Offline(Box::new(feeder)), None)
         } else {
             let replacer = self.source.work();
-            let work = VoiceWork::new(replacer, feeder, &self.stream, cx.notifier().clone());
+            let work = VoiceReadingWork::new(replacer, feeder, &self.stream, cx.notifier().clone());
             let work: Box<dyn BackgroundWork> = Box::new(work);
-            (Reader::Work(cx.notifier().clone()), Some(work))
+            (Reader::BackgroundWork(cx.notifier().clone()), Some(work))
         };
         let paging = Paging::new(pages, reader);
         let processor = SfzProcessor::new(Parts {

@@ -9,7 +9,8 @@
 //! A *node* is a part of an audio graph that makes or changes sound. This crate has none. It is
 //! what the players are built on:
 //!
-//! - `tutti-nodes-clip` plays a long recording placed on a timeline (`StreamedClip`).
+//! - `tutti-nodes-clip` plays a long recording placed on a timeline (`Clip`, with
+//!   `ClipSound::streamed`).
 //! - `tutti-nodes-sfz` and `tutti-nodes-soundfont` play the samples of an instrument's notes.
 //!
 //! # Examples
@@ -23,7 +24,7 @@
 //! use tutti_nodes_stream::tutti_buffers::AudioBuf;
 //! use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 //! use tutti_nodes_stream::tutti_units::{SampleRate, Samples};
-//! use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+//! use tutti_nodes_stream::{Feeder, FillProgress, MemorySource, LoadRequest};
 //!
 //! // Frame `n` of this recording has the value `n`. In a program it is a file, such as a `WavSource`.
 //! let audio: Vec<f32> = (0..480_000).map(|n| n as f32).collect();
@@ -36,7 +37,7 @@
 //!
 //! // Loading side: ask for the frames about to be played. Each call reads one page at most.
 //! let soon = [Samples::new(0)..Samples::new(8192)];
-//! while feeder.fill(&mut Wanted::new(&soon), &mut [])? == Filled::More {}
+//! while feeder.fill(&mut LoadRequest::new(&soon), &mut [])? == FillProgress::PageSent {}
 //!
 //! // Audio side: take in what has arrived, then read channel 0.
 //! pages.drain();
@@ -45,8 +46,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! A player needs the audio at its own sample rate. Convert a file at another rate once, before it
-//! is played:
+//! A player needs the audio at its own sample rate. A source at another rate can be read as it
+//! plays, through [`ResampledSource`], or converted once, before:
 //!
 //! ```
 //! use tutti_nodes_stream::tutti_buffers::{AudioBuf, Origin, SignalSpec};
@@ -72,6 +73,7 @@
 //! - To open a file, use `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source` or `VorbisSource`.
 //! - To play a source too long for memory, use [`Feeder`] and [`Pages`].
 //! - To load the samples of an instrument's notes, use [`VoiceFeeder`] and [`VoicePages`].
+//! - To read a source at another sample rate as it is, use [`ResampledSource`].
 //! - To convert a source to another sample rate, use [`Conversion`], which writes to a
 //!   [`ClipSink`].
 //!
@@ -118,6 +120,7 @@ mod mp3;
 mod open;
 #[cfg(any(feature = "aiff", feature = "flac", feature = "wav"))]
 mod pcm;
+mod resampled;
 mod sink;
 mod source;
 mod voice;
@@ -132,16 +135,19 @@ mod wav_sink;
 pub use aiff::AiffSource;
 pub use convert::{Conversion, DEFAULT_CHUNK};
 pub use error::{Cause, ConversionError, ConversionFailure, RunError};
-pub use feeder::{Fault, FeedError, Feeder, Filled, Pages, SourcePanicked, Wanted};
+pub use feeder::{Fault, FeedError, Feeder, FillProgress, LoadRequest, Pages, SourcePanicked};
 #[cfg(feature = "flac")]
 pub use flac::FlacSource;
 pub use memory::MemorySource;
 #[cfg(feature = "mp3")]
 pub use mp3::Mp3Source;
 pub use open::OpenError;
+pub use resampled::ResampledSource;
 pub use sink::ClipSink;
 pub use source::ClipSource;
-pub use voice::{VoiceFeeder, VoiceFilled, VoicePages, VoiceSource, VoiceWork, VoiceWorkHandle};
+pub use voice::{
+    VoiceFeeder, VoiceFillProgress, VoicePages, VoiceReadingHandle, VoiceReadingWork, VoiceSource,
+};
 #[cfg(feature = "vorbis")]
 pub use vorbis::VorbisSource;
 #[cfg(feature = "wav")]
@@ -167,7 +173,7 @@ pub use tutti_dsp_sample;
 /// The decoder of FLAC files, whose errors [`FlacSource`] gives.
 #[cfg(feature = "flac")]
 pub use tutti_flac;
-/// What a node's background work is made of, which [`VoiceWork`] is, re-exported.
+/// What a node's background work is made of, which [`VoiceReadingWork`] is, re-exported.
 pub use tutti_graph_node;
 /// The decoder of MP3 files, whose errors [`Mp3Source`] gives.
 #[cfg(feature = "mp3")]

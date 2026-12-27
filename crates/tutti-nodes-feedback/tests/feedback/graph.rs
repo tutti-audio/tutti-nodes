@@ -122,7 +122,7 @@ fn add_loop(
     gain: f64,
     signal: fn(u64) -> f64,
 ) -> Loop {
-    let (send, back) = feedback::<f64>(ChannelMap::MONO, Samples::new(delay));
+    let (send, back) = feedback::<f64>(ChannelMap::MONO, Samples::new(delay)).expect("a delay");
     let source = add(graph, base, Source(signal));
     let send = add(graph, base + 1, send);
     let back = add(graph, base + 2, back);

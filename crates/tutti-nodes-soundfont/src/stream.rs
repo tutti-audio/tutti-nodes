@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 use bytemuck::{Pod, Zeroable};
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_nodes_instrument::{InstrumentVoice, VoiceFeed};
-use tutti_nodes_stream::{VoiceFeeder, VoiceFilled, VoicePages};
+use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
 use tutti_soundfont::{Playhead, ReaderState, Window};
 use tutti_units::{Amplitude, SampleRate};
 
@@ -54,7 +54,7 @@ pub(crate) fn feeds(polyphony: NonZeroUsize) -> usize {
 /// Where a processor's pages are read.
 pub(crate) enum Reader {
     /// By the node's work, which this wakes.
-    Work(Notifier),
+    BackgroundWork(Notifier),
     /// By the processor itself, in an offline render, before each piece it renders.
     Offline(Box<VoiceFeeder<BankSource>>),
 }
@@ -88,8 +88,8 @@ impl Feed {
 
     /// Wakes the work where the block sent it something.
     pub(crate) fn wake_reader(&mut self) {
-        if let Reader::Work(notifier) = &self.reader
-            && self.pages.take_sent()
+        if let Reader::BackgroundWork(notifier) = &self.reader
+            && self.pages.take_wake_request()
         {
             notifier.notify();
         }
@@ -150,7 +150,7 @@ impl VoiceFeed<SoundFontVoice> for Feed {
         for _ in 0..steps {
             let filled = feeder.fill();
             pages.install();
-            if matches!(filled, Ok(VoiceFilled::Ready { .. }) | Err(_)) {
+            if matches!(filled, Ok(VoiceFillProgress::Complete { .. }) | Err(_)) {
                 break;
             }
         }

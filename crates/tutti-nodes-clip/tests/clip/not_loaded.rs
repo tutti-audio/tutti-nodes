@@ -1,21 +1,18 @@
 //! A streamed clip that does not have what it plays: pages not loaded in time, a source that
 //! fails, and the forks and notices that go with it.
 
-use crate::rig::*;
+use crate::clip_test_setup::*;
+use crate::drive::{ClipValue, Streamed};
 use crate::streamed::*;
 use arc_lend::Publisher;
-use std::future::Future;
 use std::num::NonZeroUsize;
-use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Poll, Waker};
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::{Direction, SampleLayout};
-use tutti_graph_node::RenderConfig;
+use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use tutti_nodes_clip::{ClipError, ClipValue, Fault, FeedError, Filled, StreamCapacity};
-use tutti_rt_notify::Notifiers;
+use tutti_nodes_stream::{FeedError, FillProgress};
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -25,7 +22,7 @@ use tutti_units::{Beat, Frame, Samples, Seconds};
 const STEP: f32 = 3.1 / 64.0 + 0.001;
 
 /// A whole layout of `frames` frames from beat 0.
-pub(crate) fn whole(frames: usize) -> ClipValue<f32, tutti_nodes_clip::Streamed> {
+pub(crate) fn whole(frames: usize) -> ClipValue<Streamed> {
     let layout = SampleLayout::new(Samples::new(frames)).unwrap();
     ClipValue::streamed(layout, Beat::new(0.0))
 }
@@ -33,18 +30,13 @@ pub(crate) fn whole(frames: usize) -> ClipValue<f32, tutti_nodes_clip::Streamed>
 /// A mono streamed clip of the ramp of [`LONG`] frames from beat 0, under `at`, set.
 fn clip_of_ramp(at: Transport) -> Streaming {
     let source = MemorySource::new(ramps(LONG, 1));
-    let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), at);
+    let streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), at);
     streamed.handle.set(whole(LONG)).unwrap();
     streamed
 }
 
 /// Renders blocks of 64 frames up to `until`, the feeder run before each where `fed`.
-pub(crate) fn run<S: ClipSource<f32>>(
-    out: &mut Rendering,
-    streamed: &mut Streaming<S>,
-    until: usize,
-    fed: bool,
-) {
+pub(crate) fn run(out: &mut Rendering, streamed: &mut Streaming, until: usize, fed: bool) {
     while out.frame() < until {
         if fed {
             load(&mut streamed.feeder);
@@ -76,7 +68,7 @@ pub(crate) fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) 
 /// With no one filling, the clip plays what is loaded, fades out ahead of the gap, counts each
 /// silent frame and no other, and fades in again on time once its pages arrive.
 #[test]
-fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
+fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
@@ -111,7 +103,7 @@ fn starved_it_fades_to_silence_counts_it_and_comes_back_on_time() {
 
 /// Seeks with no one filling fade out what played, and count what is then silent.
 #[test]
-fn seeks_while_starved_count_their_silent_frames() {
+fn seeks_while_pages_are_not_loaded_count_their_silent_frames() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, true);
@@ -155,18 +147,18 @@ fn a_gap_just_past_a_seek_and_an_arrival_mid_fade_make_no_step() {
 fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     let mut streamed = clip_of_ramp(stopped(0.0));
     let mut out = Rendering::over(&mut streamed.node);
-    out.rig.honour_idle(true);
+    out.setup.honour_idle(true);
     let idles = |out: &mut Rendering| {
         for _ in 0..8 {
             out.block(64);
         }
-        out.rig.is_skipped()
+        out.setup.is_skipped()
     };
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
     streamed.stop_on(out.frame(), 2.0);
     out.block(64);
-    assert!(!out.rig.is_skipped(), "the seek");
+    assert!(!out.setup.is_skipped(), "the seek");
     assert!(!idles(&mut out), "its pages are not in");
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
@@ -193,16 +185,16 @@ fn sets_before_the_first_block_wait_for_it() {
     let ready_or_waiting = |streamed: &mut Streaming| {
         let mut answer = streamed.feeder.fill().unwrap();
         for _ in 0..64 {
-            if matches!(answer, Filled::Read { .. }) {
+            if matches!(answer, FillProgress::PageSent) {
                 answer = streamed.feeder.fill().unwrap();
             }
         }
         answer
     };
+    let mut out = Rendering::over(&mut streamed.node);
     let mut answer = None;
     let mut sets = 0;
-    let mut last = None;
-    while !matches!(answer, Some(Filled::Waiting { .. })) {
+    while !matches!(answer, Some(FillProgress::WaitingForReader)) {
         assert!(sets < 16, "{answer:?} after {sets} values");
         let region = Samples::new(sets * 5_000)..Samples::new(LONG);
         let layout = SampleLayout::new(Samples::new(LONG))
@@ -210,16 +202,19 @@ fn sets_before_the_first_block_wait_for_it() {
             .with_region(region)
             .unwrap();
         let value = ClipValue::streamed(layout, Beat::new(0.0));
-        last = Some(streamed.handle.set(value).unwrap());
+        streamed.handle.set(value).unwrap();
         answer = Some(ready_or_waiting(&mut streamed));
         sets += 1;
     }
-    let mut out = Rendering::over(&mut streamed.node);
     out.block(64);
     let answer = ready_or_waiting(&mut streamed);
-    assert!(
-        matches!(answer, Filled::Ready { sent, .. } if Some(sent) == last),
-        "{answer:?}"
+    assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
+    // It plays the last value.
+    run(&mut out, &mut streamed, 4_096, true);
+    on_time(
+        &out.out[0],
+        256..4_096,
+        0_usize.wrapping_sub((sets - 1) * 5_000),
     );
 }
 
@@ -352,7 +347,7 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     while out.frame() < 8_192 {
         for _ in 0..16 {
             match streamed.feeder.fill() {
-                Ok(Filled::Read { .. }) => {}
+                Ok(FillProgress::PageSent) => {}
                 _ => break,
             }
         }
@@ -364,44 +359,47 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
         streamed.handle.readings.missing.get().lost,
         silent(&out.out[0], 0..8_192) as u64
     );
-    assert!(matches!(streamed.feeder.fault(), Some(Fault::Source(_))));
+    assert!(streamed.feeder.fault().is_some());
     for _ in 0..2 {
-        assert_eq!(streamed.feeder.fill(), Err(FeedError::Faulted));
+        assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
     }
     from.store(usize::MAX, Ordering::Relaxed);
-    assert_eq!(streamed.feeder.fill(), Err(FeedError::Faulted));
-    streamed.feeder.retry().unwrap();
+    assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
+    streamed.feeder.retry();
     run(&mut out, &mut streamed, 10_000, true);
     on_time(&out.out[0], 8_256..10_000, 0);
 }
 
-/// A source that panics is not read again, and only its own feeder is faulted.
+/// A source that panics fails its own clip alone, and is opened again by a retry.
 #[test]
-fn a_source_that_panics_faults_its_own_feeder() {
-    let (source, _) = Flaky::new(0, Failure::Panic);
+fn a_source_that_panics_fails_its_own_clip() {
+    let (source, from) = Flaky::new(0, Failure::Panic);
     let mut broken = streaming_with(ChannelMap::MONO, source, short_sighted(), playing(0, 0.0));
     broken.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut broken.node);
     let mut sound = clip_of_ramp(playing(0, 0.0));
-    assert_eq!(broken.feeder.fill(), Err(FeedError::Faulted));
-    assert!(matches!(broken.feeder.fault(), Some(Fault::Panicked(_))));
-    assert!(broken.feeder.retry().is_err());
-    assert_eq!(broken.feeder.fill(), Err(FeedError::Faulted));
+    let _sound = Rendering::over(&mut sound.node);
+    assert_eq!(broken.feeder.fill(), Err(FeedError::SourceFailed));
+    let fault = broken.feeder.fault().expect("a fault");
+    assert!(fault.to_string().contains("panicked"), "{fault}");
+    assert_eq!(broken.feeder.fill(), Err(FeedError::SourceFailed));
     load(&mut sound.feeder);
     assert!(sound.feeder.fault().is_none());
+
+    from.store(usize::MAX, Ordering::Relaxed);
+    broken.feeder.retry();
+    assert!(broken.feeder.fault().is_none());
+    run(&mut out, &mut broken, 4_096, true);
+    on_time(&out.out[0], 64..4_096, 0);
 }
 
-/// A fork plays the value set at the time over its own source and transport, and is not reached
-/// by a later one. A source of another width or length is refused.
+/// A fork plays the value set at the time over its own reading and transport, and is not reached
+/// by a later one.
 #[test]
 fn a_fork_has_the_value_and_its_own_transport() {
-    let mut live = clip_of_ramp(stopped(0.0));
-    let config = RenderConfig::default();
+    let live = clip_of_ramp(stopped(0.0));
     let transport = Publisher::new(playing(0, 1.0));
-    let take = ramps(LONG, 1);
-    let (node, handle, feeder) = live
-        .handle
-        .fork(&config, &transport, MemorySource::new(Arc::clone(&take)))
-        .unwrap();
+    let (node, handle, feeder) = live.handle.fork(&transport).unwrap();
     let mut fork = Streaming {
         node,
         handle,
@@ -423,41 +421,18 @@ fn a_fork_has_the_value_and_its_own_transport() {
     run(&mut out, &mut fork, 4_096, true);
     on_time(&out.out[0], 64..4_096, 0_usize.wrapping_sub(BEAT));
     assert_eq!(fork.handle.readings.missing.get().lost, 0);
-
-    let refused = live
-        .handle
-        .fork(&config, &fork.transport, MemorySource::new(ramps(100, 1)))
-        .err();
-    assert!(
-        matches!(refused, Some(ClipError::OtherSource { .. })),
-        "{refused:?}"
-    );
-    let refused = live
-        .handle
-        .fork(&config, &fork.transport, MemorySource::new(ramps(LONG, 2)))
-        .err();
-    assert!(
-        matches!(refused, Some(ClipError::Width { .. })),
-        "{refused:?}"
-    );
 }
 
-/// A feeder given a notifier is woken by a block with a missing frame, and by no other.
+/// The work of a clip with all it needs is not due again until a block misses a frame.
 #[test]
-fn a_miss_is_notified() {
-    let (notifiers, _tick) = Notifiers::new();
-    let (notifier, mut listener) = notifiers.notifier();
+fn a_miss_makes_the_work_due() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
-    streamed.feeder = streamed.feeder.with_notify(notifier);
-    let mut woken = move || {
-        let mut cx = Context::from_waker(Waker::noop());
-        pin!(listener.notified()).poll(&mut cx) == Poll::Ready(())
-    };
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
-    assert!(!woken(), "nothing was missing");
+    load(&mut streamed.feeder);
+    assert!(!streamed.feeder.is_due(), "nothing was missing");
     run(&mut out, &mut streamed, 12_000, false);
-    assert!(woken());
+    assert!(streamed.feeder.is_due());
 }
 
 /// A page shorter than what is checked at once is found missing all the same.

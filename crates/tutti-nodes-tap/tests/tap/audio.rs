@@ -4,7 +4,7 @@ use crate::support::{STEREO, audio_input, fill, rig, run, sample};
 use tutti_buffers::{ChannelCount, Float, PlanesBuf};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_tap::{AudioTap, AudioTapReader, MARKS, Pull, Span};
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// Every span the reader has now, read into a buffer of `room` frames, with the samples each
 /// span carried.
@@ -77,7 +77,11 @@ fn frames_written_equal_frames_read<F: Float>() {
             seen.iter().all(|(span, _)| span.gap == Samples::ZERO),
             "block {block}: no gap"
         );
-        assert_eq!(reader.losses(), Losses::ZERO, "block {block}: nothing lost");
+        assert_eq!(
+            reader.losses(),
+            Samples::ZERO,
+            "block {block}: nothing lost"
+        );
     }
 }
 
@@ -99,7 +103,7 @@ fn a_full_ring_loses_exactly_the_newest_frames_and_counts_them() {
     // A block of 16 against room for 10: frames 0..10 come in, frames 10..16 are lost.
     fill(&mut rig, port, 16, 0);
     run(&mut rig, 16, 0);
-    assert_eq!(reader.losses(), Losses::lost(6));
+    assert_eq!(reader.losses(), Samples::new(6));
     assert_eq!(reader.available(), Samples::new(10));
     let frames = frames_of(&drain(&mut reader, 16));
     let stamps: Vec<u64> = frames.iter().map(|f| f.0).collect();
@@ -118,7 +122,7 @@ fn a_block_into_a_full_ring_is_lost_whole_and_counted() {
     run(&mut rig, 8, 0);
     fill(&mut rig, port, 5, 8);
     run(&mut rig, 5, 8);
-    assert_eq!(reader.losses(), Losses::lost(5));
+    assert_eq!(reader.losses(), Samples::new(5));
     assert_eq!(frames_of(&drain(&mut reader, 16)).len(), 8);
 }
 
@@ -134,7 +138,7 @@ fn a_gap_appears_exactly_where_frames_were_lost() {
         if drained {
             spans.extend(drain(&mut reader, 16).into_iter().map(|(span, _)| span));
         }
-        reader.losses().lost
+        reader.losses().get() as u64
     };
     // 0..10 fit and 10..16 are lost.
     assert_eq!(block(&mut rig, 0, 16, true), 6);
@@ -189,7 +193,7 @@ fn a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap() {
             span(40, 8, 0)
         ]
     );
-    assert_eq!(reader.losses(), Losses::ZERO);
+    assert_eq!(reader.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -220,7 +224,7 @@ fn a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted() {
         fill(&mut rig, port, 1, index * 2);
         run(&mut rig, 1, index * 2);
     }
-    assert_eq!(reader.losses(), Losses::lost(1));
+    assert_eq!(reader.losses(), Samples::new(1));
     let spans = drain(&mut reader, 4);
     assert_eq!(spans.len(), MARKS);
     assert!(
@@ -322,7 +326,7 @@ fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
             _ => start + frames as u64,
         };
         if index % 3 == 0 {
-            let before = reader.losses().lost;
+            let before = reader.losses().get() as u64;
             let spans = drain(&mut reader, 16);
             lost += spans
                 .iter()
@@ -339,7 +343,7 @@ fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
     run(&mut rig, 1, start);
     lost += drain(&mut reader, 16)[0].0.lost.get() as u64;
     assert!(lost > 0);
-    assert_eq!(lost, reader.losses().lost);
+    assert_eq!(lost, reader.losses().get() as u64);
 }
 
 #[test]
@@ -405,7 +409,7 @@ fn a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span() {
         .map(|(span, _)| span)
         .collect();
     assert_eq!(spans, [span(0, 0), span(100, 92), span(108, 0)]);
-    assert_eq!(reader.losses(), Losses::ZERO);
+    assert_eq!(reader.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -439,4 +443,141 @@ fn a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames() {
     let spans = drain(&mut reader, 64);
     assert_eq!(frames_of(&spans).len(), 40);
     assert!(frames_of(&spans).iter().all(|f| f.1 == 0.0 && f.2 == 0.0));
+}
+
+/// The left channel of the recording from `*next` on, read with `read_from` into a buffer of `room`
+/// frames until there is no more, and how many of its frames were silence, the tap having no sound for them.
+fn follow(reader: &mut AudioTapReader<f32>, next: &mut Frame, room: usize) -> (Vec<f32>, usize) {
+    let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(room));
+    let (mut left, mut lost) = (Vec::new(), 0);
+    loop {
+        // What is left from a call before must not pass for sound.
+        for channel in 0..2 {
+            buffer.as_planes_mut().plane_mut(channel).fill(-1.0);
+        }
+        let Pull::Ready(filled) = reader.read_from(*next, buffer.as_planes_mut()) else {
+            return (left, lost);
+        };
+        left.extend_from_slice(&buffer.as_planes().plane(0)[..filled.frames.get()]);
+        lost += filled.lost.get();
+        *next += filled.frames;
+    }
+}
+
+/// The left channel of output frames `frames`, silent in `silent`.
+fn expected(frames: std::ops::Range<u64>, silent: &[(u64, u64)]) -> Vec<f32> {
+    frames
+        .map(|frame| {
+            let is_silent = silent.iter().any(|&(from, to)| (from..to).contains(&frame));
+            if is_silent { 0.0 } else { sample(0, frame) }
+        })
+        .collect()
+}
+
+#[test]
+fn read_from_puts_silence_where_frames_were_lost_so_the_rest_stays_in_its_place() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(10));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut next = Frame::ZERO;
+    // 0..10 fit and 10..16 are lost, with nothing after them yet.
+    fill(&mut rig, port, 16, 0);
+    run(&mut rig, 16, 0);
+    assert_eq!(
+        follow(&mut reader, &mut next, 3),
+        (expected(0..16, &[(10, 16)]), 6)
+    );
+    // Lost whole blocks after that: known without a span after them.
+    fill(&mut rig, port, 10, 16);
+    run(&mut rig, 10, 16);
+    fill(&mut rig, port, 4, 26);
+    run(&mut rig, 4, 26);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(16..30, &[(26, 30)]), 4)
+    );
+    // And the sound after the hole lands where it belongs, counted once.
+    fill(&mut rig, port, 8, 30);
+    run(&mut rig, 8, 30);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(30..38, &[]), 0)
+    );
+    assert_eq!(reader.losses(), Samples::new(10));
+}
+
+#[test]
+fn read_from_fills_a_jump_forward_with_silence_and_drops_what_a_jump_back_repeats() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    for (start, frames) in [(4u64, 4usize), (12, 4), (14, 6)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    }
+    // Nothing was recorded for 0..4 and 8..12, and 14..16 came twice.
+    let mut next = Frame::ZERO;
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(0..20, &[(0, 4), (8, 12)]), 8)
+    );
+}
+
+#[test]
+fn read_from_drops_what_is_before_the_frame_it_is_asked_for_and_ends_with_the_tap() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    let mut buffer = PlanesBuf::<f32>::zero(ChannelCount::STEREO, Samples::new(8));
+    assert_eq!(reader.first_frame(), None);
+    assert_eq!(
+        reader.read_from(Frame::ZERO, buffer.as_planes_mut()),
+        Pull::Starved
+    );
+    fill(&mut rig, port, 16, 100);
+    run(&mut rig, 16, 100);
+    assert_eq!(reader.first_frame(), Some(Frame::new(100)));
+    let mut next = Frame::new(106);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(106..116, &[]), 0)
+    );
+    assert_eq!(reader.first_frame(), None);
+    assert!(!reader.is_closed());
+    fill(&mut rig, port, 4, 116);
+    run(&mut rig, 4, 116);
+    drop(rig);
+    drop(tap);
+    assert!(reader.is_closed());
+    // Asking for a frame past all of it drops the rest.
+    assert_eq!(
+        reader.read_from(Frame::new(200), buffer.as_planes_mut()),
+        Pull::Ended
+    );
+    assert_eq!(reader.available(), Samples::ZERO);
+}
+
+/// A latency drop during an overrun: the output frame goes back while the queue is full. The frames
+/// lost twice over are silent once, and what is recorded after them is heard.
+#[test]
+fn read_from_is_right_when_the_output_frame_goes_back_while_frames_are_lost() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(2));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    // 100..102 fit, 102..111 are lost, then 103..109 are lost again.
+    for (start, frames) in [(100u64, 11usize), (103, 6)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    }
+    let mut next = Frame::new(100);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(100..109, &[(102, 109)]), 7)
+    );
+    fill(&mut rig, port, 2, 109);
+    run(&mut rig, 2, 109);
+    assert_eq!(
+        follow(&mut reader, &mut next, 64),
+        (expected(109..111, &[]), 0)
+    );
 }

@@ -14,7 +14,7 @@ use tutti_voice_allocation::{Strike, VoiceSpec};
 
 use crate::banks::{BankReader, Source};
 use crate::voice::SoundFontVoice;
-use tutti_nodes_stream::VoiceWorkHandle;
+use tutti_nodes_stream::VoiceReadingHandle;
 
 /// Returns the preset of `bank` that a channel of `role` plays at `program`, or `None` for silence.
 ///
@@ -146,7 +146,7 @@ impl core::fmt::Debug for SoundFontPatch {
 
 impl SoundFontPatch {
     /// The patch of `bank`, what gives it another, and what the handle shares with the work.
-    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceWorkHandle) {
+    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
         let (banks, places, stream) = Source::new(bank);
         (Self { banks }, places, stream)
     }

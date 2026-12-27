@@ -7,10 +7,10 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_oscillator::{
-    Chaos, ChaosCoefficients, ChaosControls, ChaosSystem, LogisticRate, MinBlepOscillator,
-    MinBlepSynced, MinBlepWave, Noise, NoiseColour, NoiseControls, Oscillator, OscillatorControls,
-    OscillatorWave, PulseControls, PulseOscillator, SyncedControls, SyncedOscillator, Wavetable,
-    WavetableControls, WavetableOscillator,
+    Chaos, ChaosCoefficients, ChaosControls, ChaosSystem, LogisticRate, MinBlepWave, Noise,
+    NoiseColour, NoiseControls, Oscillator, OscillatorControls, OscillatorWave, PulseControls,
+    PulseOscillator, SyncedControls, SyncedOscillator, Wavetable, WavetableControls,
+    WavetableOscillator,
 };
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -107,7 +107,7 @@ fn a_minblep_oscillator_wakes_for_each_of_its_cells() {
     wakes(
         2,
         || {
-            MinBlepOscillator::<f64>::new(
+            Oscillator::<f64>::with_min_blep(
                 MinBlepWave::Saw,
                 table(),
                 Hz::new(1_000.0),
@@ -264,7 +264,7 @@ fn a_minblep_synced_oscillator_wakes_for_each_of_its_cells() {
     wakes(
         3,
         || {
-            MinBlepSynced::<f64>::new(
+            SyncedOscillator::<f64>::with_min_blep(
                 MinBlepWave::Saw,
                 table(),
                 Hz::new(1_000.0),

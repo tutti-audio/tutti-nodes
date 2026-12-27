@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [features]
-# `design_min_blep_table`, which designs the step of a `MinBlepOscillator`'s table: the minimum-phase
+# `design_min_blep_table`, which designs the step of a minBLEP oscillator's table: the minimum-phase
 # design of `tutti-dsp-fir`, behind that crate's `fft` feature.
 min-blep-design = ["dep:tutti-dsp-fir", "dep:thiserror", "tutti-dsp-fir/fft"]
 # `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.

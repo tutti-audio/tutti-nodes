@@ -1,14 +1,12 @@
 //! The node in a graph: a change of latency, a removal, and idling.
 
-use crate::rig::*;
+use crate::clip_test_setup::*;
+use crate::drive::{Built, memory_clip};
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{
-    Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
-};
-use tutti_nodes_clip::Clip;
+use tutti_graph_node::{Declaration, Io, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Latency, Samples};
 
 const BLOCK: usize = 512;
@@ -52,8 +50,7 @@ const CLIP: NodeKey = NodeKey::new(1);
 impl Playing {
     fn new() -> Self {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) =
-            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
+        let (node, handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
         handle.set(ramp_clip(0.0)).unwrap();
         Self::over(node)
     }
@@ -151,28 +148,27 @@ fn a_clip_removed_from_a_graph_fades() {
 /// skipped node wakes for the next transport.
 #[test]
 fn a_stopped_clip_idles_and_wakes_for_a_play() {
-    let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
-    rig.to(200);
-    assert!(!rig.node.has_reported_idle());
-    rig.node.honour_idle(true);
-    rig.stop_on(1.0);
-    rig.block(64);
-    assert!(rig.node.has_reported_idle());
-    rig.block(64);
-    assert!(rig.node.is_skipped());
-    rig.roll_at(1.0);
-    let at = rig.frame();
-    rig.block(64);
-    assert!(!rig.node.is_skipped());
-    check(rig.mono_out(), at..at + 64, |n| ramp(n - at, 0));
+    let mut setup = ClipTestSetup::mono(playing(0, 1.0), ramp_clip(1.0));
+    setup.to(200);
+    assert!(!setup.node.has_reported_idle());
+    setup.node.honour_idle(true);
+    setup.stop_on(1.0);
+    setup.block(64);
+    assert!(setup.node.has_reported_idle());
+    setup.block(64);
+    assert!(setup.node.is_skipped());
+    setup.roll_at(1.0);
+    let at = setup.frame();
+    setup.block(64);
+    assert!(!setup.node.is_skipped());
+    check(setup.mono_out(), at..at + 64, |n| ramp(n - at, 0));
 }
 
 #[cfg(feature = "fft")]
 mod stretched {
     use super::*;
-    use tutti_nodes_clip::StretchedClip;
-    use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
-    use tutti_nodes_clip::{StretchedClipValue, VocoderSettings};
+    use crate::drive::{ClipHandle, ClipValue};
+    use tutti_nodes_clip::VocoderSettings;
     use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
     use tutti_timeline::{At, Command, Machine};
     use tutti_units::{Beat, Frame};
@@ -193,22 +189,17 @@ mod stretched {
     }
 
     /// A graph with a stretched clip of `signal` from [`START`], at speed 1.
-    fn stretched(
-        signal: fn(usize) -> f64,
-    ) -> (Playing, tutti_nodes_clip::StretchedClipHandle<f32>) {
+    fn stretched(signal: fn(usize) -> f64) -> (Playing, ClipHandle) {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) = StretchedClip::<f32>::new(
-            &RenderConfig::default(),
+        let (node, handle) = memory_clip(
             ChannelMap::MONO,
             &transport,
-            VocoderSettings::new(HopOffset::spread(1)),
+            Built::Kept(VocoderSettings::new()),
         );
         let value = clip(
             tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| signal(n) as f32)),
             0.25,
         );
-        let layout = tutti_dsp_sample::SampleLayout::new(value.audio().frames()).unwrap();
-        let value = StretchedClipValue::new(value.audio().clone(), layout, value.start());
         handle.set(value).unwrap();
         (Playing::over(node), handle)
     }
@@ -276,20 +267,19 @@ mod stretched {
     }
 
     /// A clip that is silent reports no idle while it primes for a queued seek into it: the
-    /// graph goes on calling it, and it takes the seek with no bridge.
+    /// graph goes on calling it, and it takes the seek with no unit-step fill.
     #[test]
     fn a_silent_stretched_clip_primes_for_a_queued_seek() {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) = StretchedClip::<f32>::new(
-            &RenderConfig::default(),
+        let (node, handle) = memory_clip(
             ChannelMap::MONO,
             &transport,
-            VocoderSettings::new(HopOffset::spread(1)),
+            Built::Kept(VocoderSettings::new()),
         );
         let audio = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
         let layout = tutti_dsp_sample::SampleLayout::new(audio.frames()).unwrap();
         handle
-            .set(StretchedClipValue::new(audio, layout, Beat::new(10.0)))
+            .set(ClipValue::new(audio, layout, Beat::new(10.0)))
             .unwrap();
         let mut graph = Playing::over(node);
         graph.render(4);
@@ -303,7 +293,7 @@ mod stretched {
         graph.render(36);
         apply_due(&mut machine, &transport, Frame::new(at as u64));
         graph.render(8);
-        assert_eq!(handle.readings.late_primings.get().lost, 0);
+        assert_eq!(handle.readings.unprepared_starts.get().lost, 0);
         for (k, &got) in graph.out[at + 64..at + 8 * BLOCK].iter().enumerate() {
             assert!((got - rough(64 + k)).abs() < 2e-3, "frame {}", at + 64 + k);
         }

@@ -2,28 +2,25 @@
 //! over memory renders, and it asks for the pages its vocoder reads. At 120 BPM a beat is 24 000
 //! frames.
 
-use crate::rig::*;
+use crate::clip_test_setup::*;
+use crate::drive::{
+    Built, ClipFeeder, ClipHandle, ClipValue, StreamedClipHandle, memory_clip, streamed_clip,
+};
 use crate::streamed::{capacity, load};
 use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_clip::tutti_dsp_stft::{
-    ColaGeometry, HopOffset, HopSize, StftGeometry, WindowLength,
-};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    ClipAudio, ClipError, ClipFeeder, StreamCapacity, StretchedClip, StretchedClipHandle,
-    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
-};
+use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity, VocoderSettings};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, Samples, Seconds};
 
-const FRAMES: usize = 120_000;
+/// More pages than the clip's slots hold, so that the whole sound is never kept.
+const FRAMES: usize = 400_000;
 
 fn settings() -> VocoderSettings {
-    VocoderSettings::new(HopOffset::spread(1))
+    VocoderSettings::new()
 }
 
 /// A tone under noise, every frame and channel its own.
@@ -60,8 +57,8 @@ fn tight() -> StreamCapacity {
 }
 
 struct Streaming {
-    rig: Rig<f32, StretchedStreamedClipHandle<f32>>,
-    feeder: ClipFeeder<f32, MemorySource<f32>>,
+    setup: ClipTestSetup<f32, StreamedClipHandle>,
+    feeder: ClipFeeder,
 }
 
 impl Streaming {
@@ -71,44 +68,38 @@ impl Streaming {
 
     fn over(audio: Arc<AudioBuf<f32>>, at: Transport, rate: f64, start: f64) -> Self {
         let transport = Publisher::new(at);
-        let (mut node, mut handle, feeder) = StretchedStreamedClip::new(
-            &RenderConfig::default(),
+        let (mut node, handle, feeder) = streamed_clip(
             ChannelMap::STEREO,
             &transport,
             MemorySource::new(audio),
-            settings(),
             tight(),
+            Built::Kept(settings()),
         )
         .unwrap();
-        let value = StretchedClipValue::streamed(layout(), Beat::new(start)).with_map(speed(rate));
+        let value = ClipValue::streamed(layout(), Beat::new(start)).with_map(speed(rate));
         handle.set(value).unwrap();
         Self {
-            rig: Rig::over(&mut node, handle, transport),
+            setup: ClipTestSetup::over(&mut node, handle, transport),
             feeder,
         }
     }
 
-    /// Blocks of 64 frames up to `to`, each after the feeder has sent what it wants.
+    /// Blocks of 64 frames up to `to`, each after the feeder has sent what it needs.
     fn to(&mut self, to: usize) {
-        while self.rig.frame() < to {
+        while self.setup.frame() < to {
             load(&mut self.feeder);
-            self.rig.block(64.min(to - self.rig.frame()));
+            self.setup.block(64.min(to - self.setup.frame()));
         }
     }
 }
 
-fn memory(at: Transport, rate: f64, start: f64) -> Rig<f32, StretchedClipHandle<f32>> {
+fn memory(at: Transport, rate: f64, start: f64) -> ClipTestSetup<f32, ClipHandle> {
     let transport = Publisher::new(at);
-    let (mut node, mut handle) = StretchedClip::new(
-        &RenderConfig::default(),
-        ChannelMap::STEREO,
-        &transport,
-        settings(),
-    );
-    let value = StretchedClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start))
-        .with_map(speed(rate));
+    let (mut node, handle) = memory_clip(ChannelMap::STEREO, &transport, Built::Kept(settings()));
+    let value =
+        ClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start)).with_map(speed(rate));
     handle.set(value).unwrap();
-    Rig::over(&mut node, handle, transport)
+    ClipTestSetup::over(&mut node, handle, transport)
 }
 
 #[track_caller]
@@ -132,16 +123,16 @@ fn with_its_pages_in_it_is_the_memory_clip() {
             streamed.to(30_000);
             whole.to(30_000);
             assert_eq!(
-                streamed.rig.handle.readings.missing.get().lost,
+                streamed.setup.handle.readings.missing.get().lost,
                 0,
                 "speed {rate}"
             );
             assert_eq!(
-                streamed.rig.handle.readings.late_primings.get(),
-                whole.handle.readings.late_primings.get(),
+                streamed.setup.handle.readings.unprepared_starts.get(),
+                whole.handle.readings.unprepared_starts.get(),
                 "speed {rate}"
             );
-            same(&streamed.rig.out, &whole.out);
+            same(&streamed.setup.out, &whole.out);
         }
     }
 }
@@ -153,40 +144,43 @@ fn with_its_pages_in_it_is_the_memory_clip() {
 fn a_locate_waits_for_the_pages_its_priming_reads() {
     let lead = settings().lead(Samples::new(64)).get();
     let mut streamed = Streaming::new(stopped(0.5), 4.0, 0.0);
-    streamed.rig.to(2 * lead);
-    assert_eq!(streamed.rig.handle.prepared(), None);
+    streamed.setup.to(2 * lead);
+    assert_eq!(streamed.setup.handle.prepared(), None);
     streamed.to(4 * lead);
-    let count = streamed.rig.transport.current().locates();
-    assert_eq!(streamed.rig.handle.prepared(), Some(count));
+    let count = streamed.setup.transport.current().locates();
+    assert_eq!(streamed.setup.handle.prepared(), Some(count));
 
-    let roll = streamed.rig.frame();
-    streamed.rig.roll_at(0.5);
+    let roll = streamed.setup.frame();
+    streamed.setup.roll_at(0.5);
     let mut whole = memory(stopped(0.5), 4.0, 0.0);
     whole.to(roll);
     whole.roll_at(0.5);
     streamed.to(roll + 8_000);
     whole.to(roll + 8_000);
-    assert_eq!(streamed.rig.handle.readings.late_primings.get().lost, 0);
-    assert_eq!(streamed.rig.handle.readings.missing.get().lost, 0);
-    same(&streamed.rig.out, &whole.out);
+    assert_eq!(
+        streamed.setup.handle.readings.unprepared_starts.get().lost,
+        0
+    );
+    assert_eq!(streamed.setup.handle.readings.missing.get().lost, 0);
+    same(&streamed.setup.out, &whole.out);
 }
 
 /// A seek to pages that are not in is silent and counted as missing; from the first frame whose
-/// pages are in, the clip is bridged from where the map puts that frame.
+/// pages are in, the clip is filled at unit step from where the map puts that frame.
 #[test]
 fn a_seek_past_the_pages_is_silent_until_they_arrive() {
     let at = 20_000;
     let mut streamed = Streaming::new(playing(0, 0.0), 2.0, 0.0);
     streamed.to(at);
-    let missing = streamed.rig.handle.readings.missing.get().lost;
-    streamed.rig.roll_at(1.5);
+    let missing = streamed.setup.handle.readings.missing.get().lost;
+    streamed.setup.roll_at(1.5);
     // The feeder does not run.
-    streamed.rig.to(at + 1_024);
-    assert!(streamed.rig.out[0][at + 64..].iter().all(|&x| x == 0.0));
-    assert!(streamed.rig.handle.readings.missing.get().lost >= missing + 1_024 - 64);
-    let there = streamed.rig.frame();
+    streamed.setup.to(at + 1_024);
+    assert!(streamed.setup.out[0][at + 64..].iter().all(|&x| x == 0.0));
+    assert!(streamed.setup.handle.readings.missing.get().lost >= missing + 1_024 - 64);
+    let there = streamed.setup.frame();
     streamed.to(there + 1_000);
-    let out = &streamed.rig.out[0];
+    let out = &streamed.setup.out[0];
     let first = there + out[there..].iter().position(|&x| x != 0.0).unwrap();
     // A side from silence is faded in from its first frame, whose gain is 0.
     let from = first - 1;
@@ -205,7 +199,7 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
 /// on: the source is played until then, and the two are joined there. The frames counted as
 /// missing are those heard as silent.
 #[test]
-fn a_bridge_whose_pages_come_late_takes_over_further_on() {
+fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
     // A tone alone, whose largest step is small.
     let tone = audio(FRAMES, 2, |n, _| {
         (0.3 * (n as f64 * std::f64::consts::TAU / 100.0).sin()) as f32
@@ -214,19 +208,21 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
     for late in [800, 1_500, 2_500] {
         let mut streamed = Streaming::over(tone.clone(), playing(0, 0.0), 4.0, 0.0);
         streamed.to(at);
-        let before = streamed.rig.handle.readings.missing.get().lost;
-        streamed.rig.roll_at(1.0);
-        // The feeder does not run for longer than a bridge.
-        streamed.rig.to(at + late);
+        let before = streamed.setup.handle.readings.missing.get().lost;
+        streamed.setup.roll_at(1.0);
+        // The feeder does not run for longer than a unit-step fill.
+        streamed.setup.to(at + late);
         streamed.to(at + 6_000);
-        let out = &streamed.rig.out[0];
+        let out = &streamed.setup.out[0];
         let first = at + 64 + out[at + 64..].iter().position(|&x| x != 0.0).unwrap();
         let largest = out[first..]
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max);
         let silent = out[at + 64..].iter().filter(|&&x| x == 0.0).count() as u64;
-        let counted = streamed.rig.handle.readings.missing.get().lost - before;
+        // The source is there for the first two. Without the last one, nothing here would be late.
+        assert_eq!(silent > 0, late == 2_500, "{late}: {silent}");
+        let counted = streamed.setup.handle.readings.missing.get().lost - before;
         // The count is of what is heard: every silent frame but the one a fade starts from.
         assert_eq!(counted, silent.saturating_sub(1), "{late}");
         // The tone's own step and a fade's.
@@ -240,16 +236,16 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
 #[test]
 fn a_streamed_value_is_checked_first_and_set_later() {
     let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.25);
-    let applied = streamed.rig.handle.applied();
-    let value = |rate| StretchedClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
-    let checked = streamed.rig.handle.check(value(2.0)).unwrap();
+    let applied = streamed.setup.handle.running().generation;
+    let value = |rate| ClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
+    let checked = streamed.setup.handle.check(value(2.0)).unwrap();
     streamed.to(512);
-    let before = streamed.rig.handle.applied();
+    let before = streamed.setup.handle.running().generation;
     assert_ne!(before, applied);
-    let set = streamed.rig.handle.set_checked(checked);
+    let set = streamed.setup.handle.set_checked(checked);
     streamed.to(1_024);
-    assert_eq!(streamed.rig.handle.applied(), set);
-    let too_fast = streamed.rig.handle.check(value(5.0));
+    assert_eq!(streamed.setup.handle.running().generation, set);
+    let too_fast = streamed.setup.handle.check(value(5.0));
     assert!(matches!(too_fast, Err(ClipError::Speed { .. })));
 }
 
@@ -257,37 +253,11 @@ fn a_streamed_value_is_checked_first_and_set_later() {
 fn a_streamed_fork_plays_the_value_that_is_set() {
     let mut first = Streaming::new(playing(0, 0.0), 2.0, 0.0);
     let transport = Publisher::new(playing(0, 0.0));
-    let source = MemorySource::new(take());
-    let fork = first
-        .rig
-        .handle
-        .fork(&RenderConfig::default(), &transport, source, settings());
+    let fork = first.setup.handle.fork(&transport);
     let (mut node, handle, feeder) = fork.unwrap();
-    let rig = Rig::over(&mut node, handle, transport);
-    let mut second = Streaming { rig, feeder };
+    let setup = ClipTestSetup::over(&mut node, handle, transport);
+    let mut second = Streaming { setup, feeder };
     first.to(4_096);
     second.to(4_096);
-    same(&first.rig.out, &second.rig.out);
-}
-
-#[test]
-#[should_panic(expected = "checked for a clip with other settings of the vocoder")]
-fn a_streamed_value_checked_for_another_vocoder_is_refused() {
-    let window = WindowLength::new(Samples::new(2_048)).unwrap();
-    let hop = HopSize::new(Samples::new(512)).unwrap();
-    let geometry = StftGeometry::new(SampleRate::HZ_48000, window, hop);
-    let geometry = ColaGeometry::try_from(geometry).unwrap();
-    let (_node, other, _feeder) = StretchedStreamedClip::<f32>::new(
-        &RenderConfig::default(),
-        ChannelMap::STEREO,
-        Publisher::new(playing(0, 0.0)),
-        MemorySource::new(take()),
-        settings().with_geometry(geometry).unwrap(),
-        tight(),
-    )
-    .unwrap();
-    let value = StretchedClipValue::streamed(layout(), Beat::ZERO);
-    let checked = other.check(value).unwrap();
-    let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.0);
-    streamed.rig.handle.set_checked(checked);
+    same(&first.setup.out, &second.setup.out);
 }

@@ -1,15 +1,16 @@
 //! A clip node driven block by block, the transports and audio it is given, and the figures the
 //! tests expect.
 
+use crate::drive::{Built, ClipHandle, ClipValue, memory_clip};
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, Planes};
-use tutti_dsp_sample::{SampleLayout, SamplePoint};
+use tutti_dsp_sample::SampleLayout;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
-use tutti_nodes_clip::{Clip, ClipAudio, ClipHandle, ClipValue};
+use tutti_nodes_clip::ClipAudio;
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{
     At, Command, LoopRegion, Machine, Playback, SecondsPerBeat, Segment, StopMode, TimeMap,
@@ -113,13 +114,13 @@ pub(crate) fn ramps(frames: usize, channels: usize) -> Arc<AudioBuf<f32>> {
 }
 
 /// The clip of the whole of `audio` from beat `start`.
-pub(crate) fn clip<F: Float>(audio: ClipAudio<F>, start: f64) -> ClipValue<F> {
+pub(crate) fn clip(audio: ClipAudio<f32>, start: f64) -> ClipValue {
     let layout = SampleLayout::new(audio.frames()).unwrap();
     ClipValue::new(audio, layout, Beat::new(start))
 }
 
 /// A clip of a mono ramp of 60 000 frames from beat `start`.
-pub(crate) fn ramp_clip(start: f64) -> ClipValue<f32> {
+pub(crate) fn ramp_clip(start: f64) -> ClipValue {
     clip(ClipAudio::Float(ramps(60_000, 1)), start)
 }
 
@@ -232,7 +233,7 @@ pub(crate) fn stop_on(
     give(machine, transport, seek(beat), now);
 }
 
-pub(crate) struct Rig<F: Float, H = ClipHandle<F>> {
+pub(crate) struct ClipTestSetup<F: Float, H = ClipHandle> {
     pub(crate) node: NodeRig<F>,
     pub(crate) port: AudioOutput,
     pub(crate) handle: H,
@@ -247,23 +248,22 @@ pub(crate) struct Rig<F: Float, H = ClipHandle<F>> {
     next: Option<Frame>,
 }
 
-impl<F: Float + SamplePoint<F>> Rig<F> {
+impl ClipTestSetup<f32> {
     pub(crate) fn new(channels: ChannelMap, at: Transport) -> Self {
-        let config = RenderConfig::default();
         let transport = Publisher::new(at);
-        let (mut node, handle) = Clip::<F>::new(&config, channels, &transport);
+        let (mut node, handle) = memory_clip(channels, &transport, Built::Direct);
         Self::over(&mut node, handle, transport)
     }
 
-    /// A mono rig playing `value` under `at`.
-    pub(crate) fn mono(at: Transport, value: ClipValue<F>) -> Self {
-        let mut rig = Self::new(ChannelMap::MONO, at);
-        rig.handle.set(value).unwrap();
-        rig
+    /// A mono setup playing `value` under `at`.
+    pub(crate) fn mono(at: Transport, value: ClipValue) -> Self {
+        let setup = Self::new(ChannelMap::MONO, at);
+        setup.handle.set(value).unwrap();
+        setup
     }
 }
 
-impl<F: Float, H> Rig<F, H> {
+impl<F: Float, H> ClipTestSetup<F, H> {
     pub(crate) fn over(
         node: &mut impl Node<F>,
         handle: H,

@@ -8,7 +8,7 @@ use tutti_graph_node::PrepareError;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_feedback::{DelayShorterThanBlock, PreviousProcessorAlive, feedback};
-use tutti_units::{Losses, Samples};
+use tutti_units::Samples;
 
 /// Frames the figures play.
 const TOTAL: usize = 400;
@@ -37,7 +37,7 @@ fn assert_exact_delay<F: Wide>(map: ChannelMap, delay: usize, max_block: usize, 
             delay,
             &format!("{order:?}, delay {delay}, blocks of {block}"),
         );
-        assert_eq!(rigs.losses.get(), Losses::ZERO);
+        assert_eq!(rigs.losses.get(), Samples::ZERO);
     }
 }
 
@@ -122,7 +122,8 @@ fn refusal(error: PrepareError) -> DelayShorterThanBlock {
 
 #[test]
 fn a_delay_shorter_than_the_largest_block_is_refused_by_name_by_each_half() {
-    let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(63));
+    let (mut send, mut back) =
+        feedback::<f32>(ChannelMap::MONO, Samples::new(63)).expect("a delay");
     let want = DelayShorterThanBlock {
         delay: 63,
         max_block: 64,
@@ -139,14 +140,15 @@ fn a_delay_shorter_than_the_largest_block_is_refused_by_name_by_each_half() {
 
 #[test]
 fn a_delay_of_exactly_the_largest_block_is_accepted() {
-    let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
+    let (mut send, mut back) =
+        feedback::<f32>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     assert!(prepare_alone(&mut send, &config(64)).is_ok());
     assert!(prepare_alone(&mut back, &config(64)).is_ok());
 }
 
 #[test]
 fn a_delay_of_no_frames_is_refused() {
-    let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::ZERO);
+    let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::ZERO).expect("a delay");
     assert_eq!(
         refusal(prepare_alone(&mut send, &config(1)).err().unwrap()),
         DelayShorterThanBlock {
@@ -158,7 +160,8 @@ fn a_delay_of_no_frames_is_refused() {
 
 #[test]
 fn the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input() {
-    let (mut send, mut back) = feedback::<f32>(ChannelMap::STEREO, Samples::new(64));
+    let (mut send, mut back) =
+        feedback::<f32>(ChannelMap::STEREO, Samples::new(64)).expect("a delay");
     let (ports, _) = prepare_alone(&mut send, &config(64)).unwrap();
     let inputs: Vec<_> = ports.audio_inputs().iter().map(|(_, map)| *map).collect();
     assert_eq!(inputs, [ChannelMap::STEREO]);
@@ -171,7 +174,8 @@ fn the_send_has_one_input_and_no_output_and_the_return_one_output_and_no_input()
 
 #[test]
 fn the_delay_is_not_latency() {
-    let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
+    let (mut send, mut back) =
+        feedback::<f32>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     let (send_ports, _) = prepare_alone(&mut send, &config(64)).unwrap();
     let (back_ports, _) = prepare_alone(&mut back, &config(64)).unwrap();
     assert_eq!(send_ports.latency().get(), Samples::ZERO);
@@ -189,7 +193,7 @@ fn a_pair_called_in_step_over_many_blocks_loses_nothing() {
     {
         rigs.block(order, (n * 5) as u64, 5);
     }
-    assert_eq!(rigs.losses.get(), Losses::ZERO);
+    assert_eq!(rigs.losses.get(), Samples::ZERO);
 }
 
 #[test]
@@ -197,11 +201,11 @@ fn a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames(
     let mut rigs = Rigs::<f64>::new(ChannelMap::MONO, 64, 64);
     // Block 0 in step; the return then runs three blocks the send does not.
     rigs.block(Order::SendFirst, 0, 16);
-    assert_eq!(rigs.losses.get(), Losses::ZERO);
+    assert_eq!(rigs.losses.get(), Samples::ZERO);
     // The return is called for frame 16 while the send has been called for 16: in step.
     let heard = rigs.run_back(16, 16);
     assert!(heard[0].iter().all(|&x| bits(x) == bits(0.0)));
-    assert_eq!(rigs.losses.get(), Losses::ZERO);
+    assert_eq!(rigs.losses.get(), Samples::ZERO);
     // Now the return is two blocks past the send: out of step, silent, counted.
     for (lost, start) in [(1, 32), (2, 48), (3, 64)] {
         let heard = rigs.run_back(start, 16);
@@ -209,7 +213,7 @@ fn a_return_called_more_often_than_its_send_plays_silence_and_counts_the_frames(
             heard[0].iter().all(|&x| bits(x) == bits(0.0)),
             "block at {start}"
         );
-        assert_eq!(rigs.losses.get(), Losses::lost(lost * 16));
+        assert_eq!(rigs.losses.get(), Samples::new(lost * 16));
     }
 }
 
@@ -218,11 +222,11 @@ fn a_send_called_more_often_than_its_return_skips_the_write_and_counts_the_frame
     let mut rigs = Rigs::<f64>::new(ChannelMap::MONO, 64, 64);
     rigs.block(Order::ReturnFirst, 0, 16);
     rigs.run_send(16, 16);
-    assert_eq!(rigs.losses.get(), Losses::ZERO);
+    assert_eq!(rigs.losses.get(), Samples::ZERO);
     rigs.run_send(32, 16);
-    assert_eq!(rigs.losses.get(), Losses::lost(16));
+    assert_eq!(rigs.losses.get(), Samples::new(16));
     rigs.run_send(48, 16);
-    assert_eq!(rigs.losses.get(), Losses::lost(32));
+    assert_eq!(rigs.losses.get(), Samples::new(32));
 }
 
 #[test]
@@ -230,12 +234,12 @@ fn halves_called_for_different_block_lengths_count_the_frames() {
     let mut rigs = Rigs::<f32>::new(ChannelMap::MONO, 64, 64);
     rigs.run_send(0, 16);
     rigs.run_back(0, 8);
-    assert_eq!(rigs.losses.get(), Losses::lost(8));
+    assert_eq!(rigs.losses.get(), Samples::new(8));
 }
 
 #[test]
 fn a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_first() {
-    let (send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
+    let (send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     let losses = back.losses();
     drop(send);
     let mut rig = NodeRig::prepare(&mut back, config(64)).unwrap();
@@ -248,18 +252,19 @@ fn a_return_whose_send_is_gone_plays_silence_and_counts_every_frame_after_the_fi
                 .all(|&x| bits(x) == bits(0.0))
         );
     }
-    assert_eq!(losses.get(), Losses::lost(48));
+    assert_eq!(losses.get(), Samples::new(48));
 }
 
 #[test]
 fn a_prepare_starts_a_half_over_and_the_ring_with_it() {
-    let (mut send, mut back) = feedback::<f64>(ChannelMap::MONO, Samples::new(64));
+    let (mut send, mut back) =
+        feedback::<f64>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     Rigs::from_halves(&mut send, &mut back, 64).play(Order::SendFirst, 16, 200);
     // Both halves are prepared again: the return plays the delay's silence from its first frame.
     let mut rigs = Rigs::from_halves(&mut send, &mut back, 64);
     let heard = rigs.play(Order::SendFirst, 16, TOTAL);
     assert_delayed(&heard, 64, "after a second prepare");
-    assert_eq!(rigs.losses.get(), Losses::ZERO);
+    assert_eq!(rigs.losses.get(), Samples::ZERO);
 }
 
 #[test]
@@ -328,19 +333,21 @@ fn neither_half_reports_idle_over_a_silent_input() {
 
 #[test]
 fn a_pair_prepared_again_after_both_processors_are_dropped_holds_the_delay_bit_for_bit() {
-    let (mut send, mut back) = feedback::<f64>(ChannelMap::MONO, Samples::new(128));
+    let (mut send, mut back) =
+        feedback::<f64>(ChannelMap::MONO, Samples::new(128)).expect("a delay");
     for max_block in [16, 64, 128] {
         // Each pass is a restart with a larger largest block; the ring is the one of the first.
         let mut rigs = Rigs::from_halves(&mut send, &mut back, max_block);
         let heard = rigs.play(Order::ReturnFirst, max_block.min(17), TOTAL);
         assert_delayed(&heard, 128, &format!("restart with blocks of {max_block}"));
-        assert_eq!(rigs.losses.get(), Losses::ZERO);
+        assert_eq!(rigs.losses.get(), Samples::ZERO);
     }
 }
 
 #[test]
 fn a_second_prepare_with_the_first_processor_alive_is_refused_by_name() {
-    let (mut send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
+    let (mut send, mut back) =
+        feedback::<f32>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     let first = (
         prepare_alone(&mut send, &config(64)).unwrap(),
         prepare_alone(&mut back, &config(64)).unwrap(),
@@ -363,7 +370,7 @@ fn a_second_prepare_with_the_first_processor_alive_is_refused_by_name() {
 
 #[test]
 fn a_restart_with_a_largest_block_over_the_delay_is_refused_by_name() {
-    let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64));
+    let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(64)).expect("a delay");
     drop(prepare_alone(&mut send, &config(64)).unwrap());
     assert_eq!(
         refusal(prepare_alone(&mut send, &config(65)).err().unwrap()),

@@ -1,5 +1,6 @@
 //! The hard-synced oscillator nodes.
 
+use crate::SmoothedWave;
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, SampleRate};
 
-/// The knobs of a [`SyncedOscillator`] or a [`MinBlepSynced`].
+/// The knobs of a [`SyncedOscillator`].
 ///
 /// Clones are the same knobs, so any thread can have them.
 ///
@@ -157,7 +158,9 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
 /// sharp sound of analogue synthesizers.
 ///
 /// The master is only a frequency, so the node has no input to sync it from another signal. The
-/// jump and the corner a restart makes are band-limited (rounded, by PolyBLEP and PolyBLAMP).
+/// jump and the corner a restart makes are band-limited (rounded, by PolyBLEP and PolyBLAMP). A saw
+/// or square can round them with a table you build instead:
+/// [`with_min_blep`](Self::with_min_blep).
 ///
 /// # Examples
 ///
@@ -198,7 +201,7 @@ impl<F: Float, W: Synced> Processor<F> for SyncedProcessor<W> {
 /// It rests at an amplitude of zero, as [every source does](crate#latency-and-silence).
 #[derive(Debug)]
 pub struct SyncedOscillator<F> {
-    wave: dsp::OscillatorWave,
+    wave: SmoothedWave,
     controls: SyncedControls,
     float: PhantomData<fn() -> F>,
 }
@@ -210,6 +213,65 @@ impl<F: Float> SyncedOscillator<F> {
     #[must_use]
     pub fn new(
         wave: dsp::OscillatorWave,
+        master: Hz,
+        slave: Hz,
+        amplitude: Amplitude,
+    ) -> (Self, SyncedControls) {
+        Self::from_smoothed_wave(SmoothedWave::Polynomial(wave), master, slave, amplitude)
+    }
+
+    /// Creates a synced saw or square whose jumps are smoothed with `table`, and the knobs that
+    /// move it.
+    ///
+    /// It plays what [`new`](Self::new) plays, but rounds each jump with a *minBLEP* table, as
+    /// [`Oscillator::with_min_blep`](crate::Oscillator::with_min_blep) does. Away from a jump the
+    /// wave is the exact saw or square.
+    ///
+    /// # Examples
+    ///
+    /// A tiny table of three points, enough to show the shape of a restart:
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use std::sync::Arc;
+    /// use tutti_nodes_oscillator::{MinBlepTable, MinBlepWave, SyncedOscillator};
+    /// use tutti_units::{Amplitude, Hz};
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
+    /// # use tutti_units::{Frame, Samples};
+    ///
+    /// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN)?);
+    /// let (master, slave) = (Hz::new(1_000.0), Hz::new(2_500.0));
+    /// let (mut synced, _knobs) = SyncedOscillator::<f32>::with_min_blep(
+    ///     MinBlepWave::Saw,
+    ///     table,
+    ///     master,
+    ///     slave,
+    ///     Amplitude::UNITY,
+    /// );
+    ///
+    /// let mut rig = NodeRig::prepare(&mut synced, RenderConfig::default())?;
+    /// let [out] = rig.declaration().audio_outputs().indices()?;
+    /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(192), start)?;
+    ///
+    /// // The master restarts the saw every 48 samples.
+    /// let wave = rig.audio_output(out).plane(0);
+    /// assert!((wave[154] - wave[106]).abs() < 1e-3);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn with_min_blep(
+        wave: dsp::MinBlepWave,
+        table: Arc<dsp::MinBlepTable>,
+        master: Hz,
+        slave: Hz,
+        amplitude: Amplitude,
+    ) -> (Self, SyncedControls) {
+        Self::from_smoothed_wave(SmoothedWave::Table(wave, table), master, slave, amplitude)
+    }
+
+    fn from_smoothed_wave(
+        wave: SmoothedWave,
         master: Hz,
         slave: Hz,
         amplitude: Amplitude,
@@ -229,90 +291,14 @@ impl<F: Float> Node<F> for SyncedOscillator<F> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        Ok(self
-            .controls
-            .prepare(cx.config(), dsp::SyncedOscillator::new(self.wave)))
-    }
-}
-
-/// A hard-synced saw or square, smoothed with a table you build.
-///
-/// It plays what [`SyncedOscillator`] plays, but rounds each jump with a *minBLEP* table: a stored
-/// smooth step. Away from a jump the wave is the exact saw or square.
-///
-/// The table is the one a [`MinBlepOscillator`](crate::MinBlepOscillator) uses. Build it once,
-/// while setting up, and share it in an [`Arc`].
-///
-/// # Examples
-///
-/// A tiny table of three points, enough to show the shape of a restart:
-///
-/// ```
-/// use core::num::NonZeroUsize;
-/// use std::sync::Arc;
-/// use tutti_nodes_oscillator::{MinBlepSynced, MinBlepTable, MinBlepWave};
-/// use tutti_units::{Amplitude, Hz};
-/// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
-/// # use tutti_units::{Frame, Samples};
-///
-/// let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN)?);
-/// let (master, slave) = (Hz::new(1_000.0), Hz::new(2_500.0));
-/// let (mut synced, _knobs) =
-///     MinBlepSynced::<f32>::new(MinBlepWave::Saw, table, master, slave, Amplitude::UNITY);
-///
-/// let mut rig = NodeRig::prepare(&mut synced, RenderConfig::default())?;
-/// let [out] = rig.declaration().audio_outputs().indices()?;
-/// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
-/// rig.run(Samples::new(192), start)?;
-///
-/// // The master restarts the saw every 48 samples.
-/// let wave = rig.audio_output(out).plane(0);
-/// assert!((wave[154] - wave[106]).abs() < 1e-3);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// # Ports, latency and idle
-///
-/// The ports and the knobs ([`SyncedControls`]) are those of [`SyncedOscillator`], and so is what
-/// it does at an amplitude of zero. The node has no latency: nothing of a correction comes before
-/// its jump.
-#[derive(Debug)]
-pub struct MinBlepSynced<F> {
-    wave: dsp::MinBlepWave,
-    table: Arc<dsp::MinBlepTable>,
-    controls: SyncedControls,
-    float: PhantomData<fn() -> F>,
-}
-
-impl<F: Float> MinBlepSynced<F> {
-    /// Creates a synced oscillator that smooths its jumps with `table`, and the knobs that move it.
-    ///
-    /// See [`MinBlepSynced`] for an example.
-    #[must_use]
-    pub fn new(
-        wave: dsp::MinBlepWave,
-        table: Arc<dsp::MinBlepTable>,
-        master: Hz,
-        slave: Hz,
-        amplitude: Amplitude,
-    ) -> (Self, SyncedControls) {
-        let controls = SyncedControls::new(master, slave, amplitude);
-        let node = Self {
-            wave,
-            table,
-            controls: controls.clone(),
-            float: PhantomData,
-        };
-        (node, controls)
-    }
-}
-
-impl<F: Float> Node<F> for MinBlepSynced<F> {
-    fn prepare(
-        &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let wave = dsp::MinBlepSynced::new(self.wave, Arc::clone(&self.table));
-        Ok(self.controls.prepare(cx.config(), wave))
+        Ok(match &self.wave {
+            SmoothedWave::Polynomial(wave) => self
+                .controls
+                .prepare(cx.config(), dsp::SyncedOscillator::new(*wave)),
+            SmoothedWave::Table(wave, table) => self.controls.prepare(
+                cx.config(),
+                dsp::MinBlepSynced::new(*wave, Arc::clone(table)),
+            ),
+        })
     }
 }

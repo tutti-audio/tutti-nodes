@@ -5,55 +5,54 @@
 
 use tutti_nodes_clip::tutti_dsp_interpolation::Law;
 use tutti_nodes_clip::tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_nodes_clip::{ClipFade, ClipInterpolation, ClipMap, ClipValue, StreamCapacity, Streamed};
+use tutti_nodes_clip::{ClipFade, ClipInterpolation, ClipMap, ClipPitch, StreamCapacity};
 use tutti_timeline::TimeMap;
-use tutti_units::{Beat, BeatDuration, Gain, Samples, Seconds};
-
-type Value = ClipValue<f32, Streamed>;
+use tutti_units::{Beat, BeatDuration, Samples, Seconds};
 
 fn layout() -> SampleLayout {
     SampleLayout::new(Samples::new(8)).unwrap()
 }
 
-/// A value with nothing left at what its constructor gives.
-fn value() -> Value {
+/// The parts of a clip's config that a project saves, beside what it says of its own sound.
+#[test]
+fn the_parts_of_a_clips_placement_save_by_name_and_read_back() {
     let map = TimeMap::<Seconds>::from_markers(
         [(Seconds::new(0.0), Seconds::new(0.5))],
         2.0.try_into().unwrap(),
     )
     .unwrap();
-    Value::streamed(layout(), Beat::new(1.0))
-        .with_length(BeatDuration::new(2.0))
-        .with_map(map)
-        .with_interpolation(ClipInterpolation::Sinc)
-        .with_gain(Gain::new(0.5))
-        .with_fade_in(ClipFade::new(Seconds::new(0.25), Law::Linear))
-        .with_fade_out(ClipFade::new(Seconds::new(0.5), Law::Hold))
-}
-
-const VALUE: &str = concat!(
-    r#"{"layout":{"frames":8,"start":0,"end":8,"loop_mode":"NoLoop","direction":"Forward"},"#,
-    r#""start":1.0,"length":2.0,"map":{"Seconds":[{"start":0.0,"source":0.5,"slope":2.0}]},"#,
-    r#""interpolation":"Sinc","gain":0.5,"#,
-    r#""fade_in":{"length":0.25,"law":"Linear"},"fade_out":{"length":0.5,"law":"Hold"}}"#,
-);
-
-#[test]
-fn a_clip_value_saves_by_name_and_reads_back() {
-    let built = value();
-    assert_eq!(serde_json::to_string(&built).unwrap(), VALUE);
-
-    let read: Value = serde_json::from_str(VALUE).unwrap();
-    assert_eq!(read.layout(), built.layout());
-    assert_eq!(read.start(), built.start());
-    assert_eq!(read.length(), built.length());
-    assert_eq!(read.interpolation(), built.interpolation());
-    assert_eq!(read.gain(), built.gain());
-    assert_eq!(read.fade_in(), built.fade_in());
-    assert_eq!(read.fade_out(), built.fade_out());
-    match (read.map(), built.map()) {
-        (Some(ClipMap::Seconds(read)), Some(ClipMap::Seconds(built))) => assert_eq!(read, built),
-        maps => panic!("the maps differ: {maps:?}"),
+    let parts = (
+        layout(),
+        ClipMap::from(map.clone()),
+        ClipPitch::FollowsSpeed(ClipInterpolation::Sinc),
+        ClipFade::new(Seconds::new(0.25), Law::Linear),
+        ClipFade::new(Seconds::new(0.5), Law::Hold),
+    );
+    let json = concat!(
+        r#"[{"frames":8,"start":0,"end":8,"loop_mode":"NoLoop","direction":"Forward"},"#,
+        r#"{"Seconds":[{"start":0.0,"source":0.5,"slope":2.0}]},"#,
+        r#"{"FollowsSpeed":"Sinc"},"#,
+        r#"{"length":0.25,"law":"Linear"},{"length":0.5,"law":"Hold"}]"#,
+    );
+    assert_eq!(serde_json::to_string(&parts).unwrap(), json);
+    type Parts = (SampleLayout, ClipMap, ClipPitch, ClipFade, ClipFade);
+    let read: Parts = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        (read.0, read.2, read.3, read.4),
+        (parts.0, parts.2, parts.3, parts.4)
+    );
+    match read.1 {
+        ClipMap::Seconds(read) => assert_eq!(*read, map),
+        ClipMap::Beats(read) => panic!("read a map on beats: {read:?}"),
+    }
+    // A region past the end of the audio, and a map whose source time does not rise.
+    for (from, to) in [
+        (r#""end":8"#, r#""end":9"#),
+        (r#""slope":2.0"#, r#""slope":0.0"#),
+    ] {
+        let bad = json.replacen(from, to, 1);
+        assert_ne!(bad, json);
+        assert!(serde_json::from_str::<Parts>(&bad).is_err(), "{bad}");
     }
 }
 
@@ -72,22 +71,6 @@ fn a_map_on_beats_saves_under_its_own_name() {
     match serde_json::from_str(&json).unwrap() {
         ClipMap::Beats(read) => assert_eq!(*read, map),
         ClipMap::Seconds(read) => panic!("read a map on seconds: {read:?}"),
-    }
-}
-
-#[test]
-fn a_clip_value_refuses_what_its_parts_refuse() {
-    for (from, to) in [
-        // A region past the end of the audio.
-        (r#""end":8"#, r#""end":9"#),
-        // A map whose source time does not rise.
-        (r#""slope":2.0"#, r#""slope":0.0"#),
-        // A field with no default left out.
-        (r#""start":1.0,"#, ""),
-    ] {
-        let json = VALUE.replacen(from, to, 1);
-        assert_ne!(json, VALUE);
-        assert!(serde_json::from_str::<Value>(&json).is_err(), "{json}");
     }
 }
 
@@ -117,22 +100,30 @@ fn a_streamed_clips_room_saves_by_name() {
 
 #[cfg(feature = "fft")]
 #[test]
-fn a_stretched_clip_value_saves_its_placement_and_its_transients() {
-    use tutti_nodes_clip::StretchedClipValue;
-    use tutti_nodes_clip::tutti_dsp_stft::Transients;
+fn a_vocoders_settings_save_and_are_checked_when_read() {
+    use tutti_dsp_window::CosineWindow;
+    use tutti_nodes_clip::tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, WindowLength};
+    use tutti_nodes_clip::{Transients, VocoderSettings};
+    use tutti_units::SampleRate;
 
-    let built = StretchedClipValue::<f32, Streamed>::streamed(layout(), Beat::new(1.0))
-        .with_gain(Gain::new(0.5))
-        .with_transients(Transients::Off);
-    let json = concat!(
-        r#"{"clip":{"layout":{"frames":8,"start":0,"end":8,"loop_mode":"NoLoop","#,
-        r#""direction":"Forward"},"start":1.0,"length":null,"map":null,"#,
-        r#""interpolation":"Cubic","gain":0.5,"fade_in":null,"fade_out":null},"#,
-        r#""transients":"Off"}"#,
+    let pitch = ClipPitch::Kept(VocoderSettings::new().with_transients(Transients::Off));
+    let json = r#"{"Kept":{"geometry":null,"transients":"Off"}}"#;
+    assert_eq!(serde_json::to_string(&pitch).unwrap(), json);
+    assert_eq!(serde_json::from_str::<ClipPitch>(json).unwrap(), pitch);
+    assert_eq!(
+        serde_json::from_str::<VocoderSettings>("{}").unwrap(),
+        VocoderSettings::new()
     );
-    assert_eq!(serde_json::to_string(&built).unwrap(), json);
-    let read: StretchedClipValue<f32, Streamed> = serde_json::from_str(json).unwrap();
-    assert_eq!(read.transients(), Transients::Off);
-    assert_eq!(read.clip().gain(), Gain::new(0.5));
-    assert_eq!(read.clip().start(), Beat::new(1.0));
+
+    // A hop of half a window overlap-adds, but a vocoder of a clip takes a quarter at most.
+    let shape = StftGeometry::new(
+        SampleRate::HZ_48000,
+        WindowLength::new(Samples::new(1_024)).unwrap(),
+        HopSize::new(Samples::new(512)).unwrap(),
+    )
+    .with_window(CosineWindow::RECTANGULAR);
+    let geometry = serde_json::to_string(&ColaGeometry::try_from(shape).unwrap()).unwrap();
+    let bad = format!(r#"{{"geometry":{geometry}}}"#);
+    let refused = serde_json::from_str::<VocoderSettings>(&bad).unwrap_err();
+    assert!(refused.to_string().contains("hop"), "{refused}");
 }

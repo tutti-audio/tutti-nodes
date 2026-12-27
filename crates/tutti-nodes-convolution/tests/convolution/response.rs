@@ -9,8 +9,8 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{PrepareError, RenderConfig, RenderMode};
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
-    Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse,
-    PartitionedResponseError, Partitioning, RefusedResponse, ResponseError, ResponseRefused,
+    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, PartitionedResponseError,
+    Partitioning, RefusedResponse, ResponseError, ResponseRefused,
 };
 use tutti_units::{Azimuth, Direction, Elevation, Hz, SampleRate, Samples};
 
@@ -88,7 +88,8 @@ fn a_matrix_sums_into_each_output_the_paths_from_every_input() {
     let planes: Vec<&[f64]> = planes.iter().map(Vec::as_slice).collect();
     let response = matrix(2, 2, &planes, cut(P, Head::Direct));
     let (mut node, _) =
-        MatrixConvolver::new(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0)).unwrap();
+        Convolver::from_matrix(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0))
+            .unwrap();
     let mut rig = Rig::new(&mut node);
     // An impulse on the left, and one on the right later.
     let out = rig.run(128, |c, n| f64::from(n == if c == 0 { 0 } else { 64 }));
@@ -184,7 +185,8 @@ fn a_crosstalk_cancellers_taps_are_the_paths_of_a_matrix() {
     let response = response.with_delay(filters.delay()).unwrap();
     assert_eq!(response.latency().get(), filters.delay());
     let (mut node, _) =
-        MatrixConvolver::new(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0)).unwrap();
+        Convolver::from_matrix(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0))
+            .unwrap();
     let out = Rig::new(&mut node).run(512, |c, n| f64::from(c == 0 && n == 0));
     for (output, heard) in out.iter().enumerate() {
         for (n, &y) in heard.iter().enumerate() {
@@ -346,7 +348,7 @@ fn a_response_that_is_not_of_the_nodes_widths_is_refused() {
             cut(P, Head::Direct),
         );
         assert!(matches!(
-            MatrixConvolver::new(input, output, two_two, swap(0, 0)),
+            Convolver::from_matrix(input, output, two_two, swap(0, 0)),
             Err(ResponseError::Refused(ResponseRefused::Channels { .. }))
         ));
     }
@@ -365,7 +367,7 @@ fn a_channel_refusal_names_both_widths_of_each_side() {
             &[&[1.0], &[0.0], &[0.0], &[1.0]],
             cut(P, Head::Direct),
         );
-        let refused = MatrixConvolver::new(input, output, two_two, swap(0, 0))
+        let refused = Convolver::from_matrix(input, output, two_two, swap(0, 0))
             .map(|_| ())
             .unwrap_err();
         assert_eq!(

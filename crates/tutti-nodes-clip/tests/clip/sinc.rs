@@ -1,6 +1,6 @@
 //! The sinc: what it keeps and what it takes out above speed 1.
 
-use crate::rig::*;
+use crate::clip_test_setup::*;
 use core::f64::consts::TAU;
 use tutti_nodes_clip::{ClipAudio, ClipInterpolation};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
@@ -19,9 +19,9 @@ fn amplitude(cycles: f64, speed: f64, interpolation: ClipInterpolation) -> f64 {
     let value = clip(ClipAudio::Float(take), 0.0)
         .with_map(map)
         .with_interpolation(interpolation);
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(4_000);
-    let inner = &rig.mono_out()[100..4_000];
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(4_000);
+    let inner = &setup.mono_out()[100..4_000];
     (2.0 * inner.iter().map(|x| x * x).sum::<f64>() / inner.len() as f64).sqrt()
 }
 
