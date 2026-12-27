@@ -114,6 +114,7 @@ enum Stop<S, K> {
     Source(S),
     EndedEarly,
     Sink(K),
+    OutOfMemory(std::collections::TryReserveError),
 }
 
 /// What one read of the source gave.
@@ -297,6 +298,37 @@ where
         Samples::new(self.written)
     }
 
+    /// Returns how much of the conversion is done, from 0 to 1.
+    ///
+    /// This is [`written`](Self::written) over [`length`](Self::length), for a progress bar. A
+    /// conversion of nothing is done.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use tutti_buffers::{AudioBuf, ChannelCount};
+    /// use tutti_nodes_stream::{Conversion, MemorySource};
+    /// use tutti_units::SampleRate;
+    ///
+    /// let file = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.0; 400]);
+    /// let out = AudioBuf::<f32>::new(ChannelCount::MONO, SampleRate::HZ_48000);
+    /// let mut conversion = Conversion::<f32, _, _>::new(MemorySource::new(file), out)?
+    ///     .with_chunk(NonZeroUsize::new(100).unwrap());
+    /// assert_eq!(conversion.progress(), 0.0);
+    /// conversion.step()?;
+    /// assert_eq!(conversion.progress(), 0.25);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        if self.length == 0 {
+            1.0
+        } else {
+            (self.written as f64 / self.length as f64) as f32
+        }
+    }
+
     /// Returns the source and the sink.
     ///
     /// See [`with_chunk`](Self::with_chunk) for an example.
@@ -371,6 +403,7 @@ where
                     Stop::Source(error) => Cause::Source(error),
                     Stop::EndedEarly => Cause::SourceEndedEarly,
                     Stop::Sink(error) => Cause::Sink(error),
+                    Stop::OutOfMemory(error) => Cause::OutOfMemory(error),
                 };
                 Err(self.failure(cause))
             }
@@ -394,6 +427,8 @@ where
     /// tail.
     fn advance(&mut self) -> Result<(), Stop<S::Error, K::Error>> {
         if self.state == State::New {
+            let length = Samples::new(self.length);
+            self.sink.try_reserve(length).map_err(Stop::OutOfMemory)?;
             self.source.seek(Frame::new(0)).map_err(Stop::Source)?;
             self.state = State::Reading;
         }

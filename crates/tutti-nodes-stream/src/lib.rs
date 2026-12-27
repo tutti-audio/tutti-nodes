@@ -9,7 +9,8 @@
 //! A *node* is a part of an audio graph that makes or changes sound. This crate has none. It is
 //! what the players are built on:
 //!
-//! - `tutti-nodes-clip` plays a long recording placed on a timeline (`StreamedClip`).
+//! - `tutti-nodes-clip` plays a long recording placed on a timeline (`Clip`, with
+//!   `ClipSound::streamed`).
 //! - `tutti-nodes-sfz` and `tutti-nodes-soundfont` play the samples of an instrument's notes.
 //!
 //! # Examples
