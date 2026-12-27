@@ -3864,7 +3864,7 @@ dependencies = [
 [[package]]
 name = "tutti-timeline"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-timeline?rev=0b8dd2331bc1522e09122750bacd5bfab7b619ab#0b8dd2331bc1522e09122750bacd5bfab7b619ab"
+source = "git+https://github.com/tutti-audio/tutti-timeline?rev=835fef7afbd030c4540d8968bc8a2907452c18e9#835fef7afbd030c4540d8968bc8a2907452c18e9"
 dependencies = [
  "arrayvec",
  "bytemuck",
