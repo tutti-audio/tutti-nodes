@@ -108,10 +108,12 @@
 //!
 //! # Programs to read
 //!
+//! - [`examples/play.rs`] plays, moves and fails clips, with a thread that serves the work queue.
 //! - [`examples/many_clips.rs`] is that program, over a loop, a queued seek and a far one.
 //! - [`examples/record.rs`] records a take, punched in and out over a loop, and places each pass as
 //!   a clip.
 //!
+//! [`examples/play.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/play.rs
 //! [`examples/many_clips.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/many_clips.rs
 //! [`examples/record.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/record.rs
 //!

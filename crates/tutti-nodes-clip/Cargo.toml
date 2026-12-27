@@ -117,6 +117,11 @@ required-features = ["fft"]
 name = "many_clips"
 test = true
 
+# Playing, moving and failing clips, silent.
+[[example]]
+name = "play"
+test = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
