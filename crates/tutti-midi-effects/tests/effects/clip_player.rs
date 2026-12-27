@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_general_midi::channel::Role;
+use tutti_general_midi::mpe;
 use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2, Modes, Receiver};
 use tutti_general_midi::tutti_midi_receiver::{ChannelItem, ChannelValue};
 use tutti_general_midi::{chorus, reverb, slot_path};
@@ -1256,6 +1257,141 @@ fn a_chase_reads_the_clip_as_a_receiver_of_the_players_modes_does() {
                 .any(|sent| matches!(sent.1.decode(), Ok(Message::SysEx7(..))));
             assert_eq!(system_on, !kept, "{after} after, {modes:?}");
         }
+    }
+}
+
+/// The MPE receivers an output of Groups 1 and 4 goes to, told `packets`.
+fn zoned(packets: impl IntoIterator<Item = Ump>) -> [(Group, mpe::Receiver<u32>); 2] {
+    let level = Level2::new().with_recommended_ignores(false);
+    let config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT)
+        .with_modes(Modes::GeneralMidi(GeneralMidi::Level2(level)))
+        .with_nrpn();
+    let mut receivers = [0, 3].map(|group| {
+        let group = Group::new(group).unwrap();
+        (group, mpe::Receiver::new(group, config))
+    });
+    for packet in packets {
+        let Ok(Message::Midi2ChannelVoice(address, voice)) = packet.decode() else {
+            continue;
+        };
+        let (_, receiver) = receivers
+            .iter_mut()
+            .find(|of| of.0 == address.group)
+            .unwrap();
+        receiver.receive(address.channel, voice, 0, |_| None);
+    }
+    receivers
+}
+
+/// Asserts that `got` has the zones and, on every Channel, the values of `want`.
+fn assert_zoned_as(
+    got: &[(Group, mpe::Receiver<u32>); 2],
+    want: &[(Group, mpe::Receiver<u32>); 2],
+    what: &str,
+) {
+    for ((group, got), (_, want)) in got.iter().zip(want) {
+        let what = format!("{what}, Group {}", group.get());
+        assert_eq!(got.layout(), want.layout(), "{what}");
+        let voice = |receiver: &mpe::Receiver<u32>, channel| {
+            let universal = receiver.general_midi().universal_receiver();
+            universal.channel_voice_receiver().items(channel)
+        };
+        for channel in MidiChannel::all() {
+            let differs: Vec<_> = voice(want, channel)
+                .differences(&voice(got, channel))
+                .iter()
+                .filter(|&item| item != ChannelItem::Value(ChannelValue::Program))
+                .collect();
+            assert_eq!(differs, [], "{what}, Channel {}", channel.get());
+        }
+    }
+}
+
+/// A MIDI 2.0 clip that on beat 1 sets up a lower zone of three Member Channels on Group 1 and an
+/// upper zone of two on Group 4, and then settings of their channels; before the zones it sets
+/// the Volume of a channel that enters one.
+fn with_zones() -> Vec<(f64, Ump)> {
+    let at = |group, channel| Address {
+        group: Group::new(group).unwrap(),
+        channel: MidiChannel::new(channel).unwrap(),
+    };
+    let change = |group, channel, voice| Ump::from(Message::midi2(at(group, channel), voice));
+    let zone = |members: u32| ChannelVoice::RegisteredController {
+        controller: Rpn::new(U7::MIN, U7::new(6).unwrap()),
+        value: ControlValue::new(members << 25),
+    };
+    let control = |number, value| {
+        let number = ControllerNumber::new(number).unwrap();
+        ChannelVoice::control_change(number, ControlValue::new(value))
+    };
+    let bend = ChannelVoice::PitchBend(BendValue::new(0x9000_0000));
+    vec![
+        (0.2, change(0, 1, control(7, 0x3000_0000))),
+        (1.0, change(0, 0, zone(3))),
+        (1.0, change(3, 15, zone(2))),
+        (2.0, change(0, 1, control(74, 0x2000_0000))),
+        (2.0, change(0, 2, bend)),
+        (2.0, change(0, 0, control(7, 0x4000_0000))),
+        (2.0, change(3, 14, control(74, 0x6000_0000))),
+        (2.0, change(3, 15, control(10, 0x1000_0000))),
+    ]
+}
+
+/// A jump past a clip's MPE zones sets them up with what their channels were told since, and one
+/// back before them takes them down, on each Group, for a fresh output and for one that has the
+/// other state.
+#[test]
+fn a_jump_past_and_back_before_mpe_zones_brings_the_output_there() {
+    let packets = with_zones();
+    let clip = clip(&packets);
+    let until = |beat: f64| {
+        let before = packets.iter().filter(move |p| p.0 < beat).map(|p| p.1);
+        zoned(before)
+    };
+    let zones = until(4.0);
+    assert!(zones.iter().all(|of| of.1.layout().is_some()));
+
+    // A fresh output, from each side.
+    for beat in [4.0, 0.5] {
+        let stopped = stopped(tempo(120.0), MeterMap::default());
+        let out = play(
+            &mut player(),
+            &clip,
+            &[(0, playing(stopped, 0, beat))],
+            BLOCK,
+        );
+        let heard = zoned(out.iter().map(|sent| sent.1));
+        assert_zoned_as(&heard, &until(beat), "fresh");
+    }
+
+    // One output, past, back and past again.
+    let mut machine = Machine::new(rolling());
+    let mut player = player();
+    let mut transport = rolling();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (n, to) in (1..).zip([4.0, 0.5, 4.0]) {
+        let at = n * 32 * BLOCK;
+        let command = Command::Seek {
+            to: Beat::new(to),
+            at: Frame::new(at).into(),
+        };
+        machine.command(command, Frame::ZERO).unwrap();
+        out.extend(play_from(
+            &mut player,
+            &clip,
+            &[(from, transport)],
+            from,
+            at,
+            BLOCK,
+        ));
+        transport = machine.advance(Frame::new(at)).unwrap().clone();
+        from = at;
+        let here = [(at, transport.clone())];
+        out.extend(play_from(&mut player, &clip, &here, at, at + BLOCK, BLOCK));
+        from += BLOCK;
+        let heard = zoned(out.iter().map(|sent| sent.1));
+        assert_zoned_as(&heard, &until(to), &format!("jump {n}, to beat {to}"));
     }
 }
 
