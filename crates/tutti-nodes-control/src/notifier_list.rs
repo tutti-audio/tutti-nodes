@@ -21,7 +21,7 @@ impl NotifierList {
     }
 
     /// Returns whether this and `other` are one list.
-    pub(crate) fn is_same(&self, other: &Self) -> bool {
+    pub(crate) fn is_same_list(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 

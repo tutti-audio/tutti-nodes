@@ -54,19 +54,21 @@ use crate::notifier_list::NotifierList;
 /// synced(host.source());
 /// ```
 #[derive(Clone, Debug)]
-pub struct TransportSource(pub(crate) Source);
+pub struct TransportSource(pub(crate) TransportOrigin);
 
 /// Equal when both give one transport: see [`TransportSource`](Self) for what to keep.
 impl PartialEq for TransportSource {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (
-                Source::Published { notifiers, .. },
-                Source::Published {
+                TransportOrigin::Published { notifiers, .. },
+                TransportOrigin::Published {
                     notifiers: other, ..
                 },
-            ) => notifiers.is_same(other),
-            (Source::Host(host), Source::Host(other)) => Arc::ptr_eq(&host.id, &other.id),
+            ) => notifiers.is_same_list(other),
+            (TransportOrigin::Host(host), TransportOrigin::Host(other)) => {
+                Arc::ptr_eq(&host.writer_identity, &other.writer_identity)
+            }
             _ => false,
         }
     }
@@ -91,8 +93,8 @@ impl TransportSource {
     #[must_use]
     pub fn current(&self) -> Arc<Transport> {
         match &self.0 {
-            Source::Published { publisher, .. } => publisher.current(),
-            Source::Host(host) => {
+            TransportOrigin::Published { publisher, .. } => publisher.current(),
+            TransportOrigin::Host(host) => {
                 let mut transport = HostTransport::new(host.rate, host.max_block);
                 if let Some(snapshot) = host.snapshots.read() {
                     transport.restore(&snapshot);
@@ -137,12 +139,18 @@ impl TransportSource {
     #[must_use]
     pub fn locates(&self) -> Locates {
         // Held over the read, so that commands are not kept or given back during it.
-        let kept = match &self.0 {
-            Source::Published { kept_moves, .. } => Some(kept_moves.lock()),
-            Source::Host(_) => None,
+        let held_back = match &self.0 {
+            TransportOrigin::Published {
+                held_back_locates, ..
+            } => Some(held_back_locates.lock()),
+            TransportOrigin::Host(_) => None,
         };
-        let given = moves(&self.current());
-        Locates::new(kept.map_or(0, |kept| *kept).max(given.get()))
+        let counted = count_locates(&self.current());
+        Locates::new(
+            held_back
+                .map_or(0, |held_back| *held_back)
+                .max(counted.get()),
+        )
     }
 
     /// Has `notifier` notified after each change of the song.
@@ -167,8 +175,8 @@ impl TransportSource {
     /// ```
     pub fn add_change_notifier(&self, notifier: Notifier) {
         match &self.0 {
-            Source::Published { notifiers, .. } => notifiers.add(notifier),
-            Source::Host(host) => {
+            TransportOrigin::Published { notifiers, .. } => notifiers.add(notifier),
+            TransportOrigin::Host(host) => {
                 let notifier = Arc::new(notifier);
                 host.notifiers.update(|old| {
                     let open = old.iter().filter(|old| !old.is_closed()).cloned();
@@ -180,22 +188,22 @@ impl TransportSource {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum Source {
+pub(crate) enum TransportOrigin {
     Published {
         publisher: Publisher<Transport>,
         notifiers: NotifierList,
         /// The moves of the commands kept from `publisher` while a graph is committed, or 0.
         /// Locked over each publish that keeps or gives back commands, so that no reader sees
         /// fewer moves than were given. No audio thread takes it.
-        kept_moves: Arc<Mutex<u64>>,
+        held_back_locates: Arc<Mutex<u64>>,
     },
-    Host(HostSource),
+    Host(HostTransportReader),
 }
 
 /// The reading end of a [`HostTransportWriter`], and what the transport of each reader is made
 /// with.
 #[derive(Clone, Debug)]
-pub(crate) struct HostSource {
+pub(crate) struct HostTransportReader {
     pub(crate) snapshots: SeqLockReader<HostSnapshot>,
     pub(crate) rate: SampleRate,
     pub(crate) max_block: Samples,
@@ -203,11 +211,11 @@ pub(crate) struct HostSource {
     /// thread, so it is published and not locked.
     pub(crate) notifiers: Publisher<Vec<Arc<Notifier>>>,
     /// One for each writer.
-    id: Arc<()>,
+    writer_identity: Arc<()>,
 }
 
 /// The count of moves that `transport` and the changes queued after it show.
-pub(crate) fn moves(transport: &Transport) -> Locates {
+pub(crate) fn count_locates(transport: &Transport) -> Locates {
     let mut last = transport;
     while let Some((_, next)) = last.next_change() {
         last = next;
@@ -222,10 +230,10 @@ pub(crate) fn moves(transport: &Transport) -> Locates {
 /// next looks. Use a [`TransportPublisher`](crate::TransportPublisher) where that is too late.
 impl From<Publisher<Transport>> for TransportSource {
     fn from(publisher: Publisher<Transport>) -> Self {
-        Self(Source::Published {
+        Self(TransportOrigin::Published {
             publisher,
             notifiers: NotifierList::default(),
-            kept_moves: Arc::default(),
+            held_back_locates: Arc::default(),
         })
     }
 }
@@ -279,12 +287,12 @@ impl From<&Self> for TransportSource {
 /// ```
 #[derive(Debug)]
 pub struct HostTransportWriter {
-    host: HostTransport,
+    transport: HostTransport,
     snapshots: SeqLockWriter<HostSnapshot>,
     notifiers: Publisher<Vec<Arc<Notifier>>>,
     /// This writer's side of `notifiers`.
-    listeners: Reader<Vec<Arc<Notifier>>>,
-    id: Arc<()>,
+    notifier_reader: Reader<Vec<Arc<Notifier>>>,
+    writer_identity: Arc<()>,
 }
 
 impl HostTransportWriter {
@@ -297,29 +305,29 @@ impl HostTransportWriter {
     /// See [`HostTransportWriter`] for an example.
     #[must_use]
     pub fn new(rate: SampleRate, max_block: Samples) -> Self {
-        let host = HostTransport::new(rate, max_block);
+        let transport = HostTransport::new(rate, max_block);
         let mut snapshots = SeqLockWriter::new();
-        snapshots.write(host.snapshot());
+        snapshots.write(transport.snapshot());
         let notifiers = Publisher::new(Vec::new());
-        let listeners = notifiers.reader();
+        let notifier_reader = notifiers.reader();
         Self {
-            host,
+            transport,
             snapshots,
             notifiers,
-            listeners,
-            id: Arc::new(()),
+            notifier_reader,
+            writer_identity: Arc::new(()),
         }
     }
 
     /// Returns the source to give the synced nodes.
     #[must_use]
     pub fn source(&self) -> TransportSource {
-        TransportSource(Source::Host(HostSource {
+        TransportSource(TransportOrigin::Host(HostTransportReader {
             snapshots: self.snapshots.reader(),
-            rate: self.host.transport().sample_rate(),
-            max_block: self.host.transport().max_block(),
+            rate: self.transport.transport().sample_rate(),
+            max_block: self.transport.transport().max_block(),
             notifiers: self.notifiers.clone(),
-            id: Arc::clone(&self.id),
+            writer_identity: Arc::clone(&self.writer_identity),
         }))
     }
 
@@ -331,10 +339,10 @@ impl HostTransportWriter {
     ///
     /// See [`HostTransportWriter`] for an example.
     pub fn update(&mut self, frame: Frame, host: HostPosition) -> bool {
-        let changed = self.host.update(frame, host);
+        let changed = self.transport.update(frame, host);
         if changed {
-            self.snapshots.write(self.host.snapshot());
-            self.listeners
+            self.snapshots.write(self.transport.snapshot());
+            self.notifier_reader
                 .lend()
                 .iter()
                 .for_each(|notifier| notifier.notify());
