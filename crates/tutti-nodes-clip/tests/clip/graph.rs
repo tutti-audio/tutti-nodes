@@ -1,7 +1,7 @@
 //! The node in a graph: a change of latency, a removal, and idling.
 
+use crate::clip_test_setup::*;
 use crate::drive::{Built, memory_clip};
-use crate::rig::*;
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, MaxBlock};
@@ -148,20 +148,20 @@ fn a_clip_removed_from_a_graph_fades() {
 /// skipped node wakes for the next transport.
 #[test]
 fn a_stopped_clip_idles_and_wakes_for_a_play() {
-    let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
-    rig.to(200);
-    assert!(!rig.node.has_reported_idle());
-    rig.node.honour_idle(true);
-    rig.stop_on(1.0);
-    rig.block(64);
-    assert!(rig.node.has_reported_idle());
-    rig.block(64);
-    assert!(rig.node.is_skipped());
-    rig.roll_at(1.0);
-    let at = rig.frame();
-    rig.block(64);
-    assert!(!rig.node.is_skipped());
-    check(rig.mono_out(), at..at + 64, |n| ramp(n - at, 0));
+    let mut setup = ClipTestSetup::mono(playing(0, 1.0), ramp_clip(1.0));
+    setup.to(200);
+    assert!(!setup.node.has_reported_idle());
+    setup.node.honour_idle(true);
+    setup.stop_on(1.0);
+    setup.block(64);
+    assert!(setup.node.has_reported_idle());
+    setup.block(64);
+    assert!(setup.node.is_skipped());
+    setup.roll_at(1.0);
+    let at = setup.frame();
+    setup.block(64);
+    assert!(!setup.node.is_skipped());
+    check(setup.mono_out(), at..at + 64, |n| ramp(n - at, 0));
 }
 
 #[cfg(feature = "fft")]

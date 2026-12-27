@@ -1,7 +1,7 @@
 //! Where a frame reads: the start and end of the window, the maps, the layout and the formats.
 
+use crate::clip_test_setup::*;
 use crate::drive::ClipValue;
-use crate::rig::*;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, I24};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
@@ -24,12 +24,12 @@ fn seconds_map(segments: &[(f64, f64, f64)]) -> TimeMap<Seconds> {
 fn a_clip_starts_on_its_frame_and_ends_on_its_lengths() {
     for block in [1, 7, 64, 500, 512] {
         let value = ramp_clip(1.0).with_length(BeatDuration::new(0.5));
-        let mut rig = Rig::mono(playing(0, 0.0), value);
+        let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
         let end = BEAT + BEAT / 2;
-        while rig.frame() < end + 100 {
-            rig.block(block);
+        while setup.frame() < end + 100 {
+            setup.block(block);
         }
-        let out = rig.mono_out();
+        let out = setup.mono_out();
         check(out, 0..BEAT, |_| 0.0);
         check(out, BEAT..end, |n| ramp(n - BEAT, 0));
         check(out, end..end + 100, |n| tail(ramp(n - BEAT, 0), n - end));
@@ -40,12 +40,13 @@ fn a_clip_starts_on_its_frame_and_ends_on_its_lengths() {
 /// reads its samples exactly, in every channel.
 #[test]
 fn a_start_between_frames_reads_the_samples_exactly() {
-    let mut rig = Rig::<f32>::new(ChannelMap::STEREO, transport(130.0, rolls(0, 0.0)));
-    rig.handle
+    let mut setup = ClipTestSetup::<f32>::new(ChannelMap::STEREO, transport(130.0, rolls(0, 0.0)));
+    setup
+        .handle
         .set(clip(ClipAudio::Float(ramps(60_000, 2)), 1.0))
         .unwrap();
-    rig.to(30_000);
-    for (c, out) in rig.out.iter().enumerate() {
+    setup.to(30_000);
+    for (c, out) in setup.out.iter().enumerate() {
         assert_eq!(out[22_153], 0.0);
         let exact = out[22_154..]
             .iter()
@@ -53,16 +54,16 @@ fn a_start_between_frames_reads_the_samples_exactly() {
             .all(|(n, &x)| x == ramp(n, c));
         assert!(exact, "channel {c}");
     }
-    assert_eq!(rig.out.len(), 2);
+    assert_eq!(setup.out.len(), 2);
 }
 
 #[test]
 fn a_map_at_speed_s_reads_s_times_the_frame() {
     let value = ramp_clip(0.0).with_map(seconds_map(&[(0.0, 0.0, 1.5)]));
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(4_000);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(4_000);
     // A cubic reads a straight line exactly, away from the file's ends.
-    check(rig.mono_out(), 2..4_000, |n| {
+    check(setup.mono_out(), 2..4_000, |n| {
         (1.5 * n as f64 + 1.0) / 65_536.0
     });
 }
@@ -72,10 +73,10 @@ fn a_warp_map_jumps_on_its_frame() {
     // The second segment starts 100 frames in and reads from source frame 30 000 on.
     let at = 100.0 / 48_000.0;
     let map = seconds_map(&[(0.0, 0.0, 1.0), (at, 30_000.0 / 48_000.0, 1.0)]);
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0).with_map(map));
-    rig.to(300);
-    check(rig.mono_out(), 0..100, |n| ramp(n, 0));
-    check(rig.mono_out(), 100..300, |n| {
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0).with_map(map));
+    setup.to(300);
+    check(setup.mono_out(), 0..100, |n| ramp(n, 0));
+    check(setup.mono_out(), 100..300, |n| {
         mix(ramp(n, 0), ramp(30_000 + n - 100, 0), n - 100)
     });
 }
@@ -85,14 +86,14 @@ fn a_warp_map_jumps_on_its_frame() {
 #[test]
 fn a_beat_map_follows_the_tempo_and_a_seconds_map_does_not() {
     let slow = || transport(60.0, rolls(0, 0.0));
-    let mut followed = Rig::mono(slow(), ramp_clip(0.0).with_map(beat_map(0.5)));
-    let mut fixed = Rig::mono(
+    let mut followed = ClipTestSetup::mono(slow(), ramp_clip(0.0).with_map(beat_map(0.5)));
+    let mut fixed = ClipTestSetup::mono(
         slow(),
         ramp_clip(0.0).with_map(seconds_map(&[(0.0, 0.0, 1.0)])),
     );
-    let mut plain = Rig::mono(slow(), ramp_clip(0.0));
-    for rig in [&mut followed, &mut fixed, &mut plain] {
-        rig.to(2_000);
+    let mut plain = ClipTestSetup::mono(slow(), ramp_clip(0.0));
+    for setup in [&mut followed, &mut fixed, &mut plain] {
+        setup.to(2_000);
     }
     check(followed.mono_out(), 2..2_000, |n| {
         (n as f64 / 2.0 + 1.0) / 65_536.0
@@ -111,13 +112,13 @@ fn an_end_of_the_region_fades_as_an_end_of_the_clip_does() {
         .with_region(Samples::new(1_000)..Samples::new(2_000))
         .unwrap();
     let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.0));
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(1_200);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(1_200);
     // With no map the clip starts at the region's start.
-    check(rig.mono_out(), 0..1_000, |n| {
+    check(setup.mono_out(), 0..1_000, |n| {
         mix(0.0, ramp(1_000 + n, 0), n)
     });
-    check(rig.mono_out(), 1_000..1_200, |n| {
+    check(setup.mono_out(), 1_000..1_200, |n| {
         tail(ramp(1_000 + n, 0), n - 1_000)
     });
 }
@@ -134,9 +135,9 @@ fn a_reversed_and_a_looped_layout_read_as_the_sample_reader_does() {
         reversed,
         Beat::new(0.0),
     );
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(1_000);
-    check(rig.mono_out(), 0..1_000, |n| ramp(999 - n, 0));
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(1_000);
+    check(setup.mono_out(), 0..1_000, |n| ramp(999 - n, 0));
 
     let looped = SampleLayout::new(take.frames())
         .unwrap()
@@ -145,9 +146,9 @@ fn a_reversed_and_a_looped_layout_read_as_the_sample_reader_does() {
         ))
         .unwrap();
     let value = ClipValue::new(ClipAudio::Float(take), looped, Beat::new(0.0));
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(3_000);
-    check(rig.mono_out(), 0..3_000, |n| {
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(3_000);
+    check(setup.mono_out(), 0..3_000, |n| {
         ramp(if n < 700 { n } else { 200 + (n - 200) % 500 }, 0)
     });
 }
@@ -159,9 +160,9 @@ fn both_widths_and_every_format_read_the_samples() {
     let transport = arc_lend::Publisher::new(playing(0, 0.0));
     let config = tutti_nodes_clip::ClipConfig::new(wide, tutti_units::Beat::ZERO);
     let (mut node, controls) = tutti_nodes_clip::Clip::<f64>::new(&transport, config).unwrap();
-    let mut rig = Rig::over(&mut node, controls, transport);
-    rig.to(200);
-    check(rig.mono_out(), 0..200, |n| ramp(n, 0));
+    let mut setup = ClipTestSetup::over(&mut node, controls, transport);
+    setup.to(200);
+    check(setup.mono_out(), 0..200, |n| ramp(n, 0));
 
     let short = audio(4_000, 1, |n, _| n as i16);
     let medium = audio(4_000, 1, |n, _| I24::new(n as i32 * 256).unwrap());
@@ -172,9 +173,9 @@ fn both_widths_and_every_format_read_the_samples() {
         ClipAudio::I32(long),
     ];
     for format in formats {
-        let mut rig = Rig::mono(playing(0, 0.0), clip(format, 0.0));
-        rig.to(200);
-        check(rig.mono_out(), 0..200, |n| n as f64 / 32_768.0);
+        let mut setup = ClipTestSetup::mono(playing(0, 0.0), clip(format, 0.0));
+        setup.to(200);
+        check(setup.mono_out(), 0..200, |n| n as f64 / 32_768.0);
     }
 }
 
@@ -189,13 +190,13 @@ fn ramping(since: usize) -> Transport {
 fn no_output_frame_depends_on_where_blocks_are_cut() {
     let render = |blocks: &[usize]| {
         let value = ramp_clip(0.0).with_map(beat_map(0.3));
-        let mut rig = Rig::mono(ramping(0), value);
+        let mut setup = ClipTestSetup::mono(ramping(0), value);
         let mut sizes = blocks.iter().copied().cycle();
-        while rig.frame() < 9_000 {
-            let size = sizes.next().unwrap().min(9_000 - rig.frame());
-            rig.block(size);
+        while setup.frame() < 9_000 {
+            let size = sizes.next().unwrap().min(9_000 - setup.frame());
+            setup.block(size);
         }
-        rig.mono_out().to_vec()
+        setup.mono_out().to_vec()
     };
     let whole = render(&[500]);
     for blocks in [&[1][..], &[7, 64, 13], &[512, 3]] {
@@ -212,14 +213,14 @@ fn no_output_frame_depends_on_where_blocks_are_cut() {
 fn the_output_does_not_depend_on_how_long_the_transport_was_stopped() {
     let render = |stopped_blocks: usize| {
         let value = ramp_clip(0.0).with_map(beat_map(0.3));
-        let mut rig = Rig::mono(stopped(0.0), value);
+        let mut setup = ClipTestSetup::mono(stopped(0.0), value);
         for _ in 0..stopped_blocks {
-            rig.block(17);
+            setup.block(17);
         }
-        let roll = rig.frame();
-        rig.play();
-        rig.to(roll + 3_000);
-        rig.mono_out()[roll..].to_vec()
+        let roll = setup.frame();
+        setup.play();
+        setup.to(roll + 3_000);
+        setup.mono_out()[roll..].to_vec()
     };
     let (once, long) = (render(1), render(100));
     assert!(once[2_000] > 0.0);

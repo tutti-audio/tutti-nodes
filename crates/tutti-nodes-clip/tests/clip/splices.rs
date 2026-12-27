@@ -1,8 +1,8 @@
 //! Every change in what plays is joined: the frames after it are the old side, run on, fading,
 //! and the new side taking what it leaves.
 
+use crate::clip_test_setup::*;
 use crate::drive::{Built, memory_clip};
-use crate::rig::*;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_clip::{Clip, ClipAudio};
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap};
@@ -12,22 +12,22 @@ const AT: usize = 1_000;
 
 #[test]
 fn a_stop_fades_the_frames_that_would_have_played() {
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
-    rig.to(AT);
-    rig.stop_on(0.0);
-    rig.to(AT + 300);
-    check(rig.mono_out(), 0..AT, |n| ramp(n, 0));
-    check(rig.mono_out(), AT..AT + 300, |n| tail(ramp(n, 0), n - AT));
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0));
+    setup.to(AT);
+    setup.stop_on(0.0);
+    setup.to(AT + 300);
+    check(setup.mono_out(), 0..AT, |n| ramp(n, 0));
+    check(setup.mono_out(), AT..AT + 300, |n| tail(ramp(n, 0), n - AT));
 }
 
 #[test]
 fn a_start_in_the_middle_of_the_sample_fades_in() {
-    let mut rig = Rig::mono(stopped(1.0), ramp_clip(0.0));
-    rig.to(AT);
-    rig.roll_at(1.0);
-    rig.to(AT + 200);
-    check(rig.mono_out(), 0..AT, |_| 0.0);
-    check(rig.mono_out(), AT..AT + 200, |n| {
+    let mut setup = ClipTestSetup::mono(stopped(1.0), ramp_clip(0.0));
+    setup.to(AT);
+    setup.roll_at(1.0);
+    setup.to(AT + 200);
+    check(setup.mono_out(), 0..AT, |_| 0.0);
+    check(setup.mono_out(), AT..AT + 200, |n| {
         mix(0.0, ramp(BEAT + n - AT, 0), n - AT)
     });
 }
@@ -37,28 +37,28 @@ fn a_start_in_the_middle_of_the_sample_fades_in() {
 #[test]
 fn a_set_crossfades_and_is_applied() {
     let take = ramps(60_000, 1);
-    let mut rig = Rig::mono(playing(0, 0.0), clip(ClipAudio::Float(take.clone()), 0.0));
-    rig.to(AT);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), clip(ClipAudio::Float(take.clone()), 0.0));
+    setup.to(AT);
     let negated = audio(60_000, 1, |n, c| -ramp(n, c) as f32);
-    let set = rig
+    let set = setup
         .handle
         .set(clip(ClipAudio::Float(negated), 0.0))
         .unwrap();
-    assert!(!rig.handle.running().generation.has_reached(set));
-    rig.to(AT + 200);
-    assert!(rig.handle.running().generation.has_reached(set));
-    check(rig.mono_out(), AT..AT + 200, |n| {
+    assert!(!setup.handle.running().generation.has_reached(set));
+    setup.to(AT + 200);
+    assert!(setup.handle.running().generation.has_reached(set));
+    check(setup.mono_out(), AT..AT + 200, |n| {
         mix(ramp(n, 0), -ramp(n, 0), n - AT)
     });
 }
 
 #[test]
 fn a_seek_crossfades_from_where_it_was() {
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
-    rig.to(AT);
-    rig.roll_at(2.0);
-    rig.to(AT + 200);
-    check(rig.mono_out(), AT..AT + 200, |n| {
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0));
+    setup.to(AT);
+    setup.roll_at(2.0);
+    setup.to(AT + 200);
+    check(setup.mono_out(), AT..AT + 200, |n| {
         mix(ramp(n, 0), ramp(2 * BEAT + n - AT, 0), n - AT)
     });
 }
@@ -66,10 +66,10 @@ fn a_seek_crossfades_from_where_it_was() {
 #[test]
 fn a_loop_wrap_crossfades_on_its_frame() {
     // Beats 1 to 2 go round from frame 0 on.
-    let mut rig = Rig::mono(looped(playing(0, 1.0), 1.0, 2.0), ramp_clip(0.0));
-    rig.to(BEAT + 200);
-    check(rig.mono_out(), 64..BEAT, |n| ramp(BEAT + n, 0));
-    check(rig.mono_out(), BEAT..BEAT + 200, |n| {
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 1.0), 1.0, 2.0), ramp_clip(0.0));
+    setup.to(BEAT + 200);
+    check(setup.mono_out(), 64..BEAT, |n| ramp(BEAT + n, 0));
+    check(setup.mono_out(), BEAT..BEAT + 200, |n| {
         mix(ramp(BEAT + n, 0), ramp(n, 0), n - BEAT)
     });
 }
@@ -78,11 +78,11 @@ fn a_loop_wrap_crossfades_on_its_frame() {
 /// old side of the stop, and none of it sounds twice.
 #[test]
 fn a_change_over_a_fade_composed_ahead_takes_it_once() {
-    let mut rig = Rig::mono(looped(playing(0, 1.0), 1.0, 2.0), ramp_clip(0.0));
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 1.0), 1.0, 2.0), ramp_clip(0.0));
     let at = BEAT - 32;
-    rig.to(at);
-    rig.stop_on(1.0);
-    rig.to(at + 200);
+    setup.to(at);
+    setup.stop_on(1.0);
+    setup.to(at + 200);
     let composed = |n: usize| {
         if n < BEAT {
             ramp(BEAT + n, 0)
@@ -90,7 +90,9 @@ fn a_change_over_a_fade_composed_ahead_takes_it_once() {
             mix(ramp(BEAT + n, 0), ramp(n, 0), n - BEAT)
         }
     };
-    check(rig.mono_out(), at..at + 200, |n| tail(composed(n), n - at));
+    check(setup.mono_out(), at..at + 200, |n| {
+        tail(composed(n), n - at)
+    });
 }
 
 /// A window that ends 10 frames before a wrap: the wrap's old side includes the tail of the end,
@@ -100,10 +102,10 @@ fn an_end_and_a_wrap_ten_frames_apart_keep_both_tails() {
     let end = BEAT - 10;
     let length = BeatDuration::new(end as f64 / BEAT as f64);
     let value = ramp_clip(0.0).with_length(length);
-    let mut rig = Rig::mono(looped(playing(0, 0.0), 0.0, 1.0), value);
-    rig.to(BEAT + 200);
-    check(rig.mono_out(), end..BEAT, |n| tail(ramp(n, 0), n - end));
-    check(rig.mono_out(), BEAT..BEAT + 200, |n| {
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 0.0), 0.0, 1.0), value);
+    setup.to(BEAT + 200);
+    check(setup.mono_out(), end..BEAT, |n| tail(ramp(n, 0), n - end));
+    check(setup.mono_out(), BEAT..BEAT + 200, |n| {
         ramp(n - BEAT, 0) + tail(ramp(n, 0), n - end)
     });
 }
@@ -113,11 +115,11 @@ fn an_end_and_a_wrap_ten_frames_apart_keep_both_tails() {
 #[test]
 fn a_clip_filling_the_loop_has_one_jump_a_wrap() {
     let value = ramp_clip(0.0).with_length(BeatDuration::new(1.0));
-    let mut rig = Rig::mono(looped(playing(0, 0.0), 0.0, 1.0), value);
-    rig.to(2 * BEAT + 200);
-    check(rig.mono_out(), 0..BEAT, |n| ramp(n, 0));
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 0.0), 0.0, 1.0), value);
+    setup.to(2 * BEAT + 200);
+    check(setup.mono_out(), 0..BEAT, |n| ramp(n, 0));
     for wrap in [BEAT, 2 * BEAT] {
-        check(rig.mono_out(), wrap..wrap + 200, |n| {
+        check(setup.mono_out(), wrap..wrap + 200, |n| {
             ramp(n - wrap, 0) + tail(ramp(BEAT + n - wrap, 0), n - wrap)
         });
     }
@@ -128,23 +130,23 @@ fn a_clip_filling_the_loop_has_one_jump_a_wrap() {
 #[test]
 fn a_start_on_the_first_frame_of_the_sample_keeps_the_attack() {
     // Play.
-    let mut rig = Rig::mono(stopped(0.0), ramp_clip(0.0));
-    rig.to(AT);
-    rig.roll_at(0.0);
-    rig.to(AT + 100);
-    check(rig.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
+    let mut setup = ClipTestSetup::mono(stopped(0.0), ramp_clip(0.0));
+    setup.to(AT);
+    setup.roll_at(0.0);
+    setup.to(AT + 100);
+    check(setup.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
     // A seek from before the clip.
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(2.0));
-    rig.to(AT);
-    rig.roll_at(2.0);
-    rig.to(AT + 100);
-    check(rig.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(2.0));
+    setup.to(AT);
+    setup.roll_at(2.0);
+    setup.to(AT + 100);
+    check(setup.mono_out(), AT..AT + 100, |n| ramp(n - AT, 0));
     // A wrap from past the clip's window: the loop is beats 2 to 4, the clip beats 2 to 3.
     let value = ramp_clip(2.0).with_length(BeatDuration::new(1.0));
-    let mut rig = Rig::mono(looped(playing(0, 2.0), 2.0, 4.0), value);
-    rig.to(2 * BEAT + 100);
-    check(rig.mono_out(), 0..100, |n| ramp(n, 0));
-    check(rig.mono_out(), 2 * BEAT..2 * BEAT + 100, |n| {
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 2.0), 2.0, 4.0), value);
+    setup.to(2 * BEAT + 100);
+    check(setup.mono_out(), 0..100, |n| ramp(n, 0));
+    check(setup.mono_out(), 2 * BEAT..2 * BEAT + 100, |n| {
         ramp(n - 2 * BEAT, 0)
     });
 }
@@ -167,12 +169,12 @@ fn a_scheduled_start_is_exact() {
         .transport
         .unwrap()
         .clone();
-    let mut rig = Rig::mono(queued, ramp_clip(0.0));
-    rig.to(start);
-    rig.publish(machine.advance(Frame::new(start as u64)).unwrap().clone());
-    rig.to(start + 100);
-    check(rig.mono_out(), 0..start, |_| 0.0);
-    check(rig.mono_out(), start..start + 100, |n| ramp(n - start, 0));
+    let mut setup = ClipTestSetup::mono(queued, ramp_clip(0.0));
+    setup.to(start);
+    setup.publish(machine.advance(Frame::new(start as u64)).unwrap().clone());
+    setup.to(start + 100);
+    check(setup.mono_out(), 0..start, |_| 0.0);
+    check(setup.mono_out(), start..start + 100, |n| ramp(n - start, 0));
 }
 
 fn half_speed() -> TimeMap<Seconds> {
@@ -193,20 +195,20 @@ fn a_tempo_edit_before_the_playhead_moves_a_seconds_map_and_splices() {
     let take = audio(60_000, 1, |n, _| sine(n) as f32);
     for at in [122, AT] {
         let value = clip(ClipAudio::Float(take.clone()), 0.0).with_map(half_speed());
-        let mut rig = Rig::mono(playing(0, 0.0), value);
+        let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
         // The frames read by a clip that never heard of the edit: the old side.
         let value = clip(ClipAudio::Float(take.clone()), 0.0).with_map(half_speed());
-        let mut unmoved = Rig::mono(playing(0, 0.0), value);
-        rig.to(at);
+        let mut unmoved = ClipTestSetup::mono(playing(0, 0.0), value);
+        setup.to(at);
         // The beat reached at 120 BPM is `at / 24000`, which is `at * 120 / 121` frames at 121.
-        rig.command(tempo(121.0));
-        rig.to(at + 200);
+        setup.command(tempo(121.0));
+        setup.to(at + 200);
         unmoved.to(at + 200);
         let place = (at as f64 * 120.0 / 121.0).floor() as usize;
         // The new side, read by a clip that started there.
         let value = clip(ClipAudio::Float(take.clone()), 0.0).with_map(half_speed());
         let from = place as f64 / BEAT as f64;
-        let mut moved = Rig::mono(playing(0, from), value);
+        let mut moved = ClipTestSetup::mono(playing(0, from), value);
         moved.to(200);
         let (old, new) = (unmoved.mono_out(), moved.mono_out());
         assert_ne!(
@@ -214,8 +216,8 @@ fn a_tempo_edit_before_the_playhead_moves_a_seconds_map_and_splices() {
             new[64..][..136].to_vec()[..],
             "the edit moves nothing"
         );
-        check(rig.mono_out(), at + 64..at + 200, |n| new[n - at]);
-        check(rig.mono_out(), at..at + 64, |n| {
+        check(setup.mono_out(), at + 64..at + 200, |n| new[n - at]);
+        check(setup.mono_out(), at..at + 64, |n| {
             mix(old[n], seek_new(&take, place + n - at), n - at)
         });
     }
@@ -247,8 +249,8 @@ fn two_clips_that_split_a_take_sum_to_it() {
     }])
     .unwrap();
     let second = clip(ClipAudio::Float(take), split).with_map(rest);
-    let mut first = Rig::mono(playing(0, 0.0), first);
-    let mut second = Rig::mono(playing(0, 0.0), second);
+    let mut first = ClipTestSetup::mono(playing(0, 0.0), first);
+    let mut second = ClipTestSetup::mono(playing(0, 0.0), second);
     first.to(BEAT);
     second.to(BEAT);
     let sum: Vec<f64> = first
@@ -265,17 +267,18 @@ fn two_clips_that_split_a_take_sum_to_it() {
 #[test]
 fn a_removed_clip_fades_over_its_last_block() {
     for block in [512, 16] {
-        let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
-        rig.to(AT);
+        let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0));
+        setup.to(AT);
         let output = tutti_graph_node::OutputFrame::new(
             Frame::new(AT as u64),
             tutti_graph_node::Alignment::ZERO,
             tutti_graph_node::Arrival::ZERO,
         );
-        rig.node
+        setup
+            .node
             .end(tutti_units::Samples::new(block), output)
             .unwrap();
-        let out = rig.node.audio_output(rig.port);
+        let out = setup.node.audio_output(setup.port);
         let faded = block.min(64);
         for (k, &sample) in out.plane(0).iter().enumerate() {
             let gain = faded.saturating_sub(k) as f64 / faded as f64;
@@ -291,17 +294,18 @@ fn a_removed_clip_fades_over_its_last_block() {
 /// A fork plays the value set when it was made, under its own transport.
 #[test]
 fn a_fork_does_not_follow_a_later_set() {
-    let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0));
     let transport = arc_lend::Publisher::new(playing(0, 1.0));
-    let (mut node, handle): (Clip, _) = rig.handle.fork(&transport).unwrap();
-    let mut fork = Rig::over(&mut node, handle, transport);
+    let (mut node, handle): (Clip, _) = setup.handle.fork(&transport).unwrap();
+    let mut fork = ClipTestSetup::over(&mut node, handle, transport);
     let negated = audio(60_000, 1, |n, c| -ramp(n, c) as f32);
-    rig.handle
+    setup
+        .handle
         .set(clip(ClipAudio::Float(negated), 0.0))
         .unwrap();
-    rig.to(200);
+    setup.to(200);
     fork.to(200);
-    check(rig.mono_out(), 0..200, |n| -ramp(n, 0));
+    check(setup.mono_out(), 0..200, |n| -ramp(n, 0));
     check(fork.mono_out(), 64..200, |n| ramp(BEAT + n, 0));
     // A handle with no value forks a silent node.
     let (_, unset) = memory_clip(ChannelMap::MONO, &fork.transport, Built::Direct);

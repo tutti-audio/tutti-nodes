@@ -157,18 +157,18 @@ impl<F: Float + rubato::Sample> Converter<F> {
         let width = self.channels.count();
         let length = source.frames().get();
         let start = index.saturating_mul(self.block_sizes.input);
-        let frames_asked = self.block_sizes.input.min(length.saturating_sub(start));
-        if frames_asked > 0 && source.position() != Frame::new(start as u64) {
+        let requested_frames = self.block_sizes.input.min(length.saturating_sub(start));
+        if requested_frames > 0 && source.position() != Frame::new(start as u64) {
             source.seek(Frame::new(start as u64))?;
         }
         let mut frames_read = 0;
-        while frames_read < frames_asked {
+        while frames_read < requested_frames {
             let room = InterleavedMut::new(
-                &mut self.input[frames_read * width..frames_asked * width],
+                &mut self.input[frames_read * width..requested_frames * width],
                 self.channels,
             )
             .expect("the block is whole frames of the source's width");
-            let read = source.read(room)?.get().min(frames_asked - frames_read);
+            let read = source.read(room)?.get().min(requested_frames - frames_read);
             if read == 0 {
                 // The block after the one the source ended in starts past the end and reads
                 // nothing: the least of the two is the end.

@@ -1,9 +1,9 @@
 //! Changes queued on the transport, published once and taken inside blocks. At 120 BPM a beat is
 //! 24 000 frames.
 
+use crate::clip_test_setup::*;
 use crate::drive::ClipValue;
 use crate::not_loaded::whole;
-use crate::rig::*;
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_clip::ClipAudio;
@@ -75,13 +75,13 @@ fn queued(commands: Vec<(u64, Command)>) -> Machine {
 /// What a clip of a long ramp plays when each change of the song is made as its frame comes.
 fn as_they_come() -> Vec<f64> {
     let value = clip(ClipAudio::Float(ramps(LONG, 1)), 0.0);
-    let mut rig = Rig::mono(stopped(0.0), value);
+    let mut setup = ClipTestSetup::mono(stopped(0.0), value);
     for (frame, command) in song(|_| At::NextBlock) {
-        rig.to(frame as usize);
-        rig.command(command);
+        setup.to(frame as usize);
+        setup.command(command);
     }
-    rig.to(END);
-    rig.out.remove(0)
+    setup.to(END);
+    setup.out.remove(0)
 }
 
 fn on_frame(frame: u64) -> At {
@@ -94,12 +94,12 @@ fn a_clip_plays_a_queued_song_as_one_made_as_it_comes() {
     let want = as_they_come();
     for skips in [false, true] {
         let value = clip(ClipAudio::Float(ramps(LONG, 1)), 0.0);
-        let mut rig = Rig::mono(queued(song(on_frame)).transport().clone(), value);
-        rig.node.honour_idle(skips);
-        rig.uncut_to(END, BLOCK);
-        check(rig.mono_out(), 0..END, |n| want[n]);
+        let mut setup = ClipTestSetup::mono(queued(song(on_frame)).transport().clone(), value);
+        setup.node.honour_idle(skips);
+        setup.uncut_to(END, BLOCK);
+        check(setup.mono_out(), 0..END, |n| want[n]);
         // From the source's first frame, on the frame of the start.
-        check(rig.mono_out(), 2_510..9_510, |n| ramp(n - 2_510, 0));
+        check(setup.mono_out(), 2_510..9_510, |n| ramp(n - 2_510, 0));
     }
 }
 
@@ -176,10 +176,10 @@ fn a_block_takes_a_full_queue() {
     let last = 100 + 10 * (Machine::CAPACITY - 1);
     let beat = ((Machine::CAPACITY - 1) % 7) * 12_000;
     let value: ClipValue = clip(ClipAudio::Float(ramps(LONG, 1)), 0.0);
-    let mut rig = Rig::mono(machine.transport().clone(), value);
-    rig.uncut_to(512, 512);
-    rig.uncut_to(1_024, 512);
-    check(rig.mono_out(), last + 64..1_024, |n| {
+    let mut setup = ClipTestSetup::mono(machine.transport().clone(), value);
+    setup.uncut_to(512, 512);
+    setup.uncut_to(1_024, 512);
+    check(setup.mono_out(), last + 64..1_024, |n| {
         ramp(n - last + beat, 0)
     });
 }

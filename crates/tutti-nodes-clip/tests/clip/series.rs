@@ -1,7 +1,7 @@
 //! A seeded series of everything that moves a playing clip's path, over a clip and a stretched
 //! one: no step in the output is larger than the tone's own and a fade's together.
 
-use crate::rig::*;
+use crate::clip_test_setup::*;
 use tutti_buffers::ChannelMap;
 use tutti_timeline::{At, Command, LoopRegion, SecondsPerSecond, Segment, StopMode, TimeMap};
 use tutti_units::{Beat, Frame, Gain, Seconds};
@@ -50,51 +50,55 @@ fn map(offset: usize) -> TimeMap<Seconds> {
     .unwrap()
 }
 
-/// Runs the series of `seed` over `rig`, whose value `set` sets, and returns the largest step and
+/// Runs the series of `seed` over `setup`, whose value `set` sets, and returns the largest step and
 /// the event it came after.
-fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (f64, String) {
+fn series<H>(
+    setup: &mut ClipTestSetup<f32, H>,
+    seed: u64,
+    set: impl Fn(&mut H, Place),
+) -> (f64, String) {
     let mut random = Random(seed);
     let mut place = Place {
         offset: 0,
         gain: 1.0,
     };
-    set(&mut rig.handle, place);
+    set(&mut setup.handle, place);
     let mut worst = (0.0, String::new());
-    rig.roll_at(0.25);
-    rig.to(3_000);
+    setup.roll_at(0.25);
+    setup.to(3_000);
     // The output frame the last move was made at, for how far back the frames may skip.
     let mut since = 0;
     let mut looping = false;
     let beat_of = |random: &mut Random| 0.05 + random.below(2_000) as f64 / 1_000.0;
     for event in 0..120 {
-        let from = rig.frame();
-        let at = rig.output_frame();
+        let from = setup.frame();
+        let at = setup.output_frame();
         let what = match random.below(13) {
             0 => {
                 since = at;
-                rig.seek(beat_of(&mut random));
+                setup.seek(beat_of(&mut random));
                 "locate"
             }
             1 => {
-                rig.stop_on(beat_of(&mut random));
-                rig.to(from + 1 + random.below(3_000) as usize);
-                since = rig.output_frame();
-                rig.play();
+                setup.stop_on(beat_of(&mut random));
+                setup.to(from + 1 + random.below(3_000) as usize);
+                since = setup.output_frame();
+                setup.play();
                 "stop and roll"
             }
             2 => {
                 // The playhead's beat moves with the tempo, and the clip's seconds with it.
-                rig.command(tempo(100.0 + random.below(41) as f64));
+                setup.command(tempo(100.0 + random.below(41) as f64));
                 "tempo"
             }
             3 => {
                 place.offset = random.below(4_000) as usize;
-                set(&mut rig.handle, place);
+                set(&mut setup.handle, place);
                 "place"
             }
             4 => {
                 place.gain = if place.gain == 1.0 { 0.5 } else { 1.0 };
-                set(&mut rig.handle, place);
+                set(&mut setup.handle, place);
                 "gain"
             }
             5 => {
@@ -103,33 +107,33 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
                 looping = !looping;
                 let length = 0.03 + random.below(500) as f64 / 1_000.0;
-                rig.command(Command::Loop {
+                setup.command(Command::Loop {
                     region: looping.then(|| region(from, from + length)),
                     at: At::NextBlock,
                 });
                 if random.below(2) == 0 {
-                    rig.seek(from);
+                    setup.seek(from);
                 }
                 "loop"
             }
             6 => {
                 // The playhead dragged: seeks some milliseconds apart.
                 for _ in 0..10 {
-                    since = rig.output_frame();
-                    rig.seek(beat_of(&mut random));
-                    rig.to(rig.frame() + 64 + random.below(400) as usize);
+                    since = setup.output_frame();
+                    setup.seek(beat_of(&mut random));
+                    setup.to(setup.frame() + 64 + random.below(400) as usize);
                 }
                 "drag"
             }
             7 => {
                 // To the place it is on.
-                let here = rig.machine.transport().position_at(Frame::new(at as u64));
-                rig.seek(here.beat.get());
+                let here = setup.machine.transport().position_at(Frame::new(at as u64));
+                setup.seek(here.beat.get());
                 "seek in place"
             }
             8 => {
-                rig.seek(beat_of(&mut random));
-                rig.seek(beat_of(&mut random));
+                setup.seek(beat_of(&mut random));
+                setup.seek(beat_of(&mut random));
                 "two seeks in a block"
             }
             9 => {
@@ -139,17 +143,17 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                     mode: StopMode::Pause,
                 };
                 if random.below(2) == 0 {
-                    rig.seek(beat_of(&mut random));
-                    rig.command(stop);
+                    setup.seek(beat_of(&mut random));
+                    setup.command(stop);
                 } else {
-                    rig.command(stop);
-                    rig.seek(beat_of(&mut random));
+                    setup.command(stop);
+                    setup.seek(beat_of(&mut random));
                 }
                 if random.below(2) == 0 {
-                    rig.to(rig.frame() + 64 + random.below(1_000) as usize);
+                    setup.to(setup.frame() + 64 + random.below(1_000) as usize);
                 }
-                since = rig.output_frame();
-                rig.play();
+                since = setup.output_frame();
+                setup.play();
                 "seek and stop"
             }
             10 => {
@@ -157,7 +161,7 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 // beat; before it lands it is left to come, overtaken, moved by a new tempo or
                 // met by a stop, or a loop changes under it.
                 let ahead = 64 + random.below(12_000);
-                let beat = rig
+                let beat = setup
                     .transport
                     .current()
                     .position_at(Frame::new(at as u64))
@@ -166,43 +170,43 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                     0 => At::Beat(Beat::new(beat.get() + ahead as f64 / BEAT as f64)),
                     _ => At::Frame(Frame::new(at as u64 + ahead)),
                 };
-                rig.command(Command::Seek {
+                setup.command(Command::Seek {
                     to: Beat::new(beat_of(&mut random)),
                     at: due,
                 });
-                rig.to(rig.frame() + random.below(ahead) as usize);
+                setup.to(setup.frame() + random.below(ahead) as usize);
                 match random.below(6) {
                     0 => {
                         looping = !looping;
                         let from = 0.05 + random.below(1_000) as f64 / 1_000.0;
-                        rig.command(Command::Loop {
+                        setup.command(Command::Loop {
                             region: looping.then(|| region(from, from + 0.3)),
                             at: At::NextBlock,
                         });
                     }
-                    1 => rig.seek(beat_of(&mut random)),
+                    1 => setup.seek(beat_of(&mut random)),
                     2 => {
                         let bpm = 100.0 + random.below(41) as f64;
-                        rig.command(tempo(bpm));
+                        setup.command(tempo(bpm));
                     }
                     3 => {
-                        rig.command(Command::Stop {
+                        setup.command(Command::Stop {
                             mode: StopMode::Pause,
                             at: At::NextBlock,
                         });
-                        rig.to(rig.frame() + random.below(3_000) as usize);
-                        since = rig.output_frame();
-                        rig.play();
+                        setup.to(setup.frame() + random.below(3_000) as usize);
+                        since = setup.output_frame();
+                        setup.play();
                     }
                     _ => {}
                 }
-                rig.to(rig.frame() + random.below(ahead + 3_000) as usize);
+                setup.to(setup.frame() + random.below(ahead + 3_000) as usize);
                 "queued seek"
             }
             11 => {
                 // A loop shorter than a priming where the playhead is not: beats ahead of it,
                 // or behind it.
-                let here = rig
+                let here = setup
                     .transport
                     .current()
                     .position_at(Frame::new(at as u64))
@@ -216,23 +220,23 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
                 };
                 let length = 0.03 + random.below(100) as f64 / 1_000.0;
                 looping = true;
-                rig.command(Command::Loop {
+                setup.command(Command::Loop {
                     region: Some(region(from, from + length)),
                     at: At::NextBlock,
                 });
                 "short loop away"
             }
             _ => {
-                let back = (rig.output_frame() - since).min(5_000) as u64;
+                let back = (setup.output_frame() - since).min(5_000) as u64;
                 let by = random.below(5_000 + back + 1) as i64 - back as i64;
-                rig.skip(by);
+                setup.skip(by);
                 "latency"
             }
         };
         // Some before the last one's fade is done, and some before a unit-step fill is.
         let gap = [63, 900, 3_000, 3_000][random.below(4) as usize];
-        rig.to(rig.frame() + 1 + random.below(gap) as usize);
-        let out = rig.mono_out();
+        setup.to(setup.frame() + 1 + random.below(gap) as usize);
+        let out = setup.mono_out();
         for n in from.max(1)..out.len() {
             let step = (out[n] - out[n - 1]).abs();
             if step > worst.0 {
@@ -246,7 +250,7 @@ fn series<H>(rig: &mut Rig<f32, H>, seed: u64, set: impl Fn(&mut H, Place)) -> (
 #[test]
 fn no_move_of_the_path_steps() {
     for seed in [1, 0x9e37_79b9_7f4a_7c15, 0x1234_5678_9abc] {
-        let mut plain = Rig::new(ChannelMap::MONO, stopped(0.0));
+        let mut plain = ClipTestSetup::new(ChannelMap::MONO, stopped(0.0));
         let tones = ClipAudioOf::tones();
         let (step, when) = series(&mut plain, seed, |handle, at| {
             let value = clip(tones.clone(), 0.0)
@@ -282,9 +286,9 @@ fn stretched(seed: u64, tones: &tutti_nodes_clip::ClipAudio<f32>) -> (f64, Strin
         &transport,
         Built::Kept(VocoderSettings::new()),
     );
-    let mut rig: Rig<f32, _> = Rig::over(&mut node, handle, transport);
+    let mut setup: ClipTestSetup<f32, _> = ClipTestSetup::over(&mut node, handle, transport);
     let layout = tutti_dsp_sample::SampleLayout::new(tones.frames()).unwrap();
-    series(&mut rig, seed, |handle, at| {
+    series(&mut setup, seed, |handle, at| {
         let value = ClipValue::new(tones.clone(), layout, Beat::new(0.0))
             .with_map(map(at.offset))
             .with_gain(Gain::new(at.gain));

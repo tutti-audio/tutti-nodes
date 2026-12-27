@@ -5,6 +5,7 @@
 static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod checked;
+mod clip_test_setup;
 mod controls;
 mod drive;
 mod fades;
@@ -19,7 +20,6 @@ mod prepared;
 mod queued;
 mod record;
 mod refusals;
-mod rig;
 mod series;
 mod sinc;
 mod sleeps;

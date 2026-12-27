@@ -1,8 +1,10 @@
 //! A clip that is silent while the transport rolls sleeps until it may sound: what it renders
 //! has the bits of a node that is called in every block.
 
+use crate::clip_test_setup::{
+    BEAT, ClipTestSetup, clip, looped, mix, playing, ramp, ramp_clip, ramps,
+};
 use crate::drive::{ClipValue, Lost};
-use crate::rig::{BEAT, Rig, clip, looped, mix, playing, ramp, ramp_clip, ramps};
 use crate::streamed::{Rendering, capacity, load, streaming_with};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
@@ -21,15 +23,15 @@ fn render(
     to: usize,
     sleeps: bool,
 ) -> (Vec<u64>, usize) {
-    let mut rig = Rig::mono(transport, value);
-    rig.node.honour_idle(sleeps);
+    let mut setup = ClipTestSetup::mono(transport, value);
+    setup.node.honour_idle(sleeps);
     let mut skipped = 0;
-    while rig.frame() < to {
-        rig.block(block);
-        skipped += usize::from(rig.node.is_skipped());
+    while setup.frame() < to {
+        setup.block(block);
+        skipped += usize::from(setup.node.is_skipped());
     }
     (
-        rig.mono_out().iter().map(|x| x.to_bits()).collect(),
+        setup.mono_out().iter().map(|x| x.to_bits()).collect(),
         skipped,
     )
 }
@@ -121,12 +123,12 @@ fn a_loop_that_brings_the_clip_round_again_wakes_it() {
 /// A clip that never sounds again is not called, whatever the frames that pass.
 #[test]
 fn a_clip_behind_the_playhead_stays_asleep() {
-    let mut rig = Rig::<f32>::mono(playing(0, 100.0), ramp_clip(1.0));
-    rig.node.honour_idle(true);
-    rig.to(64);
+    let mut setup = ClipTestSetup::<f32>::mono(playing(0, 100.0), ramp_clip(1.0));
+    setup.node.honour_idle(true);
+    setup.to(64);
     for _ in 0..1_000 {
-        rig.block(512);
-        assert!(rig.node.is_skipped());
+        setup.block(512);
+        assert!(setup.node.is_skipped());
     }
 }
 
@@ -134,15 +136,15 @@ fn a_clip_behind_the_playhead_stays_asleep() {
 /// is called there although it sleeps until something later, or for good.
 #[test]
 fn an_output_frame_that_moves_back_wakes_the_node() {
-    let mut rig = Rig::<f32>::mono(playing(0, 0.0), ramp_clip(1.0));
-    rig.node.honour_idle(true);
-    let port = rig.port;
+    let mut setup = ClipTestSetup::<f32>::mono(playing(0, 0.0), ramp_clip(1.0));
+    setup.node.honour_idle(true);
+    let port = setup.port;
     let mut at = |frame: usize| {
         let output = OutputFrame::new(Frame::new(frame as u64), Alignment::ZERO, Arrival::ZERO);
-        rig.node.run(Samples::new(64), output).unwrap();
+        setup.node.run(Samples::new(64), output).unwrap();
         (
-            rig.node.is_skipped(),
-            rig.node.audio_output(port).plane(0)[63],
+            setup.node.is_skipped(),
+            setup.node.audio_output(port).plane(0)[63],
         )
     };
     let past = 200_000;
@@ -172,12 +174,12 @@ fn a_sleeping_streamed_clip_is_woken_in_time_for_its_pages() {
         .set(ClipValue::streamed(layout, Beat::new(4.0)))
         .unwrap();
     let mut out = Rendering::over(&mut session.node);
-    out.rig.honour_idle(true);
+    out.setup.honour_idle(true);
     let mut skipped = 0;
     while out.frame() < start + 30_000 {
         load(&mut session.feeder);
         out.block(512);
-        skipped += usize::from(out.rig.is_skipped());
+        skipped += usize::from(out.setup.is_skipped());
     }
     // A second of blocks of 512 is 93.
     assert!(skipped > 80, "{skipped} blocks skipped");

@@ -1,9 +1,9 @@
 //! Locate, then roll, for a streamed clip: what it reports prepared, and what it plays then. A
 //! [`Machine`] makes the transports. At 120 BPM a beat is 24 000 frames.
 
+use crate::clip_test_setup::*;
 use crate::drive::ClipValue;
 use crate::not_loaded::{on_time, run, whole};
-use crate::rig::*;
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;

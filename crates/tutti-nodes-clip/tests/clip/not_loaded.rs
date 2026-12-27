@@ -1,8 +1,8 @@
 //! A streamed clip that does not have what it plays: pages not loaded in time, a source that
 //! fails, and the forks and notices that go with it.
 
-use crate::drive::{ClipValue, FeedError, FillProgress, Streamed};
-use crate::rig::*;
+use crate::clip_test_setup::*;
+use crate::drive::{ClipValue, Streamed};
 use crate::streamed::*;
 use arc_lend::Publisher;
 use std::num::NonZeroUsize;
@@ -12,6 +12,7 @@ use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::{Direction, SampleLayout};
 use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_stream::{FeedError, FillProgress};
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -146,18 +147,18 @@ fn a_gap_just_past_a_seek_and_an_arrival_mid_fade_make_no_step() {
 fn stopped_it_wakes_for_a_seek_and_for_its_pages() {
     let mut streamed = clip_of_ramp(stopped(0.0));
     let mut out = Rendering::over(&mut streamed.node);
-    out.rig.honour_idle(true);
+    out.setup.honour_idle(true);
     let idles = |out: &mut Rendering| {
         for _ in 0..8 {
             out.block(64);
         }
-        out.rig.is_skipped()
+        out.setup.is_skipped()
     };
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
     streamed.stop_on(out.frame(), 2.0);
     out.block(64);
-    assert!(!out.rig.is_skipped(), "the seek");
+    assert!(!out.setup.is_skipped(), "the seek");
     assert!(!idles(&mut out), "its pages are not in");
     load(&mut streamed.feeder);
     assert!(idles(&mut out));
@@ -184,7 +185,7 @@ fn sets_before_the_first_block_wait_for_it() {
     let ready_or_waiting = |streamed: &mut Streaming| {
         let mut answer = streamed.feeder.fill().unwrap();
         for _ in 0..64 {
-            if matches!(answer, FillProgress::PageSent { .. }) {
+            if matches!(answer, FillProgress::PageSent) {
                 answer = streamed.feeder.fill().unwrap();
             }
         }
@@ -193,7 +194,7 @@ fn sets_before_the_first_block_wait_for_it() {
     let mut out = Rendering::over(&mut streamed.node);
     let mut answer = None;
     let mut sets = 0;
-    while !matches!(answer, Some(FillProgress::WaitingForReader { .. })) {
+    while !matches!(answer, Some(FillProgress::WaitingForReader)) {
         assert!(sets < 16, "{answer:?} after {sets} values");
         let region = Samples::new(sets * 5_000)..Samples::new(LONG);
         let layout = SampleLayout::new(Samples::new(LONG))
@@ -207,10 +208,7 @@ fn sets_before_the_first_block_wait_for_it() {
     }
     out.block(64);
     let answer = ready_or_waiting(&mut streamed);
-    assert!(
-        matches!(answer, FillProgress::Complete { .. }),
-        "{answer:?}"
-    );
+    assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
     // It plays the last value.
     run(&mut out, &mut streamed, 4_096, true);
     on_time(
@@ -349,7 +347,7 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     while out.frame() < 8_192 {
         for _ in 0..16 {
             match streamed.feeder.fill() {
-                Ok(FillProgress::PageSent { .. }) => {}
+                Ok(FillProgress::PageSent) => {}
                 _ => break,
             }
         }

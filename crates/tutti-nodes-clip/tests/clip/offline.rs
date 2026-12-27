@@ -79,15 +79,15 @@ fn render_blocks(
     let (mut clip, controls) = Clip::new(&transport, config).unwrap();
     let max_block = MaxBlock::new(Samples::new(block)).unwrap();
     let render = RenderConfig::new(SampleRate::HZ_48000, max_block, RenderMode::Offline);
-    let mut rig = NodeRig::<f32>::prepare(&mut clip, render).unwrap();
-    let [port] = rig.declaration().audio_outputs().indices().unwrap();
+    let mut setup = NodeRig::<f32>::prepare(&mut clip, render).unwrap();
+    let [port] = setup.declaration().audio_outputs().indices().unwrap();
     let mut out = Vec::new();
     for _ in 0..blocks {
         let at = Frame::new(out.len() as u64);
         let follows = (!out.is_empty()).then_some(at);
         let start = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
-        rig.run(Samples::new(block), start).unwrap();
-        out.extend_from_slice(rig.audio_output(port).plane(0));
+        setup.run(Samples::new(block), start).unwrap();
+        out.extend_from_slice(setup.audio_output(port).plane(0));
     }
     (out, controls.losses().not_loaded)
 }

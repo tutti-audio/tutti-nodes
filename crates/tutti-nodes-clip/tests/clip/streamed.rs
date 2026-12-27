@@ -1,11 +1,10 @@
 //! A clip over the pages of a source: with every page in it renders what a clip over memory
 //! renders, and its pages belong to the node.
 
+use crate::clip_test_setup::*;
 use crate::drive::{
-    Built, ClipFeeder, ClipValue, FeedError, FillProgress, StreamedClipHandle, StreamedNode,
-    memory_clip, streamed_clip,
+    Built, ClipFeeder, ClipValue, StreamedClipHandle, StreamedNode, memory_clip, streamed_clip,
 };
-use crate::rig::*;
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use std::num::NonZeroUsize;
@@ -19,6 +18,7 @@ use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
     ClipAudio, ClipError, ClipFade, ClipInterpolation, ClipMap, StreamCapacity,
 };
+use tutti_nodes_stream::{FeedError, FillProgress};
 use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
 
@@ -128,19 +128,19 @@ pub(crate) struct Streaming {
 }
 
 impl Streaming {
-    /// As [`Rig::roll_at`], before the block of frame `now`.
+    /// As [`ClipTestSetup::roll_at`], before the block of frame `now`.
     pub(crate) fn roll_at(&mut self, now: usize, beat: f64) {
         let now = Frame::new(now as u64);
         roll_at(&mut self.machine, &self.transport, beat, now);
     }
 
-    /// As [`Rig::command`], before the block of frame `now`.
+    /// As [`ClipTestSetup::command`], before the block of frame `now`.
     pub(crate) fn command(&mut self, now: usize, command: Command) {
         let now = Frame::new(now as u64);
         give(&mut self.machine, &self.transport, command, now);
     }
 
-    /// As [`Rig::stop_on`], before the block of frame `now`.
+    /// As [`ClipTestSetup::stop_on`], before the block of frame `now`.
     pub(crate) fn stop_on(&mut self, now: usize, beat: f64) {
         let now = Frame::new(now as u64);
         stop_on(&mut self.machine, &self.transport, beat, now);
@@ -177,7 +177,7 @@ where
 /// Fills until nothing more is sent.
 pub(crate) fn load(feeder: &mut ClipFeeder) {
     for _ in 0..FRAMES {
-        if !matches!(feeder.fill().unwrap(), FillProgress::PageSent { .. }) {
+        if !matches!(feeder.fill().unwrap(), FillProgress::PageSent) {
             return;
         }
     }
@@ -186,18 +186,18 @@ pub(crate) fn load(feeder: &mut ClipFeeder) {
 
 /// A node being rendered, block by block.
 pub(crate) struct Rendering {
-    pub(crate) rig: NodeRig<f32>,
+    pub(crate) setup: NodeRig<f32>,
     port: AudioOutput,
     pub(crate) out: Vec<Vec<f32>>,
 }
 
 impl Rendering {
     pub(crate) fn over(node: &mut impl tutti_graph_node::Node<f32>) -> Self {
-        let rig = NodeRig::prepare(node, RenderConfig::default()).unwrap();
-        let [port] = rig.declaration().audio_outputs().indices().unwrap();
+        let setup = NodeRig::prepare(node, RenderConfig::default()).unwrap();
+        let [port] = setup.declaration().audio_outputs().indices().unwrap();
         let width = 2;
         Self {
-            rig,
+            setup,
             port,
             out: vec![Vec::new(); width],
         }
@@ -211,9 +211,9 @@ impl Rendering {
         let at = Frame::new(self.frame() as u64);
         let follows = (self.frame() > 0).then_some(at);
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
-        let rig = &mut self.rig;
-        assert_no_alloc(|| rig.run(Samples::new(frames), output)).unwrap();
-        let planes = self.rig.audio_output(self.port);
+        let setup = &mut self.setup;
+        assert_no_alloc(|| setup.run(Samples::new(frames), output)).unwrap();
+        let planes = self.setup.audio_output(self.port);
         for (c, out) in self
             .out
             .iter_mut()
@@ -444,11 +444,11 @@ fn pages_that_arrive_wake_an_idle_node() {
         .set(ClipValue::streamed(layout, Beat::new(0.0)))
         .unwrap();
     let mut out = Rendering::over(&mut streamed.node);
-    out.rig.honour_idle(true);
+    out.setup.honour_idle(true);
     let skipped = |out: &mut Rendering| {
         out.block(64);
         out.block(64);
-        out.rig.is_skipped()
+        out.setup.is_skipped()
     };
     assert!(!skipped(&mut out), "with no page it is not prepared");
     // The margin and the frames a node composes past it are in the first eight pages, of
@@ -459,7 +459,7 @@ fn pages_that_arrive_wake_an_idle_node() {
     assert!(skipped(&mut out));
     load(&mut streamed.feeder);
     out.block(64);
-    assert!(!out.rig.is_skipped(), "the rest of the lookahead");
+    assert!(!out.setup.is_skipped(), "the rest of the lookahead");
     assert!(skipped(&mut out));
 }
 
@@ -807,13 +807,13 @@ fn a_lookahead_is_checked_and_bounded() {
     let _out = Rendering::over(&mut streamed.node);
     let mut last = streamed.feeder.fill().unwrap();
     for _ in 0..16 {
-        if matches!(last, FillProgress::PageSent { .. }) {
+        if matches!(last, FillProgress::PageSent) {
             last = streamed.feeder.fill().unwrap();
         }
     }
     // Four pages of the source.
     assert_eq!(streamed.feeder.buffers(), 4);
-    assert!(matches!(last, FillProgress::Complete { .. }), "{last:?}");
+    assert!(matches!(last, FillProgress::Complete), "{last:?}");
     assert_eq!(streamed.handle.places_refused(), 0);
 }
 
@@ -850,11 +850,11 @@ fn every_segment_of_a_long_map_is_loaded() {
 }
 
 /// The first channel of the block of `frames` frames at output frame `at`.
-fn block_at(rig: &mut NodeRig<f32>, at: usize, frames: usize) -> Vec<f32> {
+fn block_at(setup: &mut NodeRig<f32>, at: usize, frames: usize) -> Vec<f32> {
     let output = OutputFrame::new(Frame::new(at as u64), Alignment::ZERO, Arrival::ZERO);
-    rig.run(Samples::new(frames), output).unwrap();
-    let [port] = rig.declaration().audio_outputs().indices().unwrap();
-    rig.audio_output(port).plane(0).to_vec()
+    setup.run(Samples::new(frames), output).unwrap();
+    let [port] = setup.declaration().audio_outputs().indices().unwrap();
+    setup.audio_output(port).plane(0).to_vec()
 }
 
 /// A clip that comes, or is moved, under a transport that has played for long has its first pages
@@ -878,18 +878,22 @@ fn a_clip_that_comes_while_it_plays_misses_nothing() {
         let source = MemorySource::new(Arc::clone(&take));
         let at = playing(0, 0.0);
         let mut streamed = streaming(ChannelMap::STEREO, source, 1_024, at);
-        let mut rig = NodeRig::prepare(&mut streamed.node, config).unwrap();
+        let mut setup = NodeRig::prepare(&mut streamed.node, config).unwrap();
         if is_moved {
             let far = ClipValue::streamed(layout, Beat::new(1_000.0));
             streamed.handle.set(far).unwrap();
             load(&mut streamed.feeder);
-            assert_eq!(block_at(&mut rig, 0, 512), [0.0; 512]);
+            assert_eq!(block_at(&mut setup, 0, 512), [0.0; 512]);
         }
         let now = ClipValue::streamed(layout, Beat::ZERO);
         streamed.handle.set(now).unwrap();
         streamed.feeder.advance_to(Frame::new(NOW as u64));
         load(&mut streamed.feeder);
-        assert_eq!(block_at(&mut rig, NOW, 512), expected, "moved: {is_moved}");
+        assert_eq!(
+            block_at(&mut setup, NOW, 512),
+            expected,
+            "moved: {is_moved}"
+        );
         assert_eq!(streamed.handle.readings.missing.get().lost, 0);
     }
 }

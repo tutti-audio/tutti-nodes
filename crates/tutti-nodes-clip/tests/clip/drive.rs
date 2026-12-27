@@ -5,8 +5,9 @@
 #[cfg(feature = "fft")]
 use arc_lend::Collector;
 use std::sync::Arc;
-#[cfg(feature = "fft")]
 use tutti_graph_node::NodeKey;
+#[cfg(feature = "fft")]
+use tutti_nodes_stream::{FeedError, FillProgress};
 
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::SampleLayout;
@@ -349,25 +350,6 @@ impl Node<f32> for StreamedNode {
     }
 }
 
-/// What a step of the reading did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FillProgress {
-    /// A page was read, or there is more to do at once.
-    PageSent {},
-    /// The node has to give a page back first.
-    WaitingForReader {},
-    /// All that is requested has been sent.
-    Complete {},
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum FeedError {
-    /// The node is gone.
-    ReaderDropped,
-    /// The clip has failed.
-    SourceFailed,
-}
-
 /// The reading of a streamed clip, run by hand.
 pub(crate) struct ClipFeeder {
     work: Work,
@@ -388,9 +370,9 @@ impl ClipFeeder {
         }
         Ok(match work.due(&mut cx) {
             Due::Done => return Err(FeedError::ReaderDropped),
-            Due::Now { .. } => FillProgress::PageSent {},
-            Due::After { wait, .. } if wait.as_millis() <= 10 => FillProgress::WaitingForReader {},
-            Due::After { .. } => FillProgress::Complete {},
+            Due::Now { .. } => FillProgress::PageSent,
+            Due::After { wait, .. } if wait.as_millis() <= 10 => FillProgress::WaitingForReader,
+            Due::After { .. } => FillProgress::Complete,
         })
     }
 

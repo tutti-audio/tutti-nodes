@@ -1,13 +1,14 @@
 //! The pages a feeder keeps for the places a transport can jump to.
 
-use crate::drive::{Built, ClipValue, FillProgress, streamed_clip};
+use crate::clip_test_setup::*;
+use crate::drive::{Built, ClipValue, streamed_clip};
 use crate::not_loaded::*;
-use crate::rig::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{ClipError, StreamCapacity};
+use tutti_nodes_stream::FillProgress;
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 
@@ -245,10 +246,7 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
         None => {
             load(&mut streamed.feeder);
             let answer = streamed.feeder.fill().unwrap();
-            assert!(
-                matches!(answer, FillProgress::Complete { .. }),
-                "{answer:?}"
-            );
+            assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
         }
     }
     run(&mut out, &mut streamed, 1_024, false);
@@ -404,10 +402,7 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
             out.block(64);
         }
         let answer = streamed.feeder.fill().unwrap();
-        assert!(
-            matches!(answer, FillProgress::Complete { .. }),
-            "{answer:?}"
-        );
+        assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
         (streamed.feeder.buffers(), most)
     };
     let alone = buffers(playing(0, 0.0), 0);

@@ -417,20 +417,20 @@ fn read_page<F: Float, T: ClipSource<F>>(
     seek: bool,
 ) -> (usize, Option<Fault<T::Error>>) {
     let start = Frame::new(span.start.get() as u64);
-    let frames_asked = span.end.get() - span.start.get();
+    let requested_frames = span.end.get() - span.start.get();
     let ran = fuse.run(|| {
         if (seek || source.position() != start)
             && let Err(error) = source.seek(start)
         {
             return (0, Some(Fault::Source(error)));
         }
-        let len = channels.interleaved_len(Samples::new(frames_asked));
+        let len = channels.interleaved_len(Samples::new(requested_frames));
         let Ok(out) = InterleavedMut::new(&mut into[..len], channels) else {
             // A page of whole frames is whole frames of the buffer.
             return (0, None);
         };
         match source.read(out) {
-            Ok(read) if read.get() >= frames_asked => (frames_asked, None),
+            Ok(read) if read.get() >= requested_frames => (requested_frames, None),
             Ok(read) => (
                 read.get(),
                 Some(Fault::EndedEarly {
@@ -440,7 +440,7 @@ fn read_page<F: Float, T: ClipSource<F>>(
             Err(error) => {
                 // At most the frames asked for.
                 let read = source.position().get().saturating_sub(start.get()) as usize;
-                (read.min(frames_asked), Some(Fault::Source(error)))
+                (read.min(requested_frames), Some(Fault::Source(error)))
             }
         }
     });

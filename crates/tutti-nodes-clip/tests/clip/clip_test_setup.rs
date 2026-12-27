@@ -233,7 +233,7 @@ pub(crate) fn stop_on(
     give(machine, transport, seek(beat), now);
 }
 
-pub(crate) struct Rig<F: Float, H = ClipHandle> {
+pub(crate) struct ClipTestSetup<F: Float, H = ClipHandle> {
     pub(crate) node: NodeRig<F>,
     pub(crate) port: AudioOutput,
     pub(crate) handle: H,
@@ -248,22 +248,22 @@ pub(crate) struct Rig<F: Float, H = ClipHandle> {
     next: Option<Frame>,
 }
 
-impl Rig<f32> {
+impl ClipTestSetup<f32> {
     pub(crate) fn new(channels: ChannelMap, at: Transport) -> Self {
         let transport = Publisher::new(at);
         let (mut node, handle) = memory_clip(channels, &transport, Built::Direct);
         Self::over(&mut node, handle, transport)
     }
 
-    /// A mono rig playing `value` under `at`.
+    /// A mono setup playing `value` under `at`.
     pub(crate) fn mono(at: Transport, value: ClipValue) -> Self {
-        let rig = Self::new(ChannelMap::MONO, at);
-        rig.handle.set(value).unwrap();
-        rig
+        let setup = Self::new(ChannelMap::MONO, at);
+        setup.handle.set(value).unwrap();
+        setup
     }
 }
 
-impl<F: Float, H> Rig<F, H> {
+impl<F: Float, H> ClipTestSetup<F, H> {
     pub(crate) fn over(
         node: &mut impl Node<F>,
         handle: H,

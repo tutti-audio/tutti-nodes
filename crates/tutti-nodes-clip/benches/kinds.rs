@@ -82,8 +82,8 @@ impl PlayingClips {
                     .with_pitch(pitch);
                 let (mut node, reading) =
                     split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
-                let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("a node");
-                (rig, reading)
+                let setup = NodeRig::prepare(&mut node, RenderConfig::default()).expect("a node");
+                (setup, reading)
             })
             .unzip();
         let mut clips = Self {

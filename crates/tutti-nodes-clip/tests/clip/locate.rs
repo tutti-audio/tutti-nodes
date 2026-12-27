@@ -1,8 +1,8 @@
 //! Locate, then roll: what a clip reports, and what it plays once playback rolls. A [`Machine`]
 //! makes the transports, as an app's would. At 120 BPM a beat is 24 000 frames.
 
+use crate::clip_test_setup::*;
 use crate::drive::{Built, ClipValue, memory_clip};
-use crate::rig::*;
 use arc_lend::Publisher;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
@@ -10,17 +10,17 @@ use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, Machine, Roll};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
-/// A machine and the clips that follow it, each in its own rig.
+/// A machine and the clips that follow it, each in its own setup.
 struct Session {
     machine: Machine,
-    clips: Vec<Rig<f32>>,
+    clips: Vec<ClipTestSetup<f32>>,
 }
 
 impl Session {
     fn new(machine: Machine, values: Vec<ClipValue>) -> Self {
         let clips = values
             .into_iter()
-            .map(|value| Rig::mono(machine.transport().clone(), value))
+            .map(|value| ClipTestSetup::mono(machine.transport().clone(), value))
             .collect();
         Self { machine, clips }
     }
@@ -32,8 +32,8 @@ impl Session {
     fn give(&mut self, command: Command) {
         let now = self.now();
         if let Some(transport) = self.machine.command(command, now).unwrap().transport {
-            for rig in &mut self.clips {
-                rig.publish(transport.clone());
+            for setup in &mut self.clips {
+                setup.publish(transport.clone());
             }
         }
     }
@@ -43,8 +43,8 @@ impl Session {
         while self.clips[0].frame() < to {
             let now = self.now();
             if let Some(transport) = self.machine.advance(now) {
-                for rig in &mut self.clips {
-                    rig.publish(transport.clone());
+                for setup in &mut self.clips {
+                    setup.publish(transport.clone());
                 }
             }
             let due = self
@@ -52,15 +52,15 @@ impl Session {
                 .deadline()
                 .map_or(to, |frame| frame.get() as usize);
             let frames = 64.min(to.min(due) - self.clips[0].frame());
-            for rig in &mut self.clips {
-                rig.block(frames);
+            for setup in &mut self.clips {
+                setup.block(frames);
             }
         }
     }
 
     fn report(&self, locate: &mut Locate) {
-        for (index, rig) in self.clips.iter().enumerate() {
-            locate.report(index, rig.handle.prepared()).unwrap();
+        for (index, setup) in self.clips.iter().enumerate() {
+            locate.report(index, setup.handle.prepared()).unwrap();
         }
     }
 }
@@ -117,10 +117,10 @@ fn a_node_that_cannot_play_is_not_prepared() {
     let (mut node, handle) =
         memory_clip(tutti_buffers::ChannelMap::MONO, &transport, Built::Direct);
     handle.set(ramp_clip(0.0)).unwrap();
-    let mut first = Rig::over(&mut node, handle, transport);
+    let mut first = ClipTestSetup::over(&mut node, handle, transport);
     first.block(64);
     assert!(first.handle.prepared().is_some());
-    let Rig {
+    let ClipTestSetup {
         node: processor,
         handle,
         ..
@@ -154,8 +154,8 @@ fn a_locate_rolls_once_every_clip_is_prepared_and_lands_on_its_frame() {
     let now = session.now();
     let count = session.machine.advance(now).unwrap().locates();
     let transport = session.machine.transport().clone();
-    for rig in &mut session.clips {
-        rig.publish(transport.clone());
+    for setup in &mut session.clips {
+        setup.publish(transport.clone());
     }
     let bound = Some(Samples::new(48_000));
     let mut locate = Locate::new(count, Beat::new(1.0), 2, now, bound);

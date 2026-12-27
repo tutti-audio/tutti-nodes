@@ -1,8 +1,8 @@
 //! Gain and fades: each frame is its sample times the factor of its place in the clip. At
 //! 120 BPM a beat is 24 000 frames, and 0.1 s of fade is 4 800.
 
+use crate::clip_test_setup::*;
 use crate::drive::ClipValue;
-use crate::rig::*;
 use tutti_nodes_clip::tutti_dsp_interpolation::{Exponent, Law};
 use tutti_nodes_clip::{CLIP_FADE, ClipAudio, ClipError, ClipFade};
 use tutti_units::{BeatDuration, Gain, Seconds};
@@ -40,10 +40,10 @@ fn shaped() -> (ClipValue, impl Fn(usize) -> f64) {
 #[test]
 fn each_frame_is_its_sample_times_the_gain_and_the_fades() {
     let (value, factor) = shaped();
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(13_000);
-    check(rig.mono_out(), 0..12_000, |n| ramp(n, 0) * factor(n));
-    check(rig.mono_out(), 12_000..13_000, |_| 0.0);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(13_000);
+    check(setup.mono_out(), 0..12_000, |n| ramp(n, 0) * factor(n));
+    check(setup.mono_out(), 12_000..13_000, |_| 0.0);
 }
 
 /// After a seek into the clip and after a loop's wrap, the factor is that of the place in the
@@ -51,19 +51,19 @@ fn each_frame_is_its_sample_times_the_gain_and_the_fades() {
 #[test]
 fn a_seek_and_a_wrap_read_the_factor_of_the_place() {
     let (value, factor) = shaped();
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(640);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(640);
     // To frame 8 000 of the clip, on frame 640.
-    rig.roll_at(1.0 / 3.0);
-    rig.to(2_000);
-    check(rig.mono_out(), 704..2_000, |n| {
+    setup.roll_at(1.0 / 3.0);
+    setup.to(2_000);
+    check(setup.mono_out(), 704..2_000, |n| {
         ramp(n + 7_360, 0) * factor(n + 7_360)
     });
 
     let (value, factor) = shaped();
-    let mut rig = Rig::mono(looped(playing(0, 0.0), 0.0, 0.25), value);
-    rig.to(13_000);
-    check(rig.mono_out(), 6_064..12_000, |n| {
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 0.0), 0.0, 0.25), value);
+    setup.to(13_000);
+    check(setup.mono_out(), 6_064..12_000, |n| {
         ramp(n - 6_000, 0) * factor(n - 6_000)
     });
 }
@@ -74,10 +74,10 @@ fn a_seek_and_a_wrap_read_the_factor_of_the_place() {
 fn the_old_side_of_a_jump_goes_on_along_its_fade() {
     let value = ramp_clip(0.0).with_fade_in(fade(0.5, Law::Linear));
     let at = |n: usize| ramp(n, 0) * share(n, 24_000);
-    let mut rig = Rig::mono(looped(playing(0, 0.0), 0.0, 0.5), value);
-    rig.to(12_100);
-    check(rig.mono_out(), 11_900..12_000, at);
-    check(rig.mono_out(), 12_000..12_064, |n| {
+    let mut setup = ClipTestSetup::mono(looped(playing(0, 0.0), 0.0, 0.5), value);
+    setup.to(12_100);
+    check(setup.mono_out(), 11_900..12_000, at);
+    check(setup.mono_out(), 12_000..12_064, |n| {
         tail(at(n), n - 12_000) + at(n - 12_000)
     });
 }
@@ -90,8 +90,8 @@ fn complementary_fades_sum_to_one() {
         .with_length(BeatDuration::new(1.0))
         .with_fade_out(fade(0.125, Law::Linear));
     let second = clip(ones(), 0.75).with_fade_in(fade(0.125, Law::Linear));
-    let mut first = Rig::mono(playing(0, 0.0), first);
-    let mut second = Rig::mono(playing(0, 0.0), second);
+    let mut first = ClipTestSetup::mono(playing(0, 0.0), first);
+    let mut second = ClipTestSetup::mono(playing(0, 0.0), second);
     first.to(30_000);
     second.to(30_000);
     // The fades are the 6 000 frames from 18 000 to 24 000.
@@ -111,11 +111,14 @@ fn gain_change(opens: usize, at: usize) {
     // One buffer: another would be another content, joined whatever the gain did.
     let take = audio(4_000, 1, |_, _| 1.0f32);
     let value = || clip(ClipAudio::Float(take.clone()), 0.0);
-    let mut rig = Rig::mono(playing(opens, 0.0), value());
-    rig.to(at);
-    rig.handle.set(value().with_gain(Gain::new(0.25))).unwrap();
-    rig.to(at + 400);
-    let out = rig.mono_out();
+    let mut setup = ClipTestSetup::mono(playing(opens, 0.0), value());
+    setup.to(at);
+    setup
+        .handle
+        .set(value().with_gain(Gain::new(0.25)))
+        .unwrap();
+    setup.to(at + 400);
+    let out = setup.mono_out();
     for n in opens + 1..at + 400 {
         let step = (out[n] - out[n - 1]).abs();
         assert!(step <= 0.75 / 64.0 + 1e-6, "frame {n}: a step of {step}");
@@ -134,23 +137,23 @@ fn a_gain_change_is_crossfaded() {
 #[test]
 fn a_gain_and_a_fade_that_are_not_finite_are_refused() {
     let (value, _) = shaped();
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    let set = |rig: &mut Rig<f32>, value| rig.handle.set(value).unwrap_err();
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    let set = |setup: &mut ClipTestSetup<f32>, value| setup.handle.set(value).unwrap_err();
     assert_eq!(
-        set(&mut rig, ramp_clip(0.0).with_gain(Gain::new(f64::NAN))),
+        set(&mut setup, ramp_clip(0.0).with_gain(Gain::new(f64::NAN))),
         ClipError::Gain
     );
     for length in [-0.1, f64::INFINITY] {
         let value = ramp_clip(0.0).with_fade_in(fade(length, Law::Linear));
         assert_eq!(
-            set(&mut rig, value),
+            set(&mut setup, value),
             ClipError::FadeLength {
                 length: Seconds::new(length)
             }
         );
     }
     let value = ramp_clip(0.0).with_fade_out(fade(0.1, Law::Linear));
-    assert_eq!(set(&mut rig, value), ClipError::FadeOutWithoutEnd);
+    assert_eq!(set(&mut setup, value), ClipError::FadeOutWithoutEnd);
 }
 
 /// What a clip plays sounds on for `CLIP_FADE` frames from where it ends, and no longer.
@@ -166,13 +169,13 @@ fn a_clip_is_silent_from_clip_fade_frames_after_what_it_plays_ends() {
     };
     // Its own end, a beat after its start.
     let value = ramp_clip(1.0).with_length(BeatDuration::new(1.0));
-    let mut rig = Rig::mono(playing(0, 0.0), value);
-    rig.to(2 * BEAT + 500);
-    ends_at(rig.mono_out(), 2 * BEAT);
+    let mut setup = ClipTestSetup::mono(playing(0, 0.0), value);
+    setup.to(2 * BEAT + 500);
+    ends_at(setup.mono_out(), 2 * BEAT);
     // A stop of the transport.
-    let mut rig = Rig::mono(playing(0, 1.0), ramp_clip(1.0));
-    rig.to(1_000);
-    rig.stop_on(1.0);
-    rig.to(1_500);
-    ends_at(rig.mono_out(), 1_000);
+    let mut setup = ClipTestSetup::mono(playing(0, 1.0), ramp_clip(1.0));
+    setup.to(1_000);
+    setup.stop_on(1.0);
+    setup.to(1_500);
+    ends_at(setup.mono_out(), 1_000);
 }
