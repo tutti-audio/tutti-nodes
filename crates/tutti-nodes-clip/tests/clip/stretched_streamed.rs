@@ -217,6 +217,8 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max);
         let silent = out[at + 64..].iter().filter(|&&x| x == 0.0).count() as u64;
+        // The source is there for the first two. Without the last one, nothing here would be late.
+        assert_eq!(silent > 0, late == 2_500, "{late}: {silent}");
         let counted = streamed.rig.handle.readings.missing.get().lost - before;
         // The count is of what is heard: every silent frame but the one a fade starts from.
         assert_eq!(counted, silent.saturating_sub(1), "{late}");
