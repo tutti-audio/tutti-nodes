@@ -9,6 +9,7 @@ Runs a CLAP, VST 3 or Audio Unit plugin as a node of an audio graph.
 - Run a plugin in a separate process, so that its crash is not yours, or inside your program.
 - Change its wires and settings while it plays: the plugin goes on, and no note is cut.
 - Move any of its knobs with a signal, pass on its MIDI, and tell it the tempo.
+- Set a plugin up yourself first, such as to use ARA (feature `ara`), and hand it over.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as this one, with wires and plays the result.
 

@@ -34,7 +34,9 @@ use crate::follow::{NoticeAction, ValueFollower};
 use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
-use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
+use crate::plugin::{
+    HostedConfig, HostedPlugin, Origin, no_origin_error, shared_plugin, write_route,
+};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
@@ -203,8 +205,7 @@ struct SharedWithWork {
 pub struct InServerData<F: Float> {
     shared_with_work: Arc<SharedWithWork>,
     work: WorkHandle,
-    source: PluginSource,
-    host: Host,
+    origin: Origin,
     _sample: std::marker::PhantomData<fn() -> F>,
 }
 
@@ -318,8 +319,7 @@ async fn activate_or_fall_back<F: Float>(
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
     loading: Reply<(Plugin, Reports)>,
-    source: PluginSource,
-    host: Host,
+    origin: Origin,
     mut config: HostedConfig,
     saving: Option<Reply<State>>,
     queue: WorkQueue,
@@ -408,8 +408,7 @@ fn build_when_loaded<F: Float>(
         let hosting_data = InServerData {
             shared_with_work,
             work,
-            source,
-            host,
+            origin,
             _sample: std::marker::PhantomData,
         };
         Ok((
@@ -495,7 +494,57 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ) -> Reply<(Self, PluginEvents)> {
         let source = source.into();
         let loading = server.load(source.clone(), host);
-        build_when_loaded(loading, source, host.clone(), config, None, queue.clone())
+        let origin = Some((source, host.clone()));
+        build_when_loaded(loading, origin, config, None, queue.clone())
+    }
+
+    /// Takes a plugin you loaded in a server yourself, with the `reports` that came with it,
+    /// activates it and goes on as [`load`](Self::load) does: `load` is
+    /// [`Server::load`] followed by this.
+    ///
+    /// Use it when something has to be done to the plugin before it is activated, such as binding
+    /// it to an [ARA](crate#ara) document. What you did to it stays with it, also when it is
+    /// activated again because the plugin asked or its ports changed.
+    ///
+    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) and
+    /// [`try_clone_offline`](Self::try_clone_offline) answer with an error: load another, set it
+    /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
+    /// plugin's own state, which does not hold an ARA document.
+    ///
+    /// # Errors
+    ///
+    /// Those of activating a plugin, and [`ErrorKind::Gone`] if the server ends.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_graph::WorkQueue;
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin};
+    /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_plugin::tutti_plugin::Host;
+    /// use tutti_nodes_plugin::tutti_plugin::server::Server;
+    ///
+    /// fn load(server: &Server, queue: &WorkQueue) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let limit = Duration::from_secs(10);
+    ///     let (loaded, reports) = server
+    ///         .load("Synth.clap", &Host::new("my app", "1.0"))
+    ///         .recv_timeout(limit)?;
+    ///     // The plugin is not active yet: set it up.
+    ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let (plugin, events) =
+    ///         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).recv()?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn from_plugin(
+        plugin: Plugin,
+        reports: Reports,
+        config: HostedConfig,
+        queue: &WorkQueue,
+    ) -> Reply<(Self, PluginEvents)> {
+        let loading = Reply::ready(Ok((plugin, reports)));
+        build_when_loaded(loading, None, config, None, queue.clone())
     }
 
     /// Starts a call of the controller. While the plugin restarts, the call waits for it.
@@ -560,8 +609,16 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// and then to lose little.
     ///
     /// The plugin's nodes play on, unless it comes back with another latency or other ports.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of
+    /// loading and activating a plugin.
     pub fn reload(&self, server: &Server) -> Reply<()> {
-        let loading = server.load(self.hosting_data.source.clone(), &self.hosting_data.host);
+        let Some((source, host)) = &self.hosting_data.origin else {
+            return Reply::ready(Err(no_origin_error("reload")));
+        };
+        let loading = server.load(source.clone(), host);
         self.queue_request(|replier| WorkRequest::Reload(loading, replier))
     }
 
@@ -666,6 +723,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// one, to render offline: an export needs one while this one plays.
     ///
     /// Give it a server of its own: a crash of it would end the plugin that plays too.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of
+    /// saving, loading and activating a plugin.
     pub fn try_clone_offline(
         &self,
         server: &Server,
@@ -678,11 +740,13 @@ impl<F: Float> HostedPlugin<F, InServer> {
             config.port_config = description.port_configs.current;
             config.layout = Some(description.activation.layout().clone());
         }
-        let source = self.hosting_data.source.clone();
-        let loading = server.load(source.clone(), &self.hosting_data.host);
-        let host = self.hosting_data.host.clone();
+        let Some((source, host)) = &self.hosting_data.origin else {
+            return Reply::ready(Err(no_origin_error("try_clone_offline")));
+        };
+        let loading = server.load(source.clone(), host);
+        let origin = self.hosting_data.origin.clone();
         let saving = Some(self.save());
-        let loading = build_when_loaded::<F>(loading, source, host, config, saving, queue.clone());
+        let loading = build_when_loaded::<F>(loading, origin, config, saving, queue.clone());
         let original = self.controls();
         let mut cloning = Box::pin(async move {
             let (clone, events) = loading.await?;

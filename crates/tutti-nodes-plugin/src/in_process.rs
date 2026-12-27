@@ -25,7 +25,9 @@ use crate::follow::{NoticeAction, ValueFollower};
 use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
-use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
+use crate::plugin::{
+    HostedConfig, HostedPlugin, Origin, no_origin_error, shared_plugin, write_route,
+};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
@@ -130,8 +132,7 @@ struct LocalPlugin {
 /// What a `HostedPlugin` in your process keeps beside what its nodes borrow.
 pub struct InProcessData {
     local_plugin: Rc<RefCell<LocalPlugin>>,
-    source: PluginSource,
-    host: Host,
+    origin: Origin,
 }
 
 impl std::fmt::Debug for InProcessData {
@@ -253,8 +254,7 @@ fn parameter_cells<F: Float>(
 
 fn build_hosted<F: Float>(
     mut plugin: Plugin,
-    source: PluginSource,
-    host: Host,
+    origin: Origin,
     mut config: HostedConfig,
 ) -> Result<HostedPlugin<F, InProcess>, Error> {
     let state = config.state.take();
@@ -286,8 +286,7 @@ fn build_hosted<F: Float>(
     };
     let hosting_data = InProcessData {
         local_plugin: Rc::new(RefCell::new(local)),
-        source,
-        host,
+        origin,
     };
     Ok(HostedPlugin {
         shared,
@@ -466,10 +465,46 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     ) -> Reply<Self> {
         let source = source.into();
         let loading = Plugin::load(source.clone(), host, main);
-        let host = host.clone();
-        then_on_this_thread(loading, move |plugin| {
-            build_hosted(plugin?, source, host, config)
-        })
+        let origin = Some((source, host.clone()));
+        then_on_this_thread(loading, move |plugin| build_hosted(plugin?, origin, config))
+    }
+
+    /// Takes a plugin you loaded in your own process yourself, activates it and goes on as
+    /// [`load_in_process`](Self::load_in_process) does, which is [`Plugin::load`] followed by
+    /// this. The reply is answered when it returns.
+    ///
+    /// Use it when something has to be done to the plugin before it is activated, such as binding
+    /// it to an [ARA](crate#ara) document. What you did to it stays with it, also when it is
+    /// activated again because the plugin asked or its ports changed.
+    ///
+    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) and
+    /// [`try_clone_offline`](Self::try_clone_offline) answer with an error: load another, set it
+    /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
+    /// plugin's own state, which does not hold an ARA document.
+    ///
+    /// # Errors
+    ///
+    /// Those of activating a plugin.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, InProcess};
+    /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_plugin::tutti_plugin::{Host, MainThreadMarker, in_process};
+    ///
+    /// fn load() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    ///     let host = Host::new("my app", "1.0");
+    ///     let loaded = in_process::Plugin::load("Synth.clap", &host, main).recv()?;
+    ///     // The plugin is not active yet: set it up.
+    ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let plugin = HostedPlugin::<f32, InProcess>::from_plugin_in_process(loaded, config).recv()?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn from_plugin_in_process(plugin: Plugin, config: HostedConfig) -> Reply<Self> {
+        Reply::ready(build_hosted(plugin, None, config))
     }
 
     /// Does what the plugin asked for and what it could not do by itself, and returns the next
@@ -566,13 +601,17 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// [`PluginEvent::NeedsReload`].
     ///
     /// The plugin's nodes play on, unless it comes back with another latency or other ports.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin_in_process),
+    /// and those of saving, loading and activating a plugin.
     pub fn reload(&mut self, main: MainThreadMarker) -> Reply<()> {
+        let Some((source, host)) = &self.hosting_data.origin else {
+            return Reply::ready(Err(no_origin_error("reload")));
+        };
+        let loading = Plugin::load(source.clone(), host, main);
         let state = self.save();
-        let loading = Plugin::load(
-            self.hosting_data.source.clone(),
-            &self.hosting_data.host,
-            main,
-        );
         let (shared, local) = (
             Arc::clone(&self.shared),
             Rc::clone(&self.hosting_data.local_plugin),
@@ -610,7 +649,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
 
     /// Loads a second instance of the plugin, with the state and the values of this one, to render
     /// offline: an export needs one while this one plays.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin_in_process),
+    /// and those of saving, loading and activating a plugin.
     pub fn try_clone_offline(&self, main: MainThreadMarker) -> Reply<Self> {
+        let Some((source, host)) = self.hosting_data.origin.clone() else {
+            return Reply::ready(Err(no_origin_error("try_clone_offline")));
+        };
         let state = match self.save().recv() {
             Ok(state) => state,
             Err(error) => return Reply::ready(Err(error)),
@@ -623,12 +670,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             config.port_config = description.port_configs.current;
             config.layout = Some(description.activation.layout().clone());
         }
-        let cloning = Self::load_in_process(
-            self.hosting_data.source.clone(),
-            &self.hosting_data.host,
-            config,
-            main,
-        );
+        let cloning = Self::load_in_process(source, &host, config, main);
         then_on_this_thread(cloning, move |clone| {
             let clone = clone?;
             let controls = clone.controls();

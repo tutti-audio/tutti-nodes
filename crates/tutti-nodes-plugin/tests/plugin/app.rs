@@ -18,7 +18,7 @@ use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts};
 use tutti_nodes_plugin::tutti_plugin::{
-    Activation, Capacity, ChildProgram, Error, Format, Host, Layout, MainThreadMarker,
+    Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
     PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
@@ -44,7 +44,7 @@ pub(crate) struct App(Sender<Job>);
 
 /// What the main thread has.
 pub(crate) struct Main {
-    marker: MainThreadMarker,
+    pub(crate) marker: MainThreadMarker,
     program: ChildProgram,
     server: Option<Server>,
     /// The servers of the plugins that have their own.
@@ -55,8 +55,10 @@ pub(crate) struct Main {
     plugins: HashMap<usize, Box<dyn Loaded>>,
     states: HashMap<Format, State>,
     loaded: usize,
+    /// What a case keeps on this thread beside a plugin, such as its ARA document. Dropped after the plugins.
+    pub(crate) kept: HashMap<usize, Box<dyn Any>>,
     /// After the plugins, which are dropped first.
-    work: Work,
+    pub(crate) work: Work,
 }
 
 /// Runs the cases on threads of their own, and what they ask of the main thread on this one.
@@ -78,6 +80,7 @@ pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
         plugins: HashMap::new(),
         states: HashMap::new(),
         loaded: 0,
+        kept: HashMap::new(),
         work: Work::new(),
     };
     // Ends when the last case is dropped.
@@ -316,6 +319,24 @@ impl App {
         });
     }
 
+    #[cfg(feature = "ara")]
+    pub(crate) fn losses(&self, plugin: usize) -> PluginLosses {
+        self.on_main(move |main| main.plugin(plugin).losses())
+    }
+
+    #[cfg(feature = "ara")]
+    /// Asks the plugin to be loaded again and to be cloned, and returns why not.
+    pub(crate) fn load_again(
+        &self,
+        plugin: usize,
+    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
+        self.on_main(move |main| {
+            let server = main.new_server();
+            let loaded = main.plugins.get_mut(&plugin).expect("a loaded plugin");
+            loaded.load_again(&server, &main.work.queue, main.marker)
+        })
+    }
+
     pub(crate) fn activation(&self, plugin: usize) -> Activation {
         self.on_main(move |main| main.plugin(plugin).activation())
     }
@@ -548,6 +569,14 @@ trait Loaded {
     #[cfg(target_os = "linux")]
     fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
     fn try_next_event(&mut self) -> Option<PluginEvent>;
+    #[cfg(feature = "ara")]
+    /// What reloading it and cloning it answer, `server` being for a plugin in one.
+    fn load_again(
+        &mut self,
+        server: &Server,
+        queue: &WorkQueue,
+        main: MainThreadMarker,
+    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>);
     fn save(&self) -> Reply<State>;
     fn restore(&self, state: &State) -> Reply<NewerWrites>;
     fn port_configs(&self) -> Vec<PortConfig>;
@@ -657,6 +686,18 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.0.try_next_event()
     }
+
+    #[cfg(feature = "ara")]
+    fn load_again(
+        &mut self,
+        _: &Server,
+        _: &WorkQueue,
+        main: MainThreadMarker,
+    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
+        let mut reload = self.0.reload(main);
+        let mut clone = self.0.try_clone_offline(main);
+        (kind_of(&mut reload), kind_of(&mut clone))
+    }
 }
 
 impl<F: Float> Loaded for InServerPlugin<F> {
@@ -681,6 +722,29 @@ impl<F: Float> Loaded for InServerPlugin<F> {
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.1.try_next()
     }
+
+    #[cfg(feature = "ara")]
+    fn load_again(
+        &mut self,
+        server: &Server,
+        queue: &WorkQueue,
+        _: MainThreadMarker,
+    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
+        let mut reload = self.0.reload(server);
+        let mut clone = self.0.try_clone_offline(server, queue);
+        (kind_of(&mut reload), kind_of(&mut clone))
+    }
+}
+
+#[cfg(feature = "ara")]
+/// The kind of the error a call was answered with.
+fn kind_of<T>(reply: &mut Reply<T>) -> Result<(), ErrorKind> {
+    use tutti_nodes_plugin::tutti_plugin::server::RecvTimeoutError;
+    match reply.recv_timeout(LIMIT) {
+        Ok(_) => Ok(()),
+        Err(RecvTimeoutError::Failed(error)) => Err(error.kind()),
+        Err(error) => panic!("no answer: {error}"),
+    }
 }
 
 fn saved(state: &State) -> Saved {
@@ -699,6 +763,53 @@ fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> 
 }
 
 impl Main {
+    #[cfg(feature = "ara")]
+    /// The server the cases share.
+    pub(crate) fn shared_server(&mut self) -> &Server {
+        if self.server.is_none() {
+            self.server = Some(self.new_server());
+        }
+        self.server.as_ref().expect("started above")
+    }
+
+    #[cfg(feature = "ara")]
+    /// The ARA test plugin of `format`, which is a file of its own.
+    pub(crate) fn ara_source(&self, format: Format) -> PluginSource {
+        let name = match format {
+            Format::Clap => "ara.clap",
+            _ => "ara.vst3",
+        };
+        let file = self.folder.path().join(name);
+        if !file.exists() {
+            install("tutti_nodes_ara_test_plugin", &file);
+        }
+        file.into()
+    }
+
+    #[cfg(feature = "ara")]
+    /// Keeps a plugin of this process that a case loaded itself, and returns its number.
+    pub(crate) fn add_in_process<F: Float>(&mut self, plugin: HostedPlugin<F, InProcess>) -> usize {
+        self.add(Box::new(InProcessPlugin(plugin)))
+    }
+
+    #[cfg(feature = "ara")]
+    /// Keeps a plugin of a server that a case loaded itself, and returns its number.
+    pub(crate) fn add_in_server<F: Float>(
+        &mut self,
+        plugin: HostedPlugin<F>,
+        events: PluginEvents,
+    ) -> usize {
+        self.add(Box::new(InServerPlugin(plugin, events)))
+    }
+
+    #[cfg(feature = "ara")]
+    fn add(&mut self, plugin: Box<dyn Loaded>) -> usize {
+        let id = self.loaded;
+        self.loaded += 1;
+        self.plugins.insert(id, plugin);
+        id
+    }
+
     fn new_server(&self) -> Server {
         let timeouts = Timeouts::new().with_spawn(LIMIT);
         let reply = Server::spawn(&self.program, timeouts);
@@ -721,7 +832,7 @@ impl Main {
         };
         let file = self.folder.path().join(name);
         if !file.exists() {
-            install(&file);
+            install("tutti_nodes_test_plugin", &file);
         }
         file.into()
     }
@@ -828,8 +939,8 @@ impl Drop for Work {
     }
 }
 
-/// Copies the test plugin to `file`: a bundle on macOS.
-fn install(file: &Path) {
+/// Copies the test plugin library `package` to `file`: a bundle on macOS.
+fn install(package: &str, file: &Path) {
     let module = if cfg!(target_os = "macos") {
         let contents = file.join("Contents");
         fs::create_dir_all(&contents).expect("a folder");
@@ -846,13 +957,13 @@ fn install(file: &Path) {
         file.to_owned()
     };
     fs::create_dir_all(module.parent().expect("a folder")).expect("a folder");
-    fs::copy(library(), module).expect("a copy of the plugin");
+    fs::copy(library(package), module).expect("a copy of the plugin");
 }
 
-/// The test plugin's library, in the profile directory above this program.
-fn library() -> PathBuf {
+/// The library `package`, in the profile directory above this program.
+fn library(package: &str) -> PathBuf {
     let name = format!(
-        "{}tutti_nodes_test_plugin{}",
+        "{}{package}{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
@@ -862,6 +973,7 @@ fn library() -> PathBuf {
         .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
         .unwrap_or_else(|| {
-            panic!("{name} was not found: `cargo build -p tutti-nodes-test-plugin` first")
+            let package = package.replace('_', "-");
+            panic!("{name} was not found: `cargo build -p {package}` first")
         })
 }

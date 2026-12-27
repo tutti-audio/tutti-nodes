@@ -106,6 +106,8 @@
 //! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
 //! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].
 //! - To export while it plays, use [`HostedPlugin::try_clone_offline`].
+//! - To set a plugin up before it is activated, such as to use [ARA](#ara), load it yourself and
+//!   hand it to [`HostedPlugin::from_plugin`].
 //! - To choose its audio ports, such as to switch a sidechain on, use
 //!   [`HostedPlugin::select_port_config`] or [`HostedPlugin::set_layout`].
 //! - To bring back a plugin whose server ended, use [`HostedPlugin::reload`].
@@ -118,10 +120,74 @@
 //! are as they were. Where they are not, it is silent and [`PluginEvent::NeedsNewNode`] says so:
 //! replace it with a new one from [`HostedPlugin::node`].
 //!
-//! # Not here yet
+//! # ARA
 //!
-//! ARA, with which a plugin such as a pitch editor reads and edits your project's audio, is not
-//! there: a plugin in this crate is given its audio block after block, and nothing else.
+//! With ARA, a plugin such as a pitch editor reads and edits your project's audio. Turn on the
+//! feature `ara`, which is `tutti-plugin`'s. You describe the song in a *document*, and connect the
+//! plugin to it before it is activated:
+//!
+//! 1. Load the plugin yourself: [`Server::load`](tutti_plugin::server::Server::load), or in your
+//!    own process [`Plugin::load`](tutti_plugin::in_process::Plugin::load).
+//! 2. Make a document from the plugin's factory, bind the plugin to it, and give its playback
+//!    renderer the regions it plays, as
+//!    [`tutti_plugin::server::ara`](tutti_plugin::server::ara) describes.
+//! 3. Hand it over: [`HostedPlugin::from_plugin`], or
+//!    [`from_plugin_in_process`](HostedPlugin::from_plugin_in_process).
+//!
+//! ```no_run
+//! # #[cfg(feature = "ara")]
+//! # mod example {
+//! use std::time::Duration;
+//! use tutti_graph::WorkQueue;
+//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginEvents};
+//! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+//! use tutti_nodes_plugin::tutti_plugin::Host;
+//! use tutti_nodes_plugin::tutti_plugin::ara::{PlaybackRegionId, Roles};
+//! use tutti_nodes_plugin::tutti_plugin::server::Server;
+//! use tutti_nodes_plugin::tutti_plugin::server::ara::{DocumentController, ExtensionInstance};
+//!
+//! /// `document` has `region` in it, and is of `server`. Keep the `ExtensionInstance` as long as
+//! /// the plugin plays.
+//! pub fn play_region(
+//!     server: &Server,
+//!     queue: &WorkQueue,
+//!     document: &DocumentController,
+//!     region: PlaybackRegionId,
+//! ) -> Result<(HostedPlugin, PluginEvents, ExtensionInstance), Box<dyn std::error::Error>> {
+//!     let limit = Duration::from_secs(10);
+//!     let (mut loaded, reports) = server
+//!         .load("PitchEditor.clap", &Host::new("my app", "1.0"))
+//!         .recv_timeout(limit)?;
+//!     let renderer = Roles::PLAYBACK_RENDERER;
+//!     let mut bound = loaded
+//!         .bind_ara(document, renderer, renderer)
+//!         .recv_timeout(limit)?;
+//!     loaded
+//!         .ara_playback_renderer(&mut bound)?
+//!         .add_region(region)
+//!         .recv_timeout(limit)?;
+//!     let config = HostedConfig::new(&RenderConfig::default());
+//!     let (plugin, events) =
+//!         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).recv()?;
+//!     Ok((plugin, events, bound))
+//! }
+//! # }
+//! # fn main() {}
+//! ```
+//!
+//! What this means for the plugin from then on:
+//!
+//! - It stays bound when it is activated again, such as for a new latency or other ports.
+//! - Which regions it renders cannot be changed any more: the playback renderer needs the plugin
+//!   itself, which the [`HostedPlugin`] now has. What is in the regions you edit in the document as
+//!   before.
+//! - [`reload`](HostedPlugin::reload) and [`try_clone_offline`](HostedPlugin::try_clone_offline)
+//!   answer with an error, as another instance would not be bound. For an export, load a second
+//!   plugin, bind it, and hand it over with [`ProcessMode::Offline`](tutti_plugin::ProcessMode)
+//!   in its [`HostedConfig`].
+//! - [`save`](HostedPlugin::save) and [`restore`](HostedPlugin::restore) are about the plugin's
+//!   own state. The document you store with its `DocumentController`, beside your project.
+//! - Drop the [`HostedPlugin`] before you take the document apart.
 //!
 //! # Playing the song
 //!

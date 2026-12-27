@@ -8,7 +8,9 @@ use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
 use tutti_midi_receiver::ChannelSettings;
 use tutti_plugin::PluginId;
-use tutti_plugin::{Activation, Capacity, Layout, ProcessMode, Setup, State};
+use tutti_plugin::{
+    Activation, Capacity, Error, ErrorKind, Host, Layout, PluginSource, ProcessMode, Setup, State,
+};
 use tutti_plugin_types::{PortConfig, PortConfigId};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{SampleRate, Semitones};
@@ -325,4 +327,20 @@ pub(crate) fn write_route(is_pushed: bool, is_set: bool) -> WriteRoute {
         (true, true) => WriteRoute::IntoBlock,
         (true, false) => WriteRoute::ByController,
     }
+}
+
+/// What a plugin was loaded from, to load another like it. There is none for a plugin the app
+/// loaded and handed over.
+pub(crate) type Origin = Option<(PluginSource, Host)>;
+
+/// The error of a call that loads another plugin, where there is nothing to load it from.
+pub(crate) fn no_origin_error(call: &str) -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        format!(
+            "{call}: this plugin was loaded by your program and handed over, so another one here \
+             would lack what you did to it, such as binding it to an ARA document: load one, set \
+             it up, and hand it over"
+        ),
+    )
 }

@@ -37,11 +37,11 @@ jobs:
       # A node builds its readers where they name their cells to the graph.
       - run: bash docs/check-readers.sh
       - run: cargo clippy --workspace --all-targets --all-features --locked
-      # The plugin the tests of the plugin node load: cargo builds a library a test only names on request.
-      - run: cargo build -p tutti-nodes-test-plugin --locked
+      # The plugins the tests of the plugin node load: cargo builds a library a test only names on request.
+      - run: cargo build -p tutti-nodes-test-plugin -p tutti-nodes-ara-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       # The allocation gate of the tests is on in a release build too.
-      - run: cargo build -p tutti-nodes-test-plugin --locked --release
+      - run: cargo build -p tutti-nodes-test-plugin -p tutti-nodes-ara-test-plugin --locked --release
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass --release
       # The voice allocation and the MIDI effects are no nodes: they take nothing of the graph, in
       # any dependency.

@@ -11,6 +11,10 @@ keywords = ["audio", "plugin", "clap", "vst3", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
+[features]
+# ARA, for plugins such as pitch editors that read and edit your project's audio: `tutti-plugin`'s feature.
+ara = ["tutti-plugin/ara"]
+
 [package.metadata.tutti]
 # `tutti-graph-node` and `tutti-plugin` need std.
 std-only = true
