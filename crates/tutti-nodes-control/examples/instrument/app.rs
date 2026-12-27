@@ -16,30 +16,30 @@ use tutti_timeline::Transport;
 use tutti_units::{Bpm, Frame, SampleRate};
 
 /// The most notes that ring at once.
-const VOICES: usize = 4;
+const MAX_RINGING_NOTES: usize = 4;
 
 /// A recorded sound.
-type Sound = Vec<f32>;
+type RecordedSound = Vec<f32>;
 
-/// Starts a note of its sound each time `strikes` goes up.
+/// Starts a note of its sound each time `strike_count` goes up.
 struct Instrument {
-    sounds: PlaceSource<Sound>,
-    strikes: Arc<AtomicU32>,
+    sounds: PlaceSource<RecordedSound>,
+    strike_count: Arc<AtomicU32>,
 }
 
 /// One ringing note: which sound it plays, and how far it has played it. It keeps the sound's
 /// place, never the sound.
 #[derive(Clone, Copy)]
-struct Voice {
-    place: usize,
-    position: usize,
+struct RingingNote {
+    sound_place: usize,
+    played_frames: usize,
 }
 
 struct InstrumentProcessor {
-    sounds: PlaceReader<Sound>,
-    strikes: Arc<AtomicU32>,
-    struck: u32,
-    voices: [Option<Voice>; VOICES],
+    sounds: PlaceReader<RecordedSound>,
+    strike_count: Arc<AtomicU32>,
+    seen_strike_count: u32,
+    voices: [Option<RingingNote>; MAX_RINGING_NOTES],
     output: AudioOutput,
 }
 
@@ -48,7 +48,7 @@ impl Node<f32> for Instrument {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
-        let voices = NonZeroUsize::new(VOICES).expect("more than none");
+        let voices = NonZeroUsize::new(MAX_RINGING_NOTES).expect("more than none");
         let sounds = self
             .sounds
             .reader(cx, voices)
@@ -57,9 +57,9 @@ impl Node<f32> for Instrument {
         let output = declaration.audio_output(ChannelMap::MONO);
         let processor = InstrumentProcessor {
             sounds,
-            strikes: Arc::clone(&self.strikes),
-            struck: self.strikes.load(Ordering::Acquire),
-            voices: [None; VOICES],
+            strike_count: Arc::clone(&self.strike_count),
+            seen_strike_count: self.strike_count.load(Ordering::Acquire),
+            voices: [None; MAX_RINGING_NOTES],
             output,
         };
         Ok((declaration, Box::new(processor)))
@@ -73,39 +73,39 @@ impl Node<f32> for Instrument {
 impl Processor<f32> for InstrumentProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         let first = io.output_frame();
-        let strikes = self.strikes.load(Ordering::Acquire);
-        let is_struck = strikes != self.struck;
-        self.struck = strikes;
+        let strikes = self.strike_count.load(Ordering::Acquire);
+        let has_new_strike = strikes != self.seen_strike_count;
+        self.seen_strike_count = strikes;
         let mut output = io.audio_output(self.output);
         let frames = output.plane_mut(0);
         frames.fill(0.0);
         let voices = &mut self.voices;
         self.sounds.read(first, |table| {
             // A note that starts now plays the newest sound.
-            if is_struck && let Some(voice) = voices.iter_mut().find(|voice| voice.is_none()) {
-                *voice = Some(Voice {
-                    place: table.current(),
-                    position: 0,
+            if has_new_strike && let Some(voice) = voices.iter_mut().find(|voice| voice.is_none()) {
+                *voice = Some(RingingNote {
+                    sound_place: table.current(),
+                    played_frames: 0,
                 });
             }
-            for slot in voices.iter_mut() {
-                let Some(voice) = slot else {
+            for voice_slot in voices.iter_mut() {
+                let Some(voice) = voice_slot else {
                     continue;
                 };
                 // A note that started earlier plays the sound it started with.
-                let sound = table.get(voice.place).map_or(&[][..], |sound| sound);
-                let rest = sound.get(voice.position..).unwrap_or_default();
-                for (frame, sample) in frames.iter_mut().zip(rest) {
+                let sound = table.get(voice.sound_place).map_or(&[][..], |sound| sound);
+                let unplayed = sound.get(voice.played_frames..).unwrap_or_default();
+                for (frame, sample) in frames.iter_mut().zip(unplayed) {
                     *frame += sample;
                 }
-                voice.position += frames.len();
-                if voice.position >= sound.len() {
-                    *slot = None;
+                voice.played_frames += frames.len();
+                if voice.played_frames >= sound.len() {
+                    *voice_slot = None;
                 }
             }
         });
         // Every ringing note, on every block: a sound no note rings on may be dropped.
-        let places = self.voices.iter().flatten().map(|voice| voice.place);
+        let places = self.voices.iter().flatten().map(|voice| voice.sound_place);
         self.sounds.report(places);
     }
 }
@@ -115,15 +115,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (mut graph, mut renderer, work_queue) = (parts.graph, parts.renderer, parts.work_queue);
 
     // A constant level each, so that the output says which sounds are ringing.
-    let piano: Arc<Sound> = Arc::new(vec![0.25; 256]);
-    let organ: Arc<Sound> = Arc::new(vec![0.5; 256]);
+    let piano: Arc<RecordedSound> = Arc::new(vec![0.25; 256]);
+    let organ: Arc<RecordedSound> = Arc::new(vec![0.5; 256]);
     let (sounds, replacer) = PlaceSource::new(Arc::clone(&piano));
     let strikes = Arc::new(AtomicU32::new(0));
 
     let key = NodeKey::new(1);
     let node = Instrument {
         sounds,
-        strikes: Arc::clone(&strikes),
+        strike_count: Arc::clone(&strikes),
     };
     graph.add(key, node)?;
     let speaker = NodeKey::new(2);
@@ -142,31 +142,31 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // An app does the background work on threads of its own, with `work_queue.run`. Here it is done
     // between blocks, so that the program does the same every time.
-    let mut play = || {
+    let mut render_block = || {
         work_queue.run_for(Duration::from_millis(1), |_, error| eprintln!("{error}"));
         let mut level = 0.0;
         renderer.render(block, |_, _, planes| level = planes.plane(0)[0]);
         level
     };
-    let strike = || strikes.fetch_add(1, Ordering::Release);
+    let strike_note = || strikes.fetch_add(1, Ordering::Release);
 
-    strike();
-    assert_eq!(play(), 0.25, "a note of the piano");
+    strike_note();
+    assert_eq!(render_block(), 0.25, "a note of the piano");
 
     let number = replacer.set(Arc::clone(&organ));
-    assert_eq!(play(), 0.25, "it rings on");
+    assert_eq!(render_block(), 0.25, "it rings on");
     assert!(replacer.running().generation.has_reached(number));
-    strike();
-    assert_eq!(play(), 0.75, "beside a note of the organ");
+    strike_note();
+    assert_eq!(render_block(), 0.75, "beside a note of the organ");
 
     // The piano's note ends after four blocks. Then the work drops the sound, though the program
     // did nothing for it.
     for _ in 0..8 {
-        play();
+        render_block();
     }
     // Waiting out the queue's shortest pause between two steps.
     std::thread::sleep(Duration::from_millis(20));
-    play();
+    render_block();
     graph.reclaim();
     assert_eq!(Arc::strong_count(&piano), 1, "only the program has it");
     println!("the piano was dropped once its note had ended");

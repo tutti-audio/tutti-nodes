@@ -1,6 +1,6 @@
 //! Reading what your program publishes, and where a node is in a song.
 
-use crate::transport_source::{Source, TransportSource};
+use crate::transport_source::{TransportOrigin, TransportSource};
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
 use tutti_graph_node::{PrepareContext, RunningWriter};
@@ -74,15 +74,15 @@ impl TransportReadings {
 /// ```
 pub struct Published<T> {
     reader: Reader<T>,
-    seen: u64,
+    last_read_seq: u64,
     /// Where to record what is read, for the reader of a setting.
-    running: Option<RunningWriter>,
+    running_record: Option<RunningWriter>,
 }
 
 impl<T> core::fmt::Debug for Published<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Published")
-            .field("seen", &self.seen)
+            .field("seen", &self.last_read_seq)
             .finish_non_exhaustive()
     }
 }
@@ -96,22 +96,22 @@ impl<T: Send + Sync + 'static> Published<T> {
     #[must_use]
     pub fn new(publisher: &Publisher<T>, cx: &mut PrepareContext<'_>) -> Self {
         let mut reader = cx.reader(publisher);
-        let seen = reader.lend().seq();
+        let last_read_seq = reader.lend().seq();
         Self {
             reader,
-            seen,
-            running: None,
+            last_read_seq,
+            running_record: None,
         }
     }
 
     /// A reader of `publisher` that records in `running` what it reads.
-    pub(crate) fn recording(
+    pub(crate) fn with_running_record(
         publisher: &Publisher<T>,
         cx: &mut PrepareContext<'_>,
         running: RunningWriter,
     ) -> Self {
         Self {
-            running: Some(running),
+            running_record: Some(running),
             ..Self::new(publisher, cx)
         }
     }
@@ -152,12 +152,12 @@ impl<T: Send + Sync + 'static> Published<T> {
     pub fn read_new<R>(&mut self, first: Frame, with: impl FnOnce(&T, bool) -> R) -> R {
         let loan = self.reader.lend();
         let seq = loan.seq();
-        let is_new = seq != self.seen;
-        self.seen = seq;
+        let is_new = seq != self.last_read_seq;
+        self.last_read_seq = seq;
         let result = with(&loan, is_new);
         // After `with`: the value is taken once it has been used.
-        if let Some(running) = &mut self.running {
-            running.set(generation(seq), first);
+        if let Some(running) = &mut self.running_record {
+            running.set(generation_of_seq(seq), first);
         }
         result
     }
@@ -212,7 +212,7 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// ```
     pub fn peek_with_generation<R>(&mut self, with: impl FnOnce(&T, Generation) -> R) -> R {
         let loan = self.reader.lend();
-        with(&loan, generation(loan.seq()))
+        with(&loan, generation_of_seq(loan.seq()))
     }
 
     /// Returns whether there is a value to [`read`](Self::read): one published since the last
@@ -224,16 +224,16 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// See [`Published`] for an example.
     pub fn written(&mut self) -> bool {
         let seq = self.reader.lend().seq();
-        seq != self.seen
+        seq != self.last_read_seq
             || self
-                .running
+                .running_record
                 .as_ref()
-                .is_some_and(|running| running.generation() != generation(seq))
+                .is_some_and(|running| running.generation() != generation_of_seq(seq))
     }
 }
 
 /// The [`Generation`] of the publish numbered `seq`.
-pub(crate) fn generation(seq: u64) -> Generation {
+pub(crate) fn generation_of_seq(seq: u64) -> Generation {
     // A generation wraps, and is compared with `has_reached`.
     Generation::new(seq as u32)
 }
@@ -314,33 +314,33 @@ pub struct TransportRateError {
 /// ```
 #[derive(Debug)]
 pub struct SyncedTransport {
-    reading: Reading,
+    reader: TransportReader,
     /// The graph's.
     rate: SampleRate,
     losses: SharedCounterWriter<Losses>,
     /// The end of the block read last, or 0 when none was followed: the frames before it are
     /// rendered.
-    rendered: Frame,
+    rendered_end: Frame,
     /// The changes that come before it.
-    changes: u64,
+    rendered_change_count: u64,
     /// Whether nothing has been read yet, so that the first read is new.
-    is_unread: bool,
+    is_first_read: bool,
 }
 
 /// The transport of a [`TransportSource`] as one processor reads it, and what it read last.
 #[derive(Debug)]
-enum Reading {
+enum TransportReader {
     Published(Published<Transport>),
     Host {
         snapshots: SeqLockReader<HostSnapshot>,
         /// The write of the snapshot `host` was restored from.
-        seen: u64,
+        last_snapshot_seq: u64,
         /// This reader's own, so that nothing changes it while the node reads.
-        host: Box<HostTransport>,
+        restored_transport: Box<HostTransport>,
     },
 }
 
-impl Reading {
+impl TransportReader {
     /// Calls `with` with the transport in force, and whether it is another one than in the last
     /// call.
     fn read<R>(&mut self, first: Frame, with: impl FnOnce(&Transport, bool) -> R) -> R {
@@ -348,38 +348,38 @@ impl Reading {
             Self::Published(published) => published.read_new(first, with),
             Self::Host {
                 snapshots,
-                seen,
-                host,
+                last_snapshot_seq,
+                restored_transport,
             } => {
                 // The host's transport is written before the graph renders, so no write overlaps the
                 // copy. One that did would leave this one in force until the next call.
-                let new = match snapshots.read_once() {
-                    Attempt::Stable(seq, snapshot) if seq != *seen => {
-                        host.restore(&snapshot);
-                        *seen = seq;
+                let is_new_value = match snapshots.read_once() {
+                    Attempt::Stable(seq, snapshot) if seq != *last_snapshot_seq => {
+                        restored_transport.restore(&snapshot);
+                        *last_snapshot_seq = seq;
                         true
                     }
                     _ => false,
                 };
-                with(host.transport(), new)
+                with(restored_transport.transport(), is_new_value)
             }
         }
     }
 
     /// Calls `with` with the transport read last, or with `None` when there is another one since.
-    fn unchanged<R>(&mut self, with: impl FnOnce(Option<&Transport>) -> R) -> R {
+    fn with_unchanged_transport<R>(&mut self, with: impl FnOnce(Option<&Transport>) -> R) -> R {
         match self {
             Self::Published(published) => {
                 let loan = published.reader.lend();
-                with((loan.seq() == published.seen).then_some(&*loan))
+                with((loan.seq() == published.last_read_seq).then_some(&*loan))
             }
             Self::Host {
                 snapshots,
-                seen,
-                host,
+                last_snapshot_seq,
+                restored_transport,
             } => {
-                let same = matches!(snapshots.read_once(), Attempt::Stable(seq, _) if seq == *seen);
-                with(same.then_some(host.transport()))
+                let is_same = matches!(snapshots.read_once(), Attempt::Stable(seq, _) if seq == *last_snapshot_seq);
+                with(is_same.then_some(restored_transport.transport()))
             }
         }
     }
@@ -403,22 +403,22 @@ impl SyncedTransport {
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
         let mut reading = match transport.into().0 {
-            Source::Published {
+            TransportOrigin::Published {
                 publisher,
                 notifiers,
                 ..
             } => {
                 // The node's background work is asked again after each change of the song.
                 notifiers.add(cx.notifier());
-                Reading::Published(Published::new(&publisher, cx))
+                TransportReader::Published(Published::new(&publisher, cx))
             }
-            Source::Host(host) => {
-                let reading = Reading::Host {
+            TransportOrigin::Host(host) => {
+                let reading = TransportReader::Host {
                     snapshots: host.snapshots.clone(),
-                    seen: 0,
-                    host: Box::new(HostTransport::new(host.rate, host.max_block)),
+                    last_snapshot_seq: 0,
+                    restored_transport: Box::new(HostTransport::new(host.rate, host.max_block)),
                 };
-                TransportSource(Source::Host(host)).add_change_notifier(cx.notifier());
+                TransportSource(TransportOrigin::Host(host)).add_change_notifier(cx.notifier());
                 reading
             }
         };
@@ -430,12 +430,12 @@ impl SyncedTransport {
             });
         }
         Ok(Self {
-            reading,
+            reader: reading,
             rate,
             losses,
-            rendered: Frame::ZERO,
-            changes: 0,
-            is_unread: true,
+            rendered_end: Frame::ZERO,
+            rendered_change_count: 0,
+            is_first_read: true,
         })
     }
 
@@ -506,32 +506,32 @@ impl SyncedTransport {
         with: impl FnOnce(Option<&Transport>, bool) -> R,
     ) -> R {
         let Self {
-            reading,
+            reader,
             rate,
             losses,
-            rendered,
-            changes,
-            is_unread,
+            rendered_end,
+            rendered_change_count,
+            is_first_read,
         } = self;
-        reading.read(block.start, |transport, new| {
-            // Taken also when `new`, so that one value is not new twice.
-            let was_unread = std::mem::take(is_unread);
-            let is_new = new || was_unread;
+        reader.read(block.start, |transport, is_new_value| {
+            // Taken also when the value is new, so that one value is not new twice.
+            let was_first_read = std::mem::take(is_first_read);
+            let is_new = is_new_value || was_first_read;
             if transport.sample_rate() != *rate {
-                if new {
+                if is_new_value {
                     losses.add(Losses::refused(1));
                 }
-                *rendered = Frame::ZERO;
+                *rendered_end = Frame::ZERO;
                 return with(None, is_new);
             }
-            if new && *rendered > Frame::ZERO {
-                let late = transport.changes_before(*rendered);
-                losses.add(Losses::lost(late.saturating_sub(*changes)));
+            if is_new_value && *rendered_end > Frame::ZERO {
+                let late = transport.changes_before(*rendered_end);
+                losses.add(Losses::lost(late.saturating_sub(*rendered_change_count)));
             }
             if block.start < block.end {
-                *rendered = block.end;
+                *rendered_end = block.end;
             }
-            *changes = transport.changes_before(*rendered);
+            *rendered_change_count = transport.changes_before(*rendered_end);
             with(Some(transport), is_new)
         })
     }
@@ -551,13 +551,13 @@ impl SyncedTransport {
     /// ```
     pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         let Self {
-            reading,
+            reader,
             rate,
-            rendered,
-            changes,
+            rendered_end,
+            rendered_change_count,
             ..
         } = self;
-        reading.unchanged(|transport| {
+        reader.with_unchanged_transport(|transport| {
             let Some(transport) = transport else {
                 return true;
             };
@@ -565,10 +565,10 @@ impl SyncedTransport {
                 return false;
             }
             let end = first + frames;
-            if transport.changes_before(end) != *changes {
+            if transport.changes_before(end) != *rendered_change_count {
                 return true;
             }
-            *rendered = end;
+            *rendered_end = end;
             false
         })
     }

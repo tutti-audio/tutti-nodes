@@ -11,8 +11,8 @@ use tutti_rt_seqlock::Generation;
 
 use crate::Published;
 use crate::notifier_list::NotifierList;
-use crate::published::generation;
-use crate::running::{NOTHING, later};
+use crate::published::generation_of_seq;
+use crate::running::{NOTHING_RUN_YET, later_running};
 
 /// A value your program can change while a node plays, and ask from when the node has used it.
 ///
@@ -48,33 +48,33 @@ use crate::running::{NOTHING, later};
 /// ```
 pub struct Setting<T, E = Infallible> {
     /// The value set last. Its publish number is the value's [`Generation`].
-    cell: Publisher<T>,
+    publisher: Publisher<T>,
     /// Says whether a new value may replace the present one.
-    check: Option<Check<T, E>>,
+    check: Option<CheckRule<T, E>>,
     /// What each processor runs. A node prepared again has a second processor while the first
     /// still plays.
-    readers: Arc<Mutex<SettingReaders>>,
+    running_readers: Arc<Mutex<RunningReaders>>,
     /// The background work of the nodes that read it.
     notifiers: NotifierList,
 }
 
 /// The rule of a [`Setting`]: called with the new value and the present one.
-type Check<T, E> = Arc<dyn Fn(&T, &T) -> Result<(), E> + Send + Sync>;
+type CheckRule<T, E> = Arc<dyn Fn(&T, &T) -> Result<(), E> + Send + Sync>;
 
-struct SettingReaders {
+struct RunningReaders {
     /// The latest of what processors that are gone ran.
-    past: Running,
-    live: Vec<RunningReader>,
+    earlier_running: Running,
+    live_readers: Vec<RunningReader>,
 }
 
-impl SettingReaders {
+impl RunningReaders {
     /// Keeps what the processors that are gone ran, and forgets them.
-    fn prune(&mut self) {
-        let past = &mut self.past;
-        self.live.retain(|reader| {
+    fn drop_closed_readers(&mut self) {
+        let past = &mut self.earlier_running;
+        self.live_readers.retain(|reader| {
             let is_alive = !reader.is_closed();
             if !is_alive {
-                *past = later(*past, reader.get());
+                *past = later_running(*past, reader.get());
             }
             is_alive
         });
@@ -127,7 +127,7 @@ impl<T: Send + Sync + 'static> Setting<T> {
     /// ```
     #[must_use]
     pub fn new(value: T) -> Self {
-        Self::build(value, None)
+        Self::with_optional_check(value, None)
     }
 
     /// Changes the value, and returns a number to check it with.
@@ -156,26 +156,26 @@ impl<T: Send + Sync + 'static> Setting<T> {
         let mut value = Arc::new(value);
         loop {
             // `publish` does not say what number it gave, so ask for the one that follows.
-            let seq = self.cell.seq();
-            match self.cell.publish_if_seq(seq, value) {
+            let seq = self.publisher.seq();
+            match self.publisher.publish_if_seq(seq, value) {
                 Ok(new) => {
                     self.notifiers.notify();
-                    return generation(new);
+                    return generation_of_seq(new);
                 }
-                Err(back) => value = back,
+                Err(unpublished) => value = unpublished,
             }
         }
     }
 }
 
 impl<T: Send + Sync + 'static, E> Setting<T, E> {
-    fn build(value: T, check: Option<Check<T, E>>) -> Self {
+    fn with_optional_check(value: T, check: Option<CheckRule<T, E>>) -> Self {
         Self {
-            cell: Publisher::new(value),
+            publisher: Publisher::new(value),
             check,
-            readers: Arc::new(Mutex::new(SettingReaders {
-                past: NOTHING,
-                live: Vec::new(),
+            running_readers: Arc::new(Mutex::new(RunningReaders {
+                earlier_running: NOTHING_RUN_YET,
+                live_readers: Vec::new(),
             })),
             notifiers: NotifierList::default(),
         }
@@ -206,7 +206,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         value: T,
         check: impl Fn(&T, &T) -> Result<(), E> + Send + Sync + 'static,
     ) -> Self {
-        Self::build(value, Some(Arc::new(check)))
+        Self::with_optional_check(value, Some(Arc::new(check)))
     }
 
     /// Changes the value if the setting's rule accepts it, as [`set`](Setting::set) does.
@@ -217,7 +217,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     ///
     /// See [`with_check`](Self::with_check) for an example.
     pub fn try_set(&self, value: T) -> Result<Generation, SetError<T, E>> {
-        self.replace(None, value)
+        self.publish_checked(None, value)
     }
 
     /// Changes the value only if the one set last still has the number `seen`.
@@ -247,19 +247,23 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         seen: Generation,
         value: T,
     ) -> Result<Generation, SetError<T, E>> {
-        self.replace(Some(seen), value)
+        self.publish_checked(Some(seen), value)
     }
 
-    fn replace(&self, seen: Option<Generation>, value: T) -> Result<Generation, SetError<T, E>> {
+    fn publish_checked(
+        &self,
+        seen: Option<Generation>,
+        value: T,
+    ) -> Result<Generation, SetError<T, E>> {
         let mut value = Arc::new(value);
         loop {
-            let seq = self.cell.seq();
-            let is_changed = seen.is_some_and(|seen| seen != generation(seq));
+            let seq = self.publisher.seq();
+            let is_set_meanwhile = seen.is_some_and(|seen| seen != generation_of_seq(seq));
             let refusal = match &self.check {
-                Some(check) if !is_changed => check(&value, &self.cell.current()).err(),
+                Some(check) if !is_set_meanwhile => check(&value, &self.publisher.current()).err(),
                 _ => None,
             };
-            if is_changed || refusal.is_some() {
+            if is_set_meanwhile || refusal.is_some() {
                 // Nothing else has this `Arc`, as it was not published.
                 let value = Arc::into_inner(value).expect("a value that was not published");
                 return Err(match refusal {
@@ -268,12 +272,12 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
                 });
             }
             // It fails if another value came in since the check, which is then made again.
-            match self.cell.publish_if_seq(seq, value) {
+            match self.publisher.publish_if_seq(seq, value) {
                 Ok(new) => {
                     self.notifiers.notify();
-                    return Ok(generation(new));
+                    return Ok(generation_of_seq(new));
                 }
-                Err(back) => value = back,
+                Err(unpublished) => value = unpublished,
             }
         }
     }
@@ -283,7 +287,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// See [`set_if_unchanged`](Self::set_if_unchanged) for an example.
     #[must_use]
     pub fn generation(&self) -> Generation {
-        generation(self.cell.seq())
+        generation_of_seq(self.publisher.seq())
     }
 
     /// Returns the value set last, whether or not a processor has taken it.
@@ -304,7 +308,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     where
         T: Clone,
     {
-        T::clone(&self.cell.current())
+        T::clone(&self.publisher.current())
     }
 
     /// Returns the number of the newest value any processor has taken, and the first frame one
@@ -328,10 +332,10 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// ```
     #[must_use]
     pub fn running(&self) -> Running {
-        let mut readers = self.readers.lock();
-        readers.prune();
-        let live = readers.live.iter().map(RunningReader::get);
-        live.fold(readers.past, later)
+        let mut readers = self.running_readers.lock();
+        readers.drop_closed_readers();
+        let live = readers.live_readers.iter().map(RunningReader::get);
+        live.fold(readers.earlier_running, later_running)
     }
 
     /// Returns a processor's side of the setting.
@@ -348,20 +352,20 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     #[must_use]
     pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Published<T> {
         let (writer, reader) = running_gauge();
-        let mut readers = self.readers.lock();
-        readers.prune();
-        readers.live.push(reader);
+        let mut readers = self.running_readers.lock();
+        readers.drop_closed_readers();
+        readers.live_readers.push(reader);
         self.notifiers.add(cx.notifier());
-        Published::recording(&self.cell, cx, writer)
+        Published::with_running_record(&self.publisher, cx, writer)
     }
 }
 
 impl<T, E> Clone for Setting<T, E> {
     fn clone(&self) -> Self {
         Self {
-            cell: self.cell.clone(),
+            publisher: self.publisher.clone(),
             check: self.check.clone(),
-            readers: Arc::clone(&self.readers),
+            running_readers: Arc::clone(&self.running_readers),
             notifiers: self.notifiers.clone(),
         }
     }

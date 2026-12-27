@@ -69,12 +69,12 @@ impl Default for Swap {
 }
 
 /// A response and the generation it was set under.
-struct Issued<R> {
+struct NumberedResponse<R> {
     response: Arc<R>,
     generation: Generation,
 }
 
-impl<R> Clone for Issued<R> {
+impl<R> Clone for NumberedResponse<R> {
     fn clone(&self) -> Self {
         Self {
             response: Arc::clone(&self.response),
@@ -83,42 +83,42 @@ impl<R> Clone for Issued<R> {
     }
 }
 
-/// The states of an [`Offer`]: it leaves the first one once.
-const OPEN: u8 = 0;
-const TAKEN: u8 = 1;
-const WITHDRAWN: u8 = 2;
+/// The states of an [`OfferedResponse`]: it leaves the first one once.
+const OFFER_OPEN: u8 = 0;
+const OFFER_TAKEN: u8 = 1;
+const OFFER_WITHDRAWN: u8 = 2;
 
 /// A response the processor may move to. Either the processor takes it or the handle withdraws
 /// it for a newer one, whichever comes first, so the handle knows which responses the processor
 /// can still read.
-struct Offer<R> {
-    issued: Issued<R>,
+struct OfferedResponse<R> {
+    numbered: NumberedResponse<R>,
     state: AtomicU8,
 }
 
-impl<R> Offer<R> {
-    fn new(issued: Issued<R>) -> Self {
+impl<R> OfferedResponse<R> {
+    fn new(numbered: NumberedResponse<R>) -> Self {
         Self {
-            issued,
-            state: AtomicU8::new(OPEN),
+            numbered,
+            state: AtomicU8::new(OFFER_OPEN),
         }
     }
 
     /// Whether the offer is the processor's, taken now or before.
-    fn take(&self) -> bool {
-        self.settle(TAKEN)
+    fn take_offer(&self) -> bool {
+        self.set_offer_state(OFFER_TAKEN)
     }
 
     /// Whether the offer is withdrawn: the processor has not taken it and never will.
-    fn withdraw(&self) -> bool {
-        self.settle(WITHDRAWN)
+    fn withdraw_offer(&self) -> bool {
+        self.set_offer_state(OFFER_WITHDRAWN)
     }
 
     /// The state alone is shared by it; the response reached both sides with the publication.
-    fn settle(&self, to: u8) -> bool {
+    fn set_offer_state(&self, to: u8) -> bool {
         match self
             .state
-            .compare_exchange(OPEN, to, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(OFFER_OPEN, to, Ordering::AcqRel, Ordering::Acquire)
         {
             Ok(_) => true,
             Err(found) => found == to,
@@ -130,27 +130,27 @@ impl<R> Offer<R> {
 /// keeps none.
 ///
 /// The processor is on `current`, or on `next` once it has taken it.
-struct Published<R> {
+struct PublishedResponses<R> {
     /// The response a fade to `current` goes from, while one may be under way.
     outgoing: Option<Arc<R>>,
-    current: Issued<R>,
-    next: Option<Offer<R>>,
+    current: NumberedResponse<R>,
+    next: Option<OfferedResponse<R>>,
 }
 
-impl<R> Published<R> {
+impl<R> PublishedResponses<R> {
     /// The response set last.
-    fn newest(&self) -> &Issued<R> {
+    fn newest_response(&self) -> &NumberedResponse<R> {
         self.next
             .as_ref()
-            .map_or(&self.current, |offer| &offer.issued)
+            .map_or(&self.current, |offer| &offer.numbered)
     }
 
     /// What a runner on the response of generation `on` reads: the response it is on, and the one
     /// a fade to it goes from (the same one where no fade can be under way).
-    fn responses(&self, on: Generation) -> (&R, &R) {
+    fn fade_ends(&self, on: Generation) -> (&R, &R) {
         match &self.next {
-            Some(offer) if offer.issued.generation == on => {
-                (&offer.issued.response, &self.current.response)
+            Some(offer) if offer.numbered.generation == on => {
+                (&offer.numbered.response, &self.current.response)
             }
             _ => {
                 let current = &self.current.response;
@@ -223,12 +223,12 @@ pub struct RefusedResponse<R: fmt::Debug> {
 /// Between those it keeps at most three: the two of a fade and the one waiting. A block running at
 /// the same time may keep one more, until the next such call or `Graph::reclaim` of `tutti-graph`.
 pub struct ResponseHandle<R: Response> {
-    publisher: Publisher<Published<R>>,
+    publisher: Publisher<PublishedResponses<R>>,
     applied: Gauge<Generation>,
-    record: Arc<Mutex<Record>>,
+    slot_running: Arc<Mutex<SlotRunning>>,
     /// The generation of the response set last. It is locked while a response is published, which
     /// builds on the one published before. The audio thread never takes the lock.
-    issued: Arc<Mutex<Generation>>,
+    last_set_number: Arc<Mutex<Generation>>,
     limits: Limits,
 }
 
@@ -237,8 +237,8 @@ impl<R: Response> Clone for ResponseHandle<R> {
         Self {
             publisher: self.publisher.clone(),
             applied: self.applied.clone(),
-            record: Arc::clone(&self.record),
-            issued: Arc::clone(&self.issued),
+            slot_running: Arc::clone(&self.slot_running),
+            last_set_number: Arc::clone(&self.last_set_number),
             limits: self.limits,
         }
     }
@@ -246,7 +246,7 @@ impl<R: Response> Clone for ResponseHandle<R> {
 
 impl<R: Response> fmt::Debug for ResponseHandle<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let issued = *self.lock_issued();
+        let issued = *self.lock_last_set_number();
         f.debug_struct("ResponseHandle")
             .field("issued", &issued)
             .field("applied", &self.applied.get())
@@ -255,8 +255,8 @@ impl<R: Response> fmt::Debug for ResponseHandle<R> {
 }
 
 impl<R: Response> ResponseHandle<R> {
-    fn lock_issued(&self) -> MutexGuard<'_, Generation> {
-        let issued = self.issued.lock();
+    fn lock_last_set_number(&self) -> MutexGuard<'_, Generation> {
+        let issued = self.last_set_number.lock();
         // Loom has a lock of its own, which can be poisoned like std's.
         #[cfg(loom)]
         let issued = issued.unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -277,20 +277,22 @@ impl<R: Response> ResponseHandle<R> {
         if let Err(reason) = response.check(&self.limits) {
             return Err(RefusedResponse { response, reason });
         }
-        let mut issued = self.lock_issued();
+        let mut issued = self.lock_last_set_number();
         let generation = Generation::new(issued.get().wrapping_add(1));
         let published = self.publisher.current();
         let (outgoing, current) = match &published.next {
-            Some(offer) if !offer.withdraw() => (Some(&published.current.response), &offer.issued),
+            Some(offer) if !offer.withdraw_offer() => {
+                (Some(&published.current.response), &offer.numbered)
+            }
             _ => (published.outgoing.as_ref(), &published.current),
         };
         // The processor moves on from `current` through the offer published here and no other. So
         // once it has applied `current` it is at rest there, and no fade reads the one before.
-        let at_rest = self.applied.get().has_reached(current.generation);
-        self.publisher.publish(Published {
-            outgoing: outgoing.filter(|_| !at_rest).cloned(),
+        let is_current_applied = self.applied.get().has_reached(current.generation);
+        self.publisher.publish(PublishedResponses {
+            outgoing: outgoing.filter(|_| !is_current_applied).cloned(),
             current: current.clone(),
-            next: Some(Offer::new(Issued {
+            next: Some(OfferedResponse::new(NumberedResponse {
                 response: Arc::new(response),
                 generation,
             })),
@@ -312,28 +314,28 @@ impl<R: Response> ResponseHandle<R> {
     #[must_use]
     pub fn running(&self) -> Running {
         // Held until the release is published, so that no `set` comes between.
-        let issued = self.lock_issued();
+        let issued = self.lock_last_set_number();
         if self.applied.get().has_reached(*issued) {
-            self.release_earlier();
+            self.release_earlier_responses();
         }
-        let record = self.record.lock();
+        let record = self.slot_running.lock();
         // Loom has a lock of its own, which can be poisoned like std's.
         #[cfg(loom)]
         let record = record.unwrap_or_else(std::sync::PoisonError::into_inner);
-        record.get()
+        record.latest_running()
     }
 
     /// Publishes the response in force alone, under its generation, so that the cell stops keeping
     /// the ones before. The caller has the lock and has seen it applied: no fade reads another any
     /// more. The generation is the same, so no processor wakes for it.
-    fn release_earlier(&self) {
+    fn release_earlier_responses(&self) {
         let published = self.publisher.current();
         if published.outgoing.is_none() && published.next.is_none() {
             return;
         }
-        self.publisher.publish(Published {
+        self.publisher.publish(PublishedResponses {
             outgoing: None,
-            current: published.newest().clone(),
+            current: published.newest_response().clone(),
             next: None,
         });
     }
@@ -359,7 +361,7 @@ impl<R: Response> ResponseHandle<R> {
     /// ```
     #[must_use]
     pub fn current(&self) -> Arc<R> {
-        Arc::clone(&self.publisher.current().newest().response)
+        Arc::clone(&self.publisher.current().newest_response().response)
     }
 }
 
@@ -444,9 +446,9 @@ impl<R: Response> ResponseHandle<R> {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct ResponseSlot<R: Response> {
-    publisher: Publisher<Published<R>>,
+    publisher: Publisher<PublishedResponses<R>>,
     applied: Gauge<Generation>,
-    record: Arc<Mutex<Record>>,
+    slot_running: Arc<Mutex<SlotRunning>>,
     limits: Limits,
     swap: Swap,
 }
@@ -481,9 +483,9 @@ impl<R: Response> ResponseSlot<R> {
             width,
             latency: response.declared_latency(),
         };
-        let publisher = Publisher::new(Published {
+        let publisher = Publisher::new(PublishedResponses {
             outgoing: None,
-            current: Issued {
+            current: NumberedResponse {
                 response: Arc::new(response),
                 generation: Generation::new(0),
             },
@@ -491,18 +493,18 @@ impl<R: Response> ResponseSlot<R> {
         });
         // Each processor reopens the writer.
         let (_, applied) = gauge(Generation::new(0));
-        let record = Arc::new(Mutex::new(Record::default()));
+        let record = Arc::new(Mutex::new(SlotRunning::default()));
         let handle = ResponseHandle {
             publisher: publisher.clone(),
             applied: applied.clone(),
-            record: Arc::clone(&record),
-            issued: Arc::new(Mutex::new(Generation::new(0))),
+            slot_running: Arc::clone(&record),
+            last_set_number: Arc::new(Mutex::new(Generation::new(0))),
             limits,
         };
         let slot = Self {
             publisher,
             applied,
-            record,
+            slot_running: record,
             limits,
             swap,
         };
@@ -515,8 +517,8 @@ impl<R: Response> ResponseSlot<R> {
         self.limits.latency
     }
 
-    fn lock_record(&self) -> MutexGuard<'_, Record> {
-        let record = self.record.lock();
+    fn lock_slot_running(&self) -> MutexGuard<'_, SlotRunning> {
+        let record = self.slot_running.lock();
         // Loom has a lock of its own, which can be poisoned like std's.
         #[cfg(loom)]
         let record = record.unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -545,72 +547,72 @@ impl<R: Response> ResponseSlot<R> {
         let mut reader = cx.reader(&self.publisher);
         let loan = reader.lend();
         // An offer withdrawn here is replaced by a newer one, which the first block then takes.
-        let on = match &loan.next {
-            Some(offer) if offer.take() => &offer.issued,
+        let start_response = match &loan.next {
+            Some(offer) if offer.take_offer() => &offer.numbered,
             _ => &loan.current,
         };
-        let (state, _) = on
+        let (state, _) = start_response
             .response
             .runner(self.limits.width, config.sample_rate(), self.swap.longest)
             .map_err(PrepareError::failed)?;
-        let on = on.generation;
+        let response_number = start_response.generation;
         drop(loan);
-        let running = self.lock_record().replace();
-        applied.set(on);
+        let running_writer = self.lock_slot_running().new_running_writer();
+        applied.set(response_number);
         Ok(ResponseRunner {
             reader,
             applied,
-            running,
+            running: running_writer,
             state,
-            on,
+            response_number,
             fade: self.swap.fade.to_samples(config.sample_rate()),
-            quiet: usize::MAX,
+            silent_input_frames: usize::MAX,
         })
     }
 }
 
-/// What the processors of one slot have played: the record of the present one, and what was
-/// last in those before.
+/// What the processors of one slot run: the reading of the present one, and the latest of those
+/// before.
 #[derive(Debug)]
-struct Record {
-    past: Running,
-    live: Option<RunningReader>,
+struct SlotRunning {
+    earlier_running: Running,
+    live_reader: Option<RunningReader>,
 }
 
-impl Default for Record {
+impl Default for SlotRunning {
     fn default() -> Self {
         Self {
-            past: Running {
+            earlier_running: Running {
                 generation: Generation::new(0),
                 since: Frame::ZERO,
             },
-            live: None,
+            live_reader: None,
         }
     }
 }
 
-impl Record {
-    fn get(&self) -> Running {
-        let live = self.live.as_ref().map(RunningReader::get);
+impl SlotRunning {
+    fn latest_running(&self) -> Running {
+        let live = self.live_reader.as_ref().map(RunningReader::get);
         // One that has set nothing yet reads as the response numbered 0, which is never later.
         match live {
-            Some(live) if live.generation != self.past.generation => {
-                if live.generation.has_reached(self.past.generation) {
+            Some(live) if live.generation != self.earlier_running.generation => {
+                if live.generation.has_reached(self.earlier_running.generation) {
                     live
                 } else {
-                    self.past
+                    self.earlier_running
                 }
             }
-            Some(live) if live.since < self.past.since => live,
-            _ => self.past,
+            Some(live) if live.since < self.earlier_running.since => live,
+            _ => self.earlier_running,
         }
     }
 
-    /// Returns the writer of a new processor's record.
-    fn replace(&mut self) -> RunningWriter {
-        self.past = self.get();
+    /// Returns the writer by which a new processor says what it runs.
+    fn new_running_writer(&mut self) -> RunningWriter {
+        self.earlier_running = self.latest_running();
         let (writer, reader) = running_gauge();
-        self.live = Some(reader);
+        self.live_reader = Some(reader);
         writer
     }
 }
@@ -621,23 +623,23 @@ impl Record {
 /// [`Processor::wakes`](tutti_graph_node::Processor::wakes). Neither allocates, locks or frees. See
 /// [`ResponseSlot`] for an example.
 pub struct ResponseRunner<R: Response> {
-    reader: Reader<Published<R>>,
+    reader: Reader<PublishedResponses<R>>,
     applied: GaugeWriter<Generation>,
     running: RunningWriter,
     state: R::Runner,
     /// The generation of the response the runner is on, or fades to.
-    on: Generation,
+    response_number: Generation,
     fade: Samples,
     /// The frames of exact silence the runner has been given since its last sound, at most; all
     /// of them when it has had none since it was made or reset.
-    quiet: usize,
+    silent_input_frames: usize,
 }
 
 impl<R: Response> fmt::Debug for ResponseRunner<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResponseRunner")
-            .field("on", &self.on)
-            .field("quiet", &self.quiet)
+            .field("on", &self.response_number)
+            .field("quiet", &self.silent_input_frames)
             .finish_non_exhaustive()
     }
 }
@@ -658,16 +660,16 @@ impl<R: Response> ResponseRunner<R> {
         block: impl FnOnce(&mut Lent<'_, R>) -> T,
     ) -> T {
         let loan = self.reader.lend();
-        let published: &Published<R> = &loan;
-        let (mut current, mut outgoing) = published.responses(self.on);
+        let published: &PublishedResponses<R> = &loan;
+        let (mut current, mut outgoing) = published.fade_ends(self.response_number);
         if !skipped.is_zero() {
             // The responses are the ones the runner is on, so it takes them.
             let moved = current.advance(&mut self.state, outgoing, skipped);
             debug_assert!(moved.is_ok());
-            self.quiet = self.quiet.saturating_add(skipped.get());
+            self.silent_input_frames = self.silent_input_frames.saturating_add(skipped.get());
         }
         if let Some(offer) = &published.next
-            && offer.issued.generation != self.on
+            && offer.numbered.generation != self.response_number
         {
             // Once the response the runner is on has rung out, what is left of the sound before is
             // under the idle floor: the new one starts from silence, with no fade. That is what a
@@ -675,19 +677,19 @@ impl<R: Response> ResponseRunner<R> {
             // silence does the same.
             let rung_out = ring_out(&self.state, current, outgoing, Idle::FLOOR)
                 .samples()
-                .map_or(self.quiet == usize::MAX, |tail| {
-                    self.quiet >= tail.get().max(1)
+                .map_or(self.silent_input_frames == usize::MAX, |tail| {
+                    self.silent_input_frames >= tail.get().max(1)
                 });
             // A fade carries two responses, so the next one starts when it has ended.
-            if (rung_out || !R::is_fading(&self.state)) && offer.take() {
+            if (rung_out || !R::is_fading(&self.state)) && offer.take_offer() {
                 let frames = if rung_out {
                     R::reset(&mut self.state);
                     Samples::ZERO
                 } else {
                     self.fade
                 };
-                self.on = offer.issued.generation;
-                (current, outgoing) = published.responses(self.on);
+                self.response_number = offer.numbered.generation;
+                (current, outgoing) = published.fade_ends(self.response_number);
                 // The handle checked the response, and no fade is under way: nothing else refuses.
                 let taken = current.fade_to(&mut self.state, frames);
                 debug_assert!(taken.is_ok());
@@ -697,12 +699,12 @@ impl<R: Response> ResponseRunner<R> {
             current,
             outgoing,
             state: &mut self.state,
-            quiet: &mut self.quiet,
+            quiet: &mut self.silent_input_frames,
         });
         if !R::is_fading(&self.state) {
             // Before the gauge, so that who sees it applied sees since when too.
-            self.running.set(self.on, first);
-            self.applied.set(self.on);
+            self.running.set(self.response_number, first);
+            self.applied.set(self.response_number);
         }
         out
     }
@@ -711,7 +713,7 @@ impl<R: Response> ResponseRunner<R> {
     ///
     /// See [`ResponseSlot`] for an example.
     pub fn wakes(&mut self) -> bool {
-        self.reader.lend().newest().generation != self.on
+        self.reader.lend().newest_response().generation != self.response_number
     }
 
     /// Forgets all past input, and ends any fade on the new response.
@@ -719,7 +721,7 @@ impl<R: Response> ResponseRunner<R> {
     /// See [`ResponseSlot`] for where a runner lives.
     pub fn reset(&mut self) {
         R::reset(&mut self.state);
-        self.quiet = usize::MAX;
+        self.silent_input_frames = usize::MAX;
     }
 }
 
