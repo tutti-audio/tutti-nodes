@@ -5,6 +5,8 @@ use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
 use tutti_timeline::{HostPosition, HostSnapshot, HostTransport, Transport};
 use tutti_units::{Frame, SampleRate, Samples};
 
+use crate::transport_publisher::TransportNotifiers;
+
 /// Where a synced node gets its transport: from your program, or from a plugin host.
 ///
 /// Your program changes the song through a [`TransportPublisher`](crate::TransportPublisher). One
@@ -41,7 +43,10 @@ pub struct TransportSource(pub(crate) Source);
 
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
-    Published(Publisher<Transport>),
+    Published {
+        publisher: Publisher<Transport>,
+        notifiers: TransportNotifiers,
+    },
     Host(HostSource),
 }
 
@@ -56,7 +61,10 @@ pub(crate) struct HostSource {
 
 impl From<Publisher<Transport>> for TransportSource {
     fn from(publisher: Publisher<Transport>) -> Self {
-        Self(Source::Published(publisher))
+        Self(Source::Published {
+            publisher,
+            notifiers: TransportNotifiers::default(),
+        })
     }
 }
 
