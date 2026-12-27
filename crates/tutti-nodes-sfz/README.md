@@ -35,7 +35,7 @@ use tutti_nodes_sfz::tutti_ump::{Address, Group, Message, Ump};
 use tutti_nodes_sfz::tutti_units::Frame;
 use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
 
-/// Where the recordings are: here nowhere. The crate page reads them from a folder.
+/// Where the recordings are: here nowhere. The crate page opens them by a path.
 struct NoFiles;
 
 impl SampleSource for NoFiles {
@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-sfz/src/lib.rs) loads recordings from a folder, streams them from disk and adds the file's effects. Build it with `cargo doc --open -p tutti-nodes-sfz`. How the SFZ format is read is documented in [tutti-sfz](https://github.com/tutti-audio/tutti-sfz).
+The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-sfz/src/lib.rs) opens an instrument by its path, streams them from disk and adds the file's effects. Build it with `cargo doc --open -p tutti-nodes-sfz`. How the SFZ format is read is documented in [tutti-sfz](https://github.com/tutti-audio/tutti-sfz).
 
 No recording format is on by default: turn on `decode-wav`, `decode-aiff`, `decode-flac`, `decode-vorbis` or `decode-mp3`. The optional `serde` feature saves and loads the node's settings. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
 

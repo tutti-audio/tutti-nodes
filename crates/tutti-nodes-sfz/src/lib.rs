@@ -84,27 +84,24 @@
 //!
 //! # Loading your own files
 //!
-//! Load off the audio thread, from text parsed with `tutti-sfz-file`. A
-//! [`Folder`](tutti_sfz::Folder) is the folder an instrument's file is in: it gives the parser the
-//! text of each `#include` and the loader its recordings. A name in the file can lead out of the
-//! folder, so read what `Folder` says before you open an instrument from a stranger. Turn on the
-//! feature for the file type, such as `decode-wav`:
+//! Open the instrument by the path of its `.sfz` file, off the audio thread. Turn on the feature
+//! for the file type of its recordings, such as `decode-wav`:
 //!
 //! ```no_run
-//! use tutti_nodes_sfz::{LoadSfz, LoadedSfz};
-//! use tutti_nodes_sfz::tutti_sfz::Folder;
-//! use tutti_nodes_sfz::tutti_sfz_file::Limits;
+//! use tutti_nodes_sfz::LoadSfz;
 //!
-//! fn load(path: &str) -> Result<std::sync::Arc<LoadedSfz<f32>>, Box<dyn std::error::Error>> {
-//!     let mut folder = Folder::new(path);
-//!     let text = std::fs::read(folder.path().join("piano.sfz"))?;
-//!     let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(&text, &mut folder, &Limits::default())?;
-//!     let loaded = LoadSfz::new(sfz, folder).run()?;
-//!     // A region whose recording could not be had or decoded is left out, and listed here.
-//!     println!("{:?}", loaded.bank().skipped());
-//!     Ok(loaded)
-//! }
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let loaded = LoadSfz::<f32, _>::open("instruments/piano/piano.sfz")?.run()?;
+//! // A region whose recording could not be read or decoded is left out, and listed here.
+//! println!("{:?}", loaded.bank().skipped());
+//! # Ok(())
+//! # }
 //! ```
+//!
+//! An instrument can name any file the program may read, so read what
+//! [`SampleDir`](tutti_sfz::SampleDir) says before you open one from a stranger. One that is not on
+//! disk, such as in an archive, is loaded with [`LoadSfz::new`] from text you parse and a
+//! [`SampleSource`](tutti_sfz::SampleSource) of yours.
 //!
 //! One loaded instrument is shared by every node that plays it.
 //!

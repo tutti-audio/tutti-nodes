@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `LoadSfz::open` loads an instrument by the path of its `.sfz` file. **Breaking:** `tutti_sfz::Folder` is `tutti_sfz::SampleDir`.
 - **Breaking:** `SfzHandle` is `SfzControls`.
 - **Breaking:** what the node has lost is read by `SfzControls::losses`, an `SfzLosses`; `SfzReadings` keeps `sounding` alone. `missing` is in `Samples`, and `transport_losses` is `transport`.
 - `SfzControls` is `Clone`, and every method takes `&self`: a clone controls the same node. **Breaking:** `loaded()` returns the `Arc` by value.

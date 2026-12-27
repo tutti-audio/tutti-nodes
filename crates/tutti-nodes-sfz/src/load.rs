@@ -2,18 +2,24 @@
 
 use core::fmt;
 use core::ops::ControlFlow;
+use std::path::Path;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
 use tutti_sfz::StreamSettings;
 use tutti_sfz::io::{Read, Seek};
-use tutti_sfz::{BandLimitError, Bank, BankError, BankLoader, SampleSource, SincTables};
+use tutti_sfz::{
+    BandLimitError, Bank, BankError, BankLoader, OpenError, SampleDir, SampleSource, SincTables,
+};
 use tutti_sfz_file::RegionIndex;
 use tutti_sfz_file::Sfz;
 
 use crate::effects::EffectPlan;
 
 /// The loading of an SFZ instrument: its parsed text and where its recordings come from.
+///
+/// [`open`](Self::open) starts one from the path of an `.sfz` file, and [`new`](Self::new) from
+/// text you have parsed and a source of your own.
 ///
 /// [`run`](Self::run) does it all at once. [`step`](Self::step) does it a piece at a time, to show
 /// progress or give up midway. Nothing is read until then. Run it where it may block and allocate,
@@ -86,12 +92,41 @@ pub enum LoadError {
     Sinc(#[from] BandLimitError),
 }
 
+impl<F: Float> LoadSfz<F, SampleDir> {
+    /// Reads the `.sfz` file at `path`, and creates a load of it with the recordings of its
+    /// directory.
+    ///
+    /// The text is read now and no recording yet. **An instrument from a stranger can name any file
+    /// the program may read**, as [`SampleDir`] says. Turn on the feature of the recordings' format,
+    /// such as `decode-wav`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`OpenError`] if the file cannot be read or its text cannot be parsed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode};
+    ///
+    /// let loaded = LoadSfz::<f32, _>::open("instruments/piano/piano.sfz")?.run()?;
+    /// let (node, controls) = SfzNode::new(loaded, SfzConfig::default());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, OpenError> {
+        Ok(Self::from_loader(BankLoader::open(path)?))
+    }
+}
+
 impl<F: Float, S: SampleSource> LoadSfz<F, S> {
     /// Creates a load of `sfz`, whose sample files `samples` gives.
     ///
     /// See [`LoadSfz`] for an example.
     pub fn new(sfz: Sfz, samples: S) -> Self {
-        let loader = BankLoader::new(sfz, samples);
+        Self::from_loader(BankLoader::new(sfz, samples))
+    }
+
+    fn from_loader(loader: BankLoader<S>) -> Self {
         Self {
             files: loader.files(),
             loader: Some(loader),

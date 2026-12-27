@@ -51,6 +51,24 @@ fn value(value: f64) -> Normalized {
 }
 
 #[test]
+fn an_instrument_opened_by_its_path_sounds_the_recording_beside_it() {
+    let dir = std::env::temp_dir().join(format!("tutti-nodes-sfz-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let recording = wav(std::iter::repeat_n(0.5, 4800));
+    std::fs::write(dir.join("tone.wav"), recording).expect("a recording");
+    let text = "<region> sample=tone.wav key=60 amp_veltrack=0";
+    std::fs::write(dir.join("tone.sfz"), text).expect("a text");
+    let load = LoadSfz::<f64, _>::open(dir.join("tone.sfz")).expect("a load");
+    assert_eq!(load.files(), 1);
+    let opened = load.run().expect("an instrument");
+    std::fs::remove_dir_all(&dir).expect("removed");
+
+    let mut rig = rig("");
+    rig.controls.set(opened);
+    near(after(&mut rig, &[on(0, 60)]), level(0.5));
+}
+
+#[test]
 fn a_sounding_note_keeps_its_file_and_a_new_note_takes_the_new_one() {
     let mut rig = rig(&tone(5, 60, ""));
     let first = rig.controls.loaded();

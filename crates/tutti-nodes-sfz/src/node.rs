@@ -756,7 +756,7 @@ impl<F: Float> SfzControls<F> {
     /// Returns the number of the last instrument the node has taken for its new notes, and the first
     /// frame it did.
     ///
-    /// A instrument is running once [`running().generation`](Running::generation)
+    /// An instrument is running once [`running().generation`](Running::generation)
     /// [has reached](Generation::has_reached) what its [`set`](Self::set) returned, from
     /// [`since`](Running::since): the first frame of the first block that ran with it. No instrument
     /// is running before a block has, also one the node was prepared with. One that a newer `set`
