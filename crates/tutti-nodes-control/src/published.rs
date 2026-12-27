@@ -406,6 +406,7 @@ impl SyncedTransport {
             Source::Published {
                 publisher,
                 notifiers,
+                ..
             } => {
                 // The node's background work is asked again after each change of the song.
                 notifiers.add(cx.notifier());

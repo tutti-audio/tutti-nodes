@@ -696,3 +696,28 @@ fn a_command_on_the_next_frame_is_not_ended_and_still_moves() {
         CommandResult::Applied { frame }
     );
 }
+
+/// A node asks how many moves it must be ready for: a seek kept from the nodes while the graph is
+/// committed is still one.
+#[test]
+fn a_move_kept_back_during_a_commit_is_still_counted() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let seek = Command::Seek {
+        to: Beat::new(8.0),
+        at: At::NextBlock,
+    };
+    transport.command(seek, Frame::ZERO).unwrap();
+    let commit = || {
+        assert!(source.current().next_change().is_none(), "kept back");
+        assert_eq!(source.locates().get(), 1);
+        Ok::<(), Infallible>(())
+    };
+    transport
+        .change_latency(Samples::new(600), || Frame::ZERO, commit)
+        .unwrap();
+    assert_eq!(source.locates().get(), 1);
+    // The count follows what is taken back afterwards.
+    let _ = transport.cancel_if(Frame::ZERO, |_, _| true);
+    assert_eq!(source.locates().get(), 0);
+}

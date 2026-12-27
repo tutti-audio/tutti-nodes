@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use arc_lend::{Publisher, Reader};
 use tutti_graph_node::tutti_rt_notify::Notifier;
+use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
 use tutti_timeline::{HostPosition, HostSnapshot, HostTransport, Locates, Transport};
 use tutti_units::{Frame, SampleRate, Samples};
@@ -105,8 +106,7 @@ impl TransportSource {
     ///
     /// For a node's [`Readiness`](tutti_graph_node::Readiness): a node that has read for this
     /// count is ready for every move that was given. A seek at a beat while the song is stopped
-    /// has no frame yet and is not counted, and neither are the commands that
-    /// [`change_latency`](crate::TransportPublisher::change_latency) keeps back while it commits.
+    /// has no frame yet and is not counted.
     ///
     /// It allocates or takes a lock, so do not call it on the audio thread.
     ///
@@ -136,13 +136,13 @@ impl TransportSource {
     /// ```
     #[must_use]
     pub fn locates(&self) -> Locates {
-        let current = self.current();
-        let mut last: &Transport = &current;
-        while let Some((_, next)) = last.next_change() {
-            last = next;
-        }
-        // Counts only grow, so the last change has the highest.
-        last.locates()
+        // Held over the read, so that commands are not kept or given back during it.
+        let kept = match &self.0 {
+            Source::Published { kept_moves, .. } => Some(kept_moves.lock()),
+            Source::Host(_) => None,
+        };
+        let given = moves(&self.current());
+        Locates::new(kept.map_or(0, |kept| *kept).max(given.get()))
     }
 
     /// Has `notifier` notified after each change of the song.
@@ -184,6 +184,10 @@ pub(crate) enum Source {
     Published {
         publisher: Publisher<Transport>,
         notifiers: NotifierList,
+        /// The moves of the commands kept from `publisher` while a graph is committed, or 0.
+        /// Locked over each publish that keeps or gives back commands, so that no reader sees
+        /// fewer moves than were given. No audio thread takes it.
+        kept_moves: Arc<Mutex<u64>>,
     },
     Host(HostSource),
 }
@@ -202,11 +206,22 @@ pub(crate) struct HostSource {
     id: Arc<()>,
 }
 
+/// The count of moves that `transport` and the changes queued after it show.
+pub(crate) fn moves(transport: &Transport) -> Locates {
+    let mut last = transport;
+    while let Some((_, next)) = last.next_change() {
+        last = next;
+    }
+    // Counts only grow, so the last change has the highest.
+    last.locates()
+}
+
 impl From<Publisher<Transport>> for TransportSource {
     fn from(publisher: Publisher<Transport>) -> Self {
         Self(Source::Published {
             publisher,
             notifiers: NotifierList::default(),
+            kept_moves: Arc::default(),
         })
     }
 }

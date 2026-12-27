@@ -1,9 +1,11 @@
 //! The song's transport as your program changes it and the synced nodes read it.
 
 use core::fmt;
+use std::sync::Arc;
 
 use arc_lend::Publisher;
 use tutti_graph_node::tutti_rt_notify::Notifier;
+use tutti_rt_lock::Mutex;
 use tutti_timeline::{
     Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
 };
@@ -11,7 +13,7 @@ use tutti_units::{Frame, Samples};
 
 use crate::TransportSource;
 use crate::notifier_list::NotifierList;
-use crate::transport_source::Source;
+use crate::transport_source::{Source, moves};
 
 /// How long the past is kept unless [`Machine::set_history_length`] says otherwise, in seconds:
 /// longer than any sound card is behind.
@@ -92,6 +94,8 @@ pub struct TransportPublisher {
     latency: Samples,
     lower_latency: Option<LowerLatency>,
     notifiers: NotifierList,
+    /// As in [`Source::Published`].
+    kept_moves: Arc<Mutex<u64>>,
 }
 
 impl TransportPublisher {
@@ -114,6 +118,7 @@ impl TransportPublisher {
             latency: Samples::ZERO,
             lower_latency: None,
             notifiers: NotifierList::default(),
+            kept_moves: Arc::default(),
         }
     }
 
@@ -125,6 +130,7 @@ impl TransportPublisher {
         TransportSource(Source::Published {
             publisher: self.published.clone(),
             notifiers: self.notifiers.clone(),
+            kept_moves: Arc::clone(&self.kept_moves),
         })
     }
 
@@ -369,6 +375,8 @@ impl TransportPublisher {
         if let Some(held) = &held
             && *self.published.current() != *held.transport()
         {
+            let mut kept_moves = self.kept_moves.lock();
+            *kept_moves = moves(&self.published.current()).get();
             self.published.publish(held.transport().clone());
         }
         let committed = commit();
@@ -381,6 +389,7 @@ impl TransportPublisher {
         let released = held.map(|held| held.release(after + self.latency));
         if released.is_some() {
             self.publish_if_changed();
+            *self.kept_moves.lock() = 0;
         }
         committed
     }
