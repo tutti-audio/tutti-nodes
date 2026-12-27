@@ -106,7 +106,7 @@ impl TransportSource {
     /// For a node's [`Readiness`](tutti_graph_node::Readiness): a node that has read for this
     /// count is ready for every move that was given. A seek at a beat while the song is stopped
     /// has no frame yet and is not counted, and neither are the commands that
-    /// [`change_latency`](crate::TransportPublisher::change_latency) holds back while it commits.
+    /// [`change_latency`](crate::TransportPublisher::change_latency) keeps back while it commits.
     ///
     /// It allocates or takes a lock, so do not call it on the audio thread.
     ///

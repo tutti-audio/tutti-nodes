@@ -222,7 +222,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// Changes the value only if the one set last still has the number `seen`.
     ///
     /// Use it to write what a file restores while your program also writes: note
-    /// [`generation`](Self::generation), load the file, and set what it holds. A value your
+    /// [`generation`](Self::generation), load the file, and set what is in it. A value your
     /// program wrote meanwhile wins.
     ///
     /// # Errors

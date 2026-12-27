@@ -22,6 +22,8 @@ allowed=(
   'tutti-nodes-inlet/src/position.rs: cell: cell.reader(),'
   # The reader of a host's transport, a seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-control/src/transport_source.rs: snapshots: self.snapshots.reader(),'
+  # The writer's side of a host's list of notifiers, which is no node's: a new list frees the old.
+  'tutti-nodes-control/src/transport_source.rs: let listeners = notifiers.reader();'
   # The reading side of the feedback pair's count, from its writer, which is no published cell.
   'tutti-nodes-feedback/src/ring.rs: self.lost.reader().clone()'
 )
