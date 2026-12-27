@@ -108,18 +108,18 @@ impl Offsets {
     /// The offsets of `sound` for a region whose bank maps `named`.
     pub(crate) fn new(sound: SoundControllers, named: Named) -> Self {
         // Each is within an `i16`.
-        let of = |number: u8, value: Bipolar, range: f64| {
+        let offset = |number: u8, value: Bipolar, range: f64| {
             (named.unnamed(number, value) * range).round() as i16
         };
         Self {
-            resonance: of(71, sound.resonance, RESONANCE),
-            release: of(72, sound.release, TIME),
-            attack: of(73, sound.attack, TIME),
-            cutoff: of(74, sound.brightness, BRIGHTNESS),
-            decay: of(75, sound.decay, TIME),
-            rate: of(76, sound.vibrato_rate, RATE),
-            depth: of(77, sound.vibrato_depth, DEPTH),
-            delay: of(78, sound.vibrato_delay, DELAY).min(0),
+            resonance: offset(71, sound.resonance, RESONANCE),
+            release: offset(72, sound.release, TIME),
+            attack: offset(73, sound.attack, TIME),
+            cutoff: offset(74, sound.brightness, BRIGHTNESS),
+            decay: offset(75, sound.decay, TIME),
+            rate: offset(76, sound.vibrato_rate, RATE),
+            depth: offset(77, sound.vibrato_depth, DEPTH),
+            delay: offset(78, sound.vibrato_delay, DELAY).min(0),
         }
     }
 
@@ -130,7 +130,7 @@ impl Offsets {
     }
 
     /// The offset of `generator`.
-    pub(crate) fn of(self, generator: ValueGenerator) -> i16 {
+    pub(crate) fn get(self, generator: ValueGenerator) -> i16 {
         match generator {
             ValueGenerator::InitialFilterQ => self.resonance,
             ValueGenerator::ReleaseVolEnv => self.release,

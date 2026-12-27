@@ -61,7 +61,7 @@ impl ChannelInputs for Unrouted<'_> {
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
-        let sound = self.offsets.of(generator);
+        let sound = self.offsets.get(generator);
         ChannelInputs::nrpn_offset(self.state, generator).saturating_add(sound)
     }
 }

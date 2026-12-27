@@ -107,7 +107,7 @@ fn a_set_before_the_node_is_prepared_starts_nothing() {
                 <region> sample=c3.wav key=62 amp_veltrack=0 locc200=64";
     let (node, mut handle) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
     handle.set_controller(CC200, value(0.75)).expect("its own");
-    let mut rig = Rig::of(node, handle);
+    let mut rig = Rig::from_node(node, handle);
     near(rig.play(300, &[])[299], 0.0);
     near(rig.play(300, &[on(0, 62)])[299], level(0.3));
     rig.play(300, &[control(0, 120, 0)]);

@@ -233,7 +233,7 @@ fn a_tempo_opcode_reads_the_transport() {
             Samples::new(1024),
         ));
         let (node, handle) = SfzNode::new(loaded(&text), config(8));
-        let mut rig = Rig::of(node.with_transport(&transport), handle);
+        let mut rig = Rig::from_node(node.with_transport(&transport), handle);
         near(rig.play(300, &[on(0, 60)])[299], wanted);
     }
     // With no transport there is no tempo.
@@ -349,7 +349,7 @@ fn a_transport_of_another_rate_is_counted() {
     };
     let transport = Publisher::new(at(rate));
     let (node, handle) = SfzNode::new(loaded(&tone(5, "key=60 lobpm=100")), config(8));
-    let mut rig = Rig::of(node.with_transport(&transport), handle);
+    let mut rig = Rig::from_node(node.with_transport(&transport), handle);
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
     transport.publish(at(SampleRate::HZ_44100));
     rig.play(100, &[on(0, 60)]);

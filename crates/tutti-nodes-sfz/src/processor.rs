@@ -187,7 +187,7 @@ struct File<'t, F> {
 }
 
 impl<'t, F: Float> File<'t, F> {
-    fn of(table: &'t PlaceTable<Version<F>>, place: usize) -> Option<Self> {
+    fn get(table: &'t PlaceTable<Version<F>>, place: usize) -> Option<Self> {
         let version = table.get(place)?;
         Some(Self {
             place,
@@ -393,7 +393,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         if self.voices.pool.sounds(self.current) {
             if let Some(oldest) = self.former.take()
-                && let Some(file) = File::of(table, oldest)
+                && let Some(file) = File::get(table, oldest)
             {
                 self.cut_file(&file, frame);
             }
@@ -1062,10 +1062,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         self.mix.clear(0..frames);
         self.adopt(table, first);
         // There is one: the table always has the file new notes sound.
-        let Some(current) = File::of(table, self.current) else {
+        let Some(current) = File::get(table, self.current) else {
             return;
         };
-        let former = self.former.and_then(|place| File::of(table, place));
+        let former = self.former.and_then(|place| File::get(table, place));
         let mut files = Files { current, former };
         self.take_controllers(&mut files, first);
         for (range, events) in io.event_input(self.events).segments() {
