@@ -5,8 +5,8 @@
 #[cfg(feature = "fft")]
 use arc_lend::Collector;
 use std::sync::Arc;
-use tutti_graph_node::NodeKey;
 #[cfg(feature = "fft")]
+use tutti_graph_node::NodeKey;
 use tutti_nodes_stream::{FeedError, FillProgress};
 
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
