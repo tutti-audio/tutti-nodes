@@ -686,15 +686,15 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
             drop(dropped_values);
         }
         let Self {
-            table_reader: tables,
-            read_table_number: read,
-            current_place: current,
+            table_reader,
+            read_table_number,
+            current_place,
             running,
             ..
         } = self;
-        tables.read(first, |table| {
-            *read = table.table_number;
-            *current = table.current;
+        table_reader.read(first, |table| {
+            *read_table_number = table.table_number;
+            *current_place = table.current;
             running.set(table.value_number, first);
             block(table)
         })

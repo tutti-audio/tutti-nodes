@@ -348,20 +348,20 @@ impl TransportReader {
             Self::Published(published) => published.read_new(first, with),
             Self::Host {
                 snapshots,
-                last_snapshot_seq: seen,
-                restored_transport: host,
+                last_snapshot_seq,
+                restored_transport,
             } => {
                 // The host's transport is written before the graph renders, so no write overlaps the
                 // copy. One that did would leave this one in force until the next call.
                 let is_new_value = match snapshots.read_once() {
-                    Attempt::Stable(seq, snapshot) if seq != *seen => {
-                        host.restore(&snapshot);
-                        *seen = seq;
+                    Attempt::Stable(seq, snapshot) if seq != *last_snapshot_seq => {
+                        restored_transport.restore(&snapshot);
+                        *last_snapshot_seq = seq;
                         true
                     }
                     _ => false,
                 };
-                with(host.transport(), is_new_value)
+                with(restored_transport.transport(), is_new_value)
             }
         }
     }
@@ -375,12 +375,11 @@ impl TransportReader {
             }
             Self::Host {
                 snapshots,
-                last_snapshot_seq: seen,
-                restored_transport: host,
+                last_snapshot_seq,
+                restored_transport,
             } => {
-                let is_same =
-                    matches!(snapshots.read_once(), Attempt::Stable(seq, _) if seq == *seen);
-                with(is_same.then_some(host.transport()))
+                let is_same = matches!(snapshots.read_once(), Attempt::Stable(seq, _) if seq == *last_snapshot_seq);
+                with(is_same.then_some(restored_transport.transport()))
             }
         }
     }
@@ -507,32 +506,32 @@ impl SyncedTransport {
         with: impl FnOnce(Option<&Transport>, bool) -> R,
     ) -> R {
         let Self {
-            reader: reading,
+            reader,
             rate,
             losses,
-            rendered_end: rendered,
-            rendered_change_count: changes,
-            is_first_read: is_unread,
+            rendered_end,
+            rendered_change_count,
+            is_first_read,
         } = self;
-        reading.read(block.start, |transport, is_new_value| {
-            // Taken also when `new`, so that one value is not new twice.
-            let was_first_read = std::mem::take(is_unread);
+        reader.read(block.start, |transport, is_new_value| {
+            // Taken also when the value is new, so that one value is not new twice.
+            let was_first_read = std::mem::take(is_first_read);
             let is_new = is_new_value || was_first_read;
             if transport.sample_rate() != *rate {
                 if is_new_value {
                     losses.add(Losses::refused(1));
                 }
-                *rendered = Frame::ZERO;
+                *rendered_end = Frame::ZERO;
                 return with(None, is_new);
             }
-            if is_new_value && *rendered > Frame::ZERO {
-                let late = transport.changes_before(*rendered);
-                losses.add(Losses::lost(late.saturating_sub(*changes)));
+            if is_new_value && *rendered_end > Frame::ZERO {
+                let late = transport.changes_before(*rendered_end);
+                losses.add(Losses::lost(late.saturating_sub(*rendered_change_count)));
             }
             if block.start < block.end {
-                *rendered = block.end;
+                *rendered_end = block.end;
             }
-            *changes = transport.changes_before(*rendered);
+            *rendered_change_count = transport.changes_before(*rendered_end);
             with(Some(transport), is_new)
         })
     }
@@ -552,13 +551,13 @@ impl SyncedTransport {
     /// ```
     pub fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
         let Self {
-            reader: reading,
+            reader,
             rate,
-            rendered_end: rendered,
-            rendered_change_count: changes,
+            rendered_end,
+            rendered_change_count,
             ..
         } = self;
-        reading.with_unchanged_transport(|transport| {
+        reader.with_unchanged_transport(|transport| {
             let Some(transport) = transport else {
                 return true;
             };
@@ -566,10 +565,10 @@ impl SyncedTransport {
                 return false;
             }
             let end = first + frames;
-            if transport.changes_before(end) != *changes {
+            if transport.changes_before(end) != *rendered_change_count {
                 return true;
             }
-            *rendered = end;
+            *rendered_end = end;
             false
         })
     }

@@ -83,7 +83,7 @@ impl<R> Clone for NumberedResponse<R> {
     }
 }
 
-/// The states of an [`Offer`]: it leaves the first one once.
+/// The states of an [`OfferedResponse`]: it leaves the first one once.
 const OFFER_OPEN: u8 = 0;
 const OFFER_TAKEN: u8 = 1;
 const OFFER_WITHDRAWN: u8 = 2;
