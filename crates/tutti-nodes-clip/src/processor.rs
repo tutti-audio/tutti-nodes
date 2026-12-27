@@ -467,7 +467,7 @@ impl<F: Float> SplicedOutput<F> {
     /// that the side does not go on to the state after.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the frame_source, the clip_renderer and what they render are borrowed apart"
+        reason = "the frame source, the renderer and what they render are borrowed apart"
     )]
     fn render_side<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
