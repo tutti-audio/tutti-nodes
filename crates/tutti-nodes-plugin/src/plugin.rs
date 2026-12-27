@@ -9,7 +9,7 @@ use tutti_graph_node::{RenderConfig, RenderMode, Running};
 use tutti_midi_receiver::ChannelSettings;
 use tutti_plugin::PluginId;
 use tutti_plugin::{Activation, Capacity, Layout, ProcessMode, Setup, State};
-use tutti_plugin_types::{PortConfig, PortConfigId, Reply};
+use tutti_plugin_types::{PortConfig, PortConfigId};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{SampleRate, Semitones};
 
@@ -239,15 +239,15 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
     /// Returns the plugin's port configurations: whole sets of audio ports to choose from, as it
     /// had them when it was last activated. Only CLAP plugins have them.
     /// [`select_port_config`](Self::select_port_config) chooses one.
-    pub fn port_configs(&self) -> Reply<Vec<PortConfig>> {
-        let configs = self.shared.description.lock().port_configs.offered.clone();
-        Reply::ready(Ok(configs))
+    #[must_use]
+    pub fn port_configs(&self) -> Vec<PortConfig> {
+        self.shared.description.lock().port_configs.offered.clone()
     }
 
     /// Returns the port configuration the plugin is in, if it says.
-    pub fn current_port_config(&self) -> Reply<Option<PortConfigId>> {
-        let current = self.shared.description.lock().port_configs.current;
-        Reply::ready(Ok(current))
+    #[must_use]
+    pub fn current_port_config(&self) -> Option<PortConfigId> {
+        self.shared.description.lock().port_configs.current
     }
 
     /// Returns the counts of what was lost.

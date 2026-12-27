@@ -322,10 +322,7 @@ impl App {
     }
 
     pub(crate) fn port_configs(&self, plugin: usize) -> Vec<PortConfig> {
-        self.on_main(move |main| {
-            let reply = main.plugin(plugin).port_configs();
-            reply.recv().expect("the configurations")
-        })
+        self.on_main(move |main| main.plugin(plugin).port_configs())
     }
 
     pub(crate) fn select_port_config(&self, plugin: usize, id: PortConfigId) -> Result<(), Error> {
@@ -420,7 +417,7 @@ trait Loaded {
     fn try_next_event(&mut self) -> Option<PluginEvent>;
     fn save(&self) -> Reply<State>;
     fn restore(&self, state: &State) -> Reply<NewerWrites>;
-    fn port_configs(&self) -> Reply<Vec<PortConfig>>;
+    fn port_configs(&self) -> Vec<PortConfig>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
     fn set_layout(&self, layout: Layout) -> Reply<()>;
     fn is_converted_to_f32(&self) -> bool;
@@ -479,7 +476,7 @@ macro_rules! loaded {
             self.0.restore(state)
         }
 
-        fn port_configs(&self) -> Reply<Vec<PortConfig>> {
+        fn port_configs(&self) -> Vec<PortConfig> {
             self.0.port_configs()
         }
 
