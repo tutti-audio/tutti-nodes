@@ -49,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut played = Vec::new();
     renderer.render(Samples::new(4), |_, _, planes| played.extend_from_slice(planes.plane(0)));
     assert_eq!(played, [0.25, 0.5, -0.5, 0.0]);
-    assert_eq!(writer.losses().lost, 1);
+    assert_eq!(writer.losses(), Samples::new(1));
     Ok(())
 }
 ```

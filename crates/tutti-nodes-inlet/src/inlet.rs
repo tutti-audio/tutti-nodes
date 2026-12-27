@@ -9,7 +9,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
-use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
+use tutti_units::{SampleRate, SampleSpan, Samples};
 
 /// Plays the samples a producer writes, exactly as written.
 ///
@@ -49,7 +49,7 @@ pub struct Inlet<F: Float> {
     map: ChannelMap,
     rate: SampleRate,
     consumer: Home<RingEnd<F>>,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
     float: PhantomData<fn() -> F>,
 }
 
@@ -73,7 +73,7 @@ impl<F: Float> Inlet<F> {
     /// ```
     #[must_use]
     pub fn new(map: ChannelMap, capacity: Samples, rate: SampleRate) -> (Self, InletWriter<F>) {
-        let (losses, reading) = counter::<Losses>();
+        let (losses, reading) = counter::<Samples>();
         drop(losses);
         let (writer, consumer) = ring(map, capacity, rate, reading.clone());
         let node = Self {
@@ -120,7 +120,7 @@ struct InletProcessor<F: Float> {
     ring: Loan<RingEnd<F>>,
     /// The first frame played since the queue ran out, `None` while it is empty.
     first_input: Option<SampleSpan>,
-    losses: CounterWriter<Losses>,
+    losses: CounterWriter<Samples>,
     width: usize,
     out: AudioOutput,
 }
@@ -159,7 +159,7 @@ impl<F: Float> Processor<F> for InletProcessor<F> {
             out.plane_mut(channel)[ready..frames].fill(F::SILENCE);
         }
         if ready < frames {
-            self.losses.add(Losses::lost((frames - ready) as u64));
+            self.losses.add(Samples::new(frames - ready));
         }
     }
 }

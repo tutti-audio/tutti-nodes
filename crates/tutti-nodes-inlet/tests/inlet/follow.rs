@@ -12,7 +12,7 @@ use tutti_nodes_inlet::{
     ClockRatio, FollowReadings, FollowingInlet, InletWriter, LoopBandwidth, OUTPUT_DELAY,
     PushError, WidthMismatch,
 };
-use tutti_units::{Losses, Samples};
+use tutti_units::Samples;
 
 const BLOCK: usize = 64;
 const TARGET: usize = 512;
@@ -113,7 +113,7 @@ fn follows(drift_ppm: f64) {
     let e0 = d * (closes as f64 - 374.5) * BLOCK as f64;
     let (converge, window) = (closes + 20_000, 1000);
     let (mut widest, mut ratio_sum, mut fill_sum) = (0.0f64, 0.0, 0.0);
-    let mut losses_after_converging = Losses::ZERO;
+    let mut losses_after_converging = Samples::ZERO;
     let mut set_point = TARGET as f64;
     for k in 0..converge + window {
         let (_, pushed) = bench.step(&silence);
@@ -171,7 +171,7 @@ fn follows(drift_ppm: f64) {
         losses_after_converging,
         "{drift_ppm} ppm: frames were lost after converging"
     );
-    assert_eq!(bench.readings.losses(), Losses::ZERO);
+    assert_eq!(bench.readings.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn a_producer_past_the_band_pins_the_ratio_and_fills_the_ring() {
     }
     assert_eq!(bench.readings.ratio(), ClockRatio::MAX);
     assert_eq!(refused, 0, "the ring is not full yet");
-    assert_eq!(bench.readings.losses(), Losses::ZERO);
+    assert_eq!(bench.readings.losses(), Samples::ZERO);
     let mut fullest = 0;
     for _ in 0..3000 {
         refused += usize::from(!bench.step(&silence).1);
@@ -225,7 +225,7 @@ fn a_producer_below_the_band_pins_the_ratio_and_runs_the_ring_dry() {
         bench.step(&silence);
     }
     assert_eq!(bench.readings.ratio(), ClockRatio::MIN);
-    assert!(bench.readings.losses().lost > 0);
+    assert!(bench.readings.losses() > Samples::ZERO);
     assert_eq!(bench.readings.losses(), bench.writer.losses());
 }
 
@@ -255,7 +255,7 @@ fn equal_rates_give_the_input_delayed_by_the_output_delay() {
         .map(|m| (out[m] - signal(m - delay)).abs())
         .fold(0.0, f64::max);
     assert!(worst < 5e-3, "the output is {worst} from the delayed input");
-    assert_eq!(bench.readings.losses(), Losses::ZERO);
+    assert_eq!(bench.readings.losses(), Samples::ZERO);
 }
 
 /// The lead the readings state is the target and the delay.
@@ -329,7 +329,7 @@ fn nothing_plays_and_nothing_is_lost_until_the_ring_has_the_target() {
     }
     assert_eq!(inlet.readings.fill(), Samples::new(TARGET));
     assert_eq!(inlet.readings.ratio(), ClockRatio::UNITY);
-    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    assert_eq!(inlet.readings.losses(), Samples::ZERO);
     inlet.push(1, 0.5);
     let out = inlet.rig.block(BLOCK).remove(0);
     assert!(out[BLOCK - 1] > 0.4, "the inlet did not start: {out:?}");
@@ -354,7 +354,7 @@ fn a_start_plays_the_targets_distance_behind_the_newest_frame() {
         let want = first + m as f64;
         assert!((got - want).abs() < 1.0, "frame {m} is {got}, not {want}");
     }
-    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    assert_eq!(inlet.readings.losses(), Samples::ZERO);
 }
 
 /// A producer that stops runs the ring dry. The block that finds too few frames counts what it
@@ -370,16 +370,16 @@ fn a_ring_that_ran_dry_counts_every_frame_until_it_plays_again() {
     for _ in 0..7 {
         inlet.rig.block(BLOCK);
     }
-    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    assert_eq!(inlet.readings.losses(), Samples::ZERO);
     inlet.rig.block(BLOCK);
-    assert_eq!(inlet.readings.losses(), Losses::lost(4));
+    assert_eq!(inlet.readings.losses(), Samples::new(4));
     for k in 1..=5 {
         assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
-        assert_eq!(inlet.readings.losses(), Losses::lost(4 + k * BLOCK as u64));
+        assert_eq!(inlet.readings.losses(), Samples::new(4 + k * BLOCK));
     }
     inlet.push(TARGET, 1.0);
     assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
-    let lost = Losses::lost(4 + 6 * BLOCK as u64);
+    let lost = Samples::new(4 + 6 * BLOCK);
     assert_eq!(inlet.readings.losses(), lost);
     inlet.push(1, 1.0);
     assert!(inlet.rig.block(BLOCK)[0][BLOCK - 1] > 0.9);
@@ -398,7 +398,7 @@ fn a_new_start_empties_the_resamplers_window() {
     for _ in 0..8 {
         inlet.rig.block(BLOCK);
     }
-    assert_eq!(inlet.readings.losses(), Losses::lost(4));
+    assert_eq!(inlet.readings.losses(), Samples::new(4));
     inlet.push(TARGET + 1, 0.0);
     for _ in 0..4 {
         assert_eq!(inlet.rig.block(BLOCK)[0], [0.0; BLOCK]);
@@ -417,7 +417,10 @@ fn a_new_start_keeps_the_ratio_the_loop_learned() {
     for _ in 0..20 {
         bench.rig.block(BLOCK);
     }
-    assert!(bench.readings.losses().lost > 0, "the ring did not run dry");
+    assert!(
+        bench.readings.losses() > Samples::ZERO,
+        "the ring did not run dry"
+    );
     assert!(bench.push_to(bench.written + TARGET + 1, &silence));
     bench.rig.block(BLOCK);
     assert_eq!(bench.readings.fill(), Samples::new(TARGET));
@@ -437,7 +440,7 @@ fn a_target_under_a_block_is_raised_to_it() {
         inlet.push(BLOCK, 0.5);
         assert!(inlet.rig.block(BLOCK)[0][BLOCK - 1] > 0.4);
     }
-    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    assert_eq!(inlet.readings.losses(), Samples::ZERO);
 }
 
 /// A producer of 1024 frames a push against blocks of 64, fast, level and slow by 800 ppm: from
@@ -473,7 +476,7 @@ fn the_lead_holds_from_the_first_block_within_a_push_and_a_block() {
             widest <= PUSH + BLOCK,
             "{drift_ppm} ppm: the lead was {widest} frames off"
         );
-        assert_eq!(inlet.readings.losses(), Losses::ZERO, "{drift_ppm} ppm");
+        assert_eq!(inlet.readings.losses(), Samples::ZERO, "{drift_ppm} ppm");
     }
 }
 
@@ -506,7 +509,7 @@ fn a_sine_pushed_in_blocks_of_1024_has_no_sidebands_of_the_pushes() {
             out.extend(block);
         }
     }
-    assert_eq!(inlet.readings.losses(), Losses::ZERO);
+    assert_eq!(inlet.readings.losses(), Samples::ZERO);
     let (carrier, _) = tone(&out, cycles, 0, window);
     let bound = 1000.0 * 5e-6 / (RATE.get() / PUSH as f64) / 2.0;
     for k in 1..=8 {
@@ -537,7 +540,10 @@ fn a_gap_hardly_moves_what_the_loop_learned() {
     for _ in 0..100 {
         inlet.rig.block(BLOCK);
     }
-    assert!(inlet.readings.losses().lost > 0, "the ring did not run dry");
+    assert!(
+        inlet.readings.losses() > Samples::ZERO,
+        "the ring did not run dry"
+    );
     inlet.push(2048 + 1, 0.0);
     inlet.rig.block(BLOCK);
     let after = inlet.readings.ratio().to_ppm();
@@ -588,7 +594,10 @@ fn delay_moves(push: usize, callback: usize, block: usize, gap: bool) -> f64 {
     if gap {
         run(&mut inlet, 5, true, &mut None);
         run(&mut inlet, 1, false, &mut None);
-        assert!(inlet.readings.losses().lost > 0, "the ring did not run dry");
+        assert!(
+            inlet.readings.losses() > Samples::ZERO,
+            "the ring did not run dry"
+        );
     }
     let before = inlet.readings.losses();
     let widest = run(&mut inlet, 15, true, &mut None);
@@ -698,7 +707,7 @@ fn the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width() {
         })
     );
     assert_eq!(writer.remaining_capacity(), Samples::new(100));
-    assert_eq!(writer.losses(), Losses::ZERO);
+    assert_eq!(writer.losses(), Samples::ZERO);
 }
 
 /// `process` allocates and frees nothing through a drifting producer, blocks of every length, the
@@ -737,7 +746,7 @@ fn a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry() {
     for k in 0..300 {
         rig.run([1, 17, 64, 512, 3, 256][k % 6]);
     }
-    assert!(readings.losses().lost > 0, "the ring never ran dry");
+    assert!(readings.losses() > Samples::ZERO, "the ring never ran dry");
 }
 
 /// The longest block the cuts of [`cut`] are made of.
@@ -765,7 +774,7 @@ fn cut(drift_ppm: f64, block: usize, frames: usize, signal: &dyn Fn(usize) -> f6
         written = total;
         played.extend(rig.block(block).remove(0));
     }
-    assert_eq!(readings.losses(), Losses::ZERO, "blocks of {block}");
+    assert_eq!(readings.losses(), Samples::ZERO, "blocks of {block}");
     played.truncate(frames);
     played
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, Planes, PlanesMut};
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::Counter;
-use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
+use tutti_units::{SampleRate, SampleSpan, Samples};
 
 /// The producer's end of an audio inlet's queue.
 ///
@@ -22,7 +22,7 @@ pub struct InletWriter<F: Float> {
     map: ChannelMap,
     rate: SampleRate,
     capacity: Samples,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
     positions: InletPositions,
     /// The frames the pushes so far wrote.
     accepted: u64,
@@ -65,9 +65,9 @@ impl<F: Float> InletWriter<F> {
 
     /// Returns how many frames the node played as silence because the queue had run out.
     ///
-    /// The count is in the `lost` field, only grows, and is not reset by reading it.
+    /// The count only grows, and is not reset by reading it.
     #[must_use]
-    pub fn losses(&self) -> Losses {
+    pub fn losses(&self) -> Samples {
         self.losses.get()
     }
 
@@ -216,7 +216,7 @@ pub(crate) fn ring<F: Float>(
     map: ChannelMap,
     capacity: Samples,
     rate: SampleRate,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
 ) -> (InletWriter<F>, RingEnd<F>) {
     let (producer, consumer) =
         RingBuffer::new(capacity.get().saturating_mul(map.channels().count()));
