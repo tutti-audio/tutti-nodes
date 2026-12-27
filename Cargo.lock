@@ -2573,7 +2573,6 @@ dependencies = [
  "assert_no_alloc",
  "serde",
  "serde_json",
- "thiserror",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",

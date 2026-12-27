@@ -12,7 +12,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
 };
-use tutti_nodes_delay::{FeedbackDelay, FeedbackDelayControls, FeedbackDelayError};
+use tutti_nodes_delay::{DelayLayoutError, FeedbackDelay, FeedbackDelayControls};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds};
 
 /// One signal input and the time and the feedback control inputs.
@@ -651,9 +651,10 @@ fn a_delay_wider_than_the_most_channels_is_refused_where_it_is_made() {
     };
     let most = u16::try_from(MAX_CHANNELS).unwrap();
     assert_eq!(make(most), Ok(()));
-    let width = ChannelCount::from_count(most + 1);
     assert_eq!(
         make(most + 1),
-        Err(FeedbackDelayError::Width { channels: width })
+        Err(DelayLayoutError::Width {
+            width: MAX_CHANNELS + 1
+        })
     );
 }
