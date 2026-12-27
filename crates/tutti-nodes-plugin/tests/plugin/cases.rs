@@ -24,7 +24,7 @@ use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMod
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
 use tutti_ump::function_block::GroupsSpanned;
-use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_ump::sysex7;
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, Bpm, Frame, Losses, Normalized, SampleRate, Samples, Tail};
@@ -247,6 +247,20 @@ impl<F: Float> Player<F> {
             Some((event.offset.get(), address.channel.get(), what))
         };
         events.iter().filter_map(read).collect()
+    }
+
+    /// The velocities of the last block's Note Offs at the first event output.
+    fn release_velocities(&self) -> Vec<Velocity> {
+        let ports = self.rig.declaration().event_outputs();
+        let output = ports.iter().next().expect("an output").0;
+        let events = self.rig.event_output(output).events(Samples::new(BLOCK));
+        let velocity = |event: Timed<&Ump>| match event.value.decode() {
+            Ok(Message::Midi2ChannelVoice(_, ChannelVoice::NoteOff { velocity, .. })) => {
+                Some(velocity)
+            }
+            _ => None,
+        };
+        events.iter().filter_map(velocity).collect()
     }
 
     /// Runs silent blocks until the node is skipped, `most` at most, and returns how many ran before.
@@ -978,7 +992,7 @@ fn ends_its_notes(app: &App, case: &Case, end: impl FnOnce(&App, usize)) {
         mut node, plugin, ..
     } = app.make::<f32>(case);
     let mut player = Player::new(&mut node);
-    let mut notes = || {
+    let notes = |player: &mut Player<f32>| {
         player.play(&[]);
         player
             .notes_out()
@@ -987,11 +1001,13 @@ fn ends_its_notes(app: &App, case: &Case, end: impl FnOnce(&App, usize)) {
             .collect::<Vec<_>>()
     };
     // Each block starts key 60, which it does not end.
-    notes();
-    notes();
+    notes(&mut player);
+    notes(&mut player);
     end(app, plugin);
-    assert_eq!(notes(), [("off", 60); 2]);
-    assert_eq!(notes(), []);
+    assert_eq!(notes(&mut player), [("off", 60); 2]);
+    // Nobody measured these releases: MIDI 1.0's 64, `0x8000` in MIDI 2.0.
+    assert_eq!(player.release_velocities(), [Velocity::DEFAULT_RELEASE; 2]);
+    assert_eq!(notes(&mut player), []);
 }
 
 fn a_server_that_ended_is_silence(app: &App, hosting: Hosting) {

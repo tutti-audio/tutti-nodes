@@ -6,8 +6,8 @@ use tutti_graph_node::{EventOutput, EventWriter, Io};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_plugin::ump::to_ump;
 use tutti_plugin::{Capacity, OutEvent, OutNoteId, Output};
-use tutti_ump::{Group, Ump};
-use tutti_units::{Losses, Samples, Velocity};
+use tutti_ump::{Group, Ump, midi2};
+use tutti_units::{Losses, RoundFrom, Samples, Velocity};
 
 /// The event outputs of the node.
 #[derive(Debug)]
@@ -37,7 +37,8 @@ impl Note {
             port: self.port,
             channel: self.channel,
             key: self.key,
-            velocity: Velocity::MIN,
+            // Nobody measured the release.
+            velocity: Velocity::round_from(midi2::Velocity::DEFAULT_RELEASE),
             id: self.id,
         };
         to_ump(&off, Group::MIN).into_iter().flatten()
