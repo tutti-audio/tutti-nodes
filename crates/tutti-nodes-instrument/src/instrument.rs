@@ -56,9 +56,9 @@ pub const MAX_LEVEL: f64 = 1.0e6;
 /// The replies answer [Universal System Exclusive](Instrument#replies) requests.
 pub const REPLIES_PER_BLOCK: usize = 4;
 
-/// The SysEx7 packets of the longest reply, six bytes each.
-const REPLY_PACKETS: u32 =
-    tutti_universal_sysex::receiver::Receiver::<u8>::MAX_REPLY_LEN.div_ceil(6) as u32;
+/// The SysEx7 packets of the longest reply.
+const REPLY_PACKETS: u32 = tutti_universal_sysex::receiver::Receiver::<u8>::MAX_REPLY_LEN
+    .div_ceil(sysex7::Packet::CAPACITY) as u32;
 
 const CHANNELS: usize = 16;
 

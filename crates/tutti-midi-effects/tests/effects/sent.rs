@@ -2,6 +2,7 @@
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_effects::NoteMap;
+use tutti_midi1::U7;
 use tutti_midi1::channel_voice;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::system::{Message as System, RealTime};
@@ -9,7 +10,7 @@ use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::sender::{Record, Relay};
 use tutti_ump::{Group, Message, Ump};
 
-use crate::common::{control, midi2, note, off, on};
+use crate::common::{control, midi1, midi2, note, off, on};
 
 /// Sends `packet` to an output that takes it, under the allocation gate.
 fn send(sent: &mut Record, packet: Ump) -> bool {
@@ -27,7 +28,8 @@ fn ends(sent: &Record) -> Vec<Ump> {
 
 /// The Note Off a MIDI 1.0 note is ended with: velocity 64.
 fn end(number: u8) -> Ump {
-    Ump::masked([0x2080_0040 | u32::from(number) << 8, 0, 0, 0])
+    let velocity = U7::new(64).unwrap();
+    midi1(channel_voice::Message::note_off(note(number), velocity))
 }
 
 #[test]

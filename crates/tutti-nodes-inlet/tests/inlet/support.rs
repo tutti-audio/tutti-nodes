@@ -5,10 +5,22 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioOutput, Node, OutputFrame, PrepareError, RenderConfig, RenderMode,
 };
+use tutti_nodes_contract::midi::{first_address, midi1_ump, note_number};
 use tutti_nodes_inlet::InletError;
+use tutti_ump::Ump;
+use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, SampleRate, Samples};
 
 pub(crate) const RATE: SampleRate = SampleRate::HZ_48000;
+
+/// A Note On of `key`, a message each test tells apart by its note.
+pub(crate) fn note_on(key: u8) -> Ump {
+    let velocity = U7::new(64).unwrap();
+    midi1_ump(
+        first_address(),
+        channel_voice::Message::note_on(note_number(key), velocity),
+    )
+}
 
 /// A realtime render at 48 kHz with blocks of at most `block` frames.
 pub(crate) fn config(block: usize) -> RenderConfig {

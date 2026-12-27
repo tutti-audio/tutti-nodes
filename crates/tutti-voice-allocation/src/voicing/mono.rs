@@ -150,7 +150,7 @@ impl<L: Layout> VoiceAllocator<L> {
         };
         self.play_mono(back, takeover, patch, levels);
         if !self.notes.iter().any(|n| n.note == back.id) {
-            self.end_sound(back.channel, back.id);
+            self.end_sound(back.id);
         }
     }
 }
