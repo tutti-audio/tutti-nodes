@@ -8,13 +8,15 @@ use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_events::Timed;
 use tutti_graph_node::{EventInput, Io, MAX_PORTS_PER_KIND};
+use tutti_midi1::{FrameClock, Instant};
 use tutti_nodes_control::Ports;
 use tutti_plugin::ump::Converter;
 use tutti_plugin::{Accepts, MAX_SYSEX_BYTES};
 use tutti_ump::Ump;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::sender::Record;
-use tutti_units::{Losses, Samples, Semitones};
+use tutti_units::{Frame, Losses, SampleRate, Samples, Semitones};
+use tutti_voice_allocation::{DeviceId, Input, InputReader};
 
 use crate::hosted::Hosted;
 
@@ -22,6 +24,8 @@ use crate::hosted::Hosted;
 #[derive(Debug)]
 pub(crate) struct EventsIn {
     ports: Box<[InputPort]>,
+    /// Makes times of the frames of the node's output, for the input readers.
+    clock: FrameClock,
 }
 
 #[derive(Debug)]
@@ -33,11 +37,24 @@ struct InputPort {
     converter: Converter,
     /// The notes the plugin holds from this port, to end them where their note-offs will not come.
     record: Record,
+    /// One reader for each of the plugin's groups, which tells when an input that sends Active
+    /// Sensing went silent.
+    readers: Box<[InputReader]>,
     refused: Losses,
 }
 
 impl InputPort {
-    fn push<F: Float>(&mut self, plugin: &mut impl Hosted<F>, event: Timed<Ump>) {
+    /// Pushes `event`, whose time is `now`.
+    fn push<F: Float>(&mut self, plugin: &mut impl Hosted<F>, event: Timed<Ump>, now: Instant) {
+        let group = event.value.group();
+        let reader = group.and_then(|group| self.readers.get_mut(usize::from(group.get())));
+        // A System Reset turns every note off too, and no note-off follows it.
+        let is_over = reader
+            .and_then(|reader| reader.read(event.value, now))
+            .is_some_and(|read| read.timed_out || matches!(read.input, Input::SystemReset));
+        if is_over {
+            self.release(plugin, event.offset);
+        }
         let (converter, port) = (&mut self.converter, self.port);
         let sent = self.record.send(event.value, |packet| {
             for given in converter.convert(port, packet) {
@@ -70,6 +87,7 @@ impl EventsIn {
         groups: GroupsSpanned,
         bend_range: Semitones,
         notes: usize,
+        rate: SampleRate,
     ) -> Self {
         let inputs = (0..).zip(&accepts.event_inputs).map(|(port, accepts)| {
             let converter = Converter::new(groups, bend_range);
@@ -83,11 +101,52 @@ impl EventsIn {
                     converter
                 },
                 record: Record::new(notes),
+                readers: (0..groups.get())
+                    .filter_map(tutti_ump::Group::new)
+                    .map(|group| InputReader::new(group, DeviceId::DEFAULT))
+                    .collect(),
                 refused: Losses::ZERO,
             }
         });
         Self {
             ports: inputs.collect(),
+            clock: FrameClock::new(rate),
+        }
+    }
+
+    /// Whether an input that sends Active Sensing is being waited on: it may go silent, and then
+    /// its notes are ended.
+    pub(crate) fn is_awaiting_input(&self) -> bool {
+        let mut readers = self.ports.iter().flat_map(|port| &port.readers);
+        readers.any(|reader| reader.deadline().is_some())
+    }
+
+    /// Ends the notes of the inputs that went silent by the frame `until`, each at the frame it
+    /// did, or at `from` for one that did before.
+    fn end_silent_inputs<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        (from, until): (Frame, Frame),
+        start: Frame,
+        place: &impl Fn(Samples) -> Samples,
+    ) {
+        let clock = &self.clock;
+        for port in &mut self.ports {
+            let now = clock.instant(until);
+            let mut silent_since = None;
+            for reader in &mut port.readers {
+                let Some(deadline) = reader.deadline() else {
+                    continue;
+                };
+                if reader.on_timeout(now) {
+                    silent_since = Some(clock.frame(deadline));
+                }
+            }
+            if let Some(since) = silent_since {
+                let since = since.max(from).min(until);
+                let offset = Samples::new((since.get() - start.get()) as usize);
+                port.release(plugin, place(offset));
+            }
         }
     }
 
@@ -97,6 +156,7 @@ impl EventsIn {
         &mut self,
         plugin: &mut impl Hosted<F>,
         io: &Io<'_, '_, F>,
+        start: Frame,
         span: &Range<usize>,
         place: impl Fn(Samples) -> Samples,
     ) -> bool {
@@ -113,21 +173,30 @@ impl EventsIn {
             })
             .collect();
         let mut any = false;
+        let frame = |offset: usize| start + Samples::new(offset);
+        let mut from = frame(span.start);
         loop {
             let next = waiting
                 .iter_mut()
                 .enumerate()
                 .filter_map(|(port, events)| Some((events.peek()?.offset, port)))
                 .min();
-            let Some((_, port)) = next else {
-                return any;
+            let Some((offset, port)) = next else {
+                break;
             };
+            let until = frame(offset.get());
+            self.end_silent_inputs(plugin, (from, until), start, &place);
+            from = until;
             if let Some(event) = waiting[port].next() {
                 let at = place(event.offset);
-                self.ports[port].push(plugin, Timed::new(at, *event.value));
+                let now = self.clock.instant(until);
+                self.ports[port].push(plugin, Timed::new(at, *event.value), now);
                 any = true;
             }
         }
+        let last = frame(span.end.saturating_sub(1).max(span.start));
+        self.end_silent_inputs(plugin, (from, last), start, &place);
+        any
     }
 
     /// Whether a note is down.

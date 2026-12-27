@@ -2956,6 +2956,7 @@ dependencies = [
  "tutti-timeline",
  "tutti-ump",
  "tutti-units",
+ "tutti-voice-allocation",
 ]
 
 [[package]]

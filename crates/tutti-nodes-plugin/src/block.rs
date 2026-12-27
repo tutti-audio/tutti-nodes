@@ -80,7 +80,7 @@ pub(crate) struct PlayingPlugin {
     pub(crate) steady_time: Frame,
     pub(crate) rest: Rest,
     pub(crate) counters: LossCounters,
-    pub(crate) seen: Seen,
+    pub(crate) counted_losses: CountedLosses,
 }
 
 impl PlayingPlugin {
@@ -102,7 +102,14 @@ impl PlayingPlugin {
         // every node of one activation declares alike.
         let mut ports = Ports::new();
         let notes = usize::try_from(setup.capacity.notes.get()).unwrap_or(usize::MAX);
-        let events_in = EventsIn::new(&mut ports, accepts, groups, bend_range, notes);
+        let events_in = EventsIn::new(
+            &mut ports,
+            accepts,
+            groups,
+            bend_range,
+            notes,
+            setup.sample_rate,
+        );
         let rate = FixedRate::MAX;
         let event_outputs: Box<[EventOutput]> = (0..activation.ports().event_outputs.len())
             .map(|_| ports.event_output(rate))
@@ -121,14 +128,14 @@ impl PlayingPlugin {
                 activation.tail(),
             ),
             counters,
-            seen: Seen::default(),
+            counted_losses: CountedLosses::default(),
         }
     }
 }
 
 /// The counts as they were last read.
 #[derive(Debug, Default)]
-pub(crate) struct Seen {
+pub(crate) struct CountedLosses {
     blocks: Losses,
     input: Losses,
     output: Losses,
@@ -141,14 +148,14 @@ impl PlayingPlugin {
     pub(crate) fn forget_after_restart(&mut self) {
         self.events_in.clear();
         self.events_out.end_notes();
-        self.seen = Seen::default();
+        self.counted_losses = CountedLosses::default();
     }
 
     fn count<F: Float>(&mut self, plugin: &impl Hosted<F>) {
         let counts = plugin.counts();
         let input = counts.input_events_lost + counts.input_params_lost + self.events_in.losses();
         let output = counts.output_lost + self.events_out.losses();
-        let (counters, seen) = (&self.counters, &mut self.seen);
+        let (counters, seen) = (&self.counters, &mut self.counted_losses);
         add(&counters.blocks, counts.blocks_lost, &mut seen.blocks);
         add(&counters.input, input, &mut seen.input);
         add(&counters.output, output, &mut seen.output);
@@ -232,7 +239,7 @@ impl PlayingPlugin {
         let steady_time = self.steady_time.max(first);
         self.steady_time = steady_time + frames;
         let place = |at: Samples| Samples::new(at.get() - span.start);
-        let events = self.events_in.push(plugin, io, &span, place);
+        let events = self.events_in.push(plugin, io, start, &span, place);
 
         let (inputs, mut outputs) = io.audio();
         for cell in Grid::new(GRID).cells(first, frames) {
@@ -281,7 +288,8 @@ impl PlayingPlugin {
         self.rest.count_block(BlockSeen {
             status: ran.ok(),
             frames,
-            input_silent: !sound && !events,
+            // Kept awake while an input may go silent.
+            input_silent: !sound && !events && !self.events_in.is_awaiting_input(),
             output_silent: output_silent && !sent,
             has_notes: self.events_in.has_notes() || self.events_out.has_notes(),
             playing: transport.playing,
@@ -295,9 +303,11 @@ impl PlayingPlugin {
         &mut self,
         plugin: &mut impl Hosted<F>,
         io: &mut Io<'_, '_, F>,
+        start: Frame,
         span: &Range<usize>,
     ) {
-        self.events_in.push(plugin, io, span, |_| Samples::ZERO);
+        self.events_in
+            .push(plugin, io, start, span, |_| Samples::ZERO);
         let (_, mut outputs) = io.audio();
         for (_, mut planes) in outputs.iter_mut() {
             planes.slice_mut(span.clone()).silence();
@@ -322,7 +332,7 @@ impl PlayingPlugin {
         for call in calls {
             if lost {
                 // It has something to do: what was put off.
-                self.put_off(plugin, io, &call.span);
+                self.put_off(plugin, io, start, &call.span);
             } else {
                 let deadline = &mut deadline;
                 idle = self.call(node, plugin, io, start, call, sound, deadline, &mut lost);

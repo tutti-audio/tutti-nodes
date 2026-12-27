@@ -156,6 +156,12 @@ impl HostedConfig {
 /// `f64` graph too: it is given `f32`, converted at its ports
 /// ([`is_converted_to_f32`](Self::is_converted_to_f32)).
 ///
+/// # An input that goes silent
+///
+/// A MIDI input that sends Active Sensing and then nothing for over 330 ms, as when a cable is
+/// pulled, has its notes ended and its pedals lifted, as MIDI 1.0 says. So has one that sends a
+/// System Reset.
+///
 /// # One place at a time
 ///
 /// A plugin plays in one place at a time: the node made last. Replace a node under its key, with

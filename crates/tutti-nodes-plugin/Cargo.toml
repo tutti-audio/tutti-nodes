@@ -51,6 +51,7 @@ tutti-ump.workspace = true
 # The ranges a channel starts with.
 tutti-midi-receiver.workspace = true
 tutti-midi1.workspace = true
+tutti-voice-allocation.workspace = true
 # `SharedCounter`, the counts the app reads.
 tutti-rt-metrics.workspace = true
 # `slot`: hands the plugin's processor to the node's and back.

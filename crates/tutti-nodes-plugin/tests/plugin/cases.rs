@@ -107,6 +107,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_selected_port_configuration_asks_for_a_new_node,
         a_layout_switches_a_port_and_is_kept,
         a_plugin_without_f64_plays_in_an_f64_graph,
+        the_notes_of_an_input_that_went_silent_are_ended,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
@@ -1014,6 +1015,47 @@ fn a_plugin_without_f64_plays_in_an_f64_graph(app: &App, hosting: Hosting) {
     player.run();
     assert_eq!(player.output(), [0.25; BLOCK]);
     assert!(app.is_converted_to_f32(plugin));
+}
+
+/// An input that sends Active Sensing and then nothing for over 330 ms, as a cable that was
+/// pulled.
+fn the_notes_of_an_input_that_went_silent_are_ended(app: &App, hosting: Hosting) {
+    let Made { mut node, .. } = app.make::<f32>(&case(hosting, word::NOTES));
+    let mut player = Player::new(&mut node);
+    let sensing: Ump = Message::System(
+        tutti_ump::Group::MIN,
+        system::Message::RealTime(system::RealTime::ActiveSensing),
+    )
+    .into();
+    // 330 ms at 48 kHz: 247 blocks and a half.
+    const SILENCE: usize = 15_840;
+
+    // Without Active Sensing a silent input says nothing: the note stays.
+    player.play(&[timed(0, note(note_on(60, 0x8000)))]);
+    for _ in 0..2 * SILENCE / BLOCK {
+        assert_eq!(player.play(&[]), [60.0; BLOCK]);
+    }
+
+    // With it, every message puts the end off again.
+    player.play(&[timed(0, sensing)]);
+    for _ in 0..SILENCE / BLOCK - 1 {
+        assert_eq!(player.play(&[]), [60.0; BLOCK]);
+    }
+    player.play(&[timed(0, sensing)]);
+    for _ in 0..SILENCE / BLOCK - 1 {
+        assert_eq!(player.play(&[]), [60.0; BLOCK]);
+    }
+    // 330 ms after the last message is half way into this block.
+    let ended = player.play(&[]);
+    assert_eq!(ended[..BLOCK / 2], [60.0; BLOCK / 2]);
+    assert_eq!(ended[BLOCK / 2 + 1..], [0.0; BLOCK / 2 - 1]);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+
+    // And the input plays again.
+    assert_eq!(
+        player.play(&[timed(0, note(note_on(62, 0x8000)))]),
+        [62.0; BLOCK]
+    );
 }
 
 fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {
