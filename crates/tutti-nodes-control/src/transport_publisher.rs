@@ -209,12 +209,9 @@ impl TransportPublisher {
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
         self.drop_old_latency(reachable);
-        let queued = self.machine.command(command, reachable + self.latency)?;
-        if let Some(transport) = queued.transport {
-            self.published.publish(transport.clone());
-            self.notifiers.notify();
-        }
-        Ok(queued.id)
+        let id = self.machine.command(command, reachable + self.latency)?.id;
+        self.publish_if_changed();
+        Ok(id)
     }
 
     /// Returns whether [`command`](Self::command) would accept `command` now, if the queue has
@@ -285,12 +282,12 @@ impl TransportPublisher {
         predicate: impl FnMut(CommandId, &Command) -> bool,
     ) -> Vec<WaitingCommand> {
         self.drop_old_latency(reachable);
-        let cancelled = self.machine.cancel_if(reachable + self.latency, predicate);
-        if let Some(transport) = cancelled.transport {
-            self.published.publish(transport.clone());
-            self.notifiers.notify();
-        }
-        cancelled.commands
+        let commands = self
+            .machine
+            .cancel_if(reachable + self.latency, predicate)
+            .commands;
+        self.publish_if_changed();
+        commands
     }
 
     /// Returns the latency added to the frame of each command.
@@ -400,6 +397,9 @@ impl TransportPublisher {
             let mut kept_moves = self.kept_moves.lock();
             *kept_moves = moves(&self.published.current()).get();
             self.published.publish(held.transport().clone());
+            // Unlocked first: who is notified may ask at once.
+            drop(kept_moves);
+            self.notifiers.notify();
         }
         // Caught so that a panic too gives the nodes the commands back; it goes on below.
         let committed = panic::catch_unwind(AssertUnwindSafe(commit));
@@ -436,11 +436,15 @@ impl TransportPublisher {
     /// Hands the machine's transport to the nodes, if it is not the one they have. None of the
     /// commands kept from them is missing from it.
     fn publish_if_changed(&mut self) {
-        if *self.published.current() != *self.machine.transport() {
+        let is_changed = *self.published.current() != *self.machine.transport();
+        if is_changed {
             self.published.publish(self.machine.transport().clone());
+        }
+        let kept_moves = std::mem::take(&mut *self.kept_moves.lock());
+        // After both: who is notified may ask at once.
+        if is_changed || kept_moves > 0 {
             self.notifiers.notify();
         }
-        *self.kept_moves.lock() = 0;
     }
 
     /// Takes the lower latency once a block that began after its commit has been rendered.
@@ -499,10 +503,8 @@ impl TransportPublisher {
         let Some(last) = rendered.get().checked_sub(1) else {
             return;
         };
-        if let Some(transport) = self.machine.advance(Frame::new(last)) {
-            self.published.publish(transport.clone());
-        }
-        // A panic in `change_latency` may have left the nodes without the commands it kept.
+        self.machine.advance(Frame::new(last));
+        // Also if a panic in `change_latency` left the nodes without the commands it kept.
         self.publish_if_changed();
     }
 

@@ -848,3 +848,61 @@ fn a_latency_that_ran_counts_for_more_than_a_lower_one_that_did_not() {
     assert!(!plays_on(&transport, 9_599));
     assert!(plays_on(&transport, 9_600));
 }
+
+/// Each change of what a source answers is notified, once, and nothing else is: a command given,
+/// applied and cancelled, and those kept back and given back over a change of latency.
+#[test]
+fn each_change_of_the_transport_is_notified() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let (notifiers, tick) = Notifiers::new();
+    let (notifier, listener) = notifiers.notifier();
+    source.add_change_notifier(notifier);
+    let tick = tick.expect("a thread can wait here");
+    let mut ear = Ear { tick, listener };
+    assert!(!ear.was_notified(), "nothing yet");
+
+    // A seek of a stopped song, which only `advance` shows to have been made.
+    let seek = |to, frame| Command::Seek {
+        to: Beat::new(to),
+        at: At::Frame(Frame::new(frame)),
+    };
+    transport.command(seek(8.0, BLOCK), Frame::ZERO).unwrap();
+    assert!(ear.was_notified(), "given");
+    transport.advance(Frame::new(1));
+    assert!(!ear.was_notified(), "nothing is due");
+    let before = source.current();
+    transport.advance(Frame::new(2 * BLOCK));
+    assert_ne!(*source.current(), *before);
+    assert!(ear.was_notified(), "applied");
+    transport.advance(Frame::new(3 * BLOCK));
+    assert!(!ear.was_notified(), "nothing is left to apply");
+
+    let commit = || Ok::<(), Infallible>(());
+    let reachable = || Frame::new(3 * BLOCK);
+    transport
+        .change_latency(Samples::new(600), reachable, commit)
+        .unwrap();
+    assert!(!ear.was_notified(), "a latency with nothing waiting");
+
+    let id = transport
+        .command(seek(4.0, 20_000), Frame::new(3 * BLOCK))
+        .unwrap();
+    assert!(ear.was_notified());
+    let commit = || {
+        assert!(ear.was_notified(), "kept back");
+        assert!(!ear.was_notified(), "once");
+        Ok::<(), Infallible>(())
+    };
+    transport
+        .change_latency(Samples::new(1_200), reachable, commit)
+        .unwrap();
+    assert!(ear.was_notified(), "given back");
+    assert!(!ear.was_notified(), "once");
+
+    let _ = transport.cancel_if(Frame::new(3 * BLOCK), |other, _| other == id);
+    assert!(ear.was_notified(), "cancelled");
+    let _ = transport.cancel_if(Frame::new(3 * BLOCK), |_, _| true);
+    transport.update(Frame::new(3 * BLOCK), |_, _| {});
+    assert!(!ear.was_notified(), "nothing to cancel or update");
+}
