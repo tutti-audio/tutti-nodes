@@ -540,8 +540,7 @@ impl<F: Float> StretchedClipHandle<F> {
     /// # Panics
     ///
     /// If the value was checked by the handle of another node, and this one cannot play it as it
-    /// is: the channels or the sample rate, or the [settings](VocoderSettings) of the vocoder
-    /// are others.
+    /// is: the channels, the sample rate, or the window or hop of the vocoder differ.
     #[track_caller]
     pub fn set_checked(&mut self, value: CheckedStretchedClipValue<F>) -> Generation {
         let CheckedStretchedClipValue { value, checked } = value;
@@ -815,8 +814,8 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
     /// # Panics
     ///
     /// If the value was checked by the handle of another node, and this one cannot play it as it
-    /// is: the channels, the sample rate, the length of the source or the capacity, or the
-    /// [settings](VocoderSettings) of the vocoder are others.
+    /// is: the channels, the sample rate, the length of the source, or the window or hop of the
+    /// vocoder differ, or the value is too fast for its [`StreamCapacity`].
     #[track_caller]
     pub fn set_checked(&mut self, value: CheckedStretchedClipValue<F, Streamed>) -> Generation {
         let CheckedStretchedClipValue { value, checked } = value;

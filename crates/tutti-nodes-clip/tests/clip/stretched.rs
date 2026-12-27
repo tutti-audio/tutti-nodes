@@ -1960,3 +1960,19 @@ fn a_value_checked_for_another_vocoder_is_refused() {
         .handle
         .set_checked(checked);
 }
+
+#[test]
+fn a_fork_plays_the_value_that_is_set() {
+    let mut first = rig(playing(0, 0.0), value(rough, 0.0));
+    let transport = Publisher::new(playing(0, 0.0));
+    let config = RenderConfig::default();
+    let fork = first.handle.fork(&config, &transport, settings(1));
+    let (mut node, handle) = fork.unwrap();
+    let mut second = Rig::over(&mut node, handle, transport);
+    for _ in 0..8 {
+        first.block(512);
+        second.block(512);
+    }
+    assert!(first.out[0].iter().any(|x| x.abs() > 0.1));
+    assert_eq!(first.out[0], second.out[0]);
+}
