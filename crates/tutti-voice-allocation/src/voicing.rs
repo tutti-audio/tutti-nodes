@@ -462,7 +462,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// that has ended since the last note. Ignore it. The returned slice is valid until the next
     /// call.
     ///
-    /// A Note On with velocity 0 is still a Note On, at velocity 1 (M2-104 section 7.4.2). In MIDI
+    /// A Note On with velocity 0 is still a Note On (M2-104 section 7.4.2), and your voice gets that
+    /// velocity: how quiet the softest note is belongs to your instrument's velocity curve. In MIDI
     /// 1.0 it means Note Off; [`translate`](Self::translate) reads it that way.
     ///
     /// # Registered parameters
@@ -524,20 +525,8 @@ impl<L: Layout> VoiceAllocator<L> {
         self.begin();
         match message {
             // A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section
-            // 7.4.2), played as quietly as there is. A MIDI 1.0 one is a Note
-            // Off, and `translate` makes it one.
-            ChannelVoice::NoteOn {
-                note,
-                velocity,
-                attribute,
-            } => {
-                let message = ChannelVoice::NoteOn {
-                    note,
-                    velocity: velocity.max(Velocity::new(1)),
-                    attribute,
-                };
-                self.note_on(channel, message, patch, levels);
-            }
+            // 7.4.2). A MIDI 1.0 one is a Note Off, and `translate` makes it one.
+            ChannelVoice::NoteOn { .. } => self.note_on(channel, message, patch, levels),
             ChannelVoice::NoteOff { .. } => {
                 self.note_off(channel, message, patch, levels);
             }

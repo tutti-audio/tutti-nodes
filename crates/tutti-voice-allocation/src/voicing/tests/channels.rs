@@ -120,10 +120,10 @@ fn a_translated_midi1_registered_parameter_retunes_its_channel() {
     assert_eq!(told, Some(vec![retune]));
 }
 
-/// A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2),
-/// played as quietly as there is.
+/// A MIDI 2.0 Note On at velocity 0 is a Note On (M2-104 section 7.4.2), and
+/// its voice starts with that velocity, for the instrument's curve to read.
 #[test]
-fn a_midi2_note_on_at_velocity_zero_starts_at_velocity_one() {
+fn a_midi2_note_on_at_velocity_zero_starts_a_voice() {
     let mut s = Sim::new(POLY);
     let on = ChannelVoice::NoteOn {
         note: NoteNumber::new(62).unwrap(),
@@ -132,7 +132,7 @@ fn a_midi2_note_on_at_velocity_zero_starts_at_velocity_one() {
     };
     let c = s.send(0, on, &One);
     assert!(
-        matches!(c[..], [VoiceCommand::Start { velocity, .. }] if velocity == Velocity::new(1)),
+        matches!(c[..], [VoiceCommand::Start { velocity, .. }] if velocity == Velocity::MIN),
         "{c:?}"
     );
 }
