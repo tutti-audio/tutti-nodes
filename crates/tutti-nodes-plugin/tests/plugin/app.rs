@@ -525,10 +525,12 @@ impl App {
         });
     }
 
+    #[cfg(any(target_os = "linux", feature = "ara"))]
     pub(crate) fn losses(&self, plugin: usize) -> PluginLosses {
         self.on_main(move |main| main.plugin(plugin).losses())
     }
 
+    #[cfg(target_os = "linux")]
     /// Asks for a restart, with the layout it has, and does not wait for it.
     pub(crate) fn start_restart(&self, plugin: usize) {
         self.on_main(move |main| {
@@ -538,6 +540,7 @@ impl App {
         });
     }
 
+    #[cfg(target_os = "linux")]
     /// Restarts and asks for a text meanwhile; `kill` ends the server with both waiting.
     pub(crate) fn kill_during_a_restart(&self, plugin: usize) -> String {
         self.on_main(move |main| {

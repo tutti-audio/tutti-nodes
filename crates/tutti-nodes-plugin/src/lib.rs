@@ -130,7 +130,7 @@
 //!    own process [`Plugin::load`](tutti_plugin::in_process::Plugin::load).
 //! 2. Make a document from the plugin's factory, bind the plugin to it, and give its playback
 //!    renderer the regions it plays, as
-//!    [`tutti_plugin::server::ara`](tutti_plugin::server::ara) describes.
+//!    the docs of `tutti_plugin::server::ara` describe.
 //! 3. Hand it over: [`HostedPlugin::from_plugin`], or
 //!    [`from_plugin_in_process`](HostedPlugin::from_plugin_in_process).
 //!

@@ -55,4 +55,6 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-plugin-formats",
     "https://github.com/tutti-audio/tutti-ipc",
     "https://github.com/tutti-audio/tutti-vst3-sys",
+    # The `ara` feature of `tutti-nodes-plugin`.
+    "https://github.com/tutti-audio/tutti-ara-sys",
 ]
