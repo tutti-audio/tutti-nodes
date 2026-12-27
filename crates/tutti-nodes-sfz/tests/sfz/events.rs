@@ -289,8 +289,8 @@ fn a_tempo_opcode_reads_the_transport() {
             rate,
             Samples::new(1024),
         ));
-        let (node, handle) = SfzNode::new(loaded(&text), config(8));
-        let mut rig = Rig::from_node(node.with_transport(&transport), handle);
+        let (node, controls) = SfzNode::new(loaded(&text), config(8));
+        let mut rig = Rig::from_node(node.with_transport(&transport), controls);
         near(rig.play(300, &[on(0, 60)])[299], wanted);
     }
     // With no transport there is no tempo.
@@ -387,7 +387,7 @@ fn a_key_that_finds_no_place_to_wait_is_counted() {
         rig.play(64, chunk);
     }
     assert_eq!(
-        rig.handle.readings.overflows.get(),
+        rig.controls.readings.overflows.get(),
         Losses::refused(300 - 256)
     );
 }
@@ -405,13 +405,13 @@ fn a_transport_of_another_rate_is_counted() {
         )
     };
     let transport = Publisher::new(at(rate));
-    let (node, handle) = SfzNode::new(loaded(&tone(5, "key=60 lobpm=100")), config(8));
-    let mut rig = Rig::from_node(node.with_transport(&transport), handle);
+    let (node, controls) = SfzNode::new(loaded(&tone(5, "key=60 lobpm=100")), config(8));
+    let mut rig = Rig::from_node(node.with_transport(&transport), controls);
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
     transport.publish(at(SampleRate::HZ_44100));
     rig.play(100, &[on(0, 60)]);
     assert_ne!(
-        rig.handle.readings.transport_losses.get(),
+        rig.controls.readings.transport_losses.get(),
         Losses::refused(0)
     );
 }

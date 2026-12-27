@@ -302,7 +302,7 @@ fn a_new_files_records_are_not_an_old_notes() {
         let struck = [told(60, 63), on(0, 60), off(1, 60)];
         rig.play(1_000, &struck);
         for _ in 0..loads {
-            let _waiting = rig.handle.set(loaded(text));
+            let _waiting = rig.controls.set(loaded(text));
             rig.play(100, &[]);
             rig.serve();
         }
@@ -318,10 +318,10 @@ fn built_with_a_tuning() -> Rig {
         tuning: table.ok(),
         ..config(8)
     };
-    let (mut node, handle) = SfzNode::new(loaded::<f64>(text), config);
+    let (mut node, controls) = SfzNode::new(loaded::<f64>(text), config);
     // A first processor, gone before the one that plays.
     drop(prepare_alone::<f64>(&mut node, &RenderConfig::default()).expect("the node prepares"));
-    Rig::from_node(node, handle)
+    Rig::from_node(node, controls)
 }
 
 #[test]
@@ -382,9 +382,9 @@ fn a_general_midi_system_message_changes_nothing() {
 /// A bounce is a fork: it plays at the tuning its node was built with.
 #[test]
 fn a_fork_keeps_the_tuning() {
-    let (node, handle) = built_with_a_tuning().handle.fork();
+    let (node, controls) = built_with_a_tuning().controls.fork();
     is(
-        cents(&mut Rig::from_node(node, handle), &[on(0, 60)]),
+        cents(&mut Rig::from_node(node, controls), &[on(0, 60)]),
         200.0,
     );
 }
@@ -395,7 +395,7 @@ fn a_new_instrument_keeps_the_tuning() {
     let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 amp_veltrack=0";
     let mut rig = built_with_a_tuning();
     rig.play(100, &[]);
-    let _waiting = rig.handle.set(loaded(text));
+    let _waiting = rig.controls.set(loaded(text));
     rig.play(100, &[]);
     rig.serve();
     is(cents(&mut rig, &[on(0, 60)]), 200.0);

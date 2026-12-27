@@ -105,7 +105,7 @@ fn render(controller: u8, frames: usize) -> Result<[Vec<f32>; 2], Box<dyn Error>
         .event_outputs()
         .indices()?;
 
-    let (node, _handle) = SfzNode::new(loaded.clone(), SfzConfig::default());
+    let (node, _controls) = SfzNode::new(loaded.clone(), SfzConfig::default());
     let instrument = build.key();
     let declaration = build.graph.add(instrument, node)?;
     let [first, send1, send2, send3, send4] = declaration.audio_outputs().indices()?;

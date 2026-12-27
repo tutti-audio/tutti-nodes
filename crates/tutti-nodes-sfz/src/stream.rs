@@ -1,5 +1,5 @@
 //! The processor's side of the streaming of samples: what a voice states of where it reads, the
-//! pages its voices read, and what the node, its work and its handle share.
+//! pages its voices read, and what the node, its work and its controls share.
 
 use bytemuck::{Pod, Zeroable};
 use tutti_buffers::Float;

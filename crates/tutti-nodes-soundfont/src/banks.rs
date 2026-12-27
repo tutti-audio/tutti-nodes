@@ -1,4 +1,4 @@
-//! [`SoundFontHandle`], what your program keeps of an instrument and gives it banks through, and
+//! [`SoundFontControls`], what your program keeps of an instrument and gives it banks through, and
 //! the audio thread's side of the banks, [`BankReader`].
 
 use core::fmt;
@@ -49,7 +49,7 @@ pub(crate) struct Source {
 
 impl Source {
     /// The source of a patch whose new notes sound `bank`, what gives it another, and what the
-    /// handle shares with the work.
+    /// controls share with the work.
     pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
         let (places, replacer) = PlaceSource::new(bank);
         let stream = VoiceReadingHandle::default();
@@ -95,7 +95,7 @@ impl Source {
 
 /// The error where a second processor is asked of a SoundFont patch whose first one is still alive.
 ///
-/// A [`SoundFontHandle`] hears one processor. Make another instrument for a second render, such as
+/// An instrument's [`SoundFontControls`] hear one processor. Make another instrument for a second render, such as
 /// a bounce.
 #[derive(Debug, thiserror::Error)]
 #[error("the SoundFont patch's banks are in use by a processor that lives")]
@@ -132,7 +132,7 @@ pub struct BanksInUse;
 /// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A `set`
 /// wakes a sleeping node.
 #[derive(Debug, Controls)]
-pub struct SoundFontHandle {
+pub struct SoundFontControls {
     /// The volume of the whole output, as a linear gain: 1 changes nothing.
     ///
     /// It is [`InstrumentControls::level`].
@@ -146,13 +146,13 @@ pub struct SoundFontHandle {
     stream: VoiceReadingHandle,
 }
 
-impl SoundFontHandle {
+impl SoundFontControls {
     pub(crate) fn new(
-        controls: InstrumentControls,
+        instrument: InstrumentControls,
         places: Replacer<Bank>,
         stream: VoiceReadingHandle,
     ) -> Self {
-        let InstrumentControls { level, readings } = controls;
+        let InstrumentControls { level, readings } = instrument;
         Self {
             level,
             readings,
@@ -229,7 +229,7 @@ impl SoundFontHandle {
     ///     Ok(Arc::new(BankLoader::new(square_wave_file()?).run()?))
     /// };
     /// let first = load()?;
-    /// let (mut node, mut handle) = soundfont_instrument(VoiceConfig::default(), first.clone());
+    /// let (mut node, mut controls) = soundfont_instrument(VoiceConfig::default(), first.clone());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = Node::<f32>::take_work(&mut node).ok_or("a node rendered live has work")?;
@@ -237,11 +237,11 @@ impl SoundFontHandle {
     /// # let (notifier, _listener) = notifiers.notifier();
     /// # let mut cx = WorkContext::new(Frame::ZERO, &notifier);
     ///
-    /// let generation = handle.set(load()?);
-    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
+    /// let generation = controls.set(load()?);
+    /// assert!(!controls.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.running().generation.has_reached(generation));
+    /// assert!(controls.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first bank, so the work lets it go.
     /// work.step(&mut cx)?;

@@ -28,14 +28,14 @@ fn reset() -> Vec<tutti_events::Timed<tutti_ump::Ump>> {
 #[test]
 fn a_controller_reads_what_was_set_else_the_files() {
     let mut rig = Rig::new(ON_LOCC, config(8));
-    assert_eq!(rig.handle.controller(CC200), Ok(value(0.25)));
-    assert_eq!(rig.handle.set_controller(CC200, value(0.75)), Ok(()));
-    assert_eq!(rig.handle.controller(CC200), Ok(value(0.75)));
+    assert_eq!(rig.controls.controller(CC200), Ok(value(0.25)));
+    assert_eq!(rig.controls.set_controller(CC200, value(0.75)), Ok(()));
+    assert_eq!(rig.controls.controller(CC200), Ok(value(0.75)));
     // Controller 201 is one the file does not have, and 7 is MIDI's.
     for number in [SourceNumber::new(201), SourceNumber::new(7)] {
         let unknown = Err(ControllerError::Unknown(number));
-        assert_eq!(rig.handle.set_controller(number, value(0.5)), unknown);
-        assert_eq!(rig.handle.controller(number).map(|_| ()), unknown);
+        assert_eq!(rig.controls.set_controller(number, value(0.5)), unknown);
+        assert_eq!(rig.controls.controller(number).map(|_| ()), unknown);
     }
 }
 
@@ -43,19 +43,19 @@ fn a_controller_reads_what_was_set_else_the_files() {
 fn a_set_that_crosses_on_locc_starts_the_region_once() {
     let mut rig = Rig::new(ON_LOCC, config(8));
     near(rig.play(600, &[])[599], 0.0);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     let out = rig.play_in(64, 1_200, &[]);
     near(out[0], level(0.5));
     near(out[1_199], level(0.5));
-    assert_eq!(rig.handle.readings.sounding.get(), 1);
+    assert_eq!(rig.controls.readings.sounding.get(), 1);
     // The same value again is no message; another within the range is.
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     near(rig.play(300, &[])[299], level(0.5));
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.8))
         .expect("its own");
     near(rig.play(300, &[])[299], 2.0 * level(0.5));
@@ -66,10 +66,10 @@ fn a_set_that_crosses_on_locc_starts_the_region_once() {
 fn the_last_set_before_a_block_is_taken() {
     let mut rig = Rig::new(ON_LOCC, config(8));
     rig.play(300, &[]);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.25))
         .expect("its own");
     near(rig.play(300, &[])[299], 0.0);
@@ -80,7 +80,7 @@ fn the_last_set_before_a_block_is_taken() {
 fn a_set_is_taken_before_the_blocks_events() {
     let mut rig = Rig::new(LOCC, config(8));
     near(rig.play(300, &[on(0, 60), off(100, 60)])[10], 0.0);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     near(rig.play(300, &[on(0, 60)])[0], level(0.5));
@@ -92,7 +92,7 @@ fn a_set_wakes_an_idle_node() {
     let mut rig = Rig::new(ON_LOCC, config(8));
     rig.honour_idle();
     near(rig.play(600, &[])[599], 0.0);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     near(rig.play(300, &[])[299], level(0.5));
@@ -105,17 +105,19 @@ fn a_set_before_the_node_is_prepared_starts_nothing() {
     let text = "<region> sample=c5.wav key=60 amp_veltrack=0 on_locc200=64 on_hicc200=127 \
                     seq_length=2 seq_position=1\n\
                 <region> sample=c3.wav key=62 amp_veltrack=0 locc200=64";
-    let (node, mut handle) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
-    handle.set_controller(CC200, value(0.75)).expect("its own");
-    let mut rig = Rig::from_node(node, handle);
+    let (node, mut controls) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
+    controls
+        .set_controller(CC200, value(0.75))
+        .expect("its own");
+    let mut rig = Rig::from_node(node, controls);
     near(rig.play(300, &[])[299], 0.0);
     near(rig.play(300, &[on(0, 62)])[299], level(0.3));
     rig.play(300, &[control(0, 120, 0)]);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.25))
         .expect("its own");
     rig.play(300, &[]);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.9))
         .expect("its own");
     // The first of the two turns.
@@ -125,12 +127,12 @@ fn a_set_before_the_node_is_prepared_starts_nothing() {
 #[test]
 fn a_reset_keeps_what_the_app_set() {
     let mut rig = Rig::new(LOCC, config(8));
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     rig.play(300, &[]);
     rig.play(300, &reset());
-    assert_eq!(rig.handle.controller(CC200), Ok(value(0.75)));
+    assert_eq!(rig.controls.controller(CC200), Ok(value(0.75)));
     near(rig.play(300, &[on(0, 60)])[299], level(0.5));
 }
 
@@ -138,12 +140,12 @@ fn a_reset_keeps_what_the_app_set() {
 #[test]
 fn a_reset_starts_nothing_by_what_the_app_set() {
     let mut rig = Rig::new(ON_LOCC, config(8));
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     near(rig.play(300, &[])[299], level(0.5));
     near(rig.play(300, &reset())[299], 0.0);
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     near(rig.play(300, &[])[299], 0.0);
@@ -155,13 +157,13 @@ fn a_reset_starts_nothing_by_what_the_app_set() {
 fn only_a_changed_value_is_a_message() {
     let text = "<region> sample=c5.wav key=60 amp_veltrack=0 stop_locc200=64 stop_hicc200=127";
     let mut rig = Rig::new(text, config(8));
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.75))
         .expect("its own");
     rig.play(300, &[]);
     rig.play(300, &[on(0, 60)]);
     near(rig.play(900, &[])[899], level(0.5));
-    rig.handle
+    rig.controls
         .set_controller(CC200, value(0.8))
         .expect("its own");
     near(rig.play(900, &[])[899], 0.0);

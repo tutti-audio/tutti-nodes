@@ -43,7 +43,7 @@
 //!
 //! // The inlet brings your messages into the graph. The instrument plays them.
 //! let (inlet, mut midi) = EventInlet::new(16);
-//! let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());
+//! let (instrument, _controls) = SfzNode::new(loaded, SfzConfig::default());
 //!
 //! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
 //! graph.add(inlet_key, inlet)?;
@@ -74,7 +74,7 @@
 //!
 //! - To read an instrument's recordings, use [`LoadSfz`].
 //! - To make the node, use [`SfzNode`] with an [`SfzConfig`].
-//! - To change the volume, a controller or the instrument while it plays, keep its [`SfzHandle`].
+//! - To change the volume, a controller or the instrument while it plays, keep its [`SfzControls`].
 //! - To play an instrument too large for memory, load it with [`LoadSfz::streamed`].
 //! - To add the effects the file asks for, read [`LoadedSfz::effects`].
 //!
@@ -144,7 +144,7 @@
 //! let worker = std::thread::spawn(move || work_queue.run(|key, error| eprintln!("{key:?}: {error}")));
 //!
 //! let mut graph = parts.graph;
-//! let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());
+//! let (instrument, _controls) = SfzNode::new(loaded, SfzConfig::default());
 //! graph.add(NodeKey::new(1), instrument)?;
 //! graph.commit()?;
 //! # drop(graph);
@@ -161,7 +161,7 @@
 //!
 //! A file that fails silences only the voices that read it past memory. The work reports it once, as
 //! a `WorkError` with the file's path, whose source is a [`Fault`], and opens it again when
-//! [`SfzHandle::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a bounce
+//! [`SfzControls::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a bounce
 //! has no work to run and is never late.
 //!
 //! # Effects
@@ -208,7 +208,7 @@ mod version;
 
 pub use effects::{EffectBus, EffectPlan};
 pub use load::{LoadError, LoadSfz, LoadedSfz};
-pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode, SfzReadings};
+pub use node::{Outputs, SfzConfig, SfzControls, SfzNode, SfzReadings};
 pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

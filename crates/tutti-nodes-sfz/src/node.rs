@@ -1,4 +1,4 @@
-//! [`SfzNode`], the instrument, and [`SfzHandle`], what your program keeps of it.
+//! [`SfzNode`], the instrument, and [`SfzControls`], what your program keeps of it.
 
 use core::fmt;
 use core::num::NonZeroUsize;
@@ -183,7 +183,7 @@ impl Default for SfzConfig {
 
 /// An SFZ instrument: MIDI notes in, stereo sound out.
 ///
-/// Make one with [`new`](Self::new) from a [`LoadedSfz`], and keep the [`SfzHandle`] it gives. What
+/// Make one with [`new`](Self::new) from a [`LoadedSfz`], and keep the [`SfzControls`] it gives. What
 /// a message starts, releases and turns off follows [`tutti_sfz::Selector`], and each voice is a
 /// [`tutti_sfz::Voice`].
 ///
@@ -237,7 +237,7 @@ impl Default for SfzConfig {
 /// # }
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let (mut node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+/// let (mut node, _controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
 /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
 /// let [midi] = rig.declaration().event_inputs().indices()?;
 /// let [notes, fx1, ..] = rig.declaration().audio_outputs().indices::<5>()?;
@@ -264,7 +264,7 @@ impl Default for SfzConfig {
 ///
 /// # Level, Master Volume and Balance
 ///
-/// The level ([`SfzHandle::level`] and its control input) is over every output, sends among them,
+/// The level ([`SfzControls::level`] and its control input) is over every output, sends among them,
 /// at most [`MAX_LEVEL`]. A new level is read at the next block and reached in a straight line, in
 /// linear gain, over [`GAIN_RAMP`](crate::GAIN_RAMP), so it does not click. With no note sounding
 /// it is there at once, as it is at the first block. The control input is added to the level on its
@@ -282,7 +282,7 @@ impl Default for SfzConfig {
 /// [`SfzConfig::tuning`]. The MIDI Tuning Standard's messages change it while it plays.
 ///
 /// The configured table is tuning program 0 of bank 0, and every `prepare` stores it anew. An
-/// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork).
+/// instrument set later plays it too, and so does a [`fork`](SfzControls::fork).
 ///
 /// - A System Reset puts the table there again and has every channel play it.
 /// - A message that stores into program 0 replaces the table like any other.
@@ -372,9 +372,9 @@ impl Default for SfzConfig {
 ///
 /// # A new file
 ///
-/// [`SfzHandle::set`] has the node play another instrument while it plays: new notes take the
+/// [`SfzControls::set`] has the node play another instrument while it plays: new notes take the
 /// new one, and those that sound go on with theirs. A node has one processor at a time, so a
-/// second `prepare` fails while the first one's lives; [`SfzHandle::fork`] is another node for
+/// second `prepare` fails while the first one's lives; [`SfzControls::fork`] is another node for
 /// a second render.
 ///
 /// # Time
@@ -398,7 +398,7 @@ pub struct SfzNode<F> {
     /// The number of voices playing; each processor writes it through its own writer.
     sounding: Gauge<u32>,
     counters: SfzCounters,
-    /// What the handle and the work share.
+    /// What the controls and the work share.
     stream: VoiceReadingHandle,
     /// The work of the processor made last, until it is taken.
     work: Option<Box<dyn BackgroundWork>>,
@@ -452,7 +452,7 @@ impl<F> fmt::Debug for SfzNode<F> {
 /// Keep it when the node goes into the graph. See [`set`](Self::set) and
 /// [`set_controller`](Self::set_controller) for examples.
 #[derive(Controls)]
-pub struct SfzHandle<F> {
+pub struct SfzControls<F> {
     /// The volume of every output, sends among them, as a linear gain: 1 to start with.
     ///
     /// The node's control input adds to it in decibels.
@@ -485,9 +485,9 @@ pub struct SfzHandle<F> {
     stream: VoiceReadingHandle,
 }
 
-impl<F> fmt::Debug for SfzHandle<F> {
+impl<F> fmt::Debug for SfzControls<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SfzHandle")
+        f.debug_struct("SfzControls")
             .field("level", &self.level)
             .field("loaded", &self.loaded)
             .field("readings", &self.readings)
@@ -496,13 +496,13 @@ impl<F> fmt::Debug for SfzHandle<F> {
 }
 
 impl<F: Float> SfzNode<F> {
-    /// Creates a node that plays `loaded`, and its handle.
+    /// Creates a node that plays `loaded`, and its controls.
     ///
     /// # Examples
     ///
     /// See [`SfzNode`](SfzNode#examples), which plays a note through one.
     #[must_use]
-    pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzHandle<F>) {
+    pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzControls<F>) {
         Self::build(loaded, config, Amplitude::UNITY, Vec::new())
     }
 
@@ -511,7 +511,7 @@ impl<F: Float> SfzNode<F> {
         config: SfzConfig,
         level: Amplitude,
         set: Vec<(SourceNumber, Normalized)>,
-    ) -> (Self, SfzHandle<F>) {
+    ) -> (Self, SfzControls<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
         let (unvoiced_writer, unvoiced) = shared_counter();
@@ -539,7 +539,7 @@ impl<F: Float> SfzNode<F> {
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
         let stream = VoiceReadingHandle::default();
-        let handle = SfzHandle {
+        let controls = SfzControls {
             level: level.clone(),
             config,
             replacer,
@@ -563,7 +563,7 @@ impl<F: Float> SfzNode<F> {
             stream,
             work: None,
         };
-        (node, handle)
+        (node, controls)
     }
 
     /// Returns the node reading the tempo and the song position of `transport`.
@@ -597,7 +597,7 @@ impl<F: Float> SfzNode<F> {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
     /// let host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
-    /// let (node, _handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// let (node, _controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
     /// let node = node.with_transport(host.source());
     /// # let _ = node;
     /// # Ok(())
@@ -610,7 +610,7 @@ impl<F: Float> SfzNode<F> {
     }
 }
 
-impl<F: Float> SfzHandle<F> {
+impl<F: Float> SfzControls<F> {
     /// Makes the node play `loaded` from the start of its next block.
     ///
     /// New notes sound the new instrument, and a note that sounds goes on with the one it started
@@ -663,7 +663,7 @@ impl<F: Float> SfzHandle<F> {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
     /// let first = load("<region> sample=*sine")?;
-    /// let (mut node, mut handle) = SfzNode::new(first.clone(), SfzConfig::default());
+    /// let (mut node, mut controls) = SfzNode::new(first.clone(), SfzConfig::default());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = node.take_work().ok_or("a node rendered live has work")?;
@@ -671,11 +671,11 @@ impl<F: Float> SfzHandle<F> {
     /// # let (notifier, _listener) = notifiers.notifier();
     /// # let mut cx = WorkContext::new(Frame::ZERO, &notifier);
     ///
-    /// let generation = handle.set(load("<region> sample=*saw")?);
-    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
+    /// let generation = controls.set(load("<region> sample=*saw")?);
+    /// assert!(!controls.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.running().generation.has_reached(generation));
+    /// assert!(controls.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first instrument, so the work lets it go.
     /// work.step(&mut cx)?;
@@ -724,15 +724,15 @@ impl<F: Float> SfzHandle<F> {
         self.stream.page_bytes()
     }
 
-    /// Returns another node with what this handle has set now, for a render of its own.
+    /// Returns another node with what these controls have set now, for a render of its own.
     ///
     /// Use it for a *bounce* (a render to a file) while this node plays. A node has one processor
     /// at a time, so a second `prepare` of the same node fails while the first one's lives.
     ///
     /// It copies the instrument set last, the config, the level and the instrument's own
-    /// controllers. It has heard no message, and a later call on either handle does not reach the
-    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); its handle
-    /// has background work of its own.
+    /// controllers. It has heard no message, and a later call on either set of controls does not reach the
+    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); it has
+    /// background work of its own.
     ///
     /// # Examples
     ///
@@ -756,12 +756,12 @@ impl<F: Float> SfzHandle<F> {
     /// # }
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
-    /// let (_node, handle) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
-    /// handle.level.store(Amplitude::clamped(0.5));
-    /// let (_bounce, other) = handle.fork();
+    /// let (_node, controls) = SfzNode::new(load("<region> sample=*sine")?, SfzConfig::default());
+    /// controls.level.store(Amplitude::clamped(0.5));
+    /// let (_bounce, other) = controls.fork();
     /// assert_eq!(other.level.load(), Amplitude::clamped(0.5));
     ///
-    /// handle.level.store(Amplitude::UNITY);
+    /// controls.level.store(Amplitude::UNITY);
     /// assert_eq!(other.level.load(), Amplitude::clamped(0.5)); // its own
     /// # Ok(())
     /// # }
@@ -817,14 +817,14 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// // Controller 200 is the file's own: it turns the volume up to 6 dB.
     /// let text = "<region> sample=*sine volume_oncc200=6";
-    /// let (_node, mut handle) = SfzNode::new(load(text)?, SfzConfig::default());
+    /// let (_node, mut controls) = SfzNode::new(load(text)?, SfzConfig::default());
     /// let (own, midi) = (SourceNumber::new(200), SourceNumber::new(7));
     /// let half = Normalized::new(0.5).unwrap();
     ///
-    /// handle.set_controller(own, half)?;
-    /// assert_eq!(handle.controller(own), Ok(half));
+    /// controls.set_controller(own, half)?;
+    /// assert_eq!(controls.controller(own), Ok(half));
     /// // CC 7 is MIDI's, not the file's own.
-    /// assert_eq!(handle.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
+    /// assert_eq!(controls.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
     /// # Ok(())
     /// # }
     /// ```

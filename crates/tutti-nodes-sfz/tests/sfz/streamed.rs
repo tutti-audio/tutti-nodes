@@ -22,7 +22,7 @@ use tutti_graph_node::{
     OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_sfz::{
-    Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzHandle, SfzNode,
+    Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzControls, SfzNode,
     StreamSettings,
 };
 use tutti_rt_lock::Mutex;
@@ -142,7 +142,7 @@ struct Played<F: Float> {
     /// The level control input, which nothing feeds: a node skips no block with sound there.
     level: AudioInput,
     outputs: Vec<AudioOutput>,
-    handle: SfzHandle<F>,
+    controls: SfzControls<F>,
     work: Option<Box<dyn BackgroundWork>>,
     /// What failed in the work.
     failures: Vec<WorkError>,
@@ -151,12 +151,12 @@ struct Played<F: Float> {
 }
 
 impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
-    fn over(node: &mut SfzNode<F>, handle: SfzHandle<F>, mode: RenderMode) -> Self {
+    fn over(node: &mut SfzNode<F>, controls: SfzControls<F>, mode: RenderMode) -> Self {
         let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
-        Self::on(rig, handle, mode)
+        Self::on(rig, controls, mode)
     }
 
-    fn on(rig: NodeRig<F>, handle: SfzHandle<F>, mode: RenderMode) -> Self {
+    fn on(rig: NodeRig<F>, controls: SfzControls<F>, mode: RenderMode) -> Self {
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
         let [level] = declaration.audio_inputs().indices().expect("one input");
@@ -170,7 +170,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
             events,
             level,
             outputs,
-            handle,
+            controls,
             work: None,
             failures: Vec::new(),
             offline: mode == RenderMode::Offline,
@@ -179,14 +179,14 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
     }
 
     fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> Self {
-        let (mut node, handle) = SfzNode::new(loaded, config);
-        Self::over(&mut node, handle, RenderMode::Realtime)
+        let (mut node, controls) = SfzNode::new(loaded, config);
+        Self::over(&mut node, controls, RenderMode::Realtime)
     }
 
     /// With the node's work, which is then run before each block.
     fn fed(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> Self {
-        let (mut node, handle) = SfzNode::new(loaded, config);
-        let mut played = Self::over(&mut node, handle, RenderMode::Realtime);
+        let (mut node, controls) = SfzNode::new(loaded, config);
+        let mut played = Self::over(&mut node, controls, RenderMode::Realtime);
         played.work = node.take_work();
         assert!(played.work.is_some());
         assert!(node.take_work().is_none(), "once for each prepare");
@@ -267,7 +267,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
     }
 
     fn missing(&self) -> u64 {
-        self.handle.readings.missing.get().lost
+        self.controls.readings.missing.get().lost
     }
 }
 
@@ -456,8 +456,8 @@ fn an_old_note_outlives_a_set() {
     let mut reference = Played::<f64>::new(whole(&first), SfzConfig::default());
     live.play(256, 2 * LEAD, &events);
     reference.play(256, 2 * LEAD, &events);
-    live.handle.set(streamed(&second, &disk));
-    reference.handle.set(whole(&second));
+    live.controls.set(streamed(&second, &disk));
+    reference.controls.set(whole(&second));
     same(
         &live.play(256, 8 * LEAD, &events),
         &reference.play(256, 8 * LEAD, &events),
@@ -489,11 +489,11 @@ fn an_offline_render_is_never_late() {
     let other = region("sample=short16.wav");
     let disk = Disk::default();
     let events = [on(100, 72), off(30_000, 72), on(33_000, 60)];
-    let (_, handle) = SfzNode::new(streamed::<f64>(&text, &disk), SfzConfig::default());
-    let (mut node, fork) = handle.fork();
+    let (_, controls) = SfzNode::new(streamed::<f64>(&text, &disk), SfzConfig::default());
+    let (mut node, fork) = controls.fork();
     let mut offline = Played::over(&mut node, fork, RenderMode::Offline);
-    let (mut node, handle) = SfzNode::new(whole::<f64>(&text), SfzConfig::default());
-    let mut reference = Played::over(&mut node, handle, RenderMode::Offline);
+    let (mut node, controls) = SfzNode::new(whole::<f64>(&text), SfzConfig::default());
+    let mut reference = Played::over(&mut node, controls, RenderMode::Offline);
     let rendered = |offline: &mut Played<f64>, reference: &mut Played<f64>, what| {
         let (mut a, mut b) = (Vec::new(), Vec::new());
         for _ in 0..4 {
@@ -503,8 +503,8 @@ fn an_offline_render_is_never_late() {
         same(&a, &b, what);
     };
     rendered(&mut offline, &mut reference, "offline");
-    offline.handle.set(streamed(&other, &disk));
-    reference.handle.set(whole(&other));
+    offline.controls.set(streamed(&other, &disk));
+    reference.controls.set(whole(&other));
     rendered(&mut offline, &mut reference, "offline, set again");
     assert_eq!(offline.missing(), 0);
 }
@@ -517,14 +517,14 @@ fn a_dropped_processor_leaves_the_work_nothing() {
     let disk = Disk::default();
     let mut live = Played::<f64>::fed(Arc::clone(&old), SfzConfig::default());
     live.play(256, 2 * LEAD, &[on(0, 67)]);
-    live.handle
+    live.controls
         .set(streamed(&region("sample=short16.wav"), &disk));
     live.play(256, 512, &[]);
     assert!(Arc::strong_count(&old) > 1, "a voice sounds it");
-    assert!(live.handle.page_bytes() > 0);
+    assert!(live.controls.page_bytes() > 0);
 
     let mut work = live.work.take().expect("a work");
-    let handle = live.handle;
+    let controls = live.controls;
     drop(live.rig);
     let (notifiers, _tick) = Notifiers::new();
     let (notifier, _listener) = notifiers.notifier();
@@ -537,7 +537,7 @@ fn a_dropped_processor_leaves_the_work_nothing() {
     }
     assert_eq!(work.due(&mut cx), Due::Done);
     assert_eq!(Arc::strong_count(&old), 1);
-    assert_eq!(handle.page_bytes(), 0);
+    assert_eq!(controls.page_bytes(), 0);
 }
 
 /// Three files on an output each: one that no longer opens and one rewritten shorter are named
@@ -596,7 +596,7 @@ fn a_bad_file_silences_only_its_own_voices() {
 
     // Asked to, the work opens them again, and each fails and is named once more.
     live.failures.clear();
-    live.handle.retry();
+    live.controls.retry();
     live.feed();
     live.play(256, 512, &events);
     assert_eq!(live.failures.len(), 2, "{:?}", live.failures);
@@ -612,9 +612,9 @@ fn an_idle_node_gives_its_pages_back() {
     let mut live = Played::<f64>::fed(streamed(&text, &disk), SfzConfig::default());
     live.rig.honour_idle(true);
     live.play(256, 2 * LEAD, &events);
-    assert!(live.handle.page_bytes() > 0);
+    assert!(live.controls.page_bytes() > 0);
     live.play(256, 4 * LEAD, &events);
-    assert_eq!(live.handle.page_bytes(), 0);
+    assert_eq!(live.controls.page_bytes(), 0);
 }
 
 /// A lead too long to count keeps all of a sample, and the feeder reads nothing.
@@ -636,7 +636,7 @@ fn a_lead_too_long_to_count_reads_nothing() {
         "kept whole",
     );
     live.feed();
-    assert_eq!(live.handle.page_bytes(), 0);
+    assert_eq!(live.controls.page_bytes(), 0);
 }
 
 /// The work on a thread of its own while the node renders: whatever each finds of the other,
@@ -690,7 +690,7 @@ fn woken(listener: &mut Listener) -> bool {
     pin!(listener.notified()).poll(&mut cx).is_ready()
 }
 
-/// The node wakes its work when a note starts to read and when its handle asks for a retry, and
+/// The node wakes its work when a note starts to read and when its controls ask for a retry, and
 /// the work then says it is due at once, within the lead. With all read it waits to be woken,
 /// and once the processor is gone it is done.
 #[test]
@@ -699,14 +699,14 @@ fn the_work_is_due_when_it_is_woken() {
     let disk = Disk::default();
     let (notifiers, _tick) = Notifiers::new();
     let set = notifiers.handle();
-    let (mut node, handle) = SfzNode::new(streamed::<f64>(&text, &disk), SfzConfig::default());
+    let (mut node, controls) = SfzNode::new(streamed::<f64>(&text, &disk), SfzConfig::default());
     let config = render(RenderMode::Realtime);
     let mut collector = Collector::new();
     let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&set);
     let (declaration, processor) = node.prepare(&mut cx).expect("the node prepares");
     let (_, mut listener) = cx.into_notifier().expect("the node asks for its notifier");
     let rig = NodeRig::new(declaration, processor, config).expect("a rig");
-    let mut live = Played::on(rig, handle, RenderMode::Realtime);
+    let mut live = Played::on(rig, controls, RenderMode::Realtime);
     let mut work = node.take_work().expect("a work");
 
     let (notifier, _other) = set.notifier();
@@ -733,7 +733,7 @@ fn the_work_is_due_when_it_is_woken() {
     ));
 
     woken(&mut listener);
-    live.handle.retry();
+    live.controls.retry();
     assert!(woken(&mut listener), "a retry");
     // All is read, so the pages last the lead.
     assert_eq!(work.due(&mut cx), at_once(0.1));

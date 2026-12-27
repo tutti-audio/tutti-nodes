@@ -14,7 +14,7 @@ use tutti_graph_node::{
     OutputFrame, RenderConfig, WorkContext, WorkError,
 };
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
-use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode};
+use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzControls, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::midi1::control_change::ControllerNumber;
@@ -103,7 +103,7 @@ pub(crate) fn config(voices: usize) -> SfzConfig {
     }
 }
 
-/// A node, its handle and the frame it has rendered to.
+/// A node, its controls and the frame it has rendered to.
 pub(crate) struct Rig {
     pub(crate) rig: NodeRig<f64>,
     events: EventInput,
@@ -114,22 +114,22 @@ pub(crate) struct Rig {
     /// without it.
     pub(crate) offset: Option<fn(usize) -> f64>,
     frame: u64,
-    pub(crate) handle: SfzHandle<f64>,
+    pub(crate) controls: SfzControls<f64>,
     /// The node's work, which [`serve`](Rig::serve) runs as a graph would.
     work: Option<Box<dyn BackgroundWork>>,
 }
 
 impl Rig {
     pub(crate) fn new(text: &str, config: SfzConfig) -> Self {
-        let (node, handle) = SfzNode::new(loaded::<f64>(text), config);
-        Self::from_node(node, handle)
+        let (node, controls) = SfzNode::new(loaded::<f64>(text), config);
+        Self::from_node(node, controls)
     }
 
-    pub(crate) fn from_node(mut node: SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
-        Self::over(&mut node, handle)
+    pub(crate) fn from_node(mut node: SfzNode<f64>, controls: SfzControls<f64>) -> Self {
+        Self::over(&mut node, controls)
     }
 
-    pub(crate) fn over(node: &mut SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
+    pub(crate) fn over(node: &mut SfzNode<f64>, controls: SfzControls<f64>) -> Self {
         let rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
@@ -146,7 +146,7 @@ impl Rig {
             level,
             offset: None,
             frame: 0,
-            handle,
+            controls,
             work: node.take_work(),
         }
     }
