@@ -535,13 +535,14 @@ A bank is set while the node renders: see M93 and M94. The audio thread clones, 
 ## The plugin node
 
 - **One node for both hostings.** A plugin in the app's process and one in a server differ in how a block is made and
-  in nothing the graph sees, so only the constructor differs (`PluginNode::in_server` takes the limit).
+  in nothing the graph sees, so only the constructor differs (`HostedPlugin::load_in_process` or `load`, which the
+  limit of a block goes to).
 - **The node of a server waits, up to a limit the app sets** (N122). Playing each block one block late was rejected: it
   would add a block of latency to every plugin in a server and none in the app's process.
-- **The node takes a plugin that is already activated** and gives its processor back when the graph drops it. Loading,
-  activating and deactivating are main-thread work with errors of their own.
+- **The plugin is one value, and its nodes borrow it** (N124). A node that owned the plugin's processor could be
+  replaced only by giving the processor back first, which costs a gap and the sounding notes.
 - **Only the parameters the app names get a control input**: a plugin may have thousands and a node at most 64 ports of
-  a kind. The others are set through the plugin's controller, and the node carries them.
+  a kind. The others are set through their cells.
 - **One offset input for each**, not one for automation and one for modulation.
 - **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
   not reset a plugin when the song jumps.
