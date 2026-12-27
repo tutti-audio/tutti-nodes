@@ -165,10 +165,10 @@ impl HostedConfig {
 /// # One place at a time
 ///
 /// A plugin plays in one place at a time: the node made last. Replace a node under its key, with
-/// other wires or other [settings](PluginNodeConfig), and no block is lost, held notes go on, and
-/// so do the notes the plugin plays itself. A second graph, or a second node, takes the plugin from
-/// the first, which ends the notes and is silent from then on. To hear it in two places, as in an
-/// export while it plays, use a second instance: [`try_clone_offline`](Self::try_clone_offline).
+/// other wires or other [settings](PluginNodeConfig), and no block is lost, sounding notes go on,
+/// and so do the notes the plugin plays itself. A second graph, or a second node, takes the plugin
+/// from the first, which ends the notes and is silent from then on. To hear it in two places, as in
+/// an export while it plays, use a second instance: [`try_clone_offline`](Self::try_clone_offline).
 ///
 /// # Dropping
 ///

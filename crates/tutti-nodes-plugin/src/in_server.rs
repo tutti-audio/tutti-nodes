@@ -898,12 +898,12 @@ impl<F: Float> PluginWork<F> {
     /// Deactivates the plugin and activates it again, for `change`.
     fn restart(&mut self, change: PortChange) -> Result<(), Error> {
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut held = shared_with_work.controller.lock();
-        let Some(controller) = held.take() else {
+        let mut controller_slot = shared_with_work.controller.lock();
+        let Some(controller) = controller_slot.take() else {
             return Err(gone_error("restart"));
         };
         let Some(processor) = self.take_processor() else {
-            *held = Some(controller);
+            *controller_slot = Some(controller);
             return Err(gone_error("restart"));
         };
         let deactivated = match deactivate(controller, processor) {
@@ -911,7 +911,7 @@ impl<F: Float> PluginWork<F> {
             Err((kept, error)) => {
                 if let Some(kept) = kept {
                     let (controller, processor) = *kept;
-                    *held = Some(controller);
+                    *controller_slot = Some(controller);
                     self.shared.lent_plugin.lock().processor = Some(processor);
                 }
                 return Err(error);
@@ -934,7 +934,7 @@ impl<F: Float> PluginWork<F> {
         if refused.is_none() {
             *self.shared.port_choice.lock() = change.choice_once_changed(before);
         }
-        *held = Some(self.install(activated));
+        *controller_slot = Some(self.install(activated));
         self.is_values_read_wanted = true;
         refused.map_or(Ok(()), Err)
     }
@@ -943,8 +943,8 @@ impl<F: Float> PluginWork<F> {
     /// no automation, and with `is_all` every one, for while no block runs.
     fn set_written_values(&mut self, is_all: bool) {
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut held = shared_with_work.controller.lock();
-        let Some(controller) = held.as_mut() else {
+        let mut controller_slot = shared_with_work.controller.lock();
+        let Some(controller) = controller_slot.as_mut() else {
             return;
         };
         let cells = &self.shared.cells;
@@ -1025,8 +1025,8 @@ impl<F: Float> PluginWork<F> {
         // What was written before is to be in the state: the state has what was set and has not
         // reached the plugin.
         self.set_written_values(true);
-        let mut held = self.shared_with_work.controller.lock();
-        let controller = held.as_mut().ok_or_else(|| gone_error("save"))?;
+        let mut controller_slot = self.shared_with_work.controller.lock();
+        let controller = controller_slot.as_mut().ok_or_else(|| gone_error("save"))?;
         let state = controller.save(StatePurpose::Project).recv()?;
         self.last_state = Some(state.clone());
         Ok(state)
@@ -1035,8 +1035,10 @@ impl<F: Float> PluginWork<F> {
     fn restore(&mut self, state: &State) -> Result<NewerWrites, Error> {
         let shared = Arc::clone(&self.shared);
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut held = shared_with_work.controller.lock();
-        let controller = held.as_mut().ok_or_else(|| gone_error("restore"))?;
+        let mut controller_slot = shared_with_work.controller.lock();
+        let controller = controller_slot
+            .as_mut()
+            .ok_or_else(|| gone_error("restore"))?;
         shared.is_restoring.store(true, Ordering::Release);
         shared.cells.write_reader.lock().writes.forget_writes();
         let restored = controller
@@ -1093,8 +1095,8 @@ impl<F: Float> PluginWork<F> {
         set_pending_values(&mut activated.controller, state.as_ref())?;
         let old_processor = self.take_processor();
         let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut held = shared_with_work.controller.lock();
-        if let (Some(old), Some(processor)) = (held.take(), old_processor) {
+        let mut controller_slot = shared_with_work.controller.lock();
+        if let (Some(old), Some(processor)) = (controller_slot.take(), old_processor) {
             close(old, processor);
         }
         self.reports = reports;
@@ -1108,7 +1110,7 @@ impl<F: Float> PluginWork<F> {
                 reader.writes.resend(index);
             }
         }
-        *held = Some(self.install(activated));
+        *controller_slot = Some(self.install(activated));
         Ok(())
     }
 

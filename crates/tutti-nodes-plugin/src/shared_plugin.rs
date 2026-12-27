@@ -73,7 +73,7 @@ pub(crate) struct SharedPlugin<P> {
     /// Something for a plugin at rest.
     pub(crate) is_woken: AtomicBool,
     /// The notes the plugin holds from its inputs are to be ended: their note-offs will not come.
-    pub(crate) must_release_held_notes: AtomicBool,
+    pub(crate) must_release_sounding_notes: AtomicBool,
     /// No block gives a written value while a restore runs.
     pub(crate) is_restoring: AtomicBool,
     /// The blocks nodes have run.
@@ -126,7 +126,7 @@ impl<P> SharedPlugin<P> {
             right_holder: AtomicU64::new(0),
             is_closed: AtomicBool::new(false),
             is_woken: AtomicBool::new(false),
-            must_release_held_notes: AtomicBool::new(false),
+            must_release_sounding_notes: AtomicBool::new(false),
             is_restoring: AtomicBool::new(false),
             blocks_run: AtomicU64::new(0),
             plugin_change_count: AtomicU32::new(0),

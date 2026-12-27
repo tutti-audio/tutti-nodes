@@ -458,11 +458,11 @@ impl<P> PluginBlock<P> {
             return self.silence(io);
         }
         if !shared.has_right(self.node_number) {
-            // Another node plays the plugin. What this one held into it gets no note-off from
+            // Another node plays the plugin. The notes this one sent it get no note-off from
             // here again.
             if std::mem::take(&mut self.has_run_plugin) {
                 shared
-                    .must_release_held_notes
+                    .must_release_sounding_notes
                     .store(true, Ordering::Release);
             }
             self.release_sounding_notes(io);
@@ -495,7 +495,10 @@ impl<P> PluginBlock<P> {
         }
         self.has_run_plugin = true;
         shared.is_woken.store(false, Ordering::Release);
-        if shared.must_release_held_notes.swap(false, Ordering::AcqRel) {
+        if shared
+            .must_release_sounding_notes
+            .swap(false, Ordering::AcqRel)
+        {
             playing.events_in.release(plugin, Samples::ZERO);
         }
         let stamp = self.push_written_values(plugin);
@@ -539,7 +542,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         self.run_block(io);
     }
 
-    /// The node is removed: the notes on its wires end here, and those it held into the plugin in
+    /// The node is removed: the notes on its wires end here, and those sounding in the plugin in
     /// the plugin's next block, whichever node runs it.
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         self.silence(io);
@@ -551,7 +554,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         }
         if self.shared.give_up_right(self.node_number) && std::mem::take(&mut self.has_run_plugin) {
             self.shared
-                .must_release_held_notes
+                .must_release_sounding_notes
                 .store(true, Ordering::Release);
         }
     }
@@ -590,12 +593,12 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
 }
 
 impl<P> Drop for PluginBlock<P> {
-    /// A node dropped without a final call, as with its whole graph, leaves notes held into the
+    /// A node dropped without a final call, as with its whole graph, leaves notes sounding in the
     /// plugin. Off the audio thread.
     fn drop(&mut self) {
         if self.shared.give_up_right(self.node_number) && self.has_run_plugin {
             self.shared
-                .must_release_held_notes
+                .must_release_sounding_notes
                 .store(true, Ordering::Release);
         }
     }
