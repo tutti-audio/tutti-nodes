@@ -1,6 +1,8 @@
 //! Mono and legato: takeover, the return to a key that is down, and glide.
 
 use super::*;
+use tutti_ump::sysex7;
+use tutti_universal_sysex::universal::Received;
 
 fn glide_of(c: &[VoiceCommand]) -> Option<Glide> {
     c.iter().find_map(|x| match x {
@@ -309,4 +311,35 @@ fn a_glide_takes_the_time_cc_5_sets() {
     s.control_change(0, 5, 0);
     let g = glide_of(&s.note_on(0, 75)).expect("on");
     assert_eq!(g.time, Seconds::new(0.0012), "{g:?}");
+}
+
+/// A Portamento Time that Controller Destination Setting routes acts at its start (General MIDI 2
+/// section 4.6.2), so a glide takes the time it takes on a channel that was sent none.
+#[test]
+fn a_routed_portamento_time_glides_at_its_start_value() {
+    let glide = |routed: bool| {
+        let mut s = Sim::new(POLY);
+        s.control_change(0, 65, 127);
+        s.control_change(0, 5, 100);
+        if routed {
+            // CA-022: CC 5 to a Pitch Control of 40H, which moves nothing.
+            let bytes = [0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, 0x05, 0x00, 0x40, 0xF7];
+            let message =
+                sysex7::Message::try_from(&bytes[..]).expect("a System Exclusive message");
+            let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
+            for packet in message.packets(Group::MIN) {
+                if let Some(Received::Message(heard)) = reader.push(packet) {
+                    s.core.apply_universal(heard);
+                }
+            }
+        }
+        s.note_on(0, 60);
+        glide_of(&s.note_on(0, 72)).expect("a glide").time
+    };
+    let mut plain = Sim::new(POLY);
+    plain.control_change(0, 65, 127);
+    plain.note_on(0, 60);
+    let start = glide_of(&plain.note_on(0, 72)).expect("a glide").time;
+    assert!(glide(false) > start);
+    assert_eq!(glide(true), start);
 }

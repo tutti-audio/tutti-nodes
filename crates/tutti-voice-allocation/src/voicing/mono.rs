@@ -11,7 +11,9 @@ impl<L: Layout> VoiceAllocator<L> {
         key: NoteNumber,
     ) -> Option<Glide> {
         let from = from?;
-        let steps = self.channel(channel).portamento_time_steps();
+        // As it acts: a routed Portamento Time glides as at its start (General MIDI 2 section
+        // 4.6.2).
+        let steps = self.acting_channel(channel).portamento_time_steps();
         let time = portamento_time::glide_time_between(from, key, steps);
         let from_tune = self.universal().key_tuning(channel, from);
         Some(Glide {
