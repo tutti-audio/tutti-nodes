@@ -2478,6 +2478,7 @@ dependencies = [
  "tutti-timeline",
  "tutti-ump",
  "tutti-units",
+ "tutti-universal-sysex",
  "tutti-voice-allocation",
 ]
 

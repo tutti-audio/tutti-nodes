@@ -577,7 +577,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// See [`retain`](Self::retain) for an example.
     pub fn release_all(&mut self) {
         for slot in &mut self.active {
-            slot.voice.release(Velocity::CENTER);
+            slot.voice.release(Velocity::DEFAULT_RELEASE);
         }
     }
 

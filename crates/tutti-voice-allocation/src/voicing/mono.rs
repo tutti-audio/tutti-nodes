@@ -130,7 +130,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 let id = n.id;
                 self.push(VoiceCommand::Release {
                     id,
-                    velocity: Velocity::CENTER,
+                    velocity: Velocity::DEFAULT_RELEASE,
                 });
             }
         }

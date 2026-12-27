@@ -133,7 +133,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 self.receiver.release(note);
                 self.push(VoiceCommand::Release {
                     id,
-                    velocity: Velocity::CENTER,
+                    velocity: Velocity::DEFAULT_RELEASE,
                 });
             }
         }
