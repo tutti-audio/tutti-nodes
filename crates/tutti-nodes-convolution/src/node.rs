@@ -280,7 +280,7 @@ impl<R: Response> Processor<R::Float> for Convolving<R> {
                         .all(|&x| Into::<f64>::into(x).is_finite())
                 });
             let mut output = outputs.get_mut(self.out);
-            self.runner.process_block(skipped, |lent| {
+            self.runner.process_block(first, skipped, |lent| {
                 let ran = Block::new(input, output.reborrow())
                     .is_ok_and(|mut block| lent.process(&mut block).is_ok());
                 if !ran {

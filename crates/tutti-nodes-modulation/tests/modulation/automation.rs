@@ -320,15 +320,15 @@ fn a_curve_is_pending_until_a_block_has_read_it() {
     let before = controls.curve.set(curve(&[(0.0, 2.0, Law::Linear)]));
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
     // `prepare` looks at the curve for the value it starts from.
-    assert!(!controls.curve.applied().has_reached(before));
+    assert!(!controls.curve.running().generation.has_reached(before));
     let mut block = |number: u64| {
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
         assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
     };
     block(0);
-    assert!(controls.curve.applied().has_reached(before));
+    assert!(controls.curve.running().generation.has_reached(before));
     let after = controls.curve.set(curve(&[(0.0, 3.0, Law::Linear)]));
-    assert!(!controls.curve.applied().has_reached(after));
+    assert!(!controls.curve.running().generation.has_reached(after));
     block(1);
-    assert!(controls.curve.applied().has_reached(after));
+    assert!(controls.curve.running().generation.has_reached(after));
 }

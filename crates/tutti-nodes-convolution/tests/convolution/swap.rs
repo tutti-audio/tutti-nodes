@@ -18,7 +18,7 @@ use tutti_nodes_convolution::{
 };
 use tutti_nodes_idle::Idle;
 use tutti_rt_lock::Mutex;
-use tutti_units::{Samples, Tail};
+use tutti_units::{Frame, Samples, Tail};
 
 const P: usize = 16;
 
@@ -109,9 +109,9 @@ fn the_newest_response_set_in_a_fade_is_played_after_it_and_the_ones_between_nev
         };
         assert_near(y, want, 1e-12, "the two fades");
     }
-    assert!(!handle.applied().has_reached(replaced));
+    assert!(!handle.running().generation.has_reached(replaced));
     rig.run(64, |_, _| 1.0);
-    assert!(handle.applied().has_reached(newest));
+    assert!(handle.running().generation.has_reached(newest));
 }
 
 #[test]
@@ -139,28 +139,33 @@ fn a_node_prepared_again_is_on_the_response_set_last() {
     let waiting = handle.set(delta(0.25)).unwrap();
     drop(rig);
     let mut rig = Rig::new(&mut node);
-    assert!(handle.applied().has_reached(waiting));
+    // Nothing has played it until a block is rendered.
+    assert!(!handle.running().generation.has_reached(waiting));
     assert_near(rig.run(64, |_, _| 1.0)[0][0], 0.25, 0.0, "no fade");
+    assert!(handle.running().generation.has_reached(waiting));
 }
 
 #[test]
 fn a_set_is_applied_when_the_fade_has_ended() {
     let (mut node, handle) = mono(&[1.0], cut(P, Head::Direct), 0, 100);
-    let start = handle.applied();
+    let start = handle.running().generation;
     let mut rig = Rig::new(&mut node);
     rig.run(64, |_, _| 1.0);
     let set = handle
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
         .unwrap();
     assert!(!start.has_reached(set), "a set is a later generation");
-    assert!(!handle.applied().has_reached(set), "no block has lent it");
+    assert!(
+        !handle.running().generation.has_reached(set),
+        "no block has lent it"
+    );
     rig.run(64, |_, _| 1.0);
     assert!(
-        !handle.applied().has_reached(set),
+        !handle.running().generation.has_reached(set),
         "36 frames of fade are left"
     );
     rig.run(64, |_, _| 1.0);
-    assert!(handle.applied().has_reached(set));
+    assert!(handle.running().generation.has_reached(set));
 }
 
 #[test]
@@ -177,7 +182,10 @@ fn a_node_that_has_rung_out_takes_the_new_response_at_once() {
     // The set wakes it, over silence.
     rig.run(64, |_, _| 0.0);
     assert!(!rig.is_skipped());
-    assert!(handle.applied().has_reached(set), "no fade over silence");
+    assert!(
+        handle.running().generation.has_reached(set),
+        "no fade over silence"
+    );
     let out = rig.run(64, |_, _| 1.0).swap_remove(0);
     assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
 }
@@ -208,7 +216,7 @@ fn a_node_stays_awake_through_a_fade_and_applies_it() {
         rig.run(64, |_, _| 0.0);
         assert!(!rig.is_skipped(), "block {block}: skipped in the fade");
     }
-    assert!(handle.applied().has_reached(set));
+    assert!(handle.running().generation.has_reached(set));
     rig.run(64, |_, _| 0.0);
     assert!(rig.is_skipped());
 }
@@ -269,7 +277,7 @@ fn a_nan_in_a_fade_clears_the_node_and_leaves_the_new_response() {
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
         .unwrap();
     rig.run(64, |_, n| if n == 70 { f64::NAN } else { 1.0 });
-    assert!(handle.applied().has_reached(set));
+    assert!(handle.running().generation.has_reached(set));
     let out = rig.run(64, |_, _| 1.0).swap_remove(0);
     assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
 }
@@ -287,11 +295,11 @@ fn a_node_has_one_processor_at_a_time_and_a_new_one_takes_the_last_response() {
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
         .unwrap();
     let mut rig = Rig::new(&mut node);
+    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
     assert!(
-        handle.applied().has_reached(set),
+        handle.running().generation.has_reached(set),
         "the new processor is made on it"
     );
-    let out = rig.run(64, |_, _| 1.0).swap_remove(0);
     assert!(out.iter().all(|&y| y == 0.5), "{out:?}");
 }
 
@@ -323,7 +331,7 @@ fn the_tail_of_a_fade_is_the_longer_of_the_two_responses() {
         ))
         .unwrap();
     let mut tail_after = |handle_frames: usize| {
-        runner.process_block(Samples::ZERO, |lent| {
+        runner.process_block(Frame::ZERO, Samples::ZERO, |lent| {
             let input = vec![1.0; handle_frames];
             let mut output = vec![0.0; handle_frames];
             let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();
@@ -347,11 +355,11 @@ fn the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied() {
         .set(response(&[&[0.5]], cut(P, Head::Direct)))
         .unwrap();
     rig.run(64, |_, _| 1.0);
-    assert!(!handle.applied().has_reached(set));
+    assert!(!handle.running().generation.has_reached(set));
     assert!(first.upgrade().is_some(), "the fade still reads it");
     rig.run(64, |_, _| 1.0);
     assert!(first.upgrade().is_some(), "the handle has not looked yet");
-    assert!(handle.applied().has_reached(set));
+    assert!(handle.running().generation.has_reached(set));
     assert!(first.upgrade().is_none(), "nothing reads it any more");
     // What is left is the response in force: the node plays it, and takes the next.
     let out = rig.run(64, |_, _| 1.0);
@@ -361,7 +369,7 @@ fn the_response_a_fade_went_from_is_dropped_once_it_is_seen_applied() {
         .unwrap();
     let out = rig.stream(3, 64, |_, _| 1.0);
     assert_near(out[191], 0.25, 1e-12, "the third response");
-    assert!(handle.applied().has_reached(next));
+    assert!(handle.running().generation.has_reached(next));
 }
 
 #[test]
@@ -398,8 +406,8 @@ fn clones_of_a_handle_replace_the_same_response() {
     let played = rig.run(64, |_, _| 1.0);
     assert_eq!(played[0].last(), Some(&0.25));
     let other = handle.clone();
-    assert!(handle.applied().has_reached(newest));
-    assert!(other.applied().has_reached(newest));
+    assert!(handle.running().generation.has_reached(newest));
+    assert!(other.running().generation.has_reached(newest));
     assert!(generations.iter().all(|&set| set < newest.get()));
 }
 
@@ -433,9 +441,14 @@ impl Node<f32> for AsksDuringABlock {
 impl Processor<f32> for Asking {
     fn process(&mut self, _io: &mut Io<'_, '_, f32>) {
         let handle = &self.handle;
-        self.runner.process_block(Samples::ZERO, |_| {
+        self.runner.process_block(Frame::ZERO, Samples::ZERO, |_| {
             // The call can wait for a lock, so it is made on another thread, as in an app.
-            thread::scope(|scope| scope.spawn(|| handle.lock().applied()).join().unwrap());
+            thread::scope(|scope| {
+                scope
+                    .spawn(|| handle.lock().running().generation)
+                    .join()
+                    .unwrap()
+            });
         });
     }
 }
@@ -462,7 +475,7 @@ fn reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped() {
     // The first block applies the response, the second sees it applied while it borrows the cell.
     renderer.render(Samples::new(64), |_, _, _| {});
     renderer.render(Samples::new(64), |_, _, _| {});
-    assert!(handle.lock().applied().has_reached(set));
+    assert!(handle.lock().running().generation.has_reached(set));
     assert!(first.upgrade().is_some(), "retired under the block's loan");
     graph.reclaim();
     assert!(first.upgrade().is_none());
