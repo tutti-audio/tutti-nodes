@@ -344,6 +344,10 @@ impl TransportPublisher {
     /// goes on. The graph may or may not have changed by then, so the longer of the two latencies
     /// counts, until a later call here succeeds.
     ///
+    /// If `reachable` panics after `commit` has returned, the latency of a change that was made
+    /// is counted all the same, but the commands kept from the nodes go back to the frames they
+    /// had, which may now be too early for them.
+    ///
     /// # Examples
     ///
     /// A play that waits is moved behind the latency of the new graph:
@@ -400,23 +404,25 @@ impl TransportPublisher {
         }
         // Caught so that a panic too gives the nodes the commands back; it goes on below.
         let committed = panic::catch_unwind(AssertUnwindSafe(commit));
+        // Counted before `reachable` is asked again, which may panic. A commit that panicked
+        // may or may not have changed the graph: the longer latency is safe for both.
+        let lower_before = self.lower_latency;
+        let may_have_changed = match &committed {
+            Ok(result) => result.is_ok(),
+            Err(_) => latency > of_graph,
+        };
+        if may_have_changed {
+            self.latency = self.latency.max(latency);
+            self.lower_latency = None;
+        }
         let after = reachable();
-        match &committed {
-            Ok(Ok(_)) => {
-                self.latency = self.latency.max(latency);
-                let is_unrun = after == first && self.lower_latency.is_none_or(|l| l.is_unrun);
-                self.lower_latency = (latency < self.latency).then_some(LowerLatency {
-                    latency,
-                    after,
-                    is_unrun,
-                });
-            }
-            // The graph may or may not have changed: the longer latency is safe for both.
-            Err(_) if latency > of_graph => {
-                self.latency = self.latency.max(latency);
-                self.lower_latency = None;
-            }
-            Ok(Err(_)) | Err(_) => {}
+        if let Ok(Ok(_)) = &committed {
+            let is_unrun = after == first && lower_before.is_none_or(|l| l.is_unrun);
+            self.lower_latency = (latency < self.latency).then_some(LowerLatency {
+                latency,
+                after,
+                is_unrun,
+            });
         }
         let released = held.map(|held| held.release(after + self.latency));
         if released.is_some() {

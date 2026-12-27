@@ -800,3 +800,29 @@ fn a_frame_counter_that_panics_leaves_no_move_counted() {
     let _ = transport.cancel_if(Frame::new(1), |_, _| true);
     assert_eq!(source.locates().get(), 0);
 }
+
+/// The graph has the new latency once `commit` has returned, whatever the frame counter does
+/// next: commands given later are late enough, also when a lower latency was still to be taken.
+#[test]
+fn a_latency_that_was_committed_counts_when_the_frame_counter_panics() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    change_latency(&mut transport, 512, 0);
+    let committed = Cell::new(false);
+    let commit = || {
+        committed.set(true);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || {
+        assert!(!committed.get(), "after the commit");
+        Frame::ZERO
+    };
+    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+        transport.change_latency(Samples::new(12_000), reachable, commit)
+    }));
+    assert!(caught.is_err());
+    assert_eq!(transport.latency(), Samples::new(12_000));
+    // A block is rendered: the lower latency from before is not taken any more.
+    transport.advance(Frame::new(BLOCK));
+    assert_eq!(transport.latency(), Samples::new(12_000));
+}
