@@ -307,4 +307,41 @@ mod tests {
         assert!(queue.items.lock().events.is_empty());
         assert_eq!(losses.events.get(), Losses::lost(10));
     }
+
+    #[test]
+    fn the_stream_wakes_for_an_event_and_ends_with_the_plugin() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::task::Wake;
+
+        #[derive(Default)]
+        struct Wakes(AtomicUsize);
+        impl Wake for Wakes {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let (counters, _losses) = PluginLosses::new();
+        let (queue, mut events) = EventQueue::new(counters.events);
+        let wakes = Arc::new(Wakes::default());
+        let waker = Arc::clone(&wakes).into();
+        let mut cx = Context::from_waker(&waker);
+        let mut poll = |events: &mut PluginEvents| Pin::new(events).poll_next(&mut cx);
+
+        assert!(poll(&mut events).is_pending());
+        queue.push(PluginEvent::Restarted);
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 1);
+        assert!(matches!(
+            poll(&mut events),
+            Poll::Ready(Some(PluginEvent::Restarted))
+        ));
+        assert!(poll(&mut events).is_pending());
+        queue.push(PluginEvent::NeedsReload);
+        queue.close();
+        assert_eq!(wakes.0.load(Ordering::Relaxed), 2);
+        // What came before the end is still there.
+        let mut left = events.into_iter();
+        assert!(matches!(left.next(), Some(PluginEvent::NeedsReload)));
+        assert!(left.next().is_none());
+    }
 }

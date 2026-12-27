@@ -336,6 +336,46 @@ impl App {
         self.on_main(move |main| main.plugin(plugin).set_layout(layout).recv())
     }
 
+    /// Loads a second instance to render offline, in a server of its own if it runs in one, and
+    /// returns its number.
+    pub(crate) fn clone_offline(&self, plugin: usize, hosting: Hosting) -> usize {
+        self.on_main(move |main| {
+            let id = main.loaded;
+            main.loaded += 1;
+            let server = hosting.in_server.then(|| main.new_server());
+            let original = main.plugins.get(&plugin).expect("a loaded plugin");
+            let clone = original.clone_offline(server.as_ref(), &main.work.queue, main.marker);
+            main.plugins.insert(id, clone);
+            if let Some(server) = server {
+                main.servers.insert(id, server);
+            }
+            id
+        })
+    }
+
+    /// Loads the plugin again, in a server of its own if it runs in one.
+    pub(crate) fn reload(&self, plugin: usize) {
+        self.on_main(move |main| {
+            let server = main.servers.contains_key(&plugin);
+            let server = server.then(|| main.new_server());
+            let mut reply = main
+                .plugins
+                .get_mut(&plugin)
+                .expect("a loaded plugin")
+                .reload(server.as_ref(), main.marker);
+            match &server {
+                // The plugin's background work answers it.
+                Some(_) => reply.recv_timeout(LIMIT).expect("it reloads"),
+                // It is answered on this thread.
+                None => au::answer(&mut reply),
+            }
+            // The old one, if it has not ended, ends with this.
+            if let Some(server) = server {
+                main.servers.insert(plugin, server);
+            }
+        });
+    }
+
     /// Restores the plugin's state with the script `word`, and with `ask` as the value of its
     /// `Script` parameter, which makes it tell its host something.
     pub(crate) fn script(&self, plugin: usize, word: u32, ask: f64) {
@@ -363,7 +403,7 @@ impl App {
 
     /// Ends the server of a plugin that has its own.
     pub(crate) fn kill_server(&self, plugin: usize) {
-        self.on_main(move |main| main.servers.remove(&plugin).expect("its own server").kill());
+        self.on_main(move |main| main.servers.get(&plugin).expect("its own server").kill());
     }
 }
 
@@ -384,6 +424,15 @@ trait Loaded {
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
     fn set_layout(&self, layout: Layout) -> Reply<()>;
     fn is_converted_to_f32(&self) -> bool;
+    /// Loads it again: in `server` if it is in one.
+    fn reload(&mut self, server: Option<&Server>, main: MainThreadMarker) -> Reply<()>;
+    /// A second instance, to render offline, loaded and ready.
+    fn clone_offline(
+        &self,
+        server: Option<&Server>,
+        queue: &WorkQueue,
+        main: MainThreadMarker,
+    ) -> Box<dyn Loaded>;
 }
 
 type AnyBox = Box<dyn Any + Send>;
@@ -451,6 +500,20 @@ macro_rules! loaded {
 impl<F: Float> Loaded for InProcessPlugin<F> {
     loaded!();
 
+    fn reload(&mut self, _: Option<&Server>, main: MainThreadMarker) -> Reply<()> {
+        self.0.reload(main)
+    }
+
+    fn clone_offline(
+        &self,
+        _: Option<&Server>,
+        _: &WorkQueue,
+        main: MainThreadMarker,
+    ) -> Box<dyn Loaded> {
+        let mut reply = self.0.try_clone_offline(main);
+        Box::new(Self(au::answer(&mut reply)))
+    }
+
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.0.try_next_event()
     }
@@ -458,6 +521,22 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
 
 impl<F: Float> Loaded for InServerPlugin<F> {
     loaded!();
+
+    fn reload(&mut self, server: Option<&Server>, _: MainThreadMarker) -> Reply<()> {
+        self.0.reload(server.expect("a server"))
+    }
+
+    fn clone_offline(
+        &self,
+        server: Option<&Server>,
+        queue: &WorkQueue,
+        _: MainThreadMarker,
+    ) -> Box<dyn Loaded> {
+        let server = server.expect("a server");
+        let mut reply = self.0.try_clone_offline(server, queue);
+        let (plugin, events) = reply.recv_timeout(LIMIT).expect("it loads");
+        Box::new(Self(plugin, events))
+    }
 
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.1.try_next()
@@ -480,6 +559,12 @@ fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> 
 }
 
 impl Main {
+    fn new_server(&self) -> Server {
+        let timeouts = Timeouts::new().with_spawn(LIMIT);
+        let reply = Server::spawn(&self.program, timeouts);
+        reply.recv().expect("a server")
+    }
+
     fn plugin(&mut self, plugin: usize) -> &mut dyn Loaded {
         self.plugins
             .get_mut(&plugin)

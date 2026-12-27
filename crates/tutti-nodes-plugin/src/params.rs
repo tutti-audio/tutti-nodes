@@ -203,3 +203,40 @@ impl Controls for PluginControls {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tutti_plugin_types::{ParamFlags, ParamRange};
+
+    use super::*;
+
+    #[test]
+    fn a_value_written_after_the_plugins_was_asked_for_is_kept() {
+        let range = ParamRange::new(0.0..=1.0).expect("a range");
+        let info = ParamInfo::new(
+            ParamId::new(0),
+            "knob",
+            Vec::new(),
+            range,
+            0.0,
+            ParamFlags::AUTOMATABLE,
+        );
+        let info = info.expect("a parameter");
+        let cells = ParamCells::new(vec![(&info, Normalized::MIN, WriteRoute::IntoBlock)]);
+        let cell = cells.cell(0);
+        let (of_app, of_plugin) = (Normalized::clamped(0.25), Normalized::clamped(0.75));
+        let mut reader = cells.write_reader.lock();
+
+        // The plugin's value is asked for, and the app writes before it comes.
+        let since = reader.writes.stamp();
+        cell.store(of_app);
+        assert!(!reader.follow(0, of_plugin, since));
+        assert_eq!(cell.load(), of_app);
+
+        // Asked for after that write, the plugin's is the newer one.
+        reader.writes.drain(|_, _| true);
+        let since = reader.writes.stamp();
+        assert!(reader.follow(0, of_plugin, since));
+        assert_eq!(cell.load(), of_plugin);
+    }
+}

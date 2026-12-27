@@ -328,6 +328,7 @@ fn build_when_loaded<F: Float>(
             blocks_seen: 0,
             blocks_changed_at: Instant::now(),
             config: config.clone(),
+            last_state: state,
         }));
         let _ = shared.work_notifier.set(work.notifier().clone());
         // A write wakes the work, which gives it to the plugin if no block does.
@@ -476,8 +477,12 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.queue_request(|replier| WorkRequest::Restore(state, replier))
     }
 
-    /// Loads the plugin again in `server`, with the state it has, or had last if its server has
-    /// ended. Use it after [`PluginEvent::NeedsReload`] or [`PluginEvent::Ended`].
+    /// Loads the plugin again in `server`, with the state it has. Use it after
+    /// [`PluginEvent::NeedsReload`] or [`PluginEvent::Ended`].
+    ///
+    /// A server that ended takes the plugin's state with it: the plugin then gets the state it
+    /// had when it was last loaded, saved or restored here, and the values in its cells. Save now
+    /// and then to lose little.
     ///
     /// The plugin's nodes play on, unless it comes back with another latency or other ports.
     pub fn reload(&self, server: &Server) -> Reply<()> {
@@ -769,6 +774,9 @@ struct PluginWork<F: Float> {
     blocks_seen: u64,
     blocks_changed_at: Instant,
     config: HostedConfig,
+    /// The state the plugin had when it was last loaded, saved or restored: what a reload gives
+    /// one whose server has ended.
+    last_state: Option<State>,
 }
 
 /// Waits for `future` on this thread.
@@ -1009,7 +1017,9 @@ impl<F: Float> PluginWork<F> {
         self.set_written_values(true);
         let mut held = self.shared_with_work.controller.lock();
         let controller = held.as_mut().ok_or_else(|| gone_error("save"))?;
-        controller.save(StatePurpose::Project).recv()
+        let state = controller.save(StatePurpose::Project).recv()?;
+        self.last_state = Some(state.clone());
+        Ok(state)
     }
 
     fn restore(&mut self, state: &State) -> Result<NewerWrites, Error> {
@@ -1023,6 +1033,9 @@ impl<F: Float> PluginWork<F> {
             .restore(state, StatePurpose::Project)
             .recv()
             .and_then(|_| controller.read_values());
+        if restored.is_ok() {
+            self.last_state = Some(state.clone());
+        }
         let kept = restored.and_then(|asked| {
             // Writes from here on are the app's, and newer than what is read.
             let since = shared.cells.write_reader.lock().writes.stamp();
@@ -1053,15 +1066,21 @@ impl<F: Float> PluginWork<F> {
     }
 
     fn reload(&mut self, loading: Reply<(Plugin, Reports)>) -> Result<(), Error> {
-        // The state it has now, or had when it was last saved.
-        let state = self.save()?;
+        // The state it has now, or had last if its server has ended.
+        let state = match self.save() {
+            Ok(state) => Some(state),
+            Err(error) if error.kind() == ErrorKind::Gone => self.last_state.clone(),
+            Err(error) => return Err(error),
+        };
         let (mut plugin, reports) = loading.recv()?;
-        plugin.restore(&state, StatePurpose::Project).recv()?;
+        if let Some(state) = &state {
+            plugin.restore(state, StatePurpose::Project).recv()?;
+        }
         let choice = self.shared.port_choice.lock().clone();
         let default = PortChoice::default();
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
-        set_pending_values(&mut activated.controller, Some(&state))?;
+        set_pending_values(&mut activated.controller, state.as_ref())?;
         let old_processor = self.take_processor();
         let shared_with_work = Arc::clone(&self.shared_with_work);
         let mut held = shared_with_work.controller.lock();

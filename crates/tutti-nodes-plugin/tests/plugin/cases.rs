@@ -110,6 +110,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_notes_of_an_input_that_went_silent_are_ended,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
+        a_second_instance_renders_offline_while_the_first_plays,
+        a_plugin_that_is_loaded_again_plays_on_in_its_node,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
         a_note_off_without_room_is_sent_later,
         a_restart_goes_on_in_the_node_it_has,
@@ -131,6 +133,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_limit_without_end_waits_for_the_block,
         the_notes_of_a_server_that_ended_are_ended,
         a_server_that_ended_is_silence,
+        a_plugin_is_loaded_again_after_its_server_ended,
     ];
     let mut trials = Vec::new();
     for hosting in Hosting::all() {
@@ -188,7 +191,11 @@ struct Player<F: Float> {
 
 impl<F: Float> Player<F> {
     fn new(node: &mut PluginNodeOf<F>) -> Self {
-        let mut rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
+        Self::with_config(node, RenderConfig::default())
+    }
+
+    fn with_config(node: &mut PluginNodeOf<F>, config: RenderConfig) -> Self {
+        let mut rig = NodeRig::prepare(node, config).expect("the node prepares");
         rig.honour_idle(true);
         Self {
             rig,
@@ -1263,6 +1270,75 @@ fn ends_its_notes(app: &App, case: &Case, end: impl FnOnce(&App, usize)) {
     // Nobody measured these releases: MIDI 1.0's 64, `0x8000` in MIDI 2.0.
     assert_eq!(player.release_velocities(), [Velocity::DEFAULT_RELEASE; 2]);
     assert_eq!(notes(&mut player), []);
+}
+
+fn a_plugin_that_is_loaded_again_plays_on_in_its_node(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = hosting.in_server;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    app.reload(plugin);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+}
+
+fn a_plugin_is_loaded_again_after_its_server_ended(app: &App, hosting: Hosting) {
+    if !hosting.in_server {
+        return;
+    }
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    app.save(plugin);
+    // Written after the last save: the cell has it.
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+    app.kill_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    app.reload(plugin);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+}
+
+/// What an export does.
+fn a_second_instance_renders_offline_while_the_first_plays(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = hosting.in_server;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+
+    let clone = app.clone_offline(plugin, hosting);
+    let cell = app.find(clone, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
+    let (mut offline, _) = app
+        .node::<f32>(clone, case.node_config())
+        .expect("a node of the copy");
+    let config = RenderConfig::default();
+    let config = RenderConfig::new(
+        config.sample_rate(),
+        config.max_block(),
+        RenderMode::Offline,
+    );
+    let mut export = Player::with_config(&mut offline, config);
+    assert_eq!(export.play(&[]), [-9.0; BLOCK]);
+
+    // Each has values of its own from here on, and the first plays on.
+    app.set(clone, hosting.param(GAIN), 0.75);
+    assert_eq!(export.play(&[]), [-3.0; BLOCK]);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    app.drop_plugin(clone);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
 }
 
 fn a_server_that_ended_is_silence(app: &App, hosting: Hosting) {
