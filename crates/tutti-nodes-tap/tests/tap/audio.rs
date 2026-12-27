@@ -4,7 +4,7 @@ use crate::support::{STEREO, audio_input, fill, rig, run, sample};
 use tutti_buffers::{ChannelCount, Float, PlanesBuf};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_tap::{AudioTap, AudioTapReader, MARKS, Pull, Span};
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// Every span the reader has now, read into a buffer of `room` frames, with the samples each
 /// span carried.
@@ -77,7 +77,7 @@ fn frames_written_equal_frames_read<F: Float>() {
             seen.iter().all(|(span, _)| span.gap == Samples::ZERO),
             "block {block}: no gap"
         );
-        assert_eq!(reader.losses(), Losses::ZERO, "block {block}: nothing lost");
+        assert_eq!(reader.losses(), Samples::ZERO, "block {block}: nothing lost");
     }
 }
 
@@ -99,7 +99,7 @@ fn a_full_ring_loses_exactly_the_newest_frames_and_counts_them() {
     // A block of 16 against room for 10: frames 0..10 come in, frames 10..16 are lost.
     fill(&mut rig, port, 16, 0);
     run(&mut rig, 16, 0);
-    assert_eq!(reader.losses(), Losses::lost(6));
+    assert_eq!(reader.losses(), Samples::new(6));
     assert_eq!(reader.available(), Samples::new(10));
     let frames = frames_of(&drain(&mut reader, 16));
     let stamps: Vec<u64> = frames.iter().map(|f| f.0).collect();
@@ -118,7 +118,7 @@ fn a_block_into_a_full_ring_is_lost_whole_and_counted() {
     run(&mut rig, 8, 0);
     fill(&mut rig, port, 5, 8);
     run(&mut rig, 5, 8);
-    assert_eq!(reader.losses(), Losses::lost(5));
+    assert_eq!(reader.losses(), Samples::new(5));
     assert_eq!(frames_of(&drain(&mut reader, 16)).len(), 8);
 }
 
@@ -134,7 +134,7 @@ fn a_gap_appears_exactly_where_frames_were_lost() {
         if drained {
             spans.extend(drain(&mut reader, 16).into_iter().map(|(span, _)| span));
         }
-        reader.losses().lost
+        reader.losses().get() as u64
     };
     // 0..10 fit and 10..16 are lost.
     assert_eq!(block(&mut rig, 0, 16, true), 6);
@@ -189,7 +189,7 @@ fn a_jump_of_the_output_frame_starts_a_span_and_a_jump_forward_is_a_gap() {
             span(40, 8, 0)
         ]
     );
-    assert_eq!(reader.losses(), Losses::ZERO);
+    assert_eq!(reader.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn a_span_the_mark_ring_cannot_note_is_lost_whole_and_counted() {
         fill(&mut rig, port, 1, index * 2);
         run(&mut rig, 1, index * 2);
     }
-    assert_eq!(reader.losses(), Losses::lost(1));
+    assert_eq!(reader.losses(), Samples::new(1));
     let spans = drain(&mut reader, 4);
     assert_eq!(spans.len(), MARKS);
     assert!(
@@ -322,7 +322,7 @@ fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
             _ => start + frames as u64,
         };
         if index % 3 == 0 {
-            let before = reader.losses().lost;
+            let before = reader.losses().get() as u64;
             let spans = drain(&mut reader, 16);
             lost += spans
                 .iter()
@@ -339,7 +339,7 @@ fn the_lost_frames_of_the_spans_add_up_to_the_losses() {
     run(&mut rig, 1, start);
     lost += drain(&mut reader, 16)[0].0.lost.get() as u64;
     assert!(lost > 0);
-    assert_eq!(lost, reader.losses().lost);
+    assert_eq!(lost, reader.losses().get() as u64);
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span() {
         .map(|(span, _)| span)
         .collect();
     assert_eq!(spans, [span(0, 0), span(100, 92), span(108, 0)]);
-    assert_eq!(reader.losses(), Losses::ZERO);
+    assert_eq!(reader.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -499,7 +499,7 @@ fn read_from_puts_silence_where_frames_were_lost_so_the_rest_stays_in_its_place(
         follow(&mut reader, &mut next, 64),
         (expected(30..38, &[]), 0)
     );
-    assert_eq!(reader.losses(), Losses::lost(10));
+    assert_eq!(reader.losses(), Samples::new(10));
 }
 
 #[test]

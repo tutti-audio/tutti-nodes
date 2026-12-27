@@ -11,7 +11,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_slot::SlotReceiver;
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// How many breaks in a recording the tap can note before you read past them.
 ///
@@ -94,7 +94,7 @@ struct Mark {
 /// };
 /// assert_eq!(span.start, Frame::ZERO);
 /// assert_eq!(buffer.as_planes().plane(0)[..span.frames.get()], [1.0, 2.0, 3.0, 4.0]);
-/// assert_eq!(reader.losses().lost, 2);
+/// assert_eq!(reader.losses().get(), 2);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -136,7 +136,7 @@ impl<F: Float> AudioTap<F> {
         let frames = capacity.get().max(1);
         let (samples, drain) = RingBuffer::new(channels.interleaved_len(Samples::new(frames)));
         let (marks, drain_marks) = RingBuffer::new(MARKS);
-        let (lost, losses) = counter::<Losses>();
+        let (lost, losses) = counter::<Samples>();
         let writer = Writer {
             channels,
             samples,
@@ -189,7 +189,7 @@ struct Writer<F: Float> {
     channels: ChannelCount,
     samples: Producer<F>,
     marks: Producer<Mark>,
-    lost: CounterWriter<Losses>,
+    lost: CounterWriter<Samples>,
     /// The frames accepted so far.
     written: u64,
     /// The frames lost so far.
@@ -247,7 +247,7 @@ impl<F: Float> Processor<F> for Tap<F> {
             w.lost_count += lost;
             // Whoever reads this count finds the frames accepted before the loss in the queue.
             fence(Ordering::Release);
-            w.lost.add(Losses::lost(lost));
+            w.lost.add(Samples::new(lost as usize));
         }
     }
 }
@@ -288,7 +288,7 @@ pub struct AudioTapReader<F: Float> {
     channels: ChannelCount,
     samples: Consumer<F>,
     marks: Consumer<Mark>,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
     /// The frames read so far.
     read: u64,
     /// The next mark not yet reached.
@@ -324,7 +324,7 @@ impl<F: Float> AudioTapReader<F> {
     ///
     /// The count is in the `lost` field, only grows, and is not reset by reading it.
     #[must_use]
-    pub fn losses(&self) -> Losses {
+    pub fn losses(&self) -> Samples {
         self.losses.get()
     }
 
@@ -463,7 +463,7 @@ impl<F: Float> AudioTapReader<F> {
             let at = from + Samples::new(filled);
             // Read before the queue: what is lost from here on can come after sound that is not
             // in the queue yet.
-            let lost_by_now = self.losses.get().lost;
+            let lost_by_now = self.losses.get().get() as u64;
             let room = capacity - filled;
             let Some(next) = self.next_recorded() else {
                 // The queue is empty. What was lost since the last frame read followed it.

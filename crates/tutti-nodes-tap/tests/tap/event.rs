@@ -157,7 +157,7 @@ fn a_block_with_events_notifies_and_one_without_does_not() {
         pin!(listener.notified()).poll(&mut cx).is_ready()
     };
     let (tap, mut reader) = EventTap::<f32>::new(1);
-    let mut tap = tap.with_notify(notifier);
+    let mut tap = tap.with_notifier(notifier);
     let mut rig = rig(&mut tap);
     send(&mut rig, &[], 16);
     run(&mut rig, 16, 0);

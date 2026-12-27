@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A tenth of a second, sample for sample what the speaker got.
     assert_eq!(recording.len(), 4_800);
     assert_eq!(recording, played);
-    assert_eq!(reader.losses().lost, 0);
+    assert_eq!(reader.losses().get(), 0);
     Ok(())
 }
 ```
