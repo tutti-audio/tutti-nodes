@@ -192,19 +192,23 @@ fn a_tuning_message_tells_a_zone_note_its_pitch() {
     assert_eq!(commands.len(), 16);
 }
 
-/// A note struck after its Member Channel's bend is told its pitch once its voice
-/// has started.
+/// The pitch of its own the first command, a start, says the note has.
+fn start_pitch(commands: &[VoiceCommand]) -> Option<Semitones> {
+    match commands.first() {
+        Some(&VoiceCommand::Start { own_pitch, .. }) => own_pitch,
+        other => panic!("no start: {other:?}"),
+    }
+}
+
+/// The start of a note struck after its Member Channel's bend says its pitch.
 #[test]
 fn a_zone_note_is_told_the_bend_it_starts_with() {
     let mut core = lower_zone(7);
     receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     let commands = receive(&mut core, 1, note_on(60));
     let id = started(&commands);
-    assert!(matches!(commands[0], VoiceCommand::Start { .. }));
-    assert_eq!(
-        commands[1..],
-        [pitch(id, 60.0, 48.0), third(id, 0x8000_0000)]
-    );
+    assert_eq!(start_pitch(&commands), Some(Semitones::new(108.0)));
+    assert_eq!(commands[1..], [third(id, 0x8000_0000)]);
 }
 
 /// The Manager Channel's damper keeps the notes of every Member Channel after
@@ -464,10 +468,8 @@ fn a_chase_carries_the_zones() {
     }
     let commands = receive(&mut successor, 1, note_on(60));
     let id = started(&commands);
-    assert_eq!(
-        commands[1..],
-        [pitch(id, 60.0, 48.0), third(id, 0x8000_0000)]
-    );
+    assert_eq!(start_pitch(&commands), Some(Semitones::new(108.0)));
+    assert_eq!(commands[1..], [third(id, 0x8000_0000)]);
 }
 
 /// Zones, their messages and the timeout allocate nothing, with every voice

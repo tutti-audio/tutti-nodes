@@ -5,11 +5,10 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_oscillator::{Oscillator, OscillatorStep, OscillatorWave};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfState};
 use tutti_param::{Controls, Param};
-use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, Hz, Normalized, Q, SampleRate, Samples, Seconds, Semitones};
 use tutti_voice_allocation::{
-    Glide, NoteControl, NoteStart, NoteVoice, Patch, Role, Strike, VoiceSpec,
+    Glide, NoteControl, NoteStart, NoteVoice, Patch, Role, Strike, VoicePitch, VoiceSpec,
 };
 
 use crate::channel::VoiceChannel;
@@ -227,7 +226,7 @@ impl SynthVoice {
     /// use tutti_voice_allocation::{NoteStart, NoteVoice, VoiceSpec};
     /// # use tutti_ump::midi1::MidiChannel;
     /// # use tutti_ump::midi1::channel_voice::NoteNumber;
-    /// # use tutti_ump::midi2::Velocity;
+    /// # use tutti_ump::midi2::{ControlValue, Velocity};
     ///
     /// let (mut voice, sound) = SynthVoice::new();
     /// sound.sustain.store(Normalized::MIN);
@@ -238,6 +237,8 @@ impl SynthVoice {
     ///     channel: MidiChannel::new(0).unwrap(),
     ///     key: NoteNumber::new(69).unwrap(),
     ///     tune: Semitones::new(0.0),
+    ///     own_pitch: None,
+    ///     pressure: ControlValue::MIN,
     ///     velocity: Velocity::CENTER,
     ///     spec: VoiceSpec { group: None, scope: 0, tag: 0 },
     ///     glide: None,
@@ -335,7 +336,7 @@ impl NoteVoice for SynthVoice {
     type Context = ();
 
     fn start(&mut self, note: &NoteStart, (): &()) {
-        self.pitch.note(note.key, note.tune, note.glide, self.rate);
+        self.pitch.note(note.pitch(), note.glide, self.rate);
         self.gain = velocity_gain(note.velocity);
         self.oscillator.restart();
         self.vibrato.restart();
@@ -346,8 +347,8 @@ impl NoteVoice for SynthVoice {
         self.strip.restart();
     }
 
-    fn retarget(&mut self, key: NoteNumber, tune: Semitones, _: Velocity, glide: Option<Glide>) {
-        self.pitch.note(key, tune, glide, self.rate);
+    fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, glide: Option<Glide>) {
+        self.pitch.note(pitch, glide, self.rate);
         self.envelope.retrigger();
     }
 

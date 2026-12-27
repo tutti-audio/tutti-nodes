@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::{MidiChannel, U7};
+use tutti_ump::midi2::ControlValue;
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::Addressed;
@@ -11,7 +12,7 @@ use tutti_universal_sysex::tuning::{KeyTable, NoSuchTuning};
 
 use crate::{
     Glide, Layout, NoteControl, Patch, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
-    VoiceSpec, Zones,
+    VoicePitch, VoiceSpec, Zones,
 };
 
 /// What a voice is told when a note starts it.
@@ -25,12 +26,24 @@ pub struct NoteStart {
     pub key: NoteNumber,
     /// How far the key sounds from its equal-tempered pitch.
     pub tune: Semitones,
+    /// The pitch the note was told, as [`VoiceCommand::Start`] gives it.
+    pub own_pitch: Option<Semitones>,
+    /// The pressure the note already has: [`ControlValue::MIN`] for none.
+    pub pressure: ControlValue,
     /// How hard the key was struck, at least 1.
     pub velocity: Velocity,
     /// What the patch said.
     pub spec: VoiceSpec,
     /// The slide it starts with, if any.
     pub glide: Option<Glide>,
+}
+
+impl NoteStart {
+    /// Returns the note's pitch: its own where it was told one, else its tuned key.
+    #[must_use]
+    pub fn pitch(&self) -> VoicePitch {
+        VoicePitch::new(self.key, self.tune).with_own_pitch(self.own_pitch)
+    }
 }
 
 /// One voice of your instrument, as a [`VoiceTable`] drives it.
@@ -53,9 +66,9 @@ pub trait NoteVoice {
     /// A voice that was releasing comes back.
     fn retarget(
         &mut self,
-        key: NoteNumber,
-        tune: Semitones,
+        pitch: VoicePitch,
         velocity: Velocity,
+        pressure: ControlValue,
         glide: Option<Glide>,
     );
 
@@ -99,7 +112,7 @@ struct Slot<V> {
 ///
 /// ```
 /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-/// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+/// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 /// # use tutti_units::{Amplitude, Semitones};
 /// # use tutti_voice_allocation::*;
 /// # struct One;
@@ -113,7 +126,7 @@ struct Slot<V> {
 /// # impl NoteVoice for Beep {
 /// #     type Context = ();
 /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-/// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+/// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
 /// #     fn tune(&mut self, _: Semitones) {}
 /// #     fn release(&mut self, _: Velocity) { self.released = true; }
 /// #     fn damp(&mut self) { self.released = true; }
@@ -175,7 +188,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -189,7 +202,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -243,7 +256,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -257,7 +270,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -309,7 +322,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -323,7 +336,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -388,7 +401,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -402,7 +415,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -518,7 +531,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -532,7 +545,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -574,7 +587,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     ///
     /// ```
     /// # use tutti_midi1::{MidiChannel, channel_voice::NoteNumber};
-    /// # use tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// # use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
     /// # use tutti_units::{Amplitude, Semitones};
     /// # use tutti_voice_allocation::*;
     /// # struct One;
@@ -588,7 +601,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// # impl NoteVoice for Beep {
     /// #     type Context = ();
     /// #     fn start(&mut self, note: &NoteStart, _: &()) { (self.key, self.released) = (Some(note.key), false); }
-    /// #     fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) { self.key = Some(key); }
+    /// #     fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) { self.key = Some(pitch.key()); }
     /// #     fn tune(&mut self, _: Semitones) {}
     /// #     fn release(&mut self, _: Velocity) { self.released = true; }
     /// #     fn damp(&mut self) { self.released = true; }
@@ -653,6 +666,8 @@ fn execute_silencing<V: NoteVoice>(
                 channel,
                 key,
                 tune,
+                own_pitch,
+                pressure,
                 velocity,
                 spec,
                 steal,
@@ -671,6 +686,8 @@ fn execute_silencing<V: NoteVoice>(
                         channel,
                         key,
                         tune,
+                        own_pitch,
+                        pressure,
                         velocity,
                         spec,
                         glide,
@@ -683,11 +700,14 @@ fn execute_silencing<V: NoteVoice>(
                 id,
                 key,
                 tune,
+                own_pitch,
+                pressure,
                 velocity,
                 glide,
             } => {
                 if let Some(voice) = slot(active, id) {
-                    voice.retarget(key, tune, velocity, glide);
+                    let pitch = VoicePitch::new(key, tune).with_own_pitch(own_pitch);
+                    voice.retarget(pitch, velocity, pressure, glide);
                 }
             }
             VoiceCommand::Tune { id, tune } => {

@@ -179,6 +179,21 @@ pub(crate) trait Notes {
     fn clear(&mut self, expression: &mut dyn FnMut(usize, Expression));
 }
 
+/// Tells the pressure a start or a move says the note has.
+fn pressed(voice: usize, pressure: ControlValue, expression: &mut dyn FnMut(usize, Expression)) {
+    if pressure != ControlValue::MIN {
+        expression(voice, Expression::Set(NoteControl::Pressure(pressure)));
+    }
+}
+
+/// The pressure `command` says the note it starts has.
+fn pressure_of(command: VoiceCommand) -> ControlValue {
+    match command {
+        VoiceCommand::Start { pressure, .. } => pressure,
+        _ => ControlValue::MIN,
+    }
+}
+
 /// A new note, which `command` starts.
 fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
     let VoiceCommand::Start {
@@ -186,6 +201,7 @@ fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
         channel,
         key,
         tune,
+        own_pitch,
         velocity,
         glide,
         ..
@@ -196,7 +212,7 @@ fn started(command: VoiceCommand) -> Option<(Current, Struck)> {
     let note = Current {
         id,
         channel,
-        pitch: VoicePitch::new(key, tune),
+        pitch: VoicePitch::new(key, tune).with_own_pitch(own_pitch),
         released: false,
     };
     let struck = Struck {
@@ -239,14 +255,17 @@ fn apply(
         VoiceCommand::Retarget {
             key,
             tune,
+            own_pitch,
+            pressure,
             velocity,
             glide,
             ..
         } => {
-            note.pitch = VoicePitch::new(key, tune);
+            note.pitch = VoicePitch::new(key, tune).with_own_pitch(own_pitch);
             // A releasing voice that is moved leaves its release.
             note.released = false;
             expression(voice, Expression::Clear);
+            pressed(voice, pressure, expression);
             return Some(Struck {
                 voice,
                 velocity,
@@ -307,6 +326,7 @@ impl Notes for Option<Current> {
             if let Some((note, start)) = started(command) {
                 *self = Some(note);
                 expression(0, Expression::Clear);
+                pressed(0, pressure_of(command), expression);
                 struck = Some(start);
             } else if command == VoiceCommand::ResetPitches {
                 if let Some(note) = self {
@@ -409,6 +429,7 @@ impl Notes for Slots {
                         released_at: 0,
                     };
                     expression(voice, Expression::Clear);
+                    pressed(voice, pressure_of(command), expression);
                     struck = Some(Struck { voice, ..start });
                 }
                 continue;

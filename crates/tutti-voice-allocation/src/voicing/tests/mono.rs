@@ -62,6 +62,8 @@ fn two_layer_legato_moves_each_layer_once() {
                 id: voice_id(1),
                 key: NoteNumber::new(62).unwrap(),
                 tune: Semitones::new(0.0),
+                own_pitch: None,
+                pressure: ControlValue::MIN,
                 velocity: Velocity::CENTER,
                 glide: None,
             },
@@ -69,6 +71,8 @@ fn two_layer_legato_moves_each_layer_once() {
                 id: voice_id(2),
                 key: NoteNumber::new(62).unwrap(),
                 tune: Semitones::new(0.0),
+                own_pitch: None,
+                pressure: ControlValue::MIN,
                 velocity: Velocity::CENTER,
                 glide: None,
             },
@@ -108,6 +112,8 @@ fn mono_layers_follow_the_key() {
                 id: voice_id(1),
                 key: NoteNumber::new(62).unwrap(),
                 tune: Semitones::new(0.0),
+                own_pitch: None,
+                pressure: ControlValue::MIN,
                 velocity: Velocity::CENTER,
                 glide: None,
             },
@@ -193,6 +199,8 @@ fn legato_returns_without_an_attack() {
                 id: voice_id(1),
                 key: NoteNumber::new(returned).unwrap(),
                 tune: Semitones::new(0.0),
+                own_pitch: None,
+                pressure: ControlValue::MIN,
                 velocity: velocity(returned),
                 glide: None,
             }]
@@ -234,11 +242,7 @@ fn a_key_returned_to_keeps_its_note_on_attribute() {
         matches!(
             back[..],
             [
-                VoiceCommand::Start { .. },
-                VoiceCommand::Control {
-                    control: NoteControl::Pitch { key: told, .. },
-                    ..
-                }
+                VoiceCommand::Start { own_pitch: Some(told), .. }
             ] if told == Semitones::new(72.5)
         ),
         "{back:?}"

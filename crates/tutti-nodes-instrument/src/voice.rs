@@ -52,10 +52,9 @@ impl<F> VoiceOutputs<'_, F> {
 /// ```
 /// use tutti_buffers::Float;
 /// use tutti_nodes_instrument::{ChannelStrip, InstrumentVoice, VoiceChannel, VoiceOutputs};
-/// use tutti_ump::midi2::Velocity;
-/// use tutti_ump::midi1::channel_voice::NoteNumber;
+/// use tutti_ump::midi2::{ControlValue, Velocity};
 /// use tutti_units::{Amplitude, SampleRate, Semitones};
-/// use tutti_voice_allocation::{Glide, NoteStart, NoteVoice};
+/// use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, VoicePitch};
 ///
 /// /// A constant signal while the key is down.
 /// #[derive(Clone, Default)]
@@ -71,7 +70,7 @@ impl<F> VoiceOutputs<'_, F> {
 ///         self.on = true;
 ///         self.strip.restart();
 ///     }
-///     fn retarget(&mut self, _: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {}
+///     fn retarget(&mut self, _: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) {}
 ///     fn tune(&mut self, _: Semitones) {}
 ///     fn release(&mut self, _: Velocity) {
 ///         self.on = false;

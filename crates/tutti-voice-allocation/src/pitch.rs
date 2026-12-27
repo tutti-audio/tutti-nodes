@@ -55,6 +55,15 @@ impl VoicePitch {
         }
     }
 
+    /// Returns this pitch with `own_pitch` as the note's own, where it has one.
+    ///
+    /// See [`VoicePitch`] for a note told a pitch.
+    #[must_use]
+    pub const fn with_own_pitch(mut self, own_pitch: Option<Semitones>) -> Self {
+        self.own_pitch = own_pitch;
+        self
+    }
+
     /// Returns the key.
     #[must_use]
     pub const fn key(&self) -> NoteNumber {
@@ -90,11 +99,9 @@ impl VoicePitch {
     /// Returns how far from the note's pitch `glide` starts: a voice adds this to the pitch and
     /// moves it to zero over [`Glide::time`].
     ///
-    /// A glide starts at the pitch of its source key, whatever pitch the note has. A note may be
-    /// told its own pitch just after it starts or is moved, so take this from the pitch the note
-    /// has when the voice first renders: until then, take it again after
-    /// [`set_pitch`](Self::set_pitch) or [`set_tune`](Self::set_tune). What the note is told
-    /// later moves the whole glide.
+    /// A glide starts at the pitch of its source key, whatever pitch the note has. Take this
+    /// once, when the voice starts or moves: the start says the note's pitch, and what the note
+    /// is told later moves the whole glide.
     #[must_use]
     pub fn glide_offset(&self, glide: Glide) -> Semitones {
         let from = f64::from(glide.from.get()) + glide.from_tune.get();

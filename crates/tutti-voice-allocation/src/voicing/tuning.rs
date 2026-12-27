@@ -59,6 +59,23 @@ impl<L: Layout> VoiceAllocator<L> {
         }
     }
 
+    /// What a start of the note being struck, at `key` with `tune`, says besides them: the
+    /// pitch of its own where it has one, and its pressure.
+    pub(super) fn told_at_start(
+        &self,
+        key: NoteNumber,
+        tune: Semitones,
+    ) -> (Option<Semitones>, ControlValue) {
+        let note = self.strike_note;
+        let own_pitch = self.channel_voice().note_pitch(note).and_then(|pitch| {
+            let tuned = f64::from(key.get()) + tune.get();
+            let own = pitch.per_note_bend.get() != 0.0 || (pitch.key.get() - tuned).abs() > 1e-9;
+            own.then(|| pitch.key + pitch.per_note_bend)
+        });
+        let pressure = self.channel_voice().note_pressure(note);
+        (own_pitch, pressure.unwrap_or(ControlValue::MIN))
+    }
+
     /// How far the key of the note `note`, which sounds, is from equal temperament.
     pub(super) fn note_tune(&self, note: NoteId) -> Semitones {
         self.universal()

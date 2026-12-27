@@ -9,9 +9,11 @@ use tutti_nodes_instrument::{
     DAMP_TIME, Instrument, InstrumentVoice, MelodicPatch, Modulation, SynthControls, SynthVoice,
 };
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Hz, Normalized, Seconds, Semitones};
-use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice, Patch, VoiceSpec};
+use tutti_voice_allocation::{
+    Glide, NoteControl, NoteStart, NoteVoice, Patch, VoicePitch, VoiceSpec,
+};
 
 const RATE: f64 = 48_000.0;
 
@@ -30,6 +32,8 @@ fn note(key: u8, velocity: Velocity, glide: Option<Glide>) -> NoteStart {
         channel: MidiChannel::MIN,
         key: note_number(key),
         tune: Semitones::new(0.0),
+        own_pitch: None,
+        pressure: ControlValue::MIN,
         velocity,
         spec: VoiceSpec {
             group: None,
@@ -192,7 +196,12 @@ fn a_retargeted_voice_leaves_its_release() {
     let _ = rendered(&mut voice, 0.0, 100);
     voice.release(Velocity::CENTER);
     let _ = rendered(&mut voice, 0.0, 100);
-    voice.retarget(note_number(69), Semitones::new(0.0), Velocity::CENTER, None);
+    voice.retarget(
+        VoicePitch::new(note_number(69), Semitones::new(0.0)),
+        Velocity::CENTER,
+        ControlValue::MIN,
+        None,
+    );
     let _ = rendered(&mut voice, 0.0, 9_600);
     assert!(!voice.is_at_rest());
     let level = voice.level().get();
@@ -467,8 +476,8 @@ fn a_new_note_takes_the_cells_at_once() {
     );
 }
 
-/// A glide starts at the pitch of its source key, also when the note is told a pitch of its own
-/// after it starts, or after it is moved.
+/// A glide starts at the pitch of its source key, also for a note that has a pitch of its own,
+/// which its start or its move says.
 #[test]
 fn a_glide_to_a_told_pitch_starts_at_its_source() {
     let glide = Glide {
@@ -476,29 +485,26 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         from_tune: Semitones::new(0.0),
         time: Seconds::new(2.0),
     };
-    let told_pitch = NoteControl::Pitch {
-        key: Semitones::new(72.0),
-        per_note_bend: Semitones::new(0.0),
-    };
+    let told = Some(Semitones::new(72.0));
     // The first 0.1 s, in which the glide goes 0.75 of its 15 semitones, half at the middle.
     let from_the_source = |voice: &mut SynthVoice| {
         let heard = frequency(&rendered(voice, 0.0, 4_800));
         assert!((heard / equal(57.375) - 1.0).abs() < 0.01, "{heard}");
     };
     let (mut started, _) = voice(2_000.0);
-    started.start(&note(69, Velocity::MAX, Some(glide)), &());
-    started.control(told_pitch);
+    let mut start = note(69, Velocity::MAX, Some(glide));
+    start.own_pitch = told;
+    started.start(&start, &());
     from_the_source(&mut started);
 
     let (mut moved, _) = voice(2_000.0);
     moved.start(&note(69, Velocity::MAX, None), &());
     let _ = rendered(&mut moved, 0.0, 480);
     moved.retarget(
-        note_number(69),
-        Semitones::new(0.0),
+        VoicePitch::new(note_number(69), Semitones::new(0.0)).with_own_pitch(told),
         Velocity::MAX,
+        ControlValue::MIN,
         Some(glide),
     );
-    moved.control(told_pitch);
     from_the_source(&mut moved);
 }

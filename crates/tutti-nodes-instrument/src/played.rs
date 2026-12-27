@@ -4,9 +4,9 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_general_midi::key_based_instrument_control::Controls;
 use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi1::{MidiChannel, U7};
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, Samples, Semitones};
-use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
+use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice, VoicePitch};
 
 /// A voice, the channel and key of its note, and what the instrument keeps of them.
 #[derive(Clone, Debug)]
@@ -66,13 +66,13 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
 
     fn retarget(
         &mut self,
-        key: NoteNumber,
-        tune: Semitones,
+        pitch: VoicePitch,
         velocity: Velocity,
+        pressure: ControlValue,
         glide: Option<Glide>,
     ) {
-        self.key = key;
-        self.voice.retarget(key, tune, velocity, glide);
+        self.key = pitch.key();
+        self.voice.retarget(pitch, velocity, pressure, glide);
     }
 
     fn tune(&mut self, tune: Semitones) {

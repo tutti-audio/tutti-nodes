@@ -28,15 +28,6 @@ fn per_note_controller(
     );
 }
 
-fn controlled_voices(c: &[VoiceCommand]) -> Vec<VoiceId> {
-    c.iter()
-        .filter_map(|c| match c {
-            VoiceCommand::Control { id, .. } => Some(*id),
-            _ => None,
-        })
-        .collect()
-}
-
 fn registered(index: u8, value: u32) -> ChannelVoice {
     ChannelVoice::RegisteredController {
         controller: Rpn::new(U7::MIN, U7::new(index).unwrap()),
@@ -150,11 +141,15 @@ fn every_voice_of_a_strike_takes_the_per_note_value() {
         PITCH_60,
     );
     let c = s.note_on_with(0, 5, &Pair { group: 0, scope: 0 });
-    assert_eq!(
-        controlled_voices(&c),
-        vec![voice_id(1), voice_id(2)],
-        "{c:?}"
-    );
+    let pitched: Vec<_> = c
+        .iter()
+        .filter_map(|command| match *command {
+            VoiceCommand::Start { id, own_pitch, .. } => Some((id, own_pitch)),
+            _ => None,
+        })
+        .collect();
+    let told = Some(Semitones::new(60.0));
+    assert_eq!(pitched, [(voice_id(1), told), (voice_id(2), told)], "{c:?}");
 }
 
 /// CA-026: RPN 5 scales Control Change 1; GM2 section 3.3.2 has the depth of
@@ -303,4 +298,38 @@ fn a_drum_sets_program_change_says_which_keys_a_note_off_ends() {
     s.send(9, program_change(ORCHESTRA_SET.get(), None), &One);
     s.note_on(9, 88);
     assert_eq!(s.note_off(9, 88), [release(2)]);
+}
+
+/// What a note already has when it starts is in its start, or in the move to its key: the
+/// pressure its number was pressed to before it, with no Control for it after.
+#[test]
+fn a_start_says_the_pressure_the_note_already_has() {
+    let press = |note: u8| ChannelVoice::PolyPressure {
+        note: NoteNumber::new(note).unwrap(),
+        value: ControlValue::MAX,
+    };
+    let pressures = |commands: &[VoiceCommand]| -> Vec<ControlValue> {
+        commands
+            .iter()
+            .map(|command| match *command {
+                VoiceCommand::Start { pressure, .. } | VoiceCommand::Retarget { pressure, .. } => {
+                    pressure
+                }
+                _ => panic!("not a start or a move: {command:?}"),
+            })
+            .collect()
+    };
+
+    let mut s = Sim::new(LEGATO);
+    s.send(0, press(60), &One);
+    let started = s.note_on(0, 60);
+    assert_eq!(pressures(&started), [ControlValue::MAX]);
+
+    s.send(0, press(64), &One);
+    let moved = s.note_on(0, 64);
+    assert!(
+        matches!(moved[..], [VoiceCommand::Retarget { .. }]),
+        "{moved:?}"
+    );
+    assert_eq!(pressures(&moved), [ControlValue::MAX]);
 }

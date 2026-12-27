@@ -11,7 +11,8 @@ use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::{Addressed, gm};
 use tutti_voice_allocation::{
-    Glide, NoteStart, NoteVoice, Order, ReleasedOrder, Steal, VoiceConfig, VoiceTable, Zones,
+    Glide, NoteStart, NoteVoice, Order, ReleasedOrder, Steal, VoiceConfig, VoicePitch, VoiceTable,
+    Zones,
 };
 
 use super::support::{ALL, One, general_midi, note_on};
@@ -34,7 +35,8 @@ impl NoteVoice for Probe {
         self.released = false;
     }
 
-    fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {
+    fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) {
+        let key = pitch.key();
         self.key = key.get();
     }
 

@@ -4,7 +4,7 @@
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, SynthVoice};
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Cents, Normalized, SampleRate, Semitones};
 use tutti_voice_allocation::{NoteStart, NoteVoice, VoiceSpec};
 
@@ -19,6 +19,8 @@ fn voice() -> SynthVoice {
             channel: MidiChannel::MIN,
             key: NoteNumber::new(69).unwrap(),
             tune: Semitones::new(0.0),
+            own_pitch: None,
+            pressure: ControlValue::MIN,
             velocity: Velocity::new(u16::MAX),
             spec: VoiceSpec {
                 group: None,

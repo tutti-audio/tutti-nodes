@@ -668,8 +668,8 @@ impl<L: Layout> VoiceAllocator<L> {
         self.push(VoiceCommand::Control { id, control });
     }
 
-    /// Tells the voices of each note this call started what the note has besides its key and
-    /// tuning.
+    /// Tells the voices of each note this call started its per-note controllers. Its start said
+    /// its pitch and pressure.
     fn deliver(&mut self) {
         for e in 0..self.received.len() {
             let Event::Note(
@@ -680,25 +680,9 @@ impl<L: Layout> VoiceAllocator<L> {
             else {
                 continue;
             };
-            let Started {
-                pitch, pressure, ..
-            } = struck.data;
-            let tuned = f64::from(struck.key.get()) + self.note_tune(struck.id).get();
-            let own_pitch =
-                pitch.per_note_bend.get() != 0.0 || (pitch.key.get() - tuned).abs() > 1e-9;
             for i in 0..self.notes.len() {
                 if self.notes[i].note != struck.id {
                     continue;
-                }
-                if own_pitch {
-                    let control = NoteControl::Pitch {
-                        key: pitch.key,
-                        per_note_bend: pitch.per_note_bend,
-                    };
-                    self.control_voice(i, control);
-                }
-                if pressure != ControlValue::MIN {
-                    self.control_voice(i, NoteControl::Pressure(pressure));
                 }
                 let mut at = 0;
                 loop {

@@ -19,13 +19,12 @@ use tutti_nodes_instrument::{
 use tutti_ump::Ump;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::U7;
-use tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::parameter_number::Nrpn;
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::soundfont_nrpn;
 use tutti_units::{Amplitude, SampleRate, Semitones};
-use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
+use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice, VoicePitch};
 
 /// A value for each of the six planes, read from the note's channel and its Polyphonic Key
 /// Pressure.
@@ -48,7 +47,7 @@ impl NoteVoice for Probe {
         self.pressure = 0.0;
     }
 
-    fn retarget(&mut self, _: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {}
+    fn retarget(&mut self, _: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) {}
 
     fn tune(&mut self, _: Semitones) {}
 

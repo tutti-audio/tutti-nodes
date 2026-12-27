@@ -11,10 +11,9 @@ use tutti_nodes_instrument::{
     ChannelStrip, Instrument, InstrumentVoice, VoiceChannel, VoiceOutputs,
 };
 use tutti_ump::Ump;
-use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, SampleRate, Semitones};
-use tutti_voice_allocation::{Glide, NoteStart, NoteVoice};
+use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, VoicePitch};
 
 /// A voice of two constant sides while its note is on, placed by
 /// [`ChannelStrip::apply_stereo`].
@@ -42,7 +41,7 @@ impl NoteVoice for Sides {
         self.strip.restart();
     }
 
-    fn retarget(&mut self, _: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {}
+    fn retarget(&mut self, _: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) {}
 
     fn tune(&mut self, _: Semitones) {}
 

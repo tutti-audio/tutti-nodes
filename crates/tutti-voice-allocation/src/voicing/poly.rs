@@ -272,6 +272,7 @@ impl<L: Layout> VoiceAllocator<L> {
     ) {
         let glide = self.glide(channel, from, key);
         let tune = self.note_tune(self.strike_note);
+        let (own_pitch, pressure) = self.told_at_start(key, tune);
         if let Some(v) = steal
             && let Ok(i) = self.notes.binary_search_by_key(&v, |n| n.id)
         {
@@ -292,13 +293,15 @@ impl<L: Layout> VoiceAllocator<L> {
             release_number: None,
             damped: false,
             recapturable: true,
-            own_pitch: false,
+            own_pitch: own_pitch.is_some(),
         });
         self.push(VoiceCommand::Start {
             id,
             channel,
             key,
             tune,
+            own_pitch,
+            pressure,
             velocity,
             spec,
             steal,

@@ -42,11 +42,12 @@ impl<L: Layout> VoiceAllocator<L> {
     pub(super) fn move_voice(&mut self, i: usize, to: Struck) {
         let glide = self.glide(to.channel, to.glide_from, to.key);
         let tune = self.note_tune(to.id);
+        let (own_pitch, pressure) = self.told_at_start(to.key, tune);
         let n = &mut self.notes[i];
         let old = Retired::from_note(n);
         n.release_number = None;
         n.recapturable = true;
-        n.own_pitch = false;
+        n.own_pitch = own_pitch.is_some();
         n.key = to.key;
         n.strike = self.strike;
         n.note = self.strike_note;
@@ -56,6 +57,8 @@ impl<L: Layout> VoiceAllocator<L> {
             id,
             key: to.key,
             tune,
+            own_pitch,
+            pressure,
             velocity: to.data.velocity,
             glide,
         });

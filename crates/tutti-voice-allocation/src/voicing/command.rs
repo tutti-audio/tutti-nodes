@@ -164,6 +164,11 @@ pub enum VoiceCommand {
         /// Standard). Add it to the channel's own [`Retune`](Self::Retune). It is zero in equal
         /// temperament and on a Rhythm Channel.
         tune: Semitones,
+        /// The pitch the note was told, which stands for its key and `tune`: a per-note pitch or
+        /// bend it already has, or what its zone gives it. `None` for a note at its tuned key.
+        own_pitch: Option<Semitones>,
+        /// The pressure the note already has: [`ControlValue::MIN`] for none.
+        pressure: ControlValue,
         /// How hard the key was struck, at least 1.
         velocity: Velocity,
         /// What the patch said about this voice.
@@ -184,6 +189,10 @@ pub enum VoiceCommand {
         key: NoteNumber,
         /// The new key's tuning, as in [`Start`](Self::Start).
         tune: Semitones,
+        /// The new note's own pitch, as in [`Start`](Self::Start).
+        own_pitch: Option<Semitones>,
+        /// The new note's pressure, as in [`Start`](Self::Start).
+        pressure: ControlValue,
         /// The new velocity.
         velocity: Velocity,
         /// The slide to the new key, or `None` to jump there at once (M1 p.16).

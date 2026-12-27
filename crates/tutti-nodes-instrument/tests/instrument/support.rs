@@ -13,13 +13,15 @@ use tutti_nodes_instrument::{
     ChannelStrip, Instrument, InstrumentControls, InstrumentVoice, VoiceChannel, VoiceOutputs,
 };
 use tutti_ump::midi1::U7;
-use tutti_ump::midi1::channel_voice::{self, NoteNumber};
+use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{self, RealTime};
-use tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::{Group, Message, Ump, sysex7};
 use tutti_units::{SampleRate, Semitones};
-use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, Patch, Strike, VoiceConfig, VoiceSpec};
+use tutti_voice_allocation::{
+    Glide, NoteStart, NoteVoice, Patch, Strike, VoiceConfig, VoicePitch, VoiceSpec,
+};
 
 /// The frames of each block the streams are read in.
 pub(crate) const BLOCK: usize = 64;
@@ -79,7 +81,8 @@ impl NoteVoice for Level {
         self.strip.restart();
     }
 
-    fn retarget(&mut self, key: NoteNumber, _: Semitones, _: Velocity, _: Option<Glide>) {
+    fn retarget(&mut self, pitch: VoicePitch, _: Velocity, _: ControlValue, _: Option<Glide>) {
+        let key = pitch.key();
         self.key = key.get();
     }
 

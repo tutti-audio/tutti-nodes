@@ -10,13 +10,12 @@ use tutti_dsp_noise::Noise;
 use tutti_dsp_oscillator::{LfoWave, OscillatorStep, PulseWidth, UnisonTarget};
 use tutti_dsp_section::Section;
 use tutti_param::{Controls, Param, Stepped};
-use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::{RegisteredPerNoteController, Velocity};
+use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
 use tutti_units::{
     Amplitude, Bipolar, Cents, Gain, Hz, Normalized, PhaseStep, RoundFrom, RunningPhase,
     SampleRate, Samples, Seconds, Semitones,
 };
-use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
+use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice, VoicePitch};
 
 use crate::channel::VoiceChannel;
 use crate::channel_ramps::{BRIGHTNESS_RANGE, ChannelRamps};
@@ -1038,7 +1037,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
     type Context = ();
 
     fn start(&mut self, note: &NoteStart, (): &()) {
-        self.pitch.note(note.key, note.tune, note.glide, self.rate);
+        self.pitch.note(note.pitch(), note.glide, self.rate);
         self.velocity = tutti_units::Velocity::round_from(note.velocity).get();
         self.gain = velocity_gain(note.velocity);
         self.take_cells();
@@ -1048,6 +1047,9 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
         };
         self.vibrato = Vibrato::with(wave, Hz::new(self.read.lfo_rate), self.rate);
         self.note = NoteRamps::new(self.ramp_frames());
+        if note.pressure != ControlValue::MIN {
+            self.control(NoteControl::Pressure(note.pressure));
+        }
         self.notes = self.notes.wrapping_add(1);
         let random = note_seed(self.seed, note.channel.get(), note.key.get(), self.notes);
         for (index, oscillator) in (0..).zip(&mut self.oscillators) {
@@ -1061,8 +1063,15 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
         self.strip.restart();
     }
 
-    fn retarget(&mut self, key: NoteNumber, tune: Semitones, _: Velocity, glide: Option<Glide>) {
-        self.pitch.note(key, tune, glide, self.rate);
+    fn retarget(
+        &mut self,
+        pitch: VoicePitch,
+        _: Velocity,
+        pressure: ControlValue,
+        glide: Option<Glide>,
+    ) {
+        self.control(NoteControl::Pressure(pressure));
+        self.pitch.note(pitch, glide, self.rate);
         self.amplitude.retrigger();
         self.contour.retrigger();
     }

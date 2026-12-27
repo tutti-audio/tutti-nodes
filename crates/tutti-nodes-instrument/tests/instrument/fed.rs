@@ -11,10 +11,9 @@ use tutti_nodes_instrument::{
     Instrument, InstrumentControls, InstrumentPatch, InstrumentVoice, PatchReader, VoiceChannel,
     VoiceFeed, VoiceOutputs,
 };
-use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::Velocity;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
-use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, Patch};
+use tutti_voice_allocation::{Glide, NoteStart, NoteVoice, Patch, VoicePitch};
 
 use crate::support::{Level, One, on, rules, streams};
 
@@ -48,8 +47,14 @@ impl NoteVoice for Fed {
         self.level.start(note, context);
     }
 
-    fn retarget(&mut self, key: NoteNumber, tune: Semitones, velocity: Velocity, g: Option<Glide>) {
-        self.level.retarget(key, tune, velocity, g);
+    fn retarget(
+        &mut self,
+        pitch: VoicePitch,
+        velocity: Velocity,
+        pressure: ControlValue,
+        g: Option<Glide>,
+    ) {
+        self.level.retarget(pitch, velocity, pressure, g);
     }
 
     fn tune(&mut self, tune: Semitones) {
