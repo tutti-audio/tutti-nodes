@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** the node hands the graph one background work, from `Node::take_work`, which lets a newly set instrument in, lets go of one no note sounds and reads the pages of streamed recordings. `SfzHandle::collect`, `SfzHandle::feeder` and `SfzFeeder` are gone, with the re-exports of `FeedError`, `SourcePanicked` and `VoiceFilled`. Run the graph's work. A recording that fails to read is reported once, as a `WorkError` with its path; `SfzHandle::retry` opens it again, and `SfzHandle::page_bytes` says what the pages take.
 - **Breaking:** `running()` replaces `applied()` on the handle. It returns a `Running`: the number of the instrument new notes sound, and the first frame a block ran with it. Nothing is running before a block has.
 - **Breaking:** Controller Destination Setting (CA-022) is ignored, since the file says what each controller does. A controller or a pressure routed to Pitch Control no longer moves the pitch, and a controller routed elsewhere no longer reads 0.
 - A Control Change 74 of a Manager Channel at the centre takes the place of the file's own value, as one of a Member Channel does.

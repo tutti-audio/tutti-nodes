@@ -77,7 +77,7 @@
 //! - To read an instrument's recordings, use [`LoadSfz`].
 //! - To make the node, use [`SfzNode`] with an [`SfzConfig`].
 //! - To change the volume, a controller or the instrument while it plays, keep its [`SfzHandle`].
-//! - To play an instrument too large for memory, run an [`SfzFeeder`].
+//! - To play an instrument too large for memory, load it with [`LoadSfz::streamed`].
 //! - To add the effects the file asks for, read [`LoadedSfz::effects`].
 //!
 //! Which regions (one recording with its settings) a note starts, releases and turns off, and how a
@@ -123,12 +123,13 @@
 //! # Streaming from disk
 //!
 //! A load asked to stream ([`LoadSfz::streamed`]) keeps only the start of each recording, and what
-//! its loops and offsets need to sound at once, in memory. The node reads the rest from the files
-//! while the notes play. Your program runs the node's feeder, from [`SfzHandle::feeder`], off the
-//! audio thread:
+//! its loops and offsets need to sound at once, in memory. The node's background work reads the
+//! rest from the files while the notes play. A graph hands you that work to run on threads of your
+//! own, with `GraphParts::work`; it also lets a newly set instrument into the node and lets go of
+//! one no note sounds:
 //!
 //! ```
-//! use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings, VoiceFilled};
+//! use tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzNode, StreamSettings};
 //! # use tutti_nodes_sfz::tutti_sfz::SampleSource;
 //! # use tutti_nodes_sfz::tutti_sfz_file::{Limits, NoIncludes, Text};
 //! # #[derive(Clone)]
@@ -140,19 +141,26 @@
 //! #         Err(std::io::ErrorKind::NotFound.into())
 //! #     }
 //! # }
+//! use tutti_graph::{Graph, NodeKey};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! // The source must be `Clone`, so that another thread can open its files again.
+//! // The source must be `Clone`, so that the work can open its files again.
 //! let sfz = tutti_nodes_sfz::tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
 //! let loaded = LoadSfz::<f32, _>::new(sfz, NoFiles)
 //!     .streamed(StreamSettings::default())
 //!     .run()?;
-//! let (_node, mut handle) = SfzNode::new(loaded, SfzConfig::default());
 //!
-//! let mut feeder = handle.feeder().expect("the first call");
-//! assert!(handle.feeder().is_none());
-//! // On a thread of your own: each step reads one page at most.
-//! while matches!(feeder.fill()?, VoiceFilled::Read { .. }) {}
+//! let parts = Graph::<f32>::builder().build()?;
+//! let work = parts.work.clone();
+//! // `run` returns once the graph is dropped. It reports what fails to read.
+//! let worker = std::thread::spawn(move || work.run(|key, error| eprintln!("{key:?}: {error}")));
+//!
+//! let mut graph = parts.graph;
+//! let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());
+//! graph.add(NodeKey::new(1), instrument)?;
+//! graph.commit()?;
+//! # drop(graph);
+//! # worker.join().map_err(|_| "the worker panicked")?;
 //! # Ok(())
 //! # }
 //! ```
@@ -160,12 +168,13 @@
 //! With no late page the output is exactly that of the instrument loaded whole.
 //!
 //! A page that is late fades its voice to silence over 64 frames, and back once it arrives; the
-//! voice keeps its time. [`SfzReadings::missing`] counts the frames. With no feeder run, notes
+//! voice keeps its time. [`SfzReadings::missing`] counts the frames. With the work never run, notes
 //! sound what is in memory and then silence.
 //!
-//! A file that fails silences only the voices that read it past memory, and [`SfzFeeder::faults`]
-//! names it. A node prepared `Offline` reads for itself as it renders, so a bounce needs no feeder
-//! and is never late.
+//! A file that fails silences only the voices that read it past memory. The work reports it once, as
+//! a `WorkError` with the file's path, whose source is a [`Fault`], and opens it again when
+//! [`SfzHandle::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a bounce
+//! has no work to run and is never late.
 //!
 //! # Effects
 //!
@@ -200,17 +209,16 @@ mod bus;
 mod channel;
 mod device;
 mod effects;
-mod feeder;
 mod load;
 mod node;
 mod pool;
 mod processor;
 mod room;
+mod source;
 mod stream;
 mod version;
 
 pub use effects::{EffectBus, EffectPlan};
-pub use feeder::SfzFeeder;
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{Outputs, SfzConfig, SfzHandle, SfzNode, SfzReadings};
 pub use processor::{CUT_FADE, GAIN_RAMP, MAX_LEVEL};
@@ -229,9 +237,9 @@ pub use tutti_mpe;
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
 pub use tutti_nodes_control::TransportSource;
-/// What a feeder counts and why it fails, re-exported.
+/// How reading a recording fails, re-exported.
 pub use tutti_nodes_stream;
-pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked, VoiceFilled};
+pub use tutti_nodes_stream::Fault;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The counters the audio thread writes and your program reads, re-exported.

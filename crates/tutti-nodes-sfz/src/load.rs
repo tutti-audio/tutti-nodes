@@ -102,7 +102,7 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
 
     /// Returns the load set to keep in memory only the start of each recording, and its loops.
     ///
-    /// A [feeder](crate::SfzHandle::feeder) then reads the rest from the files while notes play.
+    /// The node's background work then reads the rest from the files while notes play.
     /// The bank keeps `samples` to open them by. Call it before the first [`step`](Self::step):
     /// what a step has read it has read whole.
     ///

@@ -112,7 +112,7 @@ fn midi2_action(message: ChannelVoice) -> Option<Action> {
 }
 
 /// What [`SfzProcessor::new`] is made from.
-pub(crate) struct Parts<F> {
+pub(crate) struct Parts<F: Float> {
     pub(crate) places: PlaceReader<Version<F>>,
     pub(crate) config: SfzConfig,
     pub(crate) rate: SampleRate,
@@ -126,10 +126,12 @@ pub(crate) struct Parts<F> {
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
     pub(crate) counters: SfzCounters,
-    pub(crate) paging: Paging,
+    pub(crate) paging: Paging<F>,
 }
 
 pub(crate) struct SfzProcessor<F: Float> {
+    /// Before the engine, which has the pages: fields drop in this order, so the node's work
+    /// sees no voice sounding an instrument once it finds the pages gone.
     places: PlaceReader<Version<F>>,
     engine: Engine<F>,
 }
@@ -165,9 +167,7 @@ struct Engine<F: Float> {
     mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
     counters: SfzCounters,
-    paging: Paging,
-    /// A window with no page.
-    bare: Window,
+    paging: Paging<F>,
 }
 
 /// The frames an offline render gives between two runs of its feeder: fewer than any voice has in
@@ -372,7 +372,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             sounding,
             counters,
             paging,
-            bare: Window::new(),
         };
         Some(Self { places, engine })
     }
@@ -419,7 +418,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 sounding: &[],
             };
             let tuning = tuned(&self.device, &self.voices.pool.slots[index]);
-            let window = self.paging.window(index, &self.bare);
+            let window = self.paging.window(index);
             self.voices.cut(index, file, &world, tuning, window);
         }
     }
@@ -444,7 +443,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             sounding: &[],
         };
         let tuning = tuned(&self.device, &self.voices.pool.slots[index]);
-        let window = self.paging.window(index, &self.bare);
+        let window = self.paging.window(index);
         self.voices.cut(index, file, &world, tuning, window);
     }
 
@@ -624,7 +623,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 world: &world,
                 sinc: &file.loaded.sinc,
             }
-            .through(self.paging.window(slot, &self.bare));
+            .through(self.paging.window(slot));
             self.voices
                 .pool
                 .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
@@ -948,9 +947,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// frame of its sample, where it is.
     fn state_voices(&mut self, files: &Files<'_, F>) {
         let rate = self.rate;
-        let Some(pages) = self.paging.pages() else {
-            return;
-        };
+        let pages = self.paging.pages();
         for (index, slot) in self.voices.pool.slots.iter().enumerate() {
             let reading = slot
                 .sounding
@@ -999,7 +996,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                     transport,
                     sounding: &[],
                 };
-                let window = self.paging.window(index, &self.bare);
+                let window = self.paging.window(index);
                 Voices::render(
                     &mut self.voices.pool.slots[index],
                     &mut self.mix,
@@ -1156,14 +1153,14 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));
+        engine.paging.wake_reader();
     }
 
     /// Another file may be waiting, an own controller set, or pages arrived, which the feeder
     /// waits for an answer to, while the node sleeps.
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        let pages = self.engine.paging.pages();
         self.places.written()
             || self.engine.set.get() != self.engine.taken
-            || pages.is_some_and(|pages| pages.has_swaps())
+            || self.engine.paging.pages().has_swaps()
     }
 }
