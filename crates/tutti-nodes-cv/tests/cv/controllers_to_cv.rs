@@ -12,12 +12,13 @@ use tutti_nodes_cv::{ControllersToCv, Signal, SignalError};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::parameter_number::Rpn;
+use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi2::{
     ChannelVoice, ControlValue, PerNoteManagement, RegisteredPerNoteController,
 };
 use tutti_ump::reserved::MaybeReserved;
-use tutti_ump::{Address, Group, Ump};
+use tutti_ump::{Address, Group, Message, Ump};
 
 fn controller_signal(number: u8) -> Signal {
     Signal::Controller(ControllerNumber::new(number).unwrap())
@@ -422,4 +423,33 @@ fn a_part_of_a_sequence_is_of_its_own_channel() {
     let streams = play([controller_signal(88)], events, 2);
     let selected = [(10, full_scale_fraction(5 << 25))];
     assert_stream(&streams[0], |n| stepped(&selected, 0.0, n), 1e-12, "CC 88");
+}
+
+/// The silence after Active Sensing lifts the damper and the sostenuto (MIDI 1.0 p.32), and their
+/// outputs follow at its frame. What it leaves stays.
+#[test]
+fn a_silent_input_lifts_the_pedals_outputs() {
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let events = [
+        timed(0, Message::System(Group::MIN, sensing).into()),
+        midi1_cc(1, 64, 127),
+        midi1_cc(2, 66, 127),
+        midi1_cc(3, 1, 127),
+    ];
+    let signals = [64, 66, 1].map(controller_signal);
+    let streams = play(signals, events, 260);
+    // The first frame more than 330 ms after the last message, at frame 3.
+    let timeout = 3 + 15_841;
+    for (stream, from) in streams.iter().zip([1, 2]) {
+        let pedal = [(from, 1.0), (timeout, 0.0)];
+        assert_stream(stream, |n| stepped(&pedal, 0.0, n), 1e-12, "a pedal");
+    }
+    assert_stream(&streams[2], |n| stepped(&[(3, 1.0)], 0.0, n), 1e-12, "CC 1");
 }

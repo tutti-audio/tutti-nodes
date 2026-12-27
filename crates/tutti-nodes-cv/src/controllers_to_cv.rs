@@ -342,6 +342,14 @@ impl Output {
         }
     }
 
+    /// Takes the value of what a silent input lifted, such as the damper, in the output's
+    /// channel.
+    fn silenced(&mut self, voice: &Voice) {
+        if let Some(value) = moved(self.signal, voice, self.channel) {
+            self.value = value;
+        }
+    }
+
     fn express(&mut self, expression: Expression) {
         let per_note = matches!(
             self.signal,
@@ -438,7 +446,11 @@ impl<F: Float> Processor<F> for ControllersToCvProcessor {
         let mut at = 0;
         while at < frames.get() {
             let frame = first + at as u64;
-            self.voice.on_timeout(frame);
+            if self.voice.on_timeout(frame) {
+                for output in &mut self.outputs {
+                    output.silenced(&self.voice);
+                }
+            }
             let (voice, outputs, start) = (&mut self.voice, &mut self.outputs, self.channel);
             let mut end = events_at(io, self.events, at, |ump| {
                 let heard = voice.hear(ump, frame, |_, expression| {

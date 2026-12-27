@@ -577,13 +577,16 @@ impl<N: Notes> Voice<N> {
     }
 
     /// Turns the voices off if the input has been silent too long at output frame `frame`.
-    /// Turns the voices off if the input has been silent too long at output frame `frame`.
-    pub(crate) fn on_timeout(&mut self, frame: u64) {
-        if self.input.on_timeout(self.clock.instant(Frame::new(frame))) {
+    /// Whether the input has been silent too long at `frame`, which turns the voices off: the
+    /// first frame it is so, and then [`changes`](Self::changes) says what came up with them.
+    pub(crate) fn on_timeout(&mut self, frame: u64) -> bool {
+        let silent = self.input.on_timeout(self.clock.instant(Frame::new(frame)));
+        if silent {
             // A timeout releases voices and moves no per-note controller.
             let commands = self.allocator.turn_voices_off();
             self.notes.follow(commands, frame, &mut |_, _| {});
         }
+        silent
     }
 
     /// Reads one packet at output frame `frame`, telling `expression` what it did to the
