@@ -151,6 +151,17 @@ fn a_file_set_before_the_node_has_run_waits() {
     assert!(rig.handle.applied().has_reached(set));
 }
 
+/// A file is running once a block ran on it, not when the node is prepared to.
+#[test]
+fn a_file_set_before_prepare_runs_with_the_first_block() {
+    let (node, mut handle) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
+    let set = handle.set(loaded::<f64>(&tone(3, 60, "")));
+    let mut rig = Rig::from_node(node, handle);
+    assert!(!rig.handle.applied().has_reached(set));
+    near(after(&mut rig, &[on(0, 60)]), level(0.3));
+    assert!(rig.handle.applied().has_reached(set));
+}
+
 /// A controller a message has set keeps its value; one no message has set takes the new file's,
 /// for the new file's notes only.
 #[test]

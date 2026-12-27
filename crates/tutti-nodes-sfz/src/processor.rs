@@ -328,7 +328,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         // Read before the values it tells of.
         let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
-        let current = places.read(Frame::ZERO, |table| {
+        let current = places.peek(|table| {
             let current = table.current();
             let version = table.get(current)?;
             *version.audio.try_borrow_mut().ok()? =
