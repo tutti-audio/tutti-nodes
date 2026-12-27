@@ -142,7 +142,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let block = Samples::new(64);
     let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
     let mut transport = TransportPublisher::new(start);
-    let latency = graph.output_latency().get();
+    // The latency of the graph as edited: `output_latency` still says that of the last commit.
+    let latency = graph.topology().timing().alignment().get();
     transport.change_latency(latency, || Frame::ZERO, || graph.commit())?;
 
     // An app serves the queue on threads of its own, with `work.run`. Here it is served between

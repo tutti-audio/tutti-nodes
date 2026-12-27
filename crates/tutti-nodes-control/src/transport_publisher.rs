@@ -1,10 +1,8 @@
 //! The song's transport as your program changes it and the synced nodes read it.
 
 use core::fmt;
-use std::sync::Arc;
 
-use arc_lend::{Publisher, Reader};
-use tutti_graph_node::PrepareContext;
+use arc_lend::Publisher;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_timeline::{
     Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
@@ -130,35 +128,9 @@ impl TransportPublisher {
         })
     }
 
-    /// Returns the transport to read, for a node that takes a [`PublishedTransport`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use tutti_music::MeterMap;
-    /// # use tutti_tempo::TempoMap;
-    /// # use tutti_timeline::Transport;
-    /// # use tutti_units::{Bpm, SampleRate, Samples};
-    /// use tutti_nodes_control::TransportPublisher;
-    ///
-    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-    /// # let block = Samples::new(512);
-    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-    /// let transport = TransportPublisher::new(start);
-    /// let published = transport.published();
-    /// assert_eq!(published.current().sample_rate(), SampleRate::HZ_48000);
-    /// ```
-    #[must_use]
-    pub fn published(&self) -> PublishedTransport {
-        PublishedTransport {
-            publisher: self.published.clone(),
-            notifiers: self.notifiers.clone(),
-        }
-    }
-
     /// Has `notifier` notified after each change of the song that your program makes.
     ///
-    /// A node that reads the transport through [`PublishedTransport::reader`] or a
+    /// A node that reads the transport through a
     /// [`SyncedTransport`](crate::SyncedTransport) needs no call: its background work is told. Use
     /// this for work of your own. A notifier is forgotten once it is
     /// [closed](Notifier::is_closed).
@@ -323,17 +295,32 @@ impl TransportPublisher {
     /// Commit every change of the graph through this call. A node with latency after it computes
     /// frames before they are heard, so each command must take effect that much later. `commit`
     /// sends the change to the renderer, and `reachable` returns the first frame that no node has
-    /// rendered or is rendering. It is called again after `commit`.
+    /// rendered or is rendering.
+    ///
+    /// `reachable` is a function because the publisher cannot count the renderer's frames itself,
+    /// and needs the frame at two moments: before `commit`, to move the commands, and after it,
+    /// to know which blocks may still be the old graph's. A frame you read beforehand could be
+    /// stale by then, so read the renderer's count inside it.
+    ///
+    /// `latency` is that of the graph as edited, before the commit: with `tutti-graph`,
+    /// `graph.topology().timing().alignment()`. `Graph::output_latency` still says that of the
+    /// last commit.
     ///
     /// The longer of the old and the new latency counts until a block of the new graph has been
-    /// rendered. The publisher sees that from the frames later calls give it. Commands that wait
-    /// for an earlier frame than a longer latency allows are moved there, so that a song does not
-    /// start with its first beat missing.
+    /// rendered. The publisher sees that from the frames later calls give it.
+    ///
+    /// When the new latency is longer than the present graph's, every command that no node can
+    /// have computed yet is kept from the nodes while `commit` runs, and then takes effect no
+    /// earlier than the frame `reachable` returns after it, plus the new latency. So a song does
+    /// not start with its first beat missing, however long `commit` takes. A command that takes
+    /// effect sooner than that stays where it is, whether or not
+    /// [`advance`](Self::advance) has passed it.
     ///
     /// # Errors
     ///
-    /// Returns what `commit` returns. The latency then stays as it was, once a block has been
-    /// rendered; commands that were moved stay moved.
+    /// Returns what `commit` returns. The latency then stays as it was, and so do the commands
+    /// that wait, except one whose frame was rendered while `commit` ran: it takes effect as
+    /// soon as it can.
     ///
     /// # Examples
     ///
@@ -367,25 +354,43 @@ impl TransportPublisher {
         mut reachable: impl FnMut() -> Frame,
         commit: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let before = self
+        let first = reachable();
+        self.drop_old_latency(first);
+        // The latency of the graph as it runs. The one that counts may still be longer.
+        // The latency of the graph as it runs. The one that counts may still be longer.
+        let of_graph = self
             .lower_latency
             .map_or(self.latency, |lower| lower.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
-        // sent.
-        if latency > self.latency {
-            self.latency = latency;
-            if let Some(transport) = self.machine.postpone(reachable() + latency) {
-                self.published.publish(transport.clone());
-                self.notifiers.notify();
-            }
+        // sent, and nothing that waits may start in a frame that graph has passed. The graph that
+        // runs has computed up to its own latency: what one before it computed further ahead,
+        // while a longer latency still counts, is not heard.
+        let held = (latency > of_graph).then(|| self.machine.hold(first + of_graph));
+        if let Some(held) = &held
+            && *self.published.current() != *held.transport()
+        {
+            self.published.publish(held.transport().clone());
         }
         let committed = commit();
-        let in_force = if committed.is_ok() { latency } else { before };
-        self.lower_latency = (in_force < self.latency).then(|| LowerLatency {
-            latency: in_force,
-            after: reachable(),
-        });
+        let after = reachable();
+        if committed.is_ok() {
+            self.latency = self.latency.max(latency);
+            self.lower_latency =
+                (latency < self.latency).then_some(LowerLatency { latency, after });
+        }
+        let released = held.map(|held| held.release(after + self.latency));
+        if released.is_some() {
+            self.publish_if_changed();
+        }
         committed
+    }
+
+    /// Hands the machine's transport to the nodes, if it is not the one they have.
+    fn publish_if_changed(&mut self) {
+        if *self.published.current() != *self.machine.transport() {
+            self.published.publish(self.machine.transport().clone());
+            self.notifiers.notify();
+        }
     }
 
     /// Takes the lower latency once a block that began after its commit has been rendered.
@@ -398,7 +403,11 @@ impl TransportPublisher {
         }
     }
 
-    /// Ends the commands due at or before `rendered`, the frames the graph has rendered.
+    /// Ends the commands that took effect in the frames the graph has rendered: the first
+    /// `rendered` of them, so those due before frame `rendered`.
+    ///
+    /// A command due on frame `rendered` itself still waits: nothing has computed it, and a
+    /// longer latency may yet [move it](Self::change_latency).
     ///
     /// Read [`finished`](Self::finished) after each call. It allocates, so do not call it on the
     /// audio thread.
@@ -424,7 +433,11 @@ impl TransportPublisher {
     /// transport.advance(Frame::new(48_000));
     /// assert!(transport.finished().is_empty()); // still waiting
     ///
+    /// // Frame 96000 is the next to be rendered.
     /// transport.advance(Frame::new(96_000));
+    /// assert!(transport.finished().is_empty());
+    ///
+    /// transport.advance(Frame::new(96_512));
     /// assert_eq!(transport.finished()[0].id, play);
     /// let applied = CommandResult::Applied { frame: Frame::new(96_000) };
     /// assert_eq!(transport.finished()[0].result, applied);
@@ -432,7 +445,11 @@ impl TransportPublisher {
     /// ```
     pub fn advance(&mut self, rendered: Frame) {
         self.drop_old_latency(rendered);
-        if let Some(transport) = self.machine.advance(rendered) {
+        // The machine ends what is due on the frame it is given, or before.
+        let Some(last) = rendered.get().checked_sub(1) else {
+            return;
+        };
+        if let Some(transport) = self.machine.advance(Frame::new(last)) {
             self.published.publish(transport.clone());
         }
     }
@@ -562,10 +579,7 @@ impl TransportPublisher {
     ) -> R {
         self.drop_old_latency(reachable);
         let result = change(&mut self.machine, reachable + self.latency);
-        if *self.published.current() != *self.machine.transport() {
-            self.published.publish(self.machine.transport().clone());
-            self.notifiers.notify();
-        }
+        self.publish_if_changed();
         result
     }
 
@@ -604,115 +618,8 @@ impl fmt::Debug for TransportPublisher {
     }
 }
 
-/// A transport your program publishes, to read only.
-///
-/// A node that needs the transport both on your program's thread and in its processor, such as a
-/// clip, takes this. Make one from a [`TransportPublisher`] or from an `arc_lend`
-/// [`Publisher`]. A host's transport is not one: see [`TransportSource`].
-///
-/// # Examples
-///
-/// ```
-/// use arc_lend::Publisher;
-/// # use tutti_music::MeterMap;
-/// # use tutti_tempo::TempoMap;
-/// # use tutti_units::{Bpm, SampleRate, Samples};
-/// use tutti_nodes_control::PublishedTransport;
-/// use tutti_timeline::Transport;
-///
-/// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// # let block = Samples::new(512);
-/// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-/// let publisher = Publisher::new(start);
-/// let published = PublishedTransport::from(&publisher);
-/// assert_eq!(published.current().sample_rate(), SampleRate::HZ_48000);
-/// ```
-#[derive(Clone, Debug)]
-pub struct PublishedTransport {
-    publisher: Publisher<Transport>,
-    notifiers: NotifierList,
-}
-
-impl PublishedTransport {
-    /// Returns the transport published last.
-    ///
-    /// It takes a lock, so do not call it on the audio thread. See [`PublishedTransport`] for an
-    /// example.
-    #[must_use]
-    pub fn current(&self) -> Arc<Transport> {
-        self.publisher.current()
-    }
-
-    /// Has `notifier` notified after each change of the song that your program makes through the
-    /// [`TransportPublisher`] this is from.
-    ///
-    /// [`reader`](Self::reader) does this for the node being prepared, so call this only for work
-    /// that does not use it. One made from a bare [`Publisher`] notifies nothing. See
-    /// [`TransportPublisher::add_change_notifier`] for an example.
-    pub fn add_change_notifier(&self, notifier: Notifier) {
-        self.notifiers.add(notifier);
-    }
-
-    /// Returns a processor's side.
-    ///
-    /// For a node's `prepare`, since it allocates. The graph frees the old transports later. The
-    /// node's background work is notified after each change of the song.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use arc_lend::Collector;
-    /// use tutti_graph_node::{PrepareContext, RenderConfig};
-    /// # use tutti_music::MeterMap;
-    /// # use tutti_tempo::TempoMap;
-    /// # use tutti_timeline::Transport;
-    /// # use tutti_units::{Bpm, SampleRate, Samples};
-    /// use tutti_nodes_control::TransportPublisher;
-    ///
-    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-    /// # let block = Samples::new(512);
-    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-    /// let transport = TransportPublisher::new(start);
-    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
-    /// # let mut cx = PrepareContext::new(&config, &mut collector);
-    /// let mut reader = transport.published().reader(&mut cx);
-    /// assert_eq!(reader.lend().sample_rate(), SampleRate::HZ_48000);
-    /// ```
-    pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Reader<Transport> {
-        self.notifiers.add(cx.notifier());
-        cx.reader(&self.publisher)
-    }
-}
-
 impl From<&TransportPublisher> for TransportSource {
     fn from(transport: &TransportPublisher) -> Self {
         transport.source()
-    }
-}
-
-impl From<Publisher<Transport>> for PublishedTransport {
-    fn from(publisher: Publisher<Transport>) -> Self {
-        Self {
-            publisher,
-            notifiers: NotifierList::default(),
-        }
-    }
-}
-
-impl From<&Publisher<Transport>> for PublishedTransport {
-    fn from(publisher: &Publisher<Transport>) -> Self {
-        publisher.clone().into()
-    }
-}
-
-impl From<&TransportPublisher> for PublishedTransport {
-    fn from(transport: &TransportPublisher) -> Self {
-        transport.published()
-    }
-}
-
-impl From<&Self> for PublishedTransport {
-    fn from(published: &Self) -> Self {
-        published.clone()
     }
 }

@@ -1,19 +1,23 @@
 //! What a synced node reads of a `TransportPublisher`'s commands.
 
+use std::cell::Cell;
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
-use arc_lend::Collector;
+use arc_lend::{Collector, Publisher};
 use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_music::MeterMap;
-use tutti_nodes_control::{SyncedTransport, TransportPublisher};
+use tutti_nodes_control::{
+    HostTransportWriter, SyncedTransport, TransportPublisher, TransportSource,
+};
 use tutti_rt_metrics::{SharedCounter, shared_counter};
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, CommandResult, StopMode, Transport};
+use tutti_timeline::{At, Command, CommandResult, HostPosition, PlayState, StopMode, Transport};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
 const BLOCK: u64 = 512;
@@ -108,10 +112,11 @@ fn a_queued_command_is_ended_and_published_by_advance() {
     };
     let id = rig.transport.command(stop, Frame::new(BLOCK)).unwrap();
     assert_eq!(rig.transport.deadline(), Some(Frame::new(48_000)));
-    rig.transport.advance(Frame::new(47_999));
+    // Frame 48000 is the next to be rendered.
+    rig.transport.advance(Frame::new(48_000));
     assert!(rig.transport.finished().is_empty());
 
-    rig.transport.advance(Frame::new(48_000));
+    rig.transport.advance(Frame::new(48_001));
     let [ended] = rig.transport.finished() else {
         panic!("one command ended");
     };
@@ -154,7 +159,7 @@ fn what_a_node_reads_follows_each_change_the_machine_returns() {
     };
     assert_eq!(bpm(&mut rig, 0, 0), 120.0);
     assert_eq!(bpm(&mut rig, BLOCK, BLOCK), 60.0);
-    rig.transport.advance(Frame::new(BLOCK));
+    rig.transport.advance(Frame::new(BLOCK + 1));
     assert_eq!(bpm(&mut rig, 2 * BLOCK, 0), 60.0);
 }
 
@@ -257,9 +262,6 @@ fn a_commit_that_fails_leaves_the_latency_as_it_was() {
         || Err::<(), _>("in flight"),
     );
     assert_eq!(refused, Err("in flight"));
-    // What was moved for it stays so until a block has been rendered.
-    assert_eq!(transport.latency(), Samples::new(600));
-    transport.advance(Frame::new(2 * BLOCK));
     assert_eq!(transport.latency(), Samples::new(100));
 }
 
@@ -314,7 +316,7 @@ fn the_work_of_a_node_that_reads_the_transport_is_notified_after_a_command() {
     let mut transport = TransportPublisher::new(stopped());
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let (mut ears, mut prepared) = (Vec::new(), Vec::new());
-    for how in 0..3 {
+    for how in 0..2 {
         let (notifiers, tick) = Notifiers::new();
         let handle = notifiers.handle();
         let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&handle);
@@ -323,8 +325,7 @@ fn the_work_of_a_node_that_reads_the_transport_is_notified_after_a_command() {
                 let (counter, _) = shared_counter();
                 prepared.push(SyncedTransport::new(&transport, counter, &mut cx).unwrap());
             }
-            1 => drop(transport.published().reader(&mut cx)),
-            _ => transport.published().add_change_notifier(cx.notifier()),
+            _ => transport.source().add_change_notifier(cx.notifier()),
         }
         let (_, listener) = cx.into_notifier().expect("it was registered");
         let tick = tick.expect("a thread can wait here");
@@ -335,21 +336,21 @@ fn the_work_of_a_node_that_reads_the_transport_is_notified_after_a_command() {
             .map(|(ear, _)| ear.was_notified())
             .collect::<Vec<_>>()
     };
-    assert_eq!(heard(&mut ears), [false; 3]);
+    assert_eq!(heard(&mut ears), [false; 2]);
     let id = transport.command(play(At::NextBar), Frame::ZERO).unwrap();
-    assert_eq!(heard(&mut ears), [true; 3], "a command");
+    assert_eq!(heard(&mut ears), [true; 2], "a command");
     let _ = transport.cancel_if(Frame::ZERO, |given, _| given == id);
-    assert_eq!(heard(&mut ears), [true; 3], "a cancel");
+    assert_eq!(heard(&mut ears), [true; 2], "a cancel");
     transport.update(Frame::ZERO, |machine, from| {
         machine.command(play(At::NextBlock), from).unwrap();
     });
-    assert_eq!(heard(&mut ears), [true; 3], "an update");
+    assert_eq!(heard(&mut ears), [true; 2], "an update");
     transport.update(Frame::ZERO, |_, _| {});
-    assert_eq!(heard(&mut ears), [false; 3], "nothing changed");
+    assert_eq!(heard(&mut ears), [false; 2], "nothing changed");
     change_latency(&mut transport, 600, 0);
     assert_eq!(
         heard(&mut ears),
-        [true; 3],
+        [true; 2],
         "a command that waits was moved"
     );
     // A node that is gone is forgotten, and the others are still told.
@@ -360,7 +361,7 @@ fn the_work_of_a_node_that_reads_the_transport_is_notified_after_a_command() {
         at: At::NextBlock,
     };
     transport.command(seek, Frame::ZERO).unwrap();
-    assert_eq!(heard(&mut ears), [true; 2]);
+    assert_eq!(heard(&mut ears), [true]);
 }
 
 /// What `update` changes in the machine reaches the nodes, with the latency in the frame.
@@ -375,4 +376,323 @@ fn update_publishes_what_it_changed() {
     assert_eq!(from, Frame::new(BLOCK + 100));
     assert_eq!(rig.block(BLOCK, [BLOCK + 99, BLOCK + 100]), [false, true]);
     assert_eq!(rig.transport.machine().pending(), 1);
+}
+
+/// Whether the song plays on `frame` in what a node reads now.
+fn plays_on(transport: &TransportPublisher, frame: u64) -> bool {
+    let frame = Frame::new(frame);
+    let read = transport.source().current();
+    matches!(read.at(frame).position_at(frame).state, PlayState::Playing)
+}
+
+/// `advance` is late by ten seconds: the Play took effect all the same, and stays.
+#[test]
+fn a_longer_latency_leaves_a_command_that_took_effect_before_advance_said_so() {
+    let mut transport = TransportPublisher::new(stopped());
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    change_latency(&mut transport, 4_800, 480_000);
+    assert!(plays_on(&transport, 0));
+    let beat = transport.position_at(Frame::new(480_000)).unwrap().beat;
+    assert_eq!(beat, Beat::new(20.0));
+}
+
+/// The leading node has computed past the Play's frame, which `advance` has not passed.
+#[test]
+fn a_longer_latency_leaves_a_command_that_a_node_has_computed() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 4_800, 0);
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    transport.advance(Frame::new(4_096));
+    change_latency(&mut transport, 9_600, 4_096);
+    assert!(plays_on(&transport, 4_800));
+    assert!(!plays_on(&transport, 4_799));
+}
+
+/// Blocks of the new graph are rendered while it is committed: the song starts where that graph
+/// computes next.
+#[test]
+fn blocks_rendered_during_a_commit_do_not_cut_the_start_of_a_song() {
+    let mut transport = TransportPublisher::new(stopped());
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    let rendered = Cell::new(0);
+    let commit = || {
+        rendered.set(3 * BLOCK);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || Frame::new(rendered.get());
+    let committed = transport.change_latency(Samples::new(4_800), reachable, commit);
+    committed.unwrap();
+    let start = 3 * BLOCK + 4_800;
+    assert!(!plays_on(&transport, start - 1));
+    assert!(plays_on(&transport, start));
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+}
+
+/// While the graph is committed the nodes have no Play that the new graph may be past.
+#[test]
+fn a_command_that_waits_is_kept_from_the_nodes_while_a_longer_latency_is_committed() {
+    let mut transport = TransportPublisher::new(stopped());
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    let source = transport.source();
+    let commit = || {
+        assert!(source.current().next_change().is_none());
+        Ok::<(), Infallible>(())
+    };
+    transport
+        .change_latency(Samples::new(600), || Frame::ZERO, commit)
+        .unwrap();
+    assert!(source.current().next_change().is_some());
+}
+
+/// A commit that fails puts the Play back, or starts it as soon as it can if its frame was
+/// rendered meanwhile.
+#[test]
+fn a_commit_that_fails_gives_the_waiting_commands_back() {
+    for (during, start) in [(0, BLOCK), (3 * BLOCK, 3 * BLOCK)] {
+        let mut transport = TransportPublisher::new(stopped());
+        let at = At::Frame(Frame::new(BLOCK));
+        transport.command(play(at), Frame::ZERO).unwrap();
+        let rendered = Cell::new(0);
+        let commit = || {
+            rendered.set(during);
+            Err::<(), _>("in flight")
+        };
+        let reachable = || Frame::new(rendered.get());
+        let refused = transport.change_latency(Samples::new(4_800), reachable, commit);
+        assert_eq!(refused, Err("in flight"));
+        assert_eq!(transport.latency(), Samples::ZERO);
+        assert!(!plays_on(&transport, start - 1), "{during}");
+        assert!(plays_on(&transport, start), "{during}");
+    }
+}
+
+/// A lower latency that no call has taken yet does not hide that a later one is longer than the
+/// graph's.
+#[test]
+fn a_latency_raised_after_a_lower_one_moves_the_commands_that_wait() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    change_latency(&mut transport, 512, 0);
+    let at = At::Frame(Frame::new(9_600));
+    transport.command(play(at), Frame::ZERO).unwrap();
+    // 8000 frames are rendered with no call, and the leading node has computed to 8512.
+    change_latency(&mut transport, 4_800, 8_000);
+    assert!(!plays_on(&transport, 12_799));
+    assert!(plays_on(&transport, 12_800));
+}
+
+#[test]
+fn the_moves_that_wait_are_counted() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let seek = |to, frame| Command::Seek {
+        to: Beat::new(to),
+        at: At::Frame(Frame::new(frame)),
+    };
+    assert_eq!(source.locates().get(), 0);
+    let first = transport.command(seek(8.0, 4_800), Frame::ZERO).unwrap();
+    transport.command(seek(4.0, 9_600), Frame::ZERO).unwrap();
+    assert_eq!(source.current().locates().get(), 0);
+    assert_eq!(source.locates().get(), 2);
+    transport.advance(Frame::new(4_801));
+    assert_eq!(source.current().locates().get(), 1);
+    assert_eq!(source.locates().get(), 2);
+    assert!(
+        transport
+            .cancel_if(Frame::new(4_800), |id, _| id == first)
+            .is_empty()
+    );
+}
+
+fn host_at(beat: f64, playing: bool) -> HostPosition {
+    HostPosition {
+        playing,
+        beat: Some(Beat::new(beat)),
+        tempo: Some(Bpm::new(120.0).unwrap()),
+        signature: None,
+        bar_start: None,
+        loop_region: None,
+    }
+}
+
+/// A host's song is followed as your program's is: its work is notified, and reads it.
+#[test]
+fn the_work_of_a_node_that_follows_a_host_is_notified_when_it_moves() {
+    let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    let source = host.source();
+    let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    let (mut ears, mut prepared) = (Vec::new(), Vec::new());
+    for how in 0..2 {
+        let (notifiers, tick) = Notifiers::new();
+        let handle = notifiers.handle();
+        let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&handle);
+        if how == 0 {
+            let (counter, _) = shared_counter();
+            prepared.push(SyncedTransport::new(&source, counter, &mut cx).unwrap());
+        } else {
+            source.add_change_notifier(cx.notifier());
+        }
+        let (_, listener) = cx.into_notifier().expect("it was registered");
+        let tick = tick.expect("a thread can wait here");
+        ears.push((Ear { tick, listener }, notifiers));
+    }
+    let heard = |ears: &mut Vec<(Ear, Notifiers)>| {
+        ears.iter_mut()
+            .map(|(ear, _)| ear.was_notified())
+            .collect::<Vec<_>>()
+    };
+    let position = host_at(4.0, true);
+    let changed = assert_no_alloc(|| host.update(Frame::ZERO, position));
+    assert!(changed);
+    assert_eq!(heard(&mut ears), [true; 2]);
+    let now = source.current().position_at(Frame::ZERO);
+    assert_eq!((now.state, now.beat), (PlayState::Playing, Beat::new(4.0)));
+    // The host is where the transport says it is: nothing to tell.
+    assert!(!host.update(Frame::ZERO, position));
+    assert_eq!(heard(&mut ears), [false; 2]);
+}
+
+#[test]
+fn two_sources_are_equal_when_they_give_one_transport() {
+    let (one, other) = (
+        TransportPublisher::new(stopped()),
+        TransportPublisher::new(stopped()),
+    );
+    assert_eq!(one.source(), TransportSource::from(&one));
+    assert_ne!(one.source(), other.source());
+    let new_host = || HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    let (host, another) = (new_host(), new_host());
+    assert_eq!(host.source(), host.source().clone());
+    assert_eq!(host.source(), TransportSource::from(&host));
+    assert_ne!(host.source(), another.source());
+    assert_ne!(host.source(), one.source());
+}
+
+/// Notifiers are added, on a program's thread, while the host's audio thread moves the song:
+/// that thread neither waits nor allocates, and each added one is told of the next move.
+#[test]
+fn a_host_tells_its_followers_without_allocating_while_more_are_added() {
+    let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    let source = host.source();
+    let (notifiers, tick) = Notifiers::new();
+    let mut tick = tick.expect("a thread can wait here");
+    let done = AtomicBool::new(false);
+    let mut ears = std::thread::scope(|scope| {
+        let adding = scope.spawn(|| {
+            let ears: Vec<Listener> = (0..200)
+                .map(|_| {
+                    let (notifier, listener) = notifiers.notifier();
+                    source.add_change_notifier(notifier);
+                    listener
+                })
+                .collect();
+            done.store(true, Ordering::Release);
+            ears
+        });
+        let mut beat = 0.0;
+        while !done.load(Ordering::Acquire) {
+            beat += 1.0;
+            let position = host_at(beat, true);
+            assert_no_alloc(|| host.update(Frame::ZERO, position));
+        }
+        adding.join().expect("it added them all")
+    });
+    let position = host_at(0.5, true);
+    assert!(assert_no_alloc(|| host.update(Frame::ZERO, position)));
+    tick.run_once(std::time::Duration::ZERO);
+    let mut cx = Context::from_waker(Waker::noop());
+    for listener in &mut ears {
+        assert!(pin!(listener.notified()).poll(&mut cx).is_ready());
+    }
+}
+
+/// Reads the block of `BLOCK` frames at `first` and gives whether there is a transport to follow,
+/// and whether it is new.
+fn read_new(node: &mut SyncedTransport, first: u64) -> (bool, bool) {
+    let block = Frame::new(first)..Frame::new(first + BLOCK);
+    assert_no_alloc(|| node.read_new(block, |transport, is_new| (transport.is_some(), is_new)))
+}
+
+fn synced(source: &TransportSource) -> (SyncedTransport, Collector) {
+    let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    let mut cx = PrepareContext::new(&config, &mut collector);
+    let (counter, _) = shared_counter();
+    let node = SyncedTransport::new(source, counter, &mut cx).unwrap();
+    (node, collector)
+}
+
+#[test]
+fn a_transport_is_new_on_the_first_read_and_once_after_each_change() {
+    let mut transport = TransportPublisher::new(stopped());
+    let (mut node, _collector) = synced(&transport.source());
+    assert_eq!(read_new(&mut node, 0), (true, true));
+    assert_eq!(read_new(&mut node, BLOCK), (true, false));
+    let later = At::Frame(Frame::new(8 * BLOCK));
+    transport.command(play(later), Frame::new(BLOCK)).unwrap();
+    // Asking whether to wake reads nothing.
+    let block = Samples::new(BLOCK as usize);
+    assert!(node.wakes(Frame::new(2 * BLOCK), block));
+    assert!(node.wakes(Frame::new(2 * BLOCK), block));
+    assert_eq!(read_new(&mut node, 2 * BLOCK), (true, true));
+    assert_eq!(read_new(&mut node, 3 * BLOCK), (true, false));
+    // A plain read takes it too.
+    transport
+        .command(play(At::NextBar), Frame::new(3 * BLOCK))
+        .unwrap();
+    node.read(Frame::new(4 * BLOCK)..Frame::new(5 * BLOCK), |_| {});
+    assert_eq!(read_new(&mut node, 5 * BLOCK), (true, false));
+}
+
+#[test]
+fn a_transport_of_another_rate_is_new_once() {
+    let publisher = Publisher::new(stopped());
+    let (mut node, _collector) = synced(&TransportSource::from(&publisher));
+    assert_eq!(read_new(&mut node, 0), (true, true));
+    let other_rate = Transport::new(
+        TempoMap::constant(Bpm::new(120.0).unwrap()),
+        MeterMap::default(),
+        SampleRate::HZ_44100,
+        Samples::new(BLOCK as usize),
+    );
+    publisher.publish(other_rate);
+    assert_eq!(read_new(&mut node, BLOCK), (false, true));
+    assert_eq!(read_new(&mut node, 2 * BLOCK), (false, false));
+    publisher.publish(stopped());
+    assert_eq!(read_new(&mut node, 3 * BLOCK), (true, true));
+}
+
+#[test]
+fn a_host_that_jumps_is_new_and_one_that_plays_on_is_not() {
+    let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(BLOCK as usize));
+    let (mut node, _collector) = synced(&host.source());
+    assert_eq!(read_new(&mut node, 0), (true, true));
+    host.update(Frame::new(BLOCK), host_at(0.0, true));
+    assert_eq!(read_new(&mut node, BLOCK), (true, true));
+    // A block later the host is where the song has played to.
+    let beats = BLOCK as f64 / 24_000.0;
+    host.update(Frame::new(2 * BLOCK), host_at(beats, true));
+    assert_eq!(read_new(&mut node, 2 * BLOCK), (true, false));
+    host.update(Frame::new(3 * BLOCK), host_at(64.0, true));
+    assert!(node.wakes(Frame::new(3 * BLOCK), Samples::new(BLOCK as usize)));
+    assert_eq!(read_new(&mut node, 3 * BLOCK), (true, true));
+}
+
+/// Play, then the call that ends commands, then the graph gets latency, all before frame 272 is
+/// rendered: the Play on it still moves.
+#[test]
+fn a_command_on_the_next_frame_is_not_ended_and_still_moves() {
+    let mut transport = TransportPublisher::new(stopped());
+    let now = Frame::new(272);
+    transport.command(play(At::NextBlock), now).unwrap();
+    transport.advance(now);
+    assert!(transport.finished().is_empty());
+    change_latency(&mut transport, 600, 272);
+    assert!(!plays_on(&transport, 871));
+    assert!(plays_on(&transport, 872));
+    transport.advance(Frame::new(873));
+    let frame = Frame::new(872);
+    assert_eq!(
+        transport.finished()[0].result,
+        CommandResult::Applied { frame }
+    );
 }

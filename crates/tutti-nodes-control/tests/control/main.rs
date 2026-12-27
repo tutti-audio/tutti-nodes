@@ -7,6 +7,7 @@ mod designed_values;
 mod grid;
 mod handoff;
 mod host;
+mod latency_model;
 mod modulation;
 mod places;
 mod ports;

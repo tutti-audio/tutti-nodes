@@ -5,14 +5,14 @@ use core::fmt;
 use std::sync::Arc;
 
 use arc_lend::Publisher;
-use tutti_graph_node::{PrepareContext, Running};
+use tutti_graph_node::{PrepareContext, Running, RunningReader, running_gauge};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 
 use crate::Published;
 use crate::notifier_list::NotifierList;
 use crate::published::generation;
-use crate::running::{NOTHING, RunningReader, later, running_gauge};
+use crate::running::{NOTHING, later};
 
 /// A value your program can change while a node plays, and ask from when the node has used it.
 ///
@@ -72,7 +72,7 @@ impl SettingReaders {
     fn prune(&mut self) {
         let past = &mut self.past;
         self.live.retain(|reader| {
-            let is_alive = reader.has_writer();
+            let is_alive = !reader.is_closed();
             if !is_alive {
                 *past = later(*past, reader.get());
             }

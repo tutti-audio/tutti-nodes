@@ -1,10 +1,9 @@
 //! Reading what your program publishes, and where a node is in a song.
 
-use crate::running::RunningWriter;
 use crate::transport_source::{Source, TransportSource};
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
-use tutti_graph_node::PrepareContext;
+use tutti_graph_node::{PrepareContext, RunningWriter};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_rt_seqlock::{Attempt, Generation, SeqLockReader};
 use tutti_timeline::{GridPosition, HostSnapshot, HostTransport, Playback, Transport};
@@ -129,9 +128,9 @@ impl<T: Send + Sync + 'static> Published<T> {
 
     /// Does what [`read`](Self::read) does, and also tells `with` whether the value is new.
     ///
-    /// It is new if it was published since the last `read`. Use this when a new value needs more
-    /// work than reading it: a check with [`written`](Self::written) before `read` can miss a value
-    /// published between the two.
+    /// `is_new` is `true` when the value was published since the last `read` or `read_new`. Use
+    /// this when a new value needs more work than reading it: a check with
+    /// [`written`](Self::written) before `read` can miss a value published between the two.
     ///
     /// # Examples
     ///
@@ -146,16 +145,16 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// # let mut cx = PrepareContext::new(&config, &mut collector);
     /// let mut reader = Published::new(&publisher, &mut cx);
     /// publisher.publish(2);
-    /// let mut read = |first| reader.read_new(first, |value, new| (*value, new));
+    /// let mut read = |first| reader.read_new(first, |value, is_new| (*value, is_new));
     /// assert_eq!(read(Frame::ZERO), (2, true));
     /// assert_eq!(read(Frame::new(512)), (2, false));
     /// ```
     pub fn read_new<R>(&mut self, first: Frame, with: impl FnOnce(&T, bool) -> R) -> R {
         let loan = self.reader.lend();
         let seq = loan.seq();
-        let new = seq != self.seen;
+        let is_new = seq != self.seen;
         self.seen = seq;
-        let result = with(&loan, new);
+        let result = with(&loan, is_new);
         // After `with`: the value is taken once it has been used.
         if let Some(running) = &mut self.running {
             running.set(generation(seq), first);
@@ -229,7 +228,7 @@ impl<T: Send + Sync + 'static> Published<T> {
             || self
                 .running
                 .as_ref()
-                .is_some_and(|running| running.last() != generation(seq))
+                .is_some_and(|running| running.generation() != generation(seq))
     }
 }
 
@@ -324,6 +323,8 @@ pub struct SyncedTransport {
     rendered: Frame,
     /// The changes that come before it.
     changes: u64,
+    /// Whether nothing has been read yet, so that the first read is new.
+    is_unread: bool,
 }
 
 /// The transport of a [`TransportSource`] as one processor reads it, and what it read last.
@@ -410,11 +411,15 @@ impl SyncedTransport {
                 notifiers.add(cx.notifier());
                 Reading::Published(Published::new(&publisher, cx))
             }
-            Source::Host(host) => Reading::Host {
-                snapshots: host.snapshots,
-                seen: 0,
-                host: Box::new(HostTransport::new(host.rate, host.max_block)),
-            },
+            Source::Host(host) => {
+                let reading = Reading::Host {
+                    snapshots: host.snapshots.clone(),
+                    seen: 0,
+                    host: Box::new(HostTransport::new(host.rate, host.max_block)),
+                };
+                TransportSource(Source::Host(host)).add_change_notifier(cx.notifier());
+                reading
+            }
         };
         let transport = reading.read(Frame::ZERO, |transport, _| transport.sample_rate());
         if transport != rate {
@@ -429,6 +434,7 @@ impl SyncedTransport {
             losses,
             rendered: Frame::ZERO,
             changes: 0,
+            is_unread: true,
         })
     }
 
@@ -445,20 +451,75 @@ impl SyncedTransport {
         block: Range<Frame>,
         with: impl FnOnce(Option<&Transport>) -> R,
     ) -> R {
+        self.read_new(block, |transport, _| with(transport))
+    }
+
+    /// Does what [`read`](Self::read) does, and also tells `with` whether the transport is new.
+    ///
+    /// `is_new` is `true` when the transport is not the one of the last `read` or `read_new`, and
+    /// on the first of these calls. A processor that keeps something worked out from the
+    /// transport, such as what a clip reads next, works it out again then. There is no call that
+    /// asks without reading: a transport given between the question and the read would be missed.
+    ///
+    /// - [`wakes`](Self::wakes) reads nothing: the next `read_new` still says it is new.
+    /// - A transport with the wrong sample rate is new once, with `None`.
+    /// - A host's transport is new when the host jumped or changed, and not while it plays on.
+    ///   One that was being written during the call is left for the next, which says it is new.
+    /// - A read of an empty block counts as any other.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::Collector;
+    /// use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_timeline::Transport;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::{SyncedTransport, TransportPublisher};
+    /// use tutti_rt_metrics::shared_counter;
+    /// use tutti_timeline::{At, Command};
+    /// use tutti_units::Frame;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let (counter, _) = shared_counter();
+    /// let mut synced = SyncedTransport::new(&transport, counter, &mut cx)?;
+    /// let mut is_new = |first: u64| {
+    ///     let block = Frame::new(first)..Frame::new(first + 512);
+    ///     synced.read_new(block, |_, is_new| is_new)
+    /// };
+    /// assert!(is_new(0));
+    /// assert!(!is_new(512));
+    /// transport.command(Command::Play { at: At::NextBlock }, Frame::new(1_024))?;
+    /// assert!(is_new(1_024));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn read_new<R>(
+        &mut self,
+        block: Range<Frame>,
+        with: impl FnOnce(Option<&Transport>, bool) -> R,
+    ) -> R {
         let Self {
             reading,
             rate,
             losses,
             rendered,
             changes,
+            is_unread,
         } = self;
         reading.read(block.start, |transport, new| {
+            let is_new = new || std::mem::take(is_unread);
             if transport.sample_rate() != *rate {
                 if new {
                     losses.add(Losses::refused(1));
                 }
                 *rendered = Frame::ZERO;
-                return with(None);
+                return with(None, is_new);
             }
             if new && *rendered > Frame::ZERO {
                 let late = transport.changes_before(*rendered);
@@ -468,7 +529,7 @@ impl SyncedTransport {
                 *rendered = block.end;
             }
             *changes = transport.changes_before(*rendered);
-            with(Some(transport))
+            with(Some(transport), is_new)
         })
     }
 

@@ -20,6 +20,11 @@ impl NotifierList {
         }
     }
 
+    /// Returns whether this and `other` are one list.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn notify(&self) {
         let mut notifiers = self.0.lock();
         notifiers.retain(|notifier| !notifier.is_closed());

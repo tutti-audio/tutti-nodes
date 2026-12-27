@@ -22,7 +22,8 @@ use std::time::Duration;
 use arc_lend::Publisher;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_graph_node::{
-    BackgroundWork, Due, PrepareContext, RenderMode, Running, WorkContext, WorkError,
+    BackgroundWork, Due, PrepareContext, RenderMode, Running, RunningReader, RunningWriter,
+    WorkContext, WorkError, running_gauge,
 };
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
@@ -30,7 +31,7 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, Seconds};
 
 use crate::Published;
-use crate::running::{NOTHING, RunningReader, RunningWriter, later, running_gauge};
+use crate::running::{NOTHING, later};
 
 /// The longest a [`ReplacerWork`] with nothing to do waits to be asked again. What changes what it
 /// has to do notifies it.

@@ -111,7 +111,6 @@
 //! - [`Setting`]: a value that is more than a number, such as a table, which your program sets and
 //!   can ask from when it is used.
 //! - [`Published`]: a processor's side of it.
-//! - [`running_gauge`]: say from which frame a change of your own is heard.
 //! - [`PlaceSource`]: replace what the notes of an instrument sound while they play. The graph
 //!   does the freeing as the node's background work, so your program only sets.
 //! - [`Handoff`]: keep one value, such as a queue, across a node's restarts.
@@ -185,10 +184,9 @@ pub use published::{
     Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
     transport_grid_position,
 };
-pub use running::{RunningReader, RunningWriter, running_gauge};
 pub use setting::{SetError, Setting};
 pub use song_lock::{SongLock, transport_runs_evenly};
-pub use transport_publisher::{PublishedTransport, TransportPublisher};
+pub use transport_publisher::TransportPublisher;
 pub use transport_source::{HostTransportWriter, TransportSource};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

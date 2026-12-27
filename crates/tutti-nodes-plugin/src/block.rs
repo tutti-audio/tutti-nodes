@@ -240,7 +240,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let start = io.output_frame();
         let calls = self.calls(start, io.block_frames());
-        self.rest.set_tail(self.notices.read(|&tail| tail));
+        self.rest.set_tail(self.notices.read(start, |&tail| tail));
         let silent = |&port: &AudioInput| io.audio_input_is_silent(port);
         let sound = !self.audio_inputs.iter().all(silent);
         if self.plugin.receive(|_| {}, |_, _| {}).is_none() {
