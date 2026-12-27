@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [features]
-# `StretchedClip`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
+# `ClipPitch::Kept`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
 fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
 # `Serialize` and `Deserialize` of what a project saves of a clip.
 serde = [

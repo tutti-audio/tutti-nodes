@@ -514,6 +514,9 @@ impl<F: Float> AudioTapReader<F> {
 
     /// Returns the output frame of the oldest frame waiting in the queue, such as to start a
     /// recording with what the tap has.
+    ///
+    /// It takes nothing out of the queue. While you wait for sound to begin, go on reading, or the
+    /// queue fills and the newest frames are lost.
     #[must_use]
     pub fn first_frame(&mut self) -> Option<Frame> {
         self.next_recorded().map(|next| next.start)
