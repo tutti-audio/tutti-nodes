@@ -16,7 +16,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
-use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server};
+use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts};
 use tutti_nodes_plugin::tutti_plugin::{
     Activation, Capacity, ChildProgram, Error, Format, Host, Layout, MainThreadMarker,
     PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
@@ -532,7 +532,10 @@ impl Main {
         self.loaded += 1;
         let plugin: Box<dyn Loaded> = if case.hosting.in_server {
             let program = &self.program;
-            let spawn = || Server::spawn(program, LIMIT).expect("a server");
+            let spawn = || {
+                let timeouts = Timeouts::new().with_spawn(LIMIT);
+                Server::spawn(program, timeouts).recv().expect("a server")
+            };
             let server = if case.own_server {
                 self.servers.entry(id).or_insert_with(spawn)
             } else {

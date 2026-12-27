@@ -169,10 +169,13 @@ impl HostedConfig {
 ///
 /// # A plugin that hangs
 ///
-/// A plugin in a server that hangs keeps the audio thread waiting for
-/// [`limit`](PluginNodeConfig::block_limit) once, and is silent from then on, until the server ends
-/// it by its own time limit ([`Server::spawn`](tutti_plugin::server::Server::spawn)). Then
-/// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. So give a limit that fits a block.
+/// A plugin in a server that hangs keeps the audio thread waiting for the node's
+/// [`block_limit`](PluginNodeConfig::block_limit) once, and is silent from then on. The server
+/// ends it once it has been in one block for longer than
+/// [`Timeouts::with_block`](tutti_plugin::server::Timeouts::with_block) allows, and then
+/// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. A server has no such limit unless
+/// you give it one: without it the plugin stays silent until you end the server. So give both
+/// limits.
 pub struct HostedPlugin<F: Float = f32, S: Hosting = InServer> {
     pub(crate) shared: Arc<SharedPlugin<S::Processor<F>>>,
     pub(crate) config: HostedConfig,

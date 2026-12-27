@@ -322,7 +322,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
     /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
     /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
-    /// use tutti_nodes_plugin::tutti_plugin::server::Server;
+    /// use tutti_nodes_plugin::tutti_plugin::server::{Server, Timeouts};
     /// use tutti_graph::WorkQueue;
     ///
     /// fn load(
@@ -330,7 +330,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///     queue: &WorkQueue,
     ///     transport: &TransportPublisher,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let server = Server::spawn(program, Duration::from_secs(10))?;
+    ///     let timeouts = Timeouts::new()
+    ///         .with_spawn(Duration::from_secs(10))
+    ///         // A plugin that hangs in a block is ended.
+    ///         .with_block(Duration::from_secs(5));
+    ///     let server = Server::spawn(program, timeouts).recv()?;
     ///     let config = HostedConfig::new(&RenderConfig::default());
     ///     let host = Host::new("my app", "1.0");
     ///     let (plugin, events) =
