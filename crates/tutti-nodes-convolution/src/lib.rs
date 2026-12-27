@@ -62,8 +62,8 @@
 //!
 //! # Which node?
 //!
-//! - [`Convolver`]: each channel keeps to itself. For cabinets, filters and equalizers.
-//! - [`MatrixConvolver`]: every input reaches every output. For true stereo, or headphones.
+//! - [`Convolver::new`]: each channel keeps to itself. For cabinets, filters and equalizers.
+//! - [`Convolver::from_matrix`]: every input reaches every output. For true stereo, or headphones.
 //! - For a room with a pre-delay and wet and dry levels, use `ConvolutionReverb` in
 //!   `tutti-nodes-reverb`.
 //!
@@ -124,7 +124,7 @@ mod node;
 mod response;
 mod swap;
 
-pub use node::{Convolver, ConvolverControls, MatrixConvolver};
+pub use node::{Convolver, ConvolverControls};
 pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };

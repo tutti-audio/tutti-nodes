@@ -13,7 +13,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::assert_near;
 use tutti_nodes_convolution::{
-    ConvolverControls, Head, ImpulseResponse, MatrixConvolver, ResponseHandle, ResponseRunner,
+    Convolver, ConvolverControls, Head, ImpulseResponse, ResponseHandle, ResponseRunner,
     ResponseSlot,
 };
 use tutti_nodes_idle::Idle;
@@ -62,7 +62,7 @@ fn a_fade_is_the_linear_mix_of_the_two_responses_and_ends_on_the_new_one() {
 fn a_matrix_fades_to_its_new_response_alike() {
     const FADE: usize = 40;
     let path = |gain| matrix(1, 2, &[&[gain], &[2.0 * gain]], cut(P, Head::Direct));
-    let (mut node, ConvolverControls { response: handle }) = MatrixConvolver::new(
+    let (mut node, ConvolverControls { response: handle }) = Convolver::from_matrix(
         ChannelMap::MONO,
         ChannelMap::STEREO,
         path(0.5),

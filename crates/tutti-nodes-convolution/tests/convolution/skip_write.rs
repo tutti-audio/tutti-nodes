@@ -8,8 +8,7 @@ use tutti_nodes_contract::{
     CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
 };
 use tutti_nodes_convolution::{
-    Convolver, ConvolverControls, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse,
-    ResponseHandle,
+    Convolver, ConvolverControls, Head, ImpulseResponse, MatrixImpulseResponse, ResponseHandle,
 };
 
 const SHAPE: Shape = Shape {
@@ -72,8 +71,8 @@ fn set(head: Head) -> (Convolver<f64>, impl FnOnce()) {
     })
 }
 
-fn matrix_published() -> (MatrixConvolver<f64>, impl FnOnce()) {
-    let (node, ConvolverControls { response: handle }) = MatrixConvolver::new(
+fn matrix_published() -> (Convolver<f64, MatrixImpulseResponse<f64>>, impl FnOnce()) {
+    let (node, ConvolverControls { response: handle }) = Convolver::from_matrix(
         ChannelMap::STEREO,
         ChannelMap::STEREO,
         two_two(1.0),
