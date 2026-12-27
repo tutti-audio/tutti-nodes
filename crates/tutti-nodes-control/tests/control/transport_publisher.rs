@@ -141,3 +141,25 @@ fn what_a_node_reads_follows_each_change_the_machine_returns() {
     rig.transport.advance(Frame::new(BLOCK));
     assert_eq!(bpm(&mut rig, 2 * BLOCK, 0), 60.0);
 }
+
+/// A cancelled Play is taken from what a node reads, and one that a node may have rendered stays.
+#[test]
+fn a_cancelled_change_is_taken_from_what_a_node_reads() {
+    let mut rig = Rig::new();
+    rig.transport.set_latency(Samples::new(100));
+    let play = Command::Play {
+        at: At::Frame(Frame::new(2 * BLOCK)),
+    };
+    let id = rig.transport.command(play, Frame::ZERO).unwrap();
+    assert_eq!(rig.block(0, [2 * BLOCK]), [true]);
+    // With the latency, a node may have rendered the Play's frame.
+    let late = Frame::new(2 * BLOCK - 99);
+    assert!(rig.transport.cancel_if(late, |_, _| true).is_empty());
+
+    let cancelled = rig
+        .transport
+        .cancel_if(Frame::new(BLOCK), |given, _| given == id);
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(rig.block(BLOCK, [2 * BLOCK]), [false]);
+    assert_eq!(rig.losses.get(), Losses::ZERO);
+}

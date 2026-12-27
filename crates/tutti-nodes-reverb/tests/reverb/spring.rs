@@ -6,7 +6,7 @@ use crate::support::{
     first_nonzero, impulse_response, played, played_with_a_write_in_a_skip, schroeder_t60,
 };
 use tutti_buffers::ChannelCount;
-use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_buffers::{ChannelMap, Float, MAX_CHANNELS, MaxBlock};
 use tutti_dsp_reverb::{MaxDecay, SpringControls as DspControls, SpringLayout, SpringReverb};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
@@ -63,6 +63,18 @@ fn the_ports_are_the_signal_then_the_five_control_inputs_then_the_output() {
         .map(|(_, map)| *map)
         .collect();
     assert_eq!(outputs, [ChannelMap::STEREO]);
+}
+
+/// The pre-delay has room for [`MAX_CHANNELS`], so a wider spring is refused and does not panic.
+#[test]
+fn more_channels_than_a_delay_has_are_refused() {
+    let most = u16::try_from(MAX_CHANNELS).unwrap();
+    for (channels, fits) in [(most, true), (most + 1, false)] {
+        let map = ChannelMap::default_for(ChannelCount::from_count(channels));
+        let (mut node, _) = Spring::<f32>::new(map, SpringLayout::DEFAULT);
+        let prepared = prepare_alone(&mut node, &RenderConfig::default());
+        assert_eq!(prepared.is_ok(), fits, "{channels} channels");
+    }
 }
 
 #[test]

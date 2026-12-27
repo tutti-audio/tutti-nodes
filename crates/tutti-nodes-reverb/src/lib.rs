@@ -74,6 +74,9 @@
 //! - **Width** of a stereo output, from 0 (mono) through 1 (the reverb's own) to [`WIDTH_MAX`] (2).
 //! - **Wet level** in decibels, from [`WET_MIN`] (silence) to [`WET_MAX`] (+24 dB), starting at 0.
 //!
+//! The pre-delay has room for 64 channels. A graph refuses a reverb of this kind with a wider input
+//! when you add it.
+//!
 //! # Changing a control
 //!
 //! `new` returns the node and its knobs, a struct such as [`FreeverbControls`]. Store a value in it

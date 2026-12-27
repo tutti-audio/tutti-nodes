@@ -452,7 +452,7 @@ fn delays(c: &mut Criterion) {
                 law: Offset::Linear,
                 frames: &at[..frames],
             };
-            let layout = DelayLayout::new(STEREO, longest);
+            let layout = DelayLayout::new(STEREO, longest).unwrap();
             let mut delay = Delay::<f32>::new(&layout, RATE, Samples::new(16));
             delay.retarget(
                 &DelayControls {

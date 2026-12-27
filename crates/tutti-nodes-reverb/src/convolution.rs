@@ -258,7 +258,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
         let runner = self.slot.prepare(cx)?;
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.input);
-        let stage = Stage::declare(&mut ports, &self.cells, self.input, self.output, config);
+        let stage = Stage::declare(&mut ports, &self.cells, self.input, self.output, config)?;
         let dry = Control::declare(
             &mut ports,
             self.dry.clone(),

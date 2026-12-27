@@ -6,7 +6,7 @@ use std::sync::Arc;
 use arc_lend::{Publisher, Reader};
 use tutti_graph_node::PrepareContext;
 use tutti_timeline::{
-    Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport,
+    Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
 };
 use tutti_units::{Frame, Samples};
 
@@ -165,6 +165,80 @@ impl TransportPublisher {
         Ok(queued.id)
     }
 
+    /// Returns whether [`command`](Self::command) would accept `command` now, if the queue has
+    /// room for it.
+    ///
+    /// A full queue is not reported. It is full when [`pending`](Self::pending) equals
+    /// [`Machine::CAPACITY`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Machine::check`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::{At, Command, Transport};
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let transport = TransportPublisher::new(start);
+    /// assert!(transport.check(&Command::Play { at: At::NextBar }).is_ok());
+    /// ```
+    pub fn check(&self, command: &Command) -> Result<(), CommandError> {
+        self.machine.check(command)
+    }
+
+    /// Cancels the waiting commands that `predicate` returns `true` for, gives them back and
+    /// hands the change to the nodes.
+    ///
+    /// `reachable` is as for [`command`](Self::command): the [latency](Self::latency) is added
+    /// here. A command that takes effect before that sum is past cancelling. A cancelled command is
+    /// never in [`finished`](Self::finished). See [`Machine::cancel_if`].
+    ///
+    /// It allocates, so do not call it on the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// Take back a Play that waits for the next bar:
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::{At, Command, Transport};
+    /// use tutti_units::Frame;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// let play = transport.command(Command::Play { at: At::NextBar }, Frame::new(1_000))?;
+    ///
+    /// let cancelled = transport.cancel_if(Frame::new(1_000), |id, _| id == play);
+    /// assert_eq!(cancelled.len(), 1);
+    /// assert_eq!(transport.pending(), 0);
+    /// # Ok::<(), tutti_timeline::CommandError>(())
+    /// ```
+    #[must_use = "the cancelled commands are lost"]
+    pub fn cancel_if(
+        &mut self,
+        reachable: Frame,
+        predicate: impl FnMut(CommandId, &Command) -> bool,
+    ) -> Vec<WaitingCommand> {
+        let cancelled = self.machine.cancel_if(reachable + self.latency, predicate);
+        if let Some(transport) = cancelled.transport {
+            self.published.publish(transport.clone());
+        }
+        cancelled.commands
+    }
+
     /// Returns the latency added to the frame of each command.
     ///
     /// See [`set_latency`](Self::set_latency) for an example.
@@ -251,6 +325,12 @@ impl TransportPublisher {
     #[must_use]
     pub fn finished(&self) -> &[FinishedCommand] {
         self.machine.finished()
+    }
+
+    /// Returns how many commands wait.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.machine.pending()
     }
 
     /// Returns the frame of the next command that waits, or `None` if none waits for a frame.

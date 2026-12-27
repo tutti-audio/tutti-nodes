@@ -8,7 +8,9 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_spatial::StereoWidening;
-use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor, RenderConfig};
+use tutti_graph_node::{
+    AudioInput, AudioInputs, AudioOutput, Io, PrepareError, Processor, RenderConfig,
+};
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_idle::Idle;
 use tutti_param::{Param, ParamValue};
@@ -168,13 +170,15 @@ pub(crate) struct Stage<F: Float> {
 impl<F: Float> Stage<F> {
     /// Adds the control inputs of the stage (the pre-delay, the width when there are cells for it,
     /// the wet level) and the output of `out_map` to `ports`.
+    ///
+    /// Fails if `input` has more channels than a delay can have.
     pub(crate) fn declare(
         ports: &mut Ports,
         cells: &Cells,
         input: ChannelMap,
         out_map: ChannelMap,
         config: &RenderConfig,
-    ) -> Self {
+    ) -> Result<Self, PrepareError> {
         let pre_delay = Control::declare(
             ports,
             cells.pre_delay.clone(),
@@ -193,17 +197,14 @@ impl<F: Float> Stage<F> {
         let out = ports.audio_output(out_map);
         let channels = input.channels();
         let rate = config.sample_rate();
-        let mut pre = Delay::new(
-            &DelayLayout::new(channels, LONGEST),
-            rate,
-            Samples::new(GRID),
-        );
+        let layout = DelayLayout::new(channels, LONGEST).map_err(PrepareError::failed)?;
+        let mut pre = Delay::new(&layout, rate, Samples::new(GRID));
         let (time, gain) = (pre_delay.value(), wet.value());
         let width_now = width.as_ref().map_or(1.0, Control::value);
         let width = width.map(Width::new);
         pre.retarget(&Self::pre_controls(time), None);
         pre.jump_to_target();
-        Self {
+        Ok(Self {
             pre,
             designed: DesignedValues::new([time, width_now, gain]),
             wet_ramp: Ramp::new(amplitude(gain)),
@@ -216,7 +217,7 @@ impl<F: Float> Stage<F> {
             width,
             wet,
             out,
-        }
+        })
     }
 
     fn pre_controls(time: f64) -> DelayControls {
