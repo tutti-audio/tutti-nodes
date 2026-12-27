@@ -102,6 +102,17 @@ path = "tests/clip/main.rs"
 name = "clips"
 harness = false
 
+# The CPU time and memory of idle, playing and failed clips.
+[[bench]]
+name = "costs"
+harness = false
+
+# A block of each kind of clip.
+[[bench]]
+name = "kinds"
+harness = false
+required-features = ["fft"]
+
 # One node a clip against one reader a track.
 [[bench]]
 name = "tracks"
