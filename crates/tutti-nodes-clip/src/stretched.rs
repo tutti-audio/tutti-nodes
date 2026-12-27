@@ -110,7 +110,7 @@ impl<F: Float> StretchedClipValue<F> {
     /// See the [type's example](StretchedClipValue#examples).
     #[must_use]
     pub fn new(audio: ClipAudio<F>, layout: SampleLayout, start: Beat) -> Self {
-        Self::of(ClipValue::new(audio, layout, start))
+        Self::from(ClipValue::new(audio, layout, start))
     }
 }
 
@@ -120,18 +120,36 @@ impl<F: Float> StretchedClipValue<F, Streamed> {
     /// See [`ClipValue`](ClipValue#examples).
     #[must_use]
     pub fn streamed(layout: SampleLayout, start: Beat) -> Self {
-        Self::of(ClipValue::streamed(layout, start))
+        Self::from(ClipValue::streamed(layout, start))
     }
 }
 
-impl<F: Float, A> StretchedClipValue<F, A> {
-    fn of(clip: ClipValue<F, A>) -> Self {
+/// Keeps the pitch of a clip, and its transients. Its
+/// [`ClipInterpolation`](crate::ClipInterpolation) has no effect.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_dsp_sample::SampleLayout;
+/// use tutti_nodes_clip::{ClipValue, Streamed, StretchedClipValue};
+/// use tutti_units::{Beat, Gain, Samples};
+///
+/// let layout = SampleLayout::new(Samples::new(48_000))?;
+/// let clip = ClipValue::<f32, Streamed>::streamed(layout, Beat::ZERO).with_gain(Gain::new(0.5));
+/// let stretched = StretchedClipValue::from(clip);
+/// assert_eq!(stretched.clip().gain(), Gain::new(0.5));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+impl<F: Float, A> From<ClipValue<F, A>> for StretchedClipValue<F, A> {
+    fn from(clip: ClipValue<F, A>) -> Self {
         Self {
             clip,
             transients: Transients::Preserve,
         }
     }
+}
 
+impl<F: Float, A> StretchedClipValue<F, A> {
     /// Sets the length, as [`ClipValue::with_length`] does.
     ///
     /// See the [type's example](StretchedClipValue#examples).
