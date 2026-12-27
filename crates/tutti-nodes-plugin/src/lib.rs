@@ -136,7 +136,9 @@
 //!
 //! A *transport* says whether the song plays, where it is and how fast. You change it through a
 //! [`TransportPublisher`]. To line up nodes with different latencies, the graph renders some of
-//! them ahead, so give the publisher the graph's latency, and each command the frames rendered.
+//! them ahead, so commit each change of the graph with
+//! [`change_latency`](TransportPublisher::change_latency), and give each command the frames
+//! rendered.
 //!
 //! Call [`advance`](TransportPublisher::advance) now and then. It ends the commands that are done
 //! and makes room for new ones:
@@ -146,16 +148,13 @@
 //! use tutti_nodes_plugin::tutti_timeline::{At, Command, CommandError};
 //! use tutti_nodes_plugin::tutti_units::{Frame, Samples};
 //!
-//! /// `rendered` is the count of frames the graph has rendered, `latency` is
-//! /// `Graph::output_latency`, and `spare` is what the audio thread may render before it sees
-//! /// the change: a block or two.
+//! /// `rendered` is the count of frames the graph has rendered, and `spare` is what the audio
+//! /// thread may render before it sees the change: a block or two.
 //! fn play(
 //!     transport: &mut TransportPublisher,
 //!     rendered: Frame,
-//!     latency: Samples,
 //!     spare: Samples,
 //! ) -> Result<(), CommandError> {
-//!     transport.set_latency(latency);
 //!     transport.command(Command::Play { at: At::NextBlock }, rendered + spare)?;
 //!     Ok(())
 //! }

@@ -348,7 +348,7 @@ impl<F: Float, R: Response<Float = F>> Processor<F> for Convolving<F, R> {
                     .all(|&x| Into::<f64>::into(x).is_finite())
             });
             let mut output = outputs.get_mut(stage.out());
-            runner.process_block(skipped, |lent| {
+            runner.process_block(first, skipped, |lent| {
                 for cell in Grid::new(GRID).cells(first, frames) {
                     if cell.on_grid {
                         let reading = Some((&inputs, cell.range.start));

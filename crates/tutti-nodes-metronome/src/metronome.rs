@@ -295,7 +295,7 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         }
         // Whether a click may still come.
         let mut coming = false;
-        let count_in = self.count_in.read(|count_in| *count_in);
+        let count_in = self.count_in.read(first, |count_in| *count_in);
         let length = self.length.get() as u64;
         let (inputs, mut outputs) = io.audio();
         let mut output = outputs.get_mut(self.out);

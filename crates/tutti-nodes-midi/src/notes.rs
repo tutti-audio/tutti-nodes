@@ -21,7 +21,7 @@ pub(crate) trait Settings: Send + 'static {
     type Map: NoteMap;
 
     /// Calls `with` with the settings in force now.
-    fn read(&mut self, with: impl FnOnce(&Self::Map));
+    fn read(&mut self, first: Frame, with: impl FnOnce(&Self::Map));
 
     /// Whether the settings were written since the last [`read`](Self::read).
     fn written(&mut self) -> bool;
@@ -79,7 +79,7 @@ impl<F: Float, S: Settings> Processor<F> for Notes<S> {
             settings,
             ..
         } = self;
-        settings.read(|map| {
+        settings.read(io.output_frame(), |map| {
             let mut out = io.event_output(*output);
             sender.flush(|packet| out.push_at(Samples::ZERO, packet).is_ok());
             each_event(io, *input, *output, |at, packet, out| {

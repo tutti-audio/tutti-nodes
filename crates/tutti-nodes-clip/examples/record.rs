@@ -144,7 +144,8 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
     app.send(Command::Play { at: At::NextBlock })?;
 
     // The punches, asked of the transport that will be recorded over.
-    let transport = app.transport.transport().clone();
+    // The play waits for the next block, so take the song as it is on that frame.
+    let transport = app.transport.transport().at(Frame::new(app.now)).clone();
     let from = transport
         .next_frame_at(IN, Frame::new(app.now))
         .ok_or("no punch in")?;
@@ -251,7 +252,7 @@ impl App {
         Ok((app, reader))
     }
 
-    /// Sends a command and applies it on the frame of the next block.
+    /// Sends a command that applies on the frame of the next block.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
         let now = Frame::new(self.now);
         self.transport.command(command, now)?;

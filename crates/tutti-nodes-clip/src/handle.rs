@@ -17,7 +17,7 @@ use tutti_dsp_sample::{
 };
 use tutti_dsp_window::CosineWindow;
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_control::PublishedTransport;
+use tutti_nodes_control::TransportSource;
 use tutti_nodes_stream::ClipSource;
 use tutti_rt_metrics::{Counter, Gauge, counter, gauge};
 use tutti_rt_seqlock::Generation;
@@ -221,7 +221,7 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
     /// What the app reads of the node.
     pub readings: ClipReadings,
     values: Publisher<Stored<F, A>>,
-    transport: PublishedTransport,
+    transport: TransportSource,
     channels: ChannelMap,
     rate: SampleRate,
     current: Option<ClipValue<F, A>>,
@@ -238,7 +238,7 @@ pub struct ClipHandle<F: Float, A = ClipAudio<F>> {
 pub(crate) struct Shared<F: Float, A> {
     pub(crate) rate: SampleRate,
     pub(crate) channels: ChannelMap,
-    pub(crate) transport: PublishedTransport,
+    pub(crate) transport: TransportSource,
     pub(crate) values: Publisher<Stored<F, A>>,
     pub(crate) applied: Gauge<Generation>,
     pub(crate) out_of_range: Counter<Losses>,
@@ -268,7 +268,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     pub(crate) fn pair(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
     ) -> (Shared<F, A>, Self) {
         let transport = transport.into();
         let values = Publisher::new(Stored {
@@ -632,7 +632,7 @@ impl<F: Float> ClipHandle<F> {
     pub fn fork(
         &self,
         config: &RenderConfig,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
     ) -> Result<(Clip<F>, Self), ClipError> {
         let (node, mut handle) = Clip::new(config, self.channels, transport);
         if let Some(value) = &self.current {
@@ -775,7 +775,7 @@ impl<F: Float> StreamedClipHandle<F> {
     pub fn fork<T: ClipSource<F>>(
         &self,
         config: &RenderConfig,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         source: T,
     ) -> Result<StreamedParts<F, T>, ClipError>
     where

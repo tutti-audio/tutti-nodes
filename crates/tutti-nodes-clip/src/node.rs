@@ -11,7 +11,8 @@ use tutti_dsp_sample::SamplePoint;
 use tutti_graph_node::{
     Declaration, FixedRate, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::PublishedTransport;
+use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_rt_metrics::shared_counter;
 
 /// A piece of audio in memory, placed on the timeline.
 ///
@@ -137,7 +138,7 @@ impl<F: Float> Clip<F> {
     pub fn new(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
     ) -> (Self, ClipHandle<F>) {
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
         (Self { shared }, handle)
@@ -186,9 +187,11 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(self.channels);
         declaration.set_final_call(FixedRate::ZERO);
-        let mut transport = self.transport.reader(cx);
+        // This node keeps no count of what `SyncedTransport` loses.
+        let (losses, _) = shared_counter();
+        let transport = SyncedTransport::new(self.transport.clone(), losses, cx)
+            .map_err(PrepareError::failed)?;
         let mut values = cx.reader(&self.values);
-        let transport_seen = transport.lend().seq();
         let (value_seen, content, place) = {
             let value = values.lend();
             (value.seq(), value.content, value.place)
@@ -196,9 +199,7 @@ impl<F: Float, A: Send + Sync + 'static> Shared<F, A> {
         let processor = ClipProcessor {
             engine,
             output,
-            rate: self.rate,
             transport,
-            transport_seen,
             values,
             value_seen,
             content,

@@ -108,7 +108,7 @@
 //! ([`Transport::next_change`](tutti_timeline::Transport::next_change)) takes effect on its frame.
 //! A change published after the node rendered that frame takes effect from the next one, skipping
 //! a beat, and counts as lost. So give [`TransportPublisher::command`] the frames rendered, and
-//! [`TransportPublisher::set_latency`] the graph's output latency.
+//! commit the graph with [`TransportPublisher::change_latency`].
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!

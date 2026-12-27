@@ -20,7 +20,7 @@ use tutti_graph_node::{PrepareContext, RenderConfig};
 use tutti_nodes_convolution::{
     Head, ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, Swap,
 };
-use tutti_units::{SampleRate, Samples, Seconds};
+use tutti_units::{Frame, SampleRate, Samples, Seconds};
 
 /// The frames of a block, and of a fade, which spans two.
 const BLOCK: usize = 4;
@@ -42,7 +42,7 @@ fn gain(gain: f64) -> ImpulseResponse<f64> {
 fn block(runner: &mut ResponseRunner<ImpulseResponse<f64>>, out: &mut Vec<f64>) {
     let input = [1.0; BLOCK];
     let mut output = [0.0; BLOCK];
-    runner.process_block(Samples::ZERO, |lent| {
+    runner.process_block(Frame::ZERO, Samples::ZERO, |lent| {
         let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();
         if lent.process(&mut block).is_err() {
             output = [0.0; BLOCK];
@@ -80,14 +80,14 @@ fn every_fade_starts_where_the_last_ended_and_the_newest_response_is_reached() {
         }
         let newest = handle.set(gain(0.125)).unwrap();
         // This drops the earlier responses if the last one is applied.
-        let _ = handle.applied();
+        let _ = handle.running();
         let (mut runner, mut out) = audio.join().unwrap();
         // The rest of the fade under way, and of the one to the newest response.
         for _ in 0..5 {
             block(&mut runner, &mut out);
         }
 
-        assert!(handle.applied().has_reached(newest));
+        assert!(handle.running().generation.has_reached(newest));
         block(&mut runner, &mut out);
         assert_eq!(out.last(), Some(&0.125));
         // The gain only falls, by no more than a step of the longest fall there is.
@@ -120,7 +120,7 @@ fn two_control_threads_and_a_release_leave_the_newest_response() {
             .unwrap();
         let mut out = Vec::new();
         block(&mut runner, &mut out);
-        // Once this one is applied, the next `applied` releases the first response.
+        // Once this one is applied, the next `running` releases the first response.
         handle.set(gain(0.5)).unwrap();
         block(&mut runner, &mut out);
 
@@ -130,12 +130,12 @@ fn two_control_threads_and_a_release_leave_the_newest_response() {
             block(&mut runner, &mut out);
             (runner, out)
         });
-        let _ = handle.applied();
+        let _ = handle.running();
         let newest = loader.join().unwrap();
         let (mut runner, mut out) = audio.join().unwrap();
         block(&mut runner, &mut out);
         block(&mut runner, &mut out);
-        assert!(handle.applied().has_reached(newest));
+        assert!(handle.running().generation.has_reached(newest));
         assert_eq!(out.last(), Some(&0.25));
     });
 }

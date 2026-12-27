@@ -1,16 +1,36 @@
 //! The song's transport as your program changes it and the synced nodes read it.
 
 use core::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 
-use arc_lend::{Publisher, Reader};
-use tutti_graph_node::PrepareContext;
+use arc_lend::Publisher;
+use tutti_graph_node::tutti_rt_notify::Notifier;
+use tutti_rt_lock::Mutex;
 use tutti_timeline::{
     Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
 };
 use tutti_units::{Frame, Samples};
 
 use crate::TransportSource;
+use crate::notifier_list::NotifierList;
+use crate::transport_source::{Source, moves};
+
+/// How long the past is kept unless [`Machine::set_history_length`] says otherwise, in seconds:
+/// longer than any sound card is behind.
+const HISTORY_SECONDS: usize = 60;
+
+/// A latency that replaces the present one once a later block has been rendered.
+#[derive(Clone, Copy, Debug)]
+struct LowerLatency {
+    latency: Samples,
+    /// The first frame that was not rendered or being rendered when the graph was committed.
+    after: Frame,
+    /// How far ahead the nodes that run are taken to have computed: what they had before it if
+    /// no frame was rendered while it was committed, as they cannot have taken it, and its own
+    /// latency otherwise.
+    ahead: Samples,
+}
 
 /// Plays, stops and moves through a song, and hands every change to the nodes that follow it.
 ///
@@ -63,29 +83,47 @@ use crate::TransportSource;
 ///
 /// # Latency
 ///
-/// A node with latency after it computes frames before they are heard. Give the graph's latency to
-/// [`set_latency`](Self::set_latency), and each command takes effect late enough for every node.
+/// A node with latency after it computes frames before they are heard. Commit each change of the
+/// graph through [`change_latency`](Self::change_latency), and every command takes effect late
+/// enough for every node.
+///
+/// # Where the song is
+///
+/// [`position_at`](Self::position_at) answers for a frame that is being heard now, which may be
+/// long after it was rendered: the last 60 seconds are kept.
 pub struct TransportPublisher {
     machine: Machine,
     /// Holds what `machine.transport()` returned at the last change.
     published: Publisher<Transport>,
+    /// The latency added to commands now.
     latency: Samples,
+    lower_latency: Option<LowerLatency>,
+    notifiers: NotifierList,
+    /// As in [`Source::Published`].
+    kept_moves: Arc<Mutex<u64>>,
 }
 
 impl TransportPublisher {
     /// Creates a publisher that starts at `transport`, with no latency and nothing queued.
     ///
-    /// Changes queued in `transport` are dropped, as by [`Machine::new`].
+    /// Changes queued in `transport` are dropped, as by [`Machine::new`]. The last 60 seconds of
+    /// what played are kept, for [`position_at`](Self::position_at); change that with
+    /// [`update`](Self::update) and [`Machine::set_history_length`].
     ///
     /// See [`TransportPublisher`] for an example.
     #[must_use]
     pub fn new(transport: Transport) -> Self {
-        let machine = Machine::new(transport);
+        let history = transport.sample_rate().get() as usize * HISTORY_SECONDS;
+        let mut machine = Machine::new(transport);
+        machine.set_history_length(Samples::new(history));
         let published = Publisher::new(machine.transport().clone());
         Self {
             machine,
             published,
             latency: Samples::ZERO,
+            lower_latency: None,
+            notifiers: NotifierList::default(),
+            kept_moves: Arc::default(),
         }
     }
 
@@ -94,30 +132,42 @@ impl TransportPublisher {
     /// See [`TransportPublisher`] for an example.
     #[must_use]
     pub fn source(&self) -> TransportSource {
-        TransportSource::from(&self.published)
+        TransportSource(Source::Published {
+            publisher: self.published.clone(),
+            notifiers: self.notifiers.clone(),
+            kept_moves: Arc::clone(&self.kept_moves),
+        })
     }
 
-    /// Returns the transport to read, for a node that takes a [`PublishedTransport`].
+    /// Has `notifier` notified after each change of the song that your program makes.
+    ///
+    /// A node that reads the transport through a
+    /// [`SyncedTransport`](crate::SyncedTransport) needs no call: its background work is told. Use
+    /// this for work of your own. A notifier is forgotten once it is
+    /// [closed](Notifier::is_closed).
     ///
     /// # Examples
+    ///
+    /// Work added to a queue by hand, such as reading what the song needs next:
     ///
     /// ```
     /// # use tutti_music::MeterMap;
     /// # use tutti_tempo::TempoMap;
-    /// # use tutti_timeline::Transport;
     /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_graph_node::tutti_rt_notify::Notifiers;
     /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::Transport;
     ///
     /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
     /// # let block = Samples::new(512);
     /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-    /// let transport = TransportPublisher::new(start);
-    /// let published = transport.published();
-    /// assert_eq!(published.current().sample_rate(), SampleRate::HZ_48000);
+    /// let mut transport = TransportPublisher::new(start);
+    /// let (notifiers, _tick) = Notifiers::new();
+    /// let (notifier, _listener) = notifiers.notifier();
+    /// transport.add_change_notifier(notifier);
     /// ```
-    #[must_use]
-    pub fn published(&self) -> PublishedTransport {
-        PublishedTransport::from(&self.published)
+    pub fn add_change_notifier(&mut self, notifier: Notifier) {
+        self.notifiers.add(notifier);
     }
 
     /// Queues `command` and returns its number.
@@ -158,11 +208,10 @@ impl TransportPublisher {
         command: Command,
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
-        let queued = self.machine.command(command, reachable + self.latency)?;
-        if let Some(transport) = queued.transport {
-            self.published.publish(transport.clone());
-        }
-        Ok(queued.id)
+        self.drop_old_latency(reachable);
+        let id = self.machine.command(command, reachable + self.latency)?.id;
+        self.publish_if_changed();
+        Ok(id)
     }
 
     /// Returns whether [`command`](Self::command) would accept `command` now, if the queue has
@@ -232,30 +281,75 @@ impl TransportPublisher {
         reachable: Frame,
         predicate: impl FnMut(CommandId, &Command) -> bool,
     ) -> Vec<WaitingCommand> {
-        let cancelled = self.machine.cancel_if(reachable + self.latency, predicate);
-        if let Some(transport) = cancelled.transport {
-            self.published.publish(transport.clone());
-        }
-        cancelled.commands
+        self.drop_old_latency(reachable);
+        let commands = self
+            .machine
+            .cancel_if(reachable + self.latency, predicate)
+            .commands;
+        self.publish_if_changed();
+        commands
     }
 
     /// Returns the latency added to the frame of each command.
     ///
-    /// See [`set_latency`](Self::set_latency) for an example.
+    /// See [`change_latency`](Self::change_latency) for an example.
     #[must_use]
     pub fn latency(&self) -> Samples {
         self.latency
     }
 
-    /// Sets the latency of the graph the nodes are in: how far a node may be ahead of what is
-    /// heard.
+    /// Commits a change of the graph whose latency is `latency` afterwards.
     ///
-    /// It counts for the commands given from now on. A command already queued keeps the earliest
-    /// frame it was given with.
+    /// Commit every change of the graph through this call. A node with latency after it computes
+    /// frames before they are heard, so each command must take effect that much later. `commit`
+    /// sends the change to the renderer, and `reachable` returns the first frame that no node has
+    /// rendered or is rendering.
+    ///
+    /// `reachable` is a function because the publisher cannot count the renderer's frames itself,
+    /// and needs the frame at two moments: before `commit`, to move the commands, and after it,
+    /// to know which blocks may still be the old graph's. A frame you read beforehand could be
+    /// stale by then, so read the renderer's count inside it.
+    ///
+    /// `latency` is that of the graph as edited, before the commit: with `tutti-graph`,
+    /// `graph.topology().timing().alignment()`. `Graph::output_latency` still says that of the
+    /// last commit.
+    ///
+    /// The longer of the old and the new latency counts until a block of the new graph has been
+    /// rendered. The publisher sees that from the frames later calls give it.
+    ///
+    /// When the new latency is longer than the present graph's, every command that no node can
+    /// have computed yet is kept from the nodes while `commit` runs, and then takes effect no
+    /// earlier than the frame `reachable` returns after it, plus the new latency. So a song does
+    /// not start with its first beat missing, however long `commit` takes. A command that takes
+    /// effect sooner than that stays where it is, whether or not
+    /// [`advance`](Self::advance) has passed it.
+    ///
+    /// There is one case in which a command that a node has computed may still be moved later. A
+    /// lower latency is committed while frames are rendered, and the renderer does not take that
+    /// graph. Then, before any further frame, a longer latency is committed, right away or after
+    /// lower ones still. The publisher cannot tell whether the renderer took the graph, and takes
+    /// it that it did. To keep clear of it, render a block between lowering the latency and
+    /// raising it.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `commit` returns. The latency then stays as it was, and so do the commands
+    /// that wait, except one whose frame was rendered while `commit` ran: it takes effect as
+    /// soon as it can.
+    ///
+    /// # Panics
+    ///
+    /// If `commit` panics, the commands kept from the nodes are given back to them and the panic
+    /// goes on. The graph may or may not have changed by then, so the longer of the two latencies
+    /// counts, until a later call here succeeds.
+    ///
+    /// If `reachable` panics after `commit` has returned, the latency of a change that was made
+    /// is counted all the same, but the commands kept from the nodes go back to the frames they
+    /// had, which may now be too early for them.
     ///
     /// # Examples
     ///
-    /// With 100 frames of latency, "at once" is 100 frames further on:
+    /// A play that waits is moved behind the latency of the new graph:
     ///
     /// ```
     /// # use tutti_music::MeterMap;
@@ -269,18 +363,105 @@ impl TransportPublisher {
     /// # let block = Samples::new(512);
     /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
     /// let mut transport = TransportPublisher::new(start);
-    /// transport.set_latency(Samples::new(100));
-    /// assert_eq!(transport.latency(), Samples::new(100));
+    /// transport.command(Command::Play { at: At::NextBlock }, Frame::ZERO)?;
     ///
-    /// transport.command(Command::Play { at: At::NextBlock }, Frame::new(512))?;
-    /// assert_eq!(transport.deadline(), Some(Frame::new(612)));
+    /// // `commit` stands for `graph.commit()`.
+    /// let commit = || Ok::<(), std::convert::Infallible>(());
+    /// let committed = transport.change_latency(Samples::new(600), || Frame::ZERO, commit);
+    /// assert!(committed.is_ok());
+    /// assert_eq!(transport.latency(), Samples::new(600));
+    /// assert_eq!(transport.deadline(), Some(Frame::new(600)));
     /// # Ok::<(), tutti_timeline::CommandError>(())
     /// ```
-    pub fn set_latency(&mut self, latency: Samples) {
-        self.latency = latency;
+    pub fn change_latency<T, E>(
+        &mut self,
+        latency: Samples,
+        mut reachable: impl FnMut() -> Frame,
+        commit: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let first = reachable();
+        self.drop_old_latency(first);
+        // The latency of the graph committed last. The one that counts may still be longer.
+        let of_graph = self
+            .lower_latency
+            .map_or(self.latency, |lower| lower.latency);
+        // Before the commit: a block that runs the new graph may be rendered as soon as it is
+        // sent, and nothing that waits may start in a frame that graph has passed. The nodes that
+        // run have computed up to their own latency: what an older graph computed further ahead
+        // is not heard.
+        let computed_ahead = self.lower_latency.map_or(self.latency, |lower| lower.ahead);
+        let held = (latency > of_graph).then(|| self.machine.hold(first + computed_ahead));
+        if let Some(held) = &held
+            && *self.published.current() != *held.transport()
+        {
+            let mut kept_moves = self.kept_moves.lock();
+            *kept_moves = moves(&self.published.current()).get();
+            self.published.publish(held.transport().clone());
+            // Unlocked first: who is notified may ask at once.
+            drop(kept_moves);
+            self.notifiers.notify();
+        }
+        // Caught so that a panic too gives the nodes the commands back; it goes on below.
+        let committed = panic::catch_unwind(AssertUnwindSafe(commit));
+        // Counted before `reachable` is asked again, which may panic. A commit that panicked
+        // may or may not have changed the graph: the longer latency is safe for both.
+        let may_have_changed = match &committed {
+            Ok(result) => result.is_ok(),
+            Err(_) => latency > of_graph,
+        };
+        if may_have_changed {
+            self.latency = self.latency.max(latency);
+            self.lower_latency = None;
+        }
+        let after = reachable();
+        if let Ok(Ok(_)) = &committed {
+            let ahead = if after == first {
+                computed_ahead
+            } else {
+                latency
+            };
+            self.lower_latency = (latency < self.latency).then_some(LowerLatency {
+                latency,
+                after,
+                ahead,
+            });
+        }
+        let released = held.map(|held| held.release(after + self.latency));
+        if released.is_some() {
+            self.publish_if_changed();
+        }
+        committed.unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 
-    /// Ends the commands due at or before `rendered`, the frames the graph has rendered.
+    /// Hands the machine's transport to the nodes, if it is not the one they have. None of the
+    /// commands kept from them is missing from it.
+    fn publish_if_changed(&mut self) {
+        let is_changed = *self.published.current() != *self.machine.transport();
+        if is_changed {
+            self.published.publish(self.machine.transport().clone());
+        }
+        let kept_moves = std::mem::take(&mut *self.kept_moves.lock());
+        // After both: who is notified may ask at once.
+        if is_changed || kept_moves > 0 {
+            self.notifiers.notify();
+        }
+    }
+
+    /// Takes the lower latency once a block that began after its commit has been rendered.
+    fn drop_old_latency(&mut self, rendered: Frame) {
+        if let Some(lower) = self.lower_latency
+            && rendered > lower.after
+        {
+            self.latency = lower.latency;
+            self.lower_latency = None;
+        }
+    }
+
+    /// Ends the commands that took effect in the frames the graph has rendered: the first
+    /// `rendered` of them, so those due before frame `rendered`.
+    ///
+    /// A command due on frame `rendered` itself still waits: nothing has computed it, and a
+    /// longer latency may yet [move it](Self::change_latency).
     ///
     /// Read [`finished`](Self::finished) after each call. It allocates, so do not call it on the
     /// audio thread.
@@ -306,16 +487,25 @@ impl TransportPublisher {
     /// transport.advance(Frame::new(48_000));
     /// assert!(transport.finished().is_empty()); // still waiting
     ///
+    /// // Frame 96000 is the next to be rendered.
     /// transport.advance(Frame::new(96_000));
+    /// assert!(transport.finished().is_empty());
+    ///
+    /// transport.advance(Frame::new(96_512));
     /// assert_eq!(transport.finished()[0].id, play);
     /// let applied = CommandResult::Applied { frame: Frame::new(96_000) };
     /// assert_eq!(transport.finished()[0].result, applied);
     /// # Ok::<(), tutti_timeline::CommandError>(())
     /// ```
     pub fn advance(&mut self, rendered: Frame) {
-        if let Some(transport) = self.machine.advance(rendered) {
-            self.published.publish(transport.clone());
-        }
+        self.drop_old_latency(rendered);
+        // The machine ends what is due on the frame it is given, or before.
+        let Some(last) = rendered.get().checked_sub(1) else {
+            return;
+        };
+        self.machine.advance(Frame::new(last));
+        // Also if a panic in `change_latency` left the nodes without the commands it kept.
+        self.publish_if_changed();
     }
 
     /// Returns the commands that ended in the last [`advance`](Self::advance), in the order they
@@ -335,16 +525,22 @@ impl TransportPublisher {
 
     /// Returns the frame of the next command that waits, or `None` if none waits for a frame.
     ///
-    /// Use it to know when to call [`advance`](Self::advance). See
-    /// [`set_latency`](Self::set_latency) for an example.
+    /// Use it to know when to call [`advance`](Self::advance): once that frame has been
+    /// rendered, so with a count past it. `advance(deadline)` itself ends nothing due there. See
+    /// [`change_latency`](Self::change_latency) for an example.
     #[must_use]
     pub fn deadline(&self) -> Option<Frame> {
         self.machine.deadline()
     }
 
-    /// Returns where the song is on `frame`: the beat, the bar, the tempo and whether it plays.
+    /// Returns where the song was, is or will be on `frame`, or `None` if `frame` is older than
+    /// the past that is kept.
+    ///
+    /// As [`Machine::position_at`].
     ///
     /// # Examples
+    ///
+    /// What is heard half a second behind, after the song has jumped:
     ///
     /// ```
     /// # use tutti_music::MeterMap;
@@ -359,12 +555,87 @@ impl TransportPublisher {
     /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
     /// let mut transport = TransportPublisher::new(start);
     /// transport.command(Command::Play { at: At::NextBlock }, Frame::ZERO)?;
-    /// assert_eq!(transport.position_at(Frame::new(48_000)).beat, Beat::new(2.0));
+    /// let seek = Command::Seek { to: Beat::new(64.0), at: At::NextBlock };
+    /// transport.command(seek, Frame::new(48_000))?;
+    /// transport.advance(Frame::new(48_000));
+    ///
+    /// let heard = transport.position_at(Frame::new(24_000)).map(|position| position.beat);
+    /// assert_eq!(heard, Some(Beat::new(1.0)));
     /// # Ok::<(), tutti_timeline::CommandError>(())
     /// ```
     #[must_use]
-    pub fn position_at(&self, frame: Frame) -> Position {
-        self.machine.transport().at(frame).position_at(frame)
+    pub fn position_at(&self, frame: Frame) -> Option<Position> {
+        self.machine.position_at(frame)
+    }
+
+    /// Returns the machine, to read what is queued and what played.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::Transport;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let transport = TransportPublisher::new(start);
+    /// assert_eq!(transport.machine().history_length(), Samples::new(2_880_000));
+    /// ```
+    #[must_use]
+    pub fn machine(&self) -> &Machine {
+        &self.machine
+    }
+
+    /// Calls `change` with the machine and the first frame a command can reach, and hands what it
+    /// changed to the nodes.
+    ///
+    /// `reachable` is as for [`command`](Self::command): `change` gets it with the latency added.
+    /// Use it for what a [`Machine`] does and this type has no method for.
+    ///
+    /// The nodes are given the transport, and their background work is notified, only if
+    /// `change` left the machine with another transport than before.
+    ///
+    /// # Examples
+    ///
+    /// Take back the commands that would undo a stop, then give the stop:
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::{At, Command, StopMode, Transport};
+    /// use tutti_units::Frame;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// let later = At::Frame(Frame::new(48_000));
+    /// transport.command(Command::Play { at: later }, Frame::ZERO)?;
+    ///
+    /// let stop = Command::Stop { at: At::NextBlock, mode: StopMode::Stop };
+    /// let taken_back = transport.update(Frame::ZERO, |machine, from| {
+    ///     let cancelled = machine.cancel_undoing_if(&stop, from, |_, _| true);
+    ///     let taken_back = cancelled.commands.len();
+    ///     machine.command(stop, from).map(|_| taken_back)
+    /// })?;
+    /// assert_eq!(taken_back, 1);
+    /// # Ok::<(), tutti_timeline::CommandError>(())
+    /// ```
+    pub fn update<R>(
+        &mut self,
+        reachable: Frame,
+        change: impl FnOnce(&mut Machine, Frame) -> R,
+    ) -> R {
+        self.drop_old_latency(reachable);
+        let result = change(&mut self.machine, reachable + self.latency);
+        self.publish_if_changed();
+        result
     }
 
     /// Returns the transport in force at the last [`advance`](Self::advance), with the changes
@@ -402,97 +673,8 @@ impl fmt::Debug for TransportPublisher {
     }
 }
 
-/// A transport your program publishes, to read only.
-///
-/// A node that needs the transport both on your program's thread and in its processor, such as a
-/// clip, takes this. Make one from a [`TransportPublisher`] or from an `arc_lend`
-/// [`Publisher`]. A host's transport is not one: see [`TransportSource`].
-///
-/// # Examples
-///
-/// ```
-/// use arc_lend::Publisher;
-/// # use tutti_music::MeterMap;
-/// # use tutti_tempo::TempoMap;
-/// # use tutti_units::{Bpm, SampleRate, Samples};
-/// use tutti_nodes_control::PublishedTransport;
-/// use tutti_timeline::Transport;
-///
-/// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-/// # let block = Samples::new(512);
-/// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-/// let publisher = Publisher::new(start);
-/// let published = PublishedTransport::from(&publisher);
-/// assert_eq!(published.current().sample_rate(), SampleRate::HZ_48000);
-/// ```
-#[derive(Clone, Debug)]
-pub struct PublishedTransport(Publisher<Transport>);
-
-impl PublishedTransport {
-    /// Returns the transport published last.
-    ///
-    /// It takes a lock, so do not call it on the audio thread. See [`PublishedTransport`] for an
-    /// example.
-    #[must_use]
-    pub fn current(&self) -> Arc<Transport> {
-        self.0.current()
-    }
-
-    /// Returns a processor's side.
-    ///
-    /// For a node's `prepare`, since it allocates. The graph frees the old transports later.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use arc_lend::Collector;
-    /// use tutti_graph_node::{PrepareContext, RenderConfig};
-    /// # use tutti_music::MeterMap;
-    /// # use tutti_tempo::TempoMap;
-    /// # use tutti_timeline::Transport;
-    /// # use tutti_units::{Bpm, SampleRate, Samples};
-    /// use tutti_nodes_control::TransportPublisher;
-    ///
-    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-    /// # let block = Samples::new(512);
-    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
-    /// let transport = TransportPublisher::new(start);
-    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
-    /// # let mut cx = PrepareContext::new(&config, &mut collector);
-    /// let mut reader = transport.published().reader(&mut cx);
-    /// assert_eq!(reader.lend().sample_rate(), SampleRate::HZ_48000);
-    /// ```
-    pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Reader<Transport> {
-        cx.reader(&self.0)
-    }
-}
-
 impl From<&TransportPublisher> for TransportSource {
     fn from(transport: &TransportPublisher) -> Self {
         transport.source()
-    }
-}
-
-impl From<Publisher<Transport>> for PublishedTransport {
-    fn from(publisher: Publisher<Transport>) -> Self {
-        Self(publisher)
-    }
-}
-
-impl From<&Publisher<Transport>> for PublishedTransport {
-    fn from(publisher: &Publisher<Transport>) -> Self {
-        Self(publisher.clone())
-    }
-}
-
-impl From<&TransportPublisher> for PublishedTransport {
-    fn from(transport: &TransportPublisher) -> Self {
-        transport.published()
-    }
-}
-
-impl From<&Self> for PublishedTransport {
-    fn from(published: &Self) -> Self {
-        published.clone()
     }
 }

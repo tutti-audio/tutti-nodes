@@ -489,7 +489,7 @@ fn a_count_in_is_pending_until_a_block() {
     };
     let before = controls.count_in.set(Some(count_in));
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
-    assert!(!controls.count_in.applied().has_reached(before));
+    assert!(!controls.count_in.running().generation.has_reached(before));
     let level = rig.declaration().audio_inputs().indices::<1>().unwrap()[0];
     let mut block = |number: u64| {
         rig.silence_audio_input(level);
@@ -497,9 +497,9 @@ fn a_count_in_is_pending_until_a_block() {
         assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
     };
     block(0);
-    assert!(controls.count_in.applied().has_reached(before));
+    assert!(controls.count_in.running().generation.has_reached(before));
     let after = controls.count_in.set(None);
-    assert!(!controls.count_in.applied().has_reached(after));
+    assert!(!controls.count_in.running().generation.has_reached(after));
     block(1);
-    assert!(controls.count_in.applied().has_reached(after));
+    assert!(controls.count_in.running().generation.has_reached(after));
 }

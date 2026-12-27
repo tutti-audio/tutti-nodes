@@ -19,13 +19,15 @@ use std::sync::{
 };
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
-use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_graph_node::{
+    PrepareContext, PrepareError, Running, RunningReader, RunningWriter, running_gauge,
+};
 use tutti_nodes_idle::Idle;
 #[cfg(not(loom))]
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
-use tutti_units::{Db, Latency, Samples, Seconds, Tail};
+use tutti_units::{Db, Frame, Latency, Samples, Seconds, Tail};
 
 /// How a node takes new responses. It is fixed when the node is made.
 ///
@@ -192,7 +194,7 @@ pub struct RefusedResponse<R: fmt::Debug> {
 ///     Convolver::<f32>::new(ChannelMap::MONO, response(&[1.0, 0.5])?, Swap::default())?;
 ///
 /// let set = controls.response.set(response(&[0.5])?)?;
-/// assert!(!controls.response.applied().has_reached(set)); // no node has played it yet
+/// assert!(!controls.response.running().generation.has_reached(set)); // no node has played it yet
 ///
 /// // Taps made at another sample rate are refused, and given back.
 /// let other = ImpulseResponse::new(
@@ -216,13 +218,14 @@ pub struct RefusedResponse<R: fmt::Debug> {
 /// # Freeing old responses
 ///
 /// The handle frees old responses, never the audio thread. It does so at the next
-/// [`set`](Self::set), and at the first [`applied`](Self::applied) that finds the last one applied.
+/// [`set`](Self::set), and at the first [`running`](Self::running) that finds the last one reached.
 ///
 /// Between those it keeps at most three: the two of a fade and the one waiting. A block running at
 /// the same time may keep one more, until the next such call or `Graph::reclaim` of `tutti-graph`.
 pub struct ResponseHandle<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
+    record: Arc<Mutex<Record>>,
     /// The generation of the response set last. It is locked while a response is published, which
     /// builds on the one published before. The audio thread never takes the lock.
     issued: Arc<Mutex<Generation>>,
@@ -234,6 +237,7 @@ impl<R: Response> Clone for ResponseHandle<R> {
         Self {
             publisher: self.publisher.clone(),
             applied: self.applied.clone(),
+            record: Arc::clone(&self.record),
             issued: Arc::clone(&self.issued),
             limits: self.limits,
         }
@@ -261,7 +265,7 @@ impl<R: Response> ResponseHandle<R> {
 
     /// Sets the response the node is to move to, and returns its [`Generation`].
     ///
-    /// A *generation* is a number for one `set`, to compare with [`applied`](Self::applied). It
+    /// A *generation* is a number for one `set`, to compare with [`running`](Self::running). It
     /// wakes a resting node. This allocates, so call it off the audio thread. See
     /// [`ResponseHandle`] for an example.
     ///
@@ -295,23 +299,28 @@ impl<R: Response> ResponseHandle<R> {
         Ok(generation)
     }
 
-    /// Returns the generation of the last response the node has applied.
+    /// Returns the response the node plays, and since which frame.
     ///
-    /// A response is applied once this [has reached](Generation::has_reached) what its
-    /// [`set`](Self::set) returned. One replaced by a newer set counts as applied with the newer
-    /// one.
+    /// A response is heard alone once [`running().generation`](Running::generation)
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) returned: its fade has
+    /// ended. [`since`](Running::since) is the first frame of the first block that ended so: no
+    /// response is reached before a block has been rendered. One replaced by a newer set counts
+    /// as reached with the newer one.
     ///
     /// This may free old responses, so call it off the audio thread. The
     /// [crate page](crate#examples) has an example with a node that plays.
     #[must_use]
-    pub fn applied(&self) -> Generation {
+    pub fn running(&self) -> Running {
         // Held until the release is published, so that no `set` comes between.
         let issued = self.lock_issued();
-        let applied = self.applied.get();
-        if applied.has_reached(*issued) {
+        if self.applied.get().has_reached(*issued) {
             self.release_earlier();
         }
-        applied
+        let record = self.record.lock();
+        // Loom has a lock of its own, which can be poisoned like std's.
+        #[cfg(loom)]
+        let record = record.unwrap_or_else(std::sync::PoisonError::into_inner);
+        record.get()
     }
 
     /// Publishes the response in force alone, under its generation, so that the cell stops keeping
@@ -397,11 +406,12 @@ impl<R: Response> ResponseHandle<R> {
 ///
 /// impl Processor<f32> for Playing {
 ///     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+///         let first = io.output_frame();
 ///         let (inputs, mut outputs) = io.audio();
 ///         let input = inputs.get(self.signal);
 ///         let mut output = outputs.get_mut(self.out);
 ///         // Once a block. This node is never skipped, so no frames were missed.
-///         self.runner.process_block(Samples::ZERO, |lent| {
+///         self.runner.process_block(first, Samples::ZERO, |lent| {
 ///             if let Ok(mut block) = Block::new(input, output.reborrow()) {
 ///                 // The widths match the response, so this cannot be refused here.
 ///                 let _ = lent.process(&mut block);
@@ -436,6 +446,7 @@ impl<R: Response> ResponseHandle<R> {
 pub struct ResponseSlot<R: Response> {
     publisher: Publisher<Published<R>>,
     applied: Gauge<Generation>,
+    record: Arc<Mutex<Record>>,
     limits: Limits,
     swap: Swap,
 }
@@ -480,15 +491,18 @@ impl<R: Response> ResponseSlot<R> {
         });
         // Each processor reopens the writer.
         let (_, applied) = gauge(Generation::new(0));
+        let record = Arc::new(Mutex::new(Record::default()));
         let handle = ResponseHandle {
             publisher: publisher.clone(),
             applied: applied.clone(),
+            record: Arc::clone(&record),
             issued: Arc::new(Mutex::new(Generation::new(0))),
             limits,
         };
         let slot = Self {
             publisher,
             applied,
+            record,
             limits,
             swap,
         };
@@ -499,6 +513,14 @@ impl<R: Response> ResponseSlot<R> {
     #[must_use]
     pub fn latency(&self) -> Latency {
         self.limits.latency
+    }
+
+    fn lock_record(&self) -> MutexGuard<'_, Record> {
+        let record = self.record.lock();
+        // Loom has a lock of its own, which can be poisoned like std's.
+        #[cfg(loom)]
+        let record = record.unwrap_or_else(std::sync::PoisonError::into_inner);
+        record
     }
 
     /// Creates a runner for the response set last, for a new processor.
@@ -533,15 +555,63 @@ impl<R: Response> ResponseSlot<R> {
             .map_err(PrepareError::failed)?;
         let on = on.generation;
         drop(loan);
+        let running = self.lock_record().replace();
         applied.set(on);
         Ok(ResponseRunner {
             reader,
             applied,
+            running,
             state,
             on,
             fade: self.swap.fade.to_samples(config.sample_rate()),
             quiet: usize::MAX,
         })
+    }
+}
+
+/// What the processors of one slot have played: the record of the present one, and what was
+/// last in those before.
+#[derive(Debug)]
+struct Record {
+    past: Running,
+    live: Option<RunningReader>,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            past: Running {
+                generation: Generation::new(0),
+                since: Frame::ZERO,
+            },
+            live: None,
+        }
+    }
+}
+
+impl Record {
+    fn get(&self) -> Running {
+        let live = self.live.as_ref().map(RunningReader::get);
+        // One that has set nothing yet reads as the response numbered 0, which is never later.
+        match live {
+            Some(live) if live.generation != self.past.generation => {
+                if live.generation.has_reached(self.past.generation) {
+                    live
+                } else {
+                    self.past
+                }
+            }
+            Some(live) if live.since < self.past.since => live,
+            _ => self.past,
+        }
+    }
+
+    /// Returns the writer of a new processor's record.
+    fn replace(&mut self) -> RunningWriter {
+        self.past = self.get();
+        let (writer, reader) = running_gauge();
+        self.live = Some(reader);
+        writer
     }
 }
 
@@ -553,6 +623,7 @@ impl<R: Response> ResponseSlot<R> {
 pub struct ResponseRunner<R: Response> {
     reader: Reader<Published<R>>,
     applied: GaugeWriter<Generation>,
+    running: RunningWriter,
     state: R::Runner,
     /// The generation of the response the runner is on, or fades to.
     on: Generation,
@@ -574,11 +645,15 @@ impl<R: Response> fmt::Debug for ResponseRunner<R> {
 impl<R: Response> ResponseRunner<R> {
     /// Borrows the response for one block, calls `block` with it, and returns what `block` returns.
     ///
+    /// `first` is the block's first frame of the node's output, such as `Io::output_frame`:
+    /// [`ResponseHandle::running`] counts from it.
+    ///
     /// First it moves on by `skipped` frames of silence, for the blocks the node was not called.
     /// Then it starts a fade to a newer response, unless a fade is under way. See [`ResponseSlot`]
     /// for an example.
     pub fn process_block<T>(
         &mut self,
+        first: Frame,
         skipped: Samples,
         block: impl FnOnce(&mut Lent<'_, R>) -> T,
     ) -> T {
@@ -625,6 +700,8 @@ impl<R: Response> ResponseRunner<R> {
             quiet: &mut self.quiet,
         });
         if !R::is_fading(&self.state) {
+            // Before the gauge, so that who sees it applied sees since when too.
+            self.running.set(self.on, first);
             self.applied.set(self.on);
         }
         out

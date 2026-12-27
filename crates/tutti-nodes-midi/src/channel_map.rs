@@ -5,6 +5,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Routes;
 use tutti_param::Controls;
+use tutti_units::Frame;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
@@ -156,8 +157,8 @@ impl<F: Float> Node<F> for ChannelMap {
 impl Settings for Published<Routes> {
     type Map = Routes;
 
-    fn read(&mut self, with: impl FnOnce(&Routes)) {
-        Published::read(self, with);
+    fn read(&mut self, first: Frame, with: impl FnOnce(&Routes)) {
+        Published::read(self, first, with);
     }
 
     fn written(&mut self) -> bool {

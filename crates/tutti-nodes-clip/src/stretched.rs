@@ -18,7 +18,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::{SampleLayout, SamplePoint};
 use tutti_dsp_stft::{FftFloat, Transients};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
-use tutti_nodes_control::PublishedTransport;
+use tutti_nodes_control::TransportSource;
 use tutti_nodes_stream::ClipSource;
 use tutti_rt_metrics::{Counter, counter};
 use tutti_rt_seqlock::Generation;
@@ -445,7 +445,7 @@ impl<F: Float> StretchedClip<F> {
     pub fn new(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         settings: VocoderSettings,
     ) -> (Self, StretchedClipHandle<F>) {
         let (shared, handle) = ClipHandle::pair(config, channels, transport);
@@ -586,7 +586,7 @@ impl<F: Float> StretchedClipHandle<F> {
     pub fn fork(
         &self,
         config: &RenderConfig,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         settings: VocoderSettings,
     ) -> Result<(StretchedClip<F>, Self), ClipError> {
         let channels = self.handle.channels();
@@ -710,7 +710,7 @@ impl<F: Float> StretchedStreamedClip<F> {
     pub fn new<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         source: T,
         settings: VocoderSettings,
         capacity: StreamCapacity,
@@ -875,7 +875,7 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
     pub fn fork<T: ClipSource<F>>(
         &self,
         config: &RenderConfig,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         source: T,
         settings: VocoderSettings,
     ) -> Result<StretchedStreamedParts<F, T>, ClipError>

@@ -185,7 +185,7 @@ struct VelocityProcessor {
 
 impl<F: Float> Processor<F> for VelocityProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let law = self.law.read(|law| *law);
+        let law = self.law.read(io.output_frame(), |law| *law);
         let mut refused = 0;
         let sent = &mut self.sent;
         each_event(io, self.input, self.output, |at, packet, out| {

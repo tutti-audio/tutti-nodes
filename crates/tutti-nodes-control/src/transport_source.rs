@@ -1,16 +1,33 @@
 //! Where a synced node's transport comes from.
 
-use arc_lend::Publisher;
+use std::sync::Arc;
+
+use arc_lend::{Publisher, Reader};
+use tutti_graph_node::tutti_rt_notify::Notifier;
+use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::{SeqLockReader, SeqLockWriter};
-use tutti_timeline::{HostPosition, HostSnapshot, HostTransport, Transport};
+use tutti_timeline::{HostPosition, HostSnapshot, HostTransport, Locates, Transport};
 use tutti_units::{Frame, SampleRate, Samples};
 
-/// Where a synced node gets its transport: from your program, or from a plugin host.
+use crate::notifier_list::NotifierList;
+
+/// The transport a node follows: your program's, or a plugin host's.
 ///
 /// Your program changes the song through a [`TransportPublisher`](crate::TransportPublisher). One
 /// that runs a [`Machine`](tutti_timeline::Machine) itself publishes each transport it makes
 /// through a [`Publisher`]. A graph inside a plugin follows its host, through a
 /// [`HostTransportWriter`]. Clones give the same transport.
+///
+/// A node's processor reads it through a [`SyncedTransport`](crate::SyncedTransport). Your
+/// program's threads and a node's background work read [`current`](Self::current).
+///
+/// Two are equal if they give one transport: from one
+/// [`TransportPublisher`](crate::TransportPublisher) or one [`HostTransportWriter`].
+///
+/// Two made separately from one bare [`Publisher`], as by `TransportSource::from(&publisher)`
+/// twice, are not equal: convert once and keep clones. Where a node is built again when what it
+/// was made with changes, an unequal source builds it again every time. Nothing is notified of a
+/// bare publisher's changes either.
 ///
 /// # Examples
 ///
@@ -39,9 +56,139 @@ use tutti_units::{Frame, SampleRate, Samples};
 #[derive(Clone, Debug)]
 pub struct TransportSource(pub(crate) Source);
 
+/// Equal when both give one transport: see [`TransportSource`](Self) for what to keep.
+impl PartialEq for TransportSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (
+                Source::Published { notifiers, .. },
+                Source::Published {
+                    notifiers: other, ..
+                },
+            ) => notifiers.is_same(other),
+            (Source::Host(host), Source::Host(other)) => Arc::ptr_eq(&host.id, &other.id),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for TransportSource {}
+
+impl TransportSource {
+    /// Returns the transport as it is now, with the changes that wait.
+    ///
+    /// It allocates or takes a lock, so do not call it on the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_control::HostTransportWriter;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    /// assert_eq!(host.source().current().sample_rate(), SampleRate::HZ_48000);
+    /// ```
+    #[must_use]
+    pub fn current(&self) -> Arc<Transport> {
+        match &self.0 {
+            Source::Published { publisher, .. } => publisher.current(),
+            Source::Host(host) => {
+                let mut transport = HostTransport::new(host.rate, host.max_block);
+                if let Some(snapshot) = host.snapshots.read() {
+                    transport.restore(&snapshot);
+                }
+                Arc::new(transport.transport().clone())
+            }
+        }
+    }
+
+    /// Returns how many times the song has been moved on purpose, counting the moves that wait.
+    ///
+    /// For a node's [`Readiness`](tutti_graph_node::Readiness): a node that has read for this
+    /// count is ready for every move that was given. A seek at a beat while the song is stopped
+    /// has no frame yet and is not counted.
+    ///
+    /// It allocates or takes a lock, so do not call it on the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// A seek that waits is counted:
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::{At, Command, Transport};
+    /// use tutti_units::{Beat, Frame};
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// let source = transport.source();
+    /// let later = At::Frame(Frame::new(48_000));
+    /// transport.command(Command::Seek { to: Beat::new(8.0), at: later }, Frame::ZERO)?;
+    ///
+    /// assert_eq!(source.current().locates().get(), 0);
+    /// assert_eq!(source.locates().get(), 1);
+    /// # Ok::<(), tutti_timeline::CommandError>(())
+    /// ```
+    #[must_use]
+    pub fn locates(&self) -> Locates {
+        // Held over the read, so that commands are not kept or given back during it.
+        let kept = match &self.0 {
+            Source::Published { kept_moves, .. } => Some(kept_moves.lock()),
+            Source::Host(_) => None,
+        };
+        let given = moves(&self.current());
+        Locates::new(kept.map_or(0, |kept| *kept).max(given.get()))
+    }
+
+    /// Has `notifier` notified after each change of the song.
+    ///
+    /// A [`SyncedTransport`](crate::SyncedTransport) does this for the node being prepared, so
+    /// call this only for work that has none. A notifier is forgotten once it is
+    /// [closed](Notifier::is_closed). A source made from a bare [`Publisher`] notifies nothing.
+    ///
+    /// It allocates, so do not call it on the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_graph_node::tutti_rt_notify::Notifiers;
+    /// use tutti_nodes_control::HostTransportWriter;
+    /// use tutti_units::{SampleRate, Samples};
+    ///
+    /// let host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(512));
+    /// let (notifiers, _tick) = Notifiers::new();
+    /// let (notifier, _listener) = notifiers.notifier();
+    /// host.source().add_change_notifier(notifier);
+    /// ```
+    pub fn add_change_notifier(&self, notifier: Notifier) {
+        match &self.0 {
+            Source::Published { notifiers, .. } => notifiers.add(notifier),
+            Source::Host(host) => {
+                let notifier = Arc::new(notifier);
+                host.notifiers.update(|old| {
+                    let open = old.iter().filter(|old| !old.is_closed()).cloned();
+                    open.chain([Arc::clone(&notifier)]).collect()
+                });
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
-    Published(Publisher<Transport>),
+    Published {
+        publisher: Publisher<Transport>,
+        notifiers: NotifierList,
+        /// The moves of the commands kept from `publisher` while a graph is committed, or 0.
+        /// Locked over each publish that keeps or gives back commands, so that no reader sees
+        /// fewer moves than were given. No audio thread takes it.
+        kept_moves: Arc<Mutex<u64>>,
+    },
     Host(HostSource),
 }
 
@@ -52,14 +199,38 @@ pub(crate) struct HostSource {
     pub(crate) snapshots: SeqLockReader<HostSnapshot>,
     pub(crate) rate: SampleRate,
     pub(crate) max_block: Samples,
+    /// The notifiers of the works that follow the host. The writer reads the list on the audio
+    /// thread, so it is published and not locked.
+    pub(crate) notifiers: Publisher<Vec<Arc<Notifier>>>,
+    /// One for each writer.
+    id: Arc<()>,
 }
 
+/// The count of moves that `transport` and the changes queued after it show.
+pub(crate) fn moves(transport: &Transport) -> Locates {
+    let mut last = transport;
+    while let Some((_, next)) = last.next_change() {
+        last = next;
+    }
+    // Counts only grow, so the last change has the highest.
+    last.locates()
+}
+
+/// Nothing is notified of what is published through a bare [`Publisher`]: it has no way to tell
+/// anyone. So work given to [`add_change_notifier`](TransportSource::add_change_notifier), and
+/// that of a node with a [`SyncedTransport`](crate::SyncedTransport), sees a change only when it
+/// next looks. Use a [`TransportPublisher`](crate::TransportPublisher) where that is too late.
 impl From<Publisher<Transport>> for TransportSource {
     fn from(publisher: Publisher<Transport>) -> Self {
-        Self(Source::Published(publisher))
+        Self(Source::Published {
+            publisher,
+            notifiers: NotifierList::default(),
+            kept_moves: Arc::default(),
+        })
     }
 }
 
+/// As from the publisher itself, which notifies nothing.
 impl From<&Publisher<Transport>> for TransportSource {
     fn from(publisher: &Publisher<Transport>) -> Self {
         publisher.clone().into()
@@ -110,6 +281,10 @@ impl From<&Self> for TransportSource {
 pub struct HostTransportWriter {
     host: HostTransport,
     snapshots: SeqLockWriter<HostSnapshot>,
+    notifiers: Publisher<Vec<Arc<Notifier>>>,
+    /// This writer's side of `notifiers`.
+    listeners: Reader<Vec<Arc<Notifier>>>,
+    id: Arc<()>,
 }
 
 impl HostTransportWriter {
@@ -125,7 +300,15 @@ impl HostTransportWriter {
         let host = HostTransport::new(rate, max_block);
         let mut snapshots = SeqLockWriter::new();
         snapshots.write(host.snapshot());
-        Self { host, snapshots }
+        let notifiers = Publisher::new(Vec::new());
+        let listeners = notifiers.reader();
+        Self {
+            host,
+            snapshots,
+            notifiers,
+            listeners,
+            id: Arc::new(()),
+        }
     }
 
     /// Returns the source to give the synced nodes.
@@ -135,6 +318,8 @@ impl HostTransportWriter {
             snapshots: self.snapshots.reader(),
             rate: self.host.transport().sample_rate(),
             max_block: self.host.transport().max_block(),
+            notifiers: self.notifiers.clone(),
+            id: Arc::clone(&self.id),
         }))
     }
 
@@ -149,7 +334,17 @@ impl HostTransportWriter {
         let changed = self.host.update(frame, host);
         if changed {
             self.snapshots.write(self.host.snapshot());
+            self.listeners
+                .lend()
+                .iter()
+                .for_each(|notifier| notifier.notify());
         }
         changed
+    }
+}
+
+impl From<&HostTransportWriter> for TransportSource {
+    fn from(host: &HostTransportWriter) -> Self {
+        host.source()
     }
 }

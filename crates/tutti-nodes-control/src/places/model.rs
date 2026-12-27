@@ -17,7 +17,9 @@ use std::sync::Arc;
 
 use arc_lend::Collector;
 use loom::thread;
-use tutti_graph_node::{PrepareContext, RenderConfig};
+use tutti_graph_node::tutti_rt_notify::Notifiers;
+use tutti_graph_node::{BackgroundWork, PrepareContext, RenderConfig, WorkContext};
+use tutti_units::Frame;
 
 use super::{PlaceReader, PlaceSource};
 
@@ -26,7 +28,7 @@ type Note = (usize, Arc<u32>);
 
 /// One block: a note starts if none has, and the table holds every note's value.
 fn block(reader: &mut PlaceReader<u32>, note: &mut Option<Note>) {
-    reader.read(|table| {
+    reader.read(Frame::ZERO, |table| {
         let (place, value) = note.get_or_insert_with(|| {
             let place = table.current();
             let value = table.get(place).expect("a value new notes sound");
@@ -45,7 +47,7 @@ fn block(reader: &mut PlaceReader<u32>, note: &mut Option<Note>) {
 fn no_voice_finds_its_value_gone_or_replaced() {
     let [first, second, third] = [Arc::new(1_u32), Arc::new(2), Arc::new(3)];
     loom::model(move || {
-        let (source, mut replacer) = PlaceSource::new(Arc::clone(&first));
+        let (source, replacer) = PlaceSource::new(Arc::clone(&first));
         let config = RenderConfig::default();
         let mut collector = Collector::new();
         let mut cx = PrepareContext::new(&config, &mut collector);
@@ -64,13 +66,17 @@ fn no_voice_finds_its_value_gone_or_replaced() {
         let (mut reader, mut note) = audio.join().expect("the audio thread");
         // The table in force once both have finished.
         block(&mut reader, &mut note);
-        // The newest value is taken once `collect` has installed it, and is not said to be before.
-        replacer.collect();
-        reader.read(|table| {
+        // The newest value is taken once the work has passed it on.
+        let (notifiers, _tick) = Notifiers::stepped();
+        let (notifier, _listener) = notifiers.notifier();
+        let mut work = source.work();
+        work.step(&mut WorkContext::new(Frame::ZERO, &notifier))
+            .expect("it cannot fail");
+        reader.read(Frame::ZERO, |table| {
             let sounds = table.get(table.current());
             assert!(sounds.is_some_and(|value| Arc::ptr_eq(value, &third)));
         });
         reader.report(note.iter().map(|&(place, _)| place));
-        assert!(replacer.applied().has_reached(newest));
+        assert!(replacer.running().generation.has_reached(newest));
     });
 }

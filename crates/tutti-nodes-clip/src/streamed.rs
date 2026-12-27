@@ -17,7 +17,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_sample::{ReadRate, SamplePoint};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_control::Handoff;
-use tutti_nodes_control::PublishedTransport;
+use tutti_nodes_control::TransportSource;
 use tutti_nodes_stream::tutti_dsp_paging::Refused;
 use tutti_nodes_stream::{
     ClipSource, Fault, FeedError, Feeder, Filled as Sent, Pages, SourcePanicked, Wanted,
@@ -340,7 +340,7 @@ impl<F: Float> StreamedClip<F> {
     pub fn new<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         source: T,
         capacity: StreamCapacity,
     ) -> Result<StreamedParts<F, T>, ClipError> {
@@ -351,7 +351,7 @@ impl<F: Float> StreamedClip<F> {
     pub(crate) fn reading<T: ClipSource<F>>(
         config: &RenderConfig,
         channels: ChannelMap,
-        transport: impl Into<PublishedTransport>,
+        transport: impl Into<TransportSource>,
         source: T,
         capacity: StreamCapacity,
         reach: Option<Reach>,
@@ -582,7 +582,7 @@ pub enum Filled {
 /// not rise.
 pub struct ClipFeeder<F: Float, T: ClipSource<F>> {
     feeder: Feeder<F, T>,
-    transport: PublishedTransport,
+    transport: TransportSource,
     values: Publisher<Stored<F, Streamed>>,
     cues: Publisher<Cues>,
     /// Where the node is: see [`Paged`].

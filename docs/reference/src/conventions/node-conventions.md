@@ -560,12 +560,12 @@ call in the source of every crate.
 
 <a id="n131"></a>**N131.** A value the app changes while a node plays, and that no cell holds, shall be a
 `tutti_nodes_control::Setting`. A value set is pending until a processor has used it, and the number
-`applied` answers never goes back. `prepare` may look at a setting (`Published::peek`) but takes
+`running` answers never goes back. `prepare` may look at a setting (`Published::peek`) but takes
 nothing.
 
 *Test* (`tutti-nodes-control`): `a_value_set_and_not_taken_is_pending_and_get_answers_it`;
-`applied_moves_after_the_value_is_used`; `a_second_processor_neither_takes_applied_back_nor_moves_it_early`;
-`a_processor_that_finishes_late_does_not_take_applied_back`; `two_threads_that_set_agree_on_the_value_and_its_number`;
+`running_moves_after_the_value_is_used`; `a_second_processor_neither_takes_running_back_nor_moves_it_early`;
+`a_processor_that_finishes_late_does_not_take_running_back`; `two_threads_that_set_agree_on_the_value_and_its_number`;
 (`tutti-nodes-midi`): `routes_are_pending_until_a_block`; `a_pass_is_pending_until_a_block`;
 `a_velocity_law_is_pending_until_a_block`; `a_pattern_is_pending_until_a_block`; `a_clip_is_pending_until_a_block`;
 (`tutti-nodes-modulation`): `a_curve_is_pending_until_a_block_has_read_it`; (`tutti-nodes-metronome`):
@@ -2279,7 +2279,7 @@ the new one's alone.
   waiting, which is never played.
 - **Any thread.** Clones of the handle set the response of the same node, from any thread, and each set has a
   `Generation` of its own.
-- **Applied.** A response is applied (a `Generation` that the handle's `applied` has reached) once its fade has
+- **Applied.** A response is applied (a `Generation` that the handle's `running` has reached) once its fade has
   ended; one that a newer one replaced counts as applied with it.
 - **A response that has rung out** (the node has had no sound for its tail to `Idle::FLOOR`) is replaced at once,
   from a cleared state, with no sound from before.

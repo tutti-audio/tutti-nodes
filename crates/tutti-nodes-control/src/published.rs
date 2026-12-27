@@ -3,11 +3,9 @@
 use crate::transport_source::{Source, TransportSource};
 use arc_lend::{Publisher, Reader};
 use core::ops::Range;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use tutti_graph_node::PrepareContext;
+use tutti_graph_node::{PrepareContext, RunningWriter};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
-use tutti_rt_seqlock::{Attempt, SeqLockReader};
+use tutti_rt_seqlock::{Attempt, Generation, SeqLockReader};
 use tutti_timeline::{GridPosition, HostSnapshot, HostTransport, Playback, Transport};
 use tutti_units::{BeatDuration, Frame, Hz, Losses, SampleRate, Samples};
 
@@ -50,8 +48,8 @@ impl TransportReadings {
 /// later, off the audio thread.
 ///
 /// For a value your program sets, get one from [`Setting::reader`](crate::Setting::reader): the
-/// setting then tells your program what was taken. [`new`](Self::new) reads a plain
-/// [`Publisher`], which tells nothing back.
+/// setting then tells your program what was taken and from which frame. [`new`](Self::new) reads a
+/// plain [`Publisher`], which tells nothing back.
 ///
 /// # Examples
 ///
@@ -59,6 +57,7 @@ impl TransportReadings {
 /// use arc_lend::{Collector, Publisher};
 /// use tutti_graph_node::{PrepareContext, RenderConfig};
 /// use tutti_nodes_control::Published;
+/// use tutti_units::Frame;
 ///
 /// let publisher = Publisher::new(vec![1.0f32, 0.5]);
 /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
@@ -69,22 +68,15 @@ impl TransportReadings {
 ///
 /// publisher.publish(vec![0.25]);
 /// assert!(table.written()); // what the processor's `wakes` returns
-/// assert_eq!(table.read(|values| values[0]), 0.25); // in `process`
+/// // In `process`, with the block's first frame of the node's output.
+/// assert_eq!(table.read(Frame::new(512), |values| values[0]), 0.25);
 /// assert!(!table.written());
 /// ```
 pub struct Published<T> {
     reader: Reader<T>,
     seen: u64,
-    /// Where to note what is read, for the reader of a setting.
-    note: Option<Note>,
-}
-
-/// What the reader of a [`Setting`](crate::Setting) tells the setting.
-struct Note {
-    /// The highest publish number any processor of the setting has taken.
-    taken: Arc<AtomicU64>,
-    /// The highest one this reader has noted.
-    noted: u64,
+    /// Where to record what is read, for the reader of a setting.
+    running: Option<RunningWriter>,
 }
 
 impl<T> core::fmt::Debug for Published<T> {
@@ -108,35 +100,37 @@ impl<T: Send + Sync + 'static> Published<T> {
         Self {
             reader,
             seen,
-            note: None,
+            running: None,
         }
     }
 
-    /// A reader of `publisher` that notes in `taken` the number of what it reads.
-    pub(crate) fn noting(
+    /// A reader of `publisher` that records in `running` what it reads.
+    pub(crate) fn recording(
         publisher: &Publisher<T>,
         cx: &mut PrepareContext<'_>,
-        taken: Arc<AtomicU64>,
+        running: RunningWriter,
     ) -> Self {
-        let note = Some(Note { taken, noted: 0 });
         Self {
-            note,
+            running: Some(running),
             ..Self::new(publisher, cx)
         }
     }
 
     /// Calls `with` with the value published last, and returns its result.
     ///
+    /// `first` is the block's first frame of the node's output, such as `Io::output_frame`. A
+    /// [`Setting`](crate::Setting) says it is [running](crate::Setting::running) from there.
+    ///
     /// See [`Published`] for an example.
-    pub fn read<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
-        self.read_new(|value, _| with(value))
+    pub fn read<R>(&mut self, first: Frame, with: impl FnOnce(&T) -> R) -> R {
+        self.read_new(first, |value, _| with(value))
     }
 
     /// Does what [`read`](Self::read) does, and also tells `with` whether the value is new.
     ///
-    /// It is new if it was published since the last `read`. Use this when a new value needs more
-    /// work than reading it: a check with [`written`](Self::written) before `read` can miss a value
-    /// published between the two.
+    /// `is_new` is `true` when the value was published since the last `read` or `read_new`. Use
+    /// this when a new value needs more work than reading it: a check with
+    /// [`written`](Self::written) before `read` can miss a value published between the two.
     ///
     /// # Examples
     ///
@@ -144,27 +138,26 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// use arc_lend::{Collector, Publisher};
     /// # use tutti_graph_node::{PrepareContext, RenderConfig};
     /// use tutti_nodes_control::Published;
+    /// use tutti_units::Frame;
     ///
     /// let publisher = Publisher::new(1);
     /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
     /// # let mut cx = PrepareContext::new(&config, &mut collector);
     /// let mut reader = Published::new(&publisher, &mut cx);
     /// publisher.publish(2);
-    /// assert_eq!(reader.read_new(|value, new| (*value, new)), (2, true));
-    /// assert_eq!(reader.read_new(|value, new| (*value, new)), (2, false));
+    /// let mut read = |first| reader.read_new(first, |value, is_new| (*value, is_new));
+    /// assert_eq!(read(Frame::ZERO), (2, true));
+    /// assert_eq!(read(Frame::new(512)), (2, false));
     /// ```
-    pub fn read_new<R>(&mut self, with: impl FnOnce(&T, bool) -> R) -> R {
+    pub fn read_new<R>(&mut self, first: Frame, with: impl FnOnce(&T, bool) -> R) -> R {
         let loan = self.reader.lend();
         let seq = loan.seq();
-        let new = seq != self.seen;
+        let is_new = seq != self.seen;
         self.seen = seq;
-        let result = with(&loan, new);
+        let result = with(&loan, is_new);
         // After `with`: the value is taken once it has been used.
-        if let Some(note) = &mut self.note
-            && seq > note.noted
-        {
-            note.noted = seq;
-            note.taken.fetch_max(seq, Ordering::Release);
+        if let Some(running) = &mut self.running {
+            running.set(generation(seq), first);
         }
         result
     }
@@ -172,7 +165,7 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// Calls `with` with the value published last, without taking it.
     ///
     /// For `prepare`, to work out what a processor starts from. No block has used the value, so
-    /// [`Setting::applied`](crate::Setting::applied) does not move and
+    /// [`Setting::running`](crate::Setting::running) does not move and
     /// [`written`](Self::written) answers as before.
     ///
     /// # Examples
@@ -188,10 +181,38 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// # let mut cx = PrepareContext::new(&config, &mut collector);
     /// let mut reader = setting.reader(&mut cx);
     /// assert_eq!(reader.peek(|value| *value), 2);
-    /// assert!(!setting.applied().has_reached(number));
+    /// assert!(!setting.running().generation.has_reached(number));
     /// ```
     pub fn peek<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
         with(&self.reader.lend())
+    }
+
+    /// Does what [`peek`](Self::peek) does, and also tells `with` the number of the value: the
+    /// one [`Setting::set`](crate::Setting::set) returned for it.
+    ///
+    /// For background work that prepares something for each new value. Compare the number with
+    /// the last one you saw: [`written`](Self::written) is about what was
+    /// [read](Self::read), which peeking does not change.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::Collector;
+    /// # use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// use tutti_nodes_control::Setting;
+    ///
+    /// let setting = Setting::new(1);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let mut reader = setting.reader(&mut cx);
+    /// let number = setting.set(2);
+    /// let seen = reader.peek_with_generation(|value, generation| (*value, generation));
+    /// assert_eq!(seen, (2, number));
+    /// assert!(!setting.running().generation.has_reached(number));
+    /// ```
+    pub fn peek_with_generation<R>(&mut self, with: impl FnOnce(&T, Generation) -> R) -> R {
+        let loan = self.reader.lend();
+        with(&loan, generation(loan.seq()))
     }
 
     /// Returns whether there is a value to [`read`](Self::read): one published since the last
@@ -203,8 +224,18 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// See [`Published`] for an example.
     pub fn written(&mut self) -> bool {
         let seq = self.reader.lend().seq();
-        seq != self.seen || self.note.as_ref().is_some_and(|note| seq > note.noted)
+        seq != self.seen
+            || self
+                .running
+                .as_ref()
+                .is_some_and(|running| running.generation() != generation(seq))
     }
+}
+
+/// The [`Generation`] of the publish numbered `seq`.
+pub(crate) fn generation(seq: u64) -> Generation {
+    // A generation wraps, and is compared with `has_reached`.
+    Generation::new(seq as u32)
 }
 
 /// The transport counts frames at another sample rate than the graph plays at.
@@ -292,6 +323,8 @@ pub struct SyncedTransport {
     rendered: Frame,
     /// The changes that come before it.
     changes: u64,
+    /// Whether nothing has been read yet, so that the first read is new.
+    is_unread: bool,
 }
 
 /// The transport of a [`TransportSource`] as one processor reads it, and what it read last.
@@ -310,9 +343,9 @@ enum Reading {
 impl Reading {
     /// Calls `with` with the transport in force, and whether it is another one than in the last
     /// call.
-    fn read<R>(&mut self, with: impl FnOnce(&Transport, bool) -> R) -> R {
+    fn read<R>(&mut self, first: Frame, with: impl FnOnce(&Transport, bool) -> R) -> R {
         match self {
-            Self::Published(published) => published.read_new(with),
+            Self::Published(published) => published.read_new(first, with),
             Self::Host {
                 snapshots,
                 seen,
@@ -370,14 +403,26 @@ impl SyncedTransport {
     ) -> Result<Self, TransportRateError> {
         let rate = cx.config().sample_rate();
         let mut reading = match transport.into().0 {
-            Source::Published(publisher) => Reading::Published(Published::new(&publisher, cx)),
-            Source::Host(host) => Reading::Host {
-                snapshots: host.snapshots,
-                seen: 0,
-                host: Box::new(HostTransport::new(host.rate, host.max_block)),
-            },
+            Source::Published {
+                publisher,
+                notifiers,
+                ..
+            } => {
+                // The node's background work is asked again after each change of the song.
+                notifiers.add(cx.notifier());
+                Reading::Published(Published::new(&publisher, cx))
+            }
+            Source::Host(host) => {
+                let reading = Reading::Host {
+                    snapshots: host.snapshots.clone(),
+                    seen: 0,
+                    host: Box::new(HostTransport::new(host.rate, host.max_block)),
+                };
+                TransportSource(Source::Host(host)).add_change_notifier(cx.notifier());
+                reading
+            }
         };
-        let transport = reading.read(|transport, _| transport.sample_rate());
+        let transport = reading.read(Frame::ZERO, |transport, _| transport.sample_rate());
         if transport != rate {
             return Err(TransportRateError {
                 transport,
@@ -390,6 +435,7 @@ impl SyncedTransport {
             losses,
             rendered: Frame::ZERO,
             changes: 0,
+            is_unread: true,
         })
     }
 
@@ -406,20 +452,77 @@ impl SyncedTransport {
         block: Range<Frame>,
         with: impl FnOnce(Option<&Transport>) -> R,
     ) -> R {
+        self.read_new(block, |transport, _| with(transport))
+    }
+
+    /// Does what [`read`](Self::read) does, and also tells `with` whether the transport is new.
+    ///
+    /// `is_new` is `true` when the transport is not the one of the last `read` or `read_new`, and
+    /// on the first of these calls. A processor that keeps something worked out from the
+    /// transport, such as what a clip reads next, works it out again then. There is no call that
+    /// asks without reading: a transport given between the question and the read would be missed.
+    ///
+    /// - [`wakes`](Self::wakes) reads nothing: the next `read_new` still says it is new.
+    /// - A transport with the wrong sample rate is new once, with `None`.
+    /// - A host's transport is new when the host jumped or changed, and not while it plays on.
+    ///   One that was being written during the call is left for the next, which says it is new.
+    /// - A read of an empty block counts as any other.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::Collector;
+    /// use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_timeline::Transport;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::{SyncedTransport, TransportPublisher};
+    /// use tutti_rt_metrics::shared_counter;
+    /// use tutti_timeline::{At, Command};
+    /// use tutti_units::Frame;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let (counter, _) = shared_counter();
+    /// let mut synced = SyncedTransport::new(&transport, counter, &mut cx)?;
+    /// let mut is_new = |first: u64| {
+    ///     let block = Frame::new(first)..Frame::new(first + 512);
+    ///     synced.read_new(block, |_, is_new| is_new)
+    /// };
+    /// assert!(is_new(0));
+    /// assert!(!is_new(512));
+    /// transport.command(Command::Play { at: At::NextBlock }, Frame::new(1_024))?;
+    /// assert!(is_new(1_024));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn read_new<R>(
+        &mut self,
+        block: Range<Frame>,
+        with: impl FnOnce(Option<&Transport>, bool) -> R,
+    ) -> R {
         let Self {
             reading,
             rate,
             losses,
             rendered,
             changes,
+            is_unread,
         } = self;
-        reading.read(|transport, new| {
+        reading.read(block.start, |transport, new| {
+            // Taken also when `new`, so that one value is not new twice.
+            let was_unread = std::mem::take(is_unread);
+            let is_new = new || was_unread;
             if transport.sample_rate() != *rate {
                 if new {
                     losses.add(Losses::refused(1));
                 }
                 *rendered = Frame::ZERO;
-                return with(None);
+                return with(None, is_new);
             }
             if new && *rendered > Frame::ZERO {
                 let late = transport.changes_before(*rendered);
@@ -429,7 +532,7 @@ impl SyncedTransport {
                 *rendered = block.end;
             }
             *changes = transport.changes_before(*rendered);
-            with(Some(transport))
+            with(Some(transport), is_new)
         })
     }
 

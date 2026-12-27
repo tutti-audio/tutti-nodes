@@ -1,5 +1,6 @@
 //! A control's reading of its cell and input and the signal it gives a runner, the reading of a choice at analytic
 //! points, a setting from its two sides, the handing of a value to each processor, the grid, the record of the values a design was made for and a transport's place on its grid.
+#![cfg(not(loom))]
 
 mod choice;
 mod control;
@@ -7,6 +8,7 @@ mod designed_values;
 mod grid;
 mod handoff;
 mod host;
+mod latency_model;
 mod modulation;
 mod places;
 mod ports;

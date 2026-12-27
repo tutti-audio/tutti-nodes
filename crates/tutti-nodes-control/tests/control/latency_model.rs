@@ -1,0 +1,238 @@
+//! Random runs of a publisher with a graph in small: blocks rendered at random moments, also
+//! while a change is committed, nodes that compute as far ahead as their latency, commands, and
+//! latencies that grow and shrink.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use tutti_music::MeterMap;
+use tutti_nodes_control::{TransportPublisher, TransportSource};
+use tutti_tempo::TempoMap;
+use tutti_timeline::{At, Command, PlayState, StopMode, Transport};
+use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+
+const BLOCK: u64 = 16;
+const LATENCIES: [u64; 5] = [0, 24, 80, 200, 640];
+const RUNS: u64 = 1_500;
+const STEPS: u64 = 40;
+
+/// A generator of numbers that are the same on every run (xorshift).
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % limit
+    }
+}
+
+/// A node that computes `halves` halves of the graph's latency ahead.
+#[derive(Clone, Copy)]
+struct Node {
+    halves: u64,
+    lead: u64,
+    /// Whether the last frame it computed played, and the beat there.
+    last: Option<(bool, Beat)>,
+}
+
+struct Graph {
+    /// The frames rendered.
+    rendered: u64,
+    nodes: [Node; 3],
+    /// The latency of the plan the renderer has.
+    latency: u64,
+    /// The latency of a plan committed and not yet taken.
+    sent: Option<u64>,
+    /// What was computed for each frame.
+    computed: BTreeMap<u64, (bool, Beat)>,
+    /// The frames some node ever computed as playing.
+    played: BTreeSet<u64>,
+    log: Vec<String>,
+}
+
+impl Graph {
+    fn new() -> Self {
+        let node = |halves| Node {
+            halves,
+            lead: 0,
+            last: None,
+        };
+        Self {
+            rendered: 0,
+            nodes: [node(0), node(1), node(2)],
+            latency: 0,
+            sent: None,
+            computed: BTreeMap::new(),
+            played: BTreeSet::new(),
+            log: Vec::new(),
+        }
+    }
+
+    /// As the renderer, which takes the plan committed last as it begins a block.
+    fn take(&mut self) {
+        let Some(latency) = self.sent.take() else {
+            return;
+        };
+        if latency > self.latency {
+            self.forgive_computed_starts();
+        }
+        // With less latency, what was computed further ahead is not what will be heard.
+        if latency < self.latency {
+            self.computed.split_off(&(self.rendered + latency));
+        }
+        self.latency = latency;
+        for node in &mut self.nodes {
+            let lead = latency * node.halves / 2;
+            // One that goes back in the song computes frames again.
+            if lead < node.lead {
+                node.last = None;
+            }
+            node.lead = lead;
+        }
+    }
+
+    /// Before a longer latency is taken: a node passes over frames that another has computed
+    /// already, and a start among them is not one the publisher can move.
+    fn forgive_computed_starts(&mut self) {
+        for node in &mut self.nodes {
+            let next = self.rendered + node.lead;
+            if self.played.range(next..).next().is_some() {
+                node.last = None;
+            }
+        }
+    }
+
+    fn render(&mut self, source: &TransportSource, seed: u64) {
+        self.take();
+        let read = source.current();
+        for node in &mut self.nodes {
+            for frame in self.rendered + node.lead..self.rendered + node.lead + BLOCK {
+                let position = read.at(Frame::new(frame)).position_at(Frame::new(frame));
+                let now = (matches!(position.state, PlayState::Playing), position.beat);
+                let known = *self.computed.entry(frame).or_insert(now);
+                assert_eq!(
+                    known, now,
+                    "seed {seed}: frame {frame} changed, lead {}, at {}: {:#?}",
+                    node.lead, self.rendered, self.log
+                );
+                // Stopped and then anything: the song is where it stopped, so a start that the
+                // node passed over shows.
+                if let Some((false, beat)) = node.last {
+                    assert_eq!(
+                        beat, now.1,
+                        "seed {seed}: lead {} missed a start before {frame}, at {}: {:#?}",
+                        node.lead, self.rendered, self.log
+                    );
+                }
+                if now.0 {
+                    self.played.insert(frame);
+                }
+                node.last = Some(now);
+            }
+        }
+        self.rendered += BLOCK;
+    }
+}
+
+fn stopped() -> Transport {
+    let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    let rate = SampleRate::new(1_000.0).unwrap();
+    Transport::new(
+        tempo,
+        MeterMap::default(),
+        rate,
+        Samples::new(BLOCK as usize),
+    )
+}
+
+fn run(seed: u64) {
+    let mut random = Random((seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let graph = RefCell::new(Graph::new());
+    // After a lowering that rendered blocks, and any lowerings since with none in between: the
+    // frames rendered then, and the last latency.
+    let mut unsure_at = None;
+    for _ in 0..STEPS {
+        let rendered = graph.borrow().rendered;
+        let now = Frame::new(rendered);
+        match random.below(8) {
+            0..=2 => {
+                for _ in 0..random.below(12) {
+                    graph.borrow_mut().render(&source, seed);
+                }
+            }
+            3 => transport.advance(now),
+            4 | 5 => {
+                let at = match random.below(3) {
+                    0 => At::NextBlock,
+                    1 => At::Frame(Frame::new(rendered + random.below(900))),
+                    _ => At::NextBar,
+                };
+                let command = if random.below(3) == 0 {
+                    let mode = StopMode::Pause;
+                    Command::Stop { at, mode }
+                } else {
+                    Command::Play { at }
+                };
+                graph
+                    .borrow_mut()
+                    .log
+                    .push(format!("{rendered}: {command:?}"));
+                // A full queue is refused.
+                let _ = transport.command(command, now);
+            }
+            _ => {
+                let latency = LATENCIES[random.below(LATENCIES.len() as u64) as usize];
+                // What `change_latency` says it cannot tell: whether the renderer took a graph
+                // committed with blocks rendered. A raise before any further block, also after
+                // later lowerings, is left out.
+                if unsure_at.is_some_and(|(at, lower)| at == rendered && latency > lower) {
+                    continue;
+                }
+                let (before, after) = (random.below(4), random.below(4));
+                let fails = random.below(8) == 0;
+                graph.borrow_mut().log.push(format!(
+                    "{rendered}: latency {latency}, {before}+{after} blocks, fails {fails}"
+                ));
+                let commit = || {
+                    for _ in 0..before {
+                        graph.borrow_mut().render(&source, seed);
+                    }
+                    if fails {
+                        return Err(());
+                    }
+                    graph.borrow_mut().sent = Some(latency);
+                    for _ in 0..after {
+                        graph.borrow_mut().render(&source, seed);
+                    }
+                    Ok(())
+                };
+                let reachable = || Frame::new(graph.borrow().rendered);
+                let committed =
+                    transport.change_latency(Samples::new(latency as usize), reachable, commit);
+                assert_eq!(committed.is_err(), fails);
+                if !fails {
+                    let is_lower = (latency as usize) < transport.latency().get();
+                    let was_unsure = unsure_at.is_some_and(|(at, _)| at == rendered);
+                    let is_unsure = was_unsure || graph.borrow().rendered != rendered;
+                    unsure_at = (is_lower && is_unsure).then(|| (graph.borrow().rendered, latency));
+                }
+            }
+        }
+    }
+    for _ in 0..80 {
+        graph.borrow_mut().render(&source, seed);
+    }
+}
+
+/// No node sees the song start other than at its first frame, and no frame a node computed
+/// changes, but for the one case that `change_latency` leaves.
+#[test]
+fn no_node_misses_a_start_or_sees_a_computed_frame_change() {
+    for seed in 0..RUNS {
+        run(seed);
+    }
+}

@@ -365,7 +365,7 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             clip,
             ..
         } = self;
-        let idle = clip.read_new(|clip, new| {
+        let idle = clip.read_new(start, |clip, new| {
             if new {
                 effect.clip_replaced();
             }

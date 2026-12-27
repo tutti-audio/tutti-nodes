@@ -109,9 +109,10 @@
 //! For what a node shares with your program:
 //!
 //! - [`Setting`]: a value that is more than a number, such as a table, which your program sets and
-//!   can see taken.
+//!   can ask from when it is used.
 //! - [`Published`]: a processor's side of it.
-//! - [`PlaceSource`]: replace what the notes of an instrument sound while they play.
+//! - [`PlaceSource`]: replace what the notes of an instrument sound while they play. The graph
+//!   does the freeing as the node's background work, so your program only sets.
 //! - [`Handoff`]: keep one value, such as a queue, across a node's restarts.
 //!
 //! # How a control moves
@@ -161,9 +162,11 @@ mod control;
 mod designed_values;
 mod grid;
 mod handoff;
+mod notifier_list;
 mod places;
 mod ports;
 mod published;
+mod running;
 mod setting;
 mod song_lock;
 pub mod sync;
@@ -175,15 +178,15 @@ pub use control::{Control, control_label};
 pub use designed_values::DesignedValues;
 pub use grid::{ControlInputs, Grid, GridCell, run_range};
 pub use handoff::{Handoff, ProcessorAlive};
-pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer};
+pub use places::{PlaceReader, PlaceSource, PlaceTable, ReaderInUse, Replacer, ReplacerWork};
 pub use ports::Ports;
 pub use published::{
     Published, SyncedTransport, TransportRateError, TransportReadings, transport_grid_cycles,
     transport_grid_position,
 };
-pub use setting::Setting;
+pub use setting::{SetError, Setting};
 pub use song_lock::{SongLock, transport_runs_evenly};
-pub use transport_publisher::{PublishedTransport, TransportPublisher};
+pub use transport_publisher::TransportPublisher;
 pub use transport_source::{HostTransportWriter, TransportSource};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

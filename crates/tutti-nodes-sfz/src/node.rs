@@ -8,11 +8,16 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::receiver::{InitializedMode, Modes};
-use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode};
+use tutti_graph_node::tutti_rt_notify::Notifiers;
+use tutti_graph_node::{
+    BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode,
+    WorkContext,
+};
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
 use tutti_nodes_control::{
-    Control, PlaceSource, Ports, ReaderInUse, Replacer, SyncedTransport, TransportSource,
+    Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, SyncedTransport,
+    TransportSource,
 };
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{
@@ -22,7 +27,7 @@ use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
 use tutti_ump::Group;
-use tutti_units::{Amplitude, Losses, Normalized};
+use tutti_units::{Amplitude, Frame, Losses, Normalized};
 use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
@@ -457,6 +462,9 @@ pub struct SfzHandle<F> {
     config: SfzConfig,
     #[controls(skip)]
     replacer: Replacer<Version<F>>,
+    /// What `collect` runs: lets a waiting instrument in and old ones go.
+    #[controls(skip)]
+    work: ReplacerWork<Version<F>>,
     /// The versions not yet given back, the one set last at the end.
     #[controls(skip)]
     versions: Vec<Arc<Version<F>>>,
@@ -533,6 +541,7 @@ impl<F: Float> SfzNode<F> {
             level: level.clone(),
             config,
             replacer,
+            work: source.work(),
             versions: vec![version],
             loaded,
             set,
@@ -679,7 +688,7 @@ impl<F: Float> SfzHandle<F> {
     /// [`set`](Self::set) for an example.
     #[must_use]
     pub fn applied(&self) -> Generation {
-        self.replacer.applied()
+        self.replacer.running().generation
     }
 
     /// Hands a waiting instrument to the node, and returns the instruments it is done with.
@@ -692,9 +701,15 @@ impl<F: Float> SfzHandle<F> {
     /// instrument is never played and one done with stays in memory. It allocates and frees, so
     /// call it off the audio thread. See [`set`](Self::set) for an example.
     pub fn collect(&mut self) -> Vec<Arc<LoadedSfz<F>>> {
-        let gone = self.replacer.collect();
-        self.versions
-            .retain(|version| !gone.iter().any(|g| Arc::ptr_eq(g, version)));
+        // The work tells nobody, needs no frame and does not fail.
+        let (notifier, _) = Notifiers::new().0.notifier();
+        let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+        let _ = self.work.step(&mut cx);
+        let kept = self.work.kept();
+        let (still, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.versions)
+            .into_iter()
+            .partition(|version| kept.iter().any(|kept| Arc::ptr_eq(kept, version)));
+        self.versions = still;
         if !gone.is_empty() {
             self.stream
                 .keep(self.versions.iter().map(|version| &version.loaded));

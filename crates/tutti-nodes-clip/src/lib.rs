@@ -204,10 +204,10 @@ pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The transport a clip reads, to read only.
-pub use tutti_nodes_control::PublishedTransport;
 /// Plays, stops and moves through the song the synced nodes follow.
 pub use tutti_nodes_control::TransportPublisher;
+/// The transport a clip reads, to read only.
+pub use tutti_nodes_control::TransportSource;
 /// The source a streamed clip reads, and what its feeder answers.
 pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.

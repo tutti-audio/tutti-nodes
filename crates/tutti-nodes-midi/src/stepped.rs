@@ -20,7 +20,7 @@ use crate::notes::MOST_NOTES;
 /// An effect that plays in steps, with its settings.
 pub(crate) trait Stepped: Send + 'static {
     /// Reads the settings the node's cells hold.
-    fn read_settings(&mut self);
+    fn read_settings(&mut self, first: Frame);
     /// Whether a cell was written since [`read_settings`](Self::read_settings).
     fn written(&mut self) -> bool;
     fn begin(
@@ -118,7 +118,7 @@ impl<F: Float, E: Stepped> Processor<F> for Steps<E> {
         } = self;
         let start = io.output_frame();
         let block = start..start + io.block_frames();
-        effect.read_settings();
+        effect.read_settings(start);
         let idle = clock.steps(block.clone(), |timing| {
             // The spans of the block not begun yet. One is ended where the next begins, before what
             // comes in on that frame.

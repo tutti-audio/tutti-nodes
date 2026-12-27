@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let set = controls.response.set(response(&[0.25])?)?;
     loudest(2_880);
     assert!((loudest(480) - 0.25).abs() < 0.01);
-    assert!(controls.response.applied().has_reached(set));
+    assert!(controls.response.running().generation.has_reached(set));
     Ok(())
 }
 ```

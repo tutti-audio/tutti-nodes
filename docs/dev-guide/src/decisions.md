@@ -41,7 +41,7 @@ session keeps the controls of every node, and asks that of them (*owner*).
 - A bare count of everything a node lost is `losses`, a count of one kind of thing is `<things>_lost`, and a name
   that says which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
 - A node whose one count is `transport_losses` shares `TransportReadings` (`tutti-nodes-control`).
-- Content is replaced by `set`, and the newest wins. `set` answers a `Generation`, and `applied` says when the node
+- Content is replaced by `set`, and the newest wins. `set` answers a `Generation`, and `running` says when the node
   has taken it: a clip, a convolution response, a SoundFont bank and an SFZ file alike. Where voices keep what they
   sound, `collect` stays: it installs a value that waits and gives back those let go.
 

@@ -226,7 +226,7 @@ impl<F: Float> Processor<F> for AutomationProcessor {
                     samples.fill(F::from_design(*last));
                     return;
                 };
-                curve.read(|curve| {
+                curve.read(first, |curve| {
                     for (span, transport) in transport.spans(first..first + frames) {
                         let mut value_at = |frame: u64| {
                             let beat = transport.position_at(Frame::new(frame)).beat;
