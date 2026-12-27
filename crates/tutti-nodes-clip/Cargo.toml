@@ -74,8 +74,6 @@ serde = { workspace = true, optional = true, features = ["rc"] }
 [dev-dependencies]
 # The `serde` feature's tests.
 serde_json.workspace = true
-# The graph the removal and latency tests render.
-tutti-graph.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The input and the recorder of the recording example.
 tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
@@ -91,6 +89,10 @@ loom.workspace = true
 assert_no_alloc.workspace = true
 # The cost of a block of many clips.
 criterion.workspace = true
+
+# The graph the tests render. The loom models do without it: it does not build under `cfg(loom)`.
+[target.'cfg(not(loom))'.dev-dependencies]
+tutti-graph.workspace = true
 
 [[test]]
 name = "clip"
