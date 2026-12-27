@@ -380,7 +380,11 @@ impl<F: ClipFloat> ClipControls<F> {
     /// A loaded sound is the program's, which may share it between clips, and is not counted.
     #[must_use]
     pub fn memory_used(&self) -> usize {
-        self.controls.stream.memory.load(Relaxed)
+        let stream = &self.controls.stream;
+        if stream.is_gone() {
+            return 0;
+        }
+        stream.memory.load(Relaxed)
     }
 
     /// Returns whether the clip has what a play from where the song is, or is going, starts with.
