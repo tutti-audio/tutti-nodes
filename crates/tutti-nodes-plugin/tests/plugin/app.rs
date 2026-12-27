@@ -152,6 +152,7 @@ pub(crate) struct Case {
     pub(crate) groups: GroupsSpanned,
     /// The events the plugin sends in a block.
     pub(crate) out_events: u32,
+    pub(crate) in_events: u32,
     /// The state to load the plugin with, in place of one with the script.
     pub(crate) state: Option<State>,
     /// The value of the test plugin's `Script` parameter in the state it is loaded with.
@@ -317,11 +318,6 @@ impl App {
             let reply = main.plugin(plugin).restore(&state);
             reply.recv().expect("it is restored");
         });
-    }
-
-    #[cfg(feature = "ara")]
-    pub(crate) fn losses(&self, plugin: usize) -> PluginLosses {
-        self.on_main(move |main| main.plugin(plugin).losses())
     }
 
     #[cfg(feature = "ara")]
@@ -523,6 +519,35 @@ impl App {
             drop(plugin.port_configs());
             drop(plugin.activation());
         });
+    }
+
+    pub(crate) fn losses(&self, plugin: usize) -> PluginLosses {
+        self.on_main(move |main| main.plugin(plugin).losses())
+    }
+
+    /// Asks for a restart, with the layout it has, and does not wait for it.
+    pub(crate) fn start_restart(&self, plugin: usize) {
+        self.on_main(move |main| {
+            let plugin = main.plugin(plugin);
+            let layout = plugin.activation().layout().clone();
+            drop(plugin.set_layout(layout));
+        });
+    }
+
+    /// Restarts and asks for a text meanwhile; `kill` ends the server with both waiting.
+    pub(crate) fn kill_during_a_restart(&self, plugin: usize) -> String {
+        self.on_main(move |main| {
+            let server = main.servers.get(&plugin).expect("its own server");
+            let loaded = main.plugins.get_mut(&plugin).expect("a plugin");
+            let layout = loaded.activation().layout().clone();
+            let mut restart = loaded.set_layout(layout);
+            std::thread::sleep(Duration::from_millis(100));
+            let mut text = loaded.value_to_text(ParamId::new(0), normalized(0.5));
+            server.kill();
+            let restart = restart.recv_timeout(Duration::from_secs(10));
+            let text = text.recv_timeout(Duration::from_secs(10));
+            format!("restart: {restart:?}; text: {text:?}")
+        })
     }
 
     pub(crate) fn kill_server(&self, plugin: usize) {
@@ -866,6 +891,7 @@ impl Main {
         let render = tutti_graph_node::RenderConfig::default();
         let capacity = Capacity {
             out_events: NonZeroU32::new(case.out_events).expect("one or more"),
+            events: NonZeroU32::new(case.in_events).expect("one or more"),
             ..Capacity::default()
         };
         let mut config = HostedConfig::new(&render)
