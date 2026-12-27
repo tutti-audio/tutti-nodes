@@ -53,6 +53,10 @@ impl MixControls {
 ///
 /// With no weights the node has only its output, which is silent.
 ///
+/// A graph's `connect_audio` always wires into input 0, so a second call adds to the first signal,
+/// under the first weight. To give a signal a weight of its own, wire it to its input with
+/// `connect`.
+///
 /// # Latency, tail and idle
 ///
 /// The node has no latency and no tail. It rests once every input is silent and every glide is
