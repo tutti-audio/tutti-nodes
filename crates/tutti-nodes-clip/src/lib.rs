@@ -66,8 +66,9 @@
 //!
 //! # Reading a streamed sound
 //!
-//! There is nothing to run for it: a clip's reading is the *background work* of its node, which
-//! the graph puts in its [`WorkQueue`](tutti_graph_node::BackgroundWork). Your program serves
+//! There is nothing to run for it: a clip's reading is the
+//! [background work](tutti_graph_node::BackgroundWork) of its node, which the graph puts in its
+//! `WorkQueue`. Your program serves
 //! that queue, on threads of its own or a slice at a time, and every streamed clip in the graph is
 //! read. A graph that renders offline needs not even that: there a clip reads for itself.
 //!

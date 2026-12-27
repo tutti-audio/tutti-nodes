@@ -50,6 +50,7 @@ use crate::work::{ClipWork, WorkParts};
 ///
 /// let take = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 100]);
 /// // A beat is 24 000 frames at 120 BPM, so this clip starts on frame 6.
+/// // Its sound is in memory: a streamed clip is silent until its work is served.
 /// let (mut clip, controls) =
 ///     Clip::new(&transport, ClipConfig::new(take, Beat::new(0.00025)))?;
 ///
@@ -82,6 +83,12 @@ use crate::work::{ClipWork, WorkParts};
 /// render the node reads for itself, and nothing is lost.
 ///
 /// A source that fails or panics stops its clip alone: see [`ClipControls::fault`].
+///
+/// A [`TransportPublisher`](tutti_nodes_control::TransportPublisher) wakes the work when the song
+/// moves. A transport that notifies nobody, such as a bare `Publisher` of
+/// [`Transport`](tutti_timeline::Transport)s, leaves the work to see a change when it next looks:
+/// stopped, up to five seconds after a seek, and until then the clip is not ready and a play
+/// starts silent.
 ///
 /// # Latency, tail and idle
 ///
