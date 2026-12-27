@@ -16,10 +16,11 @@
 
 use core::fmt;
 use core::num::NonZeroUsize;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, MutexGuard, Weak};
 
 use arc_lend::Publisher;
 use tutti_graph_node::PrepareContext;
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 
@@ -137,7 +138,7 @@ fn next(number: Generation) -> Generation {
 impl<T> Shared<T> {
     fn state(&self) -> MutexGuard<'_, State> {
         // Every field is whole between two statements, so a panic left nothing half done.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock()
     }
 }
 

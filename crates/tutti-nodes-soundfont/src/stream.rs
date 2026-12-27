@@ -2,13 +2,14 @@
 //! it reads, and the pages a processor's voices read.
 
 use core::num::NonZeroUsize;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use tutti_graph_node::{PrepareContext, PrepareError, RenderMode};
 use tutti_nodes_control::Handoff;
 use tutti_nodes_instrument::{InstrumentVoice, VoiceFeed};
 use tutti_nodes_stream::{VoiceFilled, VoicePages};
+use tutti_rt_lock::Mutex;
 use tutti_rt_slot::SlotReceiver;
 use tutti_soundfont::{Bank, Playhead, ReaderState, Window};
 use tutti_units::{Amplitude, SampleRate};
@@ -123,7 +124,7 @@ impl NodeStream {
                 pages: Box::new(pages),
             }
         } else {
-            let mut handoff = self.pages.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut handoff = self.pages.lock();
             let lent = handoff.lend(|_| {});
             let lent = lent.map_err(|e| PrepareError::Failed(Box::new(e)))?;
             Paging::Live(Box::new(lent))

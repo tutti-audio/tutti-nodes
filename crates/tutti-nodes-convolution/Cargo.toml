@@ -23,6 +23,8 @@ serde = ["dep:serde", "tutti-units/serde"]
 workspace = true
 
 [dependencies]
+# The lock of what the handle and the node share.
+tutti-rt-lock.workspace = true
 # `Ports`: the declaration a node is built on, whose processor wakes for what it has not read.
 tutti-nodes-control.workspace = true
 # `Idle`: when a convolver has rung out and may report idle.

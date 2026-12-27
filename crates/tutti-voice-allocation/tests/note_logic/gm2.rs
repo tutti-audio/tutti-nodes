@@ -2,12 +2,11 @@
 //! role and program a patch is told, the effects, Controller Destination Setting and
 //! Key-Based Instrument Control. Section numbers are of the GM2 specification, 1.2a.
 
-use std::sync::Mutex;
-
 use tutti_general_midi::slot_path;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::data_types::U28;
 use tutti_midi1::{MidiChannel, U7};
+use tutti_rt_lock::Mutex;
 use tutti_ump::midi2::{Attribute, ChannelVoice, ControlValue, Velocity};
 use tutti_ump::reserved::MaybeReserved;
 use tutti_units::{Amplitude, Semitones};
@@ -63,7 +62,7 @@ struct Told(Mutex<Option<Strike>>);
 
 impl Patch for Told {
     fn voices(&self, strike: Strike, spec: &mut dyn FnMut(VoiceSpec)) {
-        *self.0.lock().unwrap() = Some(strike);
+        *self.0.lock() = Some(strike);
         spec(VoiceSpec {
             group: None,
             scope: 0,
@@ -96,7 +95,7 @@ fn struck(core: &mut VoiceAllocator, on: u8, note: u8) -> Strike {
         attribute: Attribute::NoAttributeData,
     };
     send(core, on, message, &patch);
-    patch.0.into_inner().unwrap().expect("asked")
+    patch.0.into_inner().expect("asked")
 }
 
 /// GM2 sections 3.2 and 3.3.1: every channel starts at program 0 of bank 79H/00H, Channel 10

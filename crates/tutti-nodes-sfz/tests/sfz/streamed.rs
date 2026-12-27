@@ -3,8 +3,8 @@
 //! feeder and renders by turns.
 
 use std::io::Cursor;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use assert_no_alloc::assert_no_alloc;
 #[cfg(any(feature = "decode-flac", feature = "decode-vorbis"))]
@@ -19,6 +19,7 @@ use tutti_nodes_sfz::{
     Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzFeeder, SfzHandle,
     SfzNode, StreamSettings, VoiceFilled,
 };
+use tutti_rt_lock::Mutex;
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::Ump;
@@ -72,7 +73,7 @@ impl SampleSource for Disk {
 
     fn open(&self, path: &Text) -> Result<Cursor<Vec<u8>>, NoFile> {
         let lock = |list: &Mutex<Vec<&str>>| {
-            let list = list.lock().unwrap_or_else(PoisonError::into_inner);
+            let list = list.lock();
             list.iter().any(|name| name.as_bytes() == path.as_bytes())
         };
         if lock(&self.gone) {
@@ -514,11 +515,7 @@ fn a_bad_file_silences_only_its_own_voices() {
     let events = [on(0, 60), on(0, 61), on(0, 62)];
     let mut live = Played::<f64>::fed(streamed(text, &disk), config);
     let mut reference = Played::<f64>::new(whole(text), config);
-    let lock = |list: &Mutex<Vec<&'static str>>, name| {
-        list.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(name)
-    };
+    let lock = |list: &Mutex<Vec<&'static str>>, name| list.lock().push(name);
     lock(&disk.gone, "ramp.wav");
     lock(&disk.short, "c5.wav");
     let (mut a, mut b) = (vec![Vec::new(); 3], vec![Vec::new(); 3]);

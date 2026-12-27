@@ -42,6 +42,8 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 
 [dev-dependencies]
+# The lock of what a test shares.
+tutti-rt-lock.workspace = true
 # `Sample`, which a row's float is for the following inlet.
 rubato.workspace = true
 tutti-nodes-convolution = { path = "../../crates/tutti-nodes-convolution" }

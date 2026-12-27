@@ -5,13 +5,14 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use tutti_buffers::SampleFormat;
 use tutti_nodes_stream::tutti_dsp_paging::WindowFilling;
 use tutti_nodes_stream::{
     Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource,
 };
+use tutti_rt_lock::Mutex;
 use tutti_soundfont::{
     Bank, OpenSampleError, PagedSample, Playhead, ReadRate, SampleFile, SampleId, StreamSettings,
 };
@@ -38,7 +39,7 @@ impl Banks {
 
     /// Changes the list, on the control side.
     pub(crate) fn change(&self, change: impl FnOnce(&mut Vec<Arc<Bank>>)) {
-        let mut list = self.list.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut list = self.list.lock();
         change(&mut list);
         self.changes.fetch_add(1, Ordering::Release);
     }
@@ -77,8 +78,7 @@ impl VoiceSource for BankSource {
             return false;
         }
         let list = self.banks.list.lock();
-        self.list
-            .clone_from(&list.unwrap_or_else(PoisonError::into_inner));
+        self.list.clone_from(&list);
         self.seen = changes;
         true
     }

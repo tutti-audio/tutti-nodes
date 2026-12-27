@@ -35,6 +35,8 @@ tutti-units = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The lock of what a test shares.
+tutti-rt-lock.workspace = true
 # The `serde` feature's tests.
 serde_json.workspace = true
 assert_no_alloc = { workspace = true }

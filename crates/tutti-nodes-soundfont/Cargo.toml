@@ -23,6 +23,8 @@ sf3 = ["tutti-soundfont/sf3"]
 workspace = true
 
 [dependencies]
+# The lock of what the handle and the node share.
+tutti-rt-lock.workspace = true
 # `Bank`, what a SoundFont sounds, and the `Voice` that plays one region of it.
 tutti-soundfont = { workspace = true, features = ["std"] }
 # The parser of the file a bank is made from.

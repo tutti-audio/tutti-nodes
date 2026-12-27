@@ -23,6 +23,8 @@ serde = ["dep:serde", "tutti-units/serde"]
 workspace = true
 
 [dependencies]
+# The lock of what the handle and the node share.
+tutti-rt-lock.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Samples`, `SampleRate`, `Hz`, `Losses`, `Latency`, `Frame` and the derive of the range-checked types.

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, MutexGuard};
 
 use bytemuck::{Pod, Zeroable};
 use tutti_buffers::{ChannelCount, SampleFormat};
@@ -14,6 +14,7 @@ use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_nodes_stream::{
     Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource,
 };
+use tutti_rt_lock::Mutex;
 use tutti_units::{Amplitude, Frame, Samples, Seconds};
 
 /// The length of every file.
@@ -75,9 +76,7 @@ struct File {
 }
 
 fn lock(files: &Mutex<Files>) -> MutexGuard<'_, Files> {
-    files
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    files.lock()
 }
 
 fn id(sample: u32) -> SampleId {

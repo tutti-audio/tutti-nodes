@@ -34,6 +34,8 @@ serde = [
 workspace = true
 
 [dependencies]
+# The lock of what the handle and the node share.
+tutti-rt-lock.workspace = true
 # `Bank`, `Selector` and `Voice`: what an SFZ instrument sounds.
 tutti-sfz = { workspace = true, features = ["std"] }
 # The parsed text a bank is made from.

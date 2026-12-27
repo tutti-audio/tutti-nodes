@@ -58,6 +58,8 @@ wav = ["dep:tutti-wav"]
 serde = ["tutti-dsp-sample/serde"]
 
 [dev-dependencies]
+# The lock of what a test shares.
+tutti-rt-lock.workspace = true
 # The `serde` feature's tests.
 serde.workspace = true
 serde_json.workspace = true

@@ -3,7 +3,8 @@
 
 use crate::support::{Rig, cut, direct, matrix, mono, noise, response, swap, taps};
 use arc_lend::Collector;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::thread;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, MaxBlock, Planes, PlanesMut};
 use tutti_graph::{Graph, NodeKey};
 use tutti_graph_node::testing::prepare_alone;
@@ -16,6 +17,7 @@ use tutti_nodes_convolution::{
     ResponseSlot,
 };
 use tutti_nodes_idle::Idle;
+use tutti_rt_lock::Mutex;
 use tutti_units::{Samples, Tail};
 
 const P: usize = 16;
@@ -432,7 +434,8 @@ impl Processor<f32> for Asking {
     fn process(&mut self, _io: &mut Io<'_, '_, f32>) {
         let handle = &self.handle;
         self.runner.process_block(Samples::ZERO, |_| {
-            let _ = handle.lock().unwrap().applied();
+            // The call can wait for a lock, so it is made on another thread, as in an app.
+            thread::scope(|scope| scope.spawn(|| handle.lock().applied()).join().unwrap());
         });
     }
 }
@@ -455,11 +458,11 @@ fn reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped() {
     };
     graph.add(NodeKey::new(1), node).unwrap();
     graph.commit().unwrap();
-    let set = handle.lock().unwrap().set(h(0.5)).unwrap();
+    let set = handle.lock().set(h(0.5)).unwrap();
     // The first block applies the response, the second sees it applied while it borrows the cell.
     renderer.render(Samples::new(64), |_, _, _| {});
     renderer.render(Samples::new(64), |_, _, _| {});
-    assert!(handle.lock().unwrap().applied().has_reached(set));
+    assert!(handle.lock().applied().has_reached(set));
     assert!(first.upgrade().is_some(), "retired under the block's loan");
     graph.reclaim();
     assert!(first.upgrade().is_none());
