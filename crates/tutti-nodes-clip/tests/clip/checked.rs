@@ -2,15 +2,17 @@
 
 use crate::rig::*;
 use arc_lend::Publisher;
-use tutti_buffers::ChannelMap;
+use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
 use tutti_graph_node::RenderConfig;
+use tutti_music::MeterMap;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipError, ClipValue, StreamCapacity, StreamedClip, StreamedClipHandle,
 };
-use tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
-use tutti_units::{Beat, Samples, Seconds};
+use tutti_tempo::TempoMap;
+use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
+use tutti_units::{Beat, Bpm, SampleRate, Samples, Seconds};
 
 /// A handle for a source of `frames` frames, read at up to `max_speed`.
 fn streamed(frames: usize, max_speed: f64) -> StreamedClipHandle<f32> {
@@ -81,6 +83,25 @@ fn a_value_checked_for_other_channels_is_refused() {
     let value = clip(ClipAudio::Float(ramps(100, 2)), 0.0);
     let mut rig = Rig::mono(stopped(0.0), ramp_clip(0.0));
     rig.handle.set_checked(stereo.check(value).unwrap());
+}
+
+#[test]
+#[should_panic(expected = "checked for a clip with other channels or another sample rate")]
+fn a_value_checked_for_another_sample_rate_is_refused() {
+    let config = RenderConfig::default();
+    let rate = SampleRate::HZ_44100;
+    let config = RenderConfig::new(rate, config.max_block(), config.mode());
+    let transport = Publisher::new(Transport::new(
+        TempoMap::constant(Bpm::new(120.0).unwrap()),
+        MeterMap::default(),
+        rate,
+        Samples::new(512),
+    ));
+    let (_node, slow) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
+    let audio = AudioBuf::from_mono(rate, &[0.0; 100]);
+    let value = clip(ClipAudio::Float(audio.into()), 0.0);
+    let mut rig = Rig::mono(stopped(0.0), ramp_clip(0.0));
+    rig.handle.set_checked(slow.check(value).unwrap());
 }
 
 #[test]

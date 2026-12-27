@@ -5,9 +5,9 @@ use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
 use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
-/// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set), a
-/// [fork](crate::ClipHandle::fork), a streamed clip's constructor or `prepare`. A refused value
-/// changes nothing.
+/// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set) or
+/// [`check`](crate::ClipHandle::check), a [fork](crate::ClipHandle::fork), a streamed clip's
+/// constructor or `prepare`. A refused value changes nothing.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClipError {
@@ -35,12 +35,12 @@ pub enum ClipError {
         /// The session's.
         session: SampleRate,
     },
-    /// The audio cannot be laid out, for example because it is empty or too long.
+    /// The layout itself is not possible, for example because the audio is empty or too long.
     ///
     /// [`set`](crate::ClipHandle::set) does not return this. It is for a program that makes the
     /// [`SampleLayout`](tutti_dsp_sample::SampleLayout) as a part of setting the clip.
-    #[error("the audio cannot be laid out: {0}")]
-    Audio(#[from] LayoutError),
+    #[error("the layout is not possible: {0}")]
+    InvalidLayout(#[from] LayoutError),
     /// The layout is of a sample of another length than the audio.
     #[error("a layout of {layout} frames does not fit audio of {audio}")]
     Layout {

@@ -444,7 +444,7 @@ impl<F: Float, A: Send + Sync + 'static> ClipHandle<F, A> {
     #[track_caller]
     fn assert_checked_for_this(&self, value: CheckedClipValue<F, A>) -> CheckedClipValue<F, A> {
         assert!(
-            value.channels == self.channels && value.rate == self.rate,
+            value.channels.channels() == self.channels.channels() && value.rate == self.rate,
             "the value was checked for a clip with other channels or another sample rate"
         );
         value
@@ -559,6 +559,7 @@ impl<F: Float> ClipHandle<F> {
     /// # Panics
     ///
     /// If the value was checked by the handle of a node with other channels or another sample rate.
+    #[track_caller]
     pub fn set_checked(&mut self, value: CheckedClipValue<F>) -> Generation {
         let CheckedClipValue {
             value, prepared, ..
@@ -826,11 +827,16 @@ impl<F: Float> StreamedClipHandle<F> {
 
     /// Sets a value from [`check`](Self::check), as [`ClipHandle::set_checked`] does.
     ///
+    /// The speeds of a beat map are those at the time of the check. If a tempo change has taken one
+    /// above the capacity since, its pages can come too late, as after a tempo change under a value
+    /// that is set.
+    ///
     /// # Panics
     ///
     /// If the value was checked by the handle of another node, and this one cannot play it: the
-    /// channels, the sample rate or the length of the source are others, or the speed is above the
-    /// capacity.
+    /// channels, the sample rate or the length of the source are others, or a speed at the time of
+    /// the check is above the capacity.
+    #[track_caller]
     pub fn set_checked(&mut self, value: CheckedClipValue<F, Streamed>) -> Generation {
         let CheckedClipValue {
             value,
