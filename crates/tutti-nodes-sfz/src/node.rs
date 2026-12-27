@@ -19,6 +19,7 @@ use tutti_nodes_control::{
 };
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
+use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{
     Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
 };
@@ -449,7 +450,8 @@ impl<F> fmt::Debug for SfzNode<F> {
 /// The controls of an [`SfzNode`]: its level, its counts, the instrument's own controllers and the
 /// instrument it plays.
 ///
-/// Keep it when the node goes into the graph. See [`set`](Self::set) and
+/// Keep them when the node goes into the graph. Clones control the same node, so any thread but the
+/// audio thread can have one. See [`set`](Self::set) and
 /// [`set_controller`](Self::set_controller) for examples.
 #[derive(Controls)]
 pub struct SfzControls<F> {
@@ -464,32 +466,51 @@ pub struct SfzControls<F> {
     config: SfzConfig,
     #[controls(skip)]
     replacer: Replacer<Version<F>>,
-    /// Says which versions a voice may still sound, for the controllers set on them.
+    /// What the controls have given the node, shared by the clones.
+    ///
+    /// Only the controls lock it, and the audio thread has no use for it: the processor takes its
+    /// instrument from the places it reads, a controller's value from that value's own cell and
+    /// the count of sets from a gauge. The node's work has places of its own and never locks this,
+    /// so whoever has this lock may take the places' and never the other way round.
     #[controls(skip)]
-    work: ReplacerWork<Version<F>>,
-    /// What new notes sound, set last.
-    #[controls(skip)]
-    version: Arc<Version<F>>,
-    /// The instrument set last.
-    #[controls(skip)]
-    loaded: Arc<LoadedSfz<F>>,
-    /// What the app has set of instruments' own controllers, whatever file it set it for.
-    #[controls(skip)]
-    set: Vec<(SourceNumber, Normalized)>,
-    #[controls(skip)]
-    sets: GaugeWriter<u64>,
-    /// How many sets there have been.
-    #[controls(skip)]
-    count: u64,
+    given: Arc<Mutex<Given<F>>>,
     #[controls(skip)]
     stream: VoiceReadingHandle,
+}
+
+/// What an [`SfzControls`] has given its node.
+struct Given<F> {
+    /// Says which versions a voice may still sound, for the controllers set on them.
+    work: ReplacerWork<Version<F>>,
+    /// What new notes sound, set last.
+    version: Arc<Version<F>>,
+    /// The instrument set last.
+    loaded: Arc<LoadedSfz<F>>,
+    /// What the app has set of instruments' own controllers, whatever file it set it for.
+    values: Vec<(SourceNumber, Normalized)>,
+    sets: GaugeWriter<u64>,
+    /// How many sets of a controller there have been.
+    count: u64,
+}
+
+impl<F> Clone for SfzControls<F> {
+    fn clone(&self) -> Self {
+        Self {
+            level: self.level.clone(),
+            readings: self.readings.clone(),
+            config: self.config,
+            replacer: self.replacer.clone(),
+            given: Arc::clone(&self.given),
+            stream: self.stream.clone(),
+        }
+    }
 }
 
 impl<F> fmt::Debug for SfzControls<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SfzControls")
             .field("level", &self.level)
-            .field("loaded", &self.loaded)
+            .field("loaded", &self.given.lock().loaded)
             .field("readings", &self.readings)
             .finish_non_exhaustive()
     }
@@ -539,17 +560,20 @@ impl<F: Float> SfzNode<F> {
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
         let stream = VoiceReadingHandle::default();
-        let controls = SfzControls {
-            level: level.clone(),
-            config,
-            replacer,
+        let given = Given {
             work: source.work(),
             version,
             loaded,
-            set,
+            values: set,
             sets,
             count: 0,
+        };
+        let controls = SfzControls {
+            level: level.clone(),
             readings: readings.clone(),
+            config,
+            replacer,
+            given: Arc::new(Mutex::new(given)),
             stream: stream.clone(),
         };
         let node = Self {
@@ -619,8 +643,9 @@ impl<F: Float> SfzControls<F> {
     /// render hands it over; a newer one takes the place of one that waits, which the node then
     /// never gets.
     ///
-    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
-    /// the audio thread.
+    /// Returns the number to compare [`running`](Self::running) with. It allocates and locks, so
+    /// call it off the audio thread. Of two clones that call it at once, one comes last, and its
+    /// instrument is the one new notes sound and [`loaded`](Self::loaded) returns.
     ///
     /// # What the old file still hears
     ///
@@ -663,7 +688,7 @@ impl<F: Float> SfzControls<F> {
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     ///
     /// let first = load("<region> sample=*sine")?;
-    /// let (mut node, mut controls) = SfzNode::new(first.clone(), SfzConfig::default());
+    /// let (mut node, controls) = SfzNode::new(first.clone(), SfzConfig::default());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = node.take_work().ok_or("a node rendered live has work")?;
@@ -685,10 +710,12 @@ impl<F: Float> SfzControls<F> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
-        let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
-        self.loaded = loaded;
-        self.version = Arc::clone(&version);
+    pub fn set(&self, loaded: Arc<LoadedSfz<F>>) -> Generation {
+        // One lock over the whole of it, so that the node and `loaded` agree on the last.
+        let mut given = self.given.lock();
+        let version = Version::new(Arc::clone(&loaded), self.config.seed, &given.values);
+        given.loaded = loaded;
+        given.version = Arc::clone(&version);
         self.replacer.set(version)
     }
 
@@ -768,12 +795,11 @@ impl<F: Float> SfzControls<F> {
     /// ```
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
-        SfzNode::build(
-            Arc::clone(&self.loaded),
-            self.config,
-            self.level.load(),
-            self.set.clone(),
-        )
+        let (loaded, values) = {
+            let given = self.given.lock();
+            (Arc::clone(&given.loaded), given.values.clone())
+        };
+        SfzNode::build(loaded, self.config, self.level.load(), values)
     }
 
     /// Sets one of the instrument's own controllers.
@@ -817,7 +843,7 @@ impl<F: Float> SfzControls<F> {
     ///
     /// // Controller 200 is the file's own: it turns the volume up to 6 dB.
     /// let text = "<region> sample=*sine volume_oncc200=6";
-    /// let (_node, mut controls) = SfzNode::new(load(text)?, SfzConfig::default());
+    /// let (_node, controls) = SfzNode::new(load(text)?, SfzConfig::default());
     /// let (own, midi) = (SourceNumber::new(200), SourceNumber::new(7));
     /// let half = Normalized::new(0.5).unwrap();
     ///
@@ -829,23 +855,27 @@ impl<F: Float> SfzControls<F> {
     /// # }
     /// ```
     pub fn set_controller(
-        &mut self,
+        &self,
         number: SourceNumber,
         value: Normalized,
     ) -> Result<(), ControllerError> {
-        self.cell(number)?;
+        let mut given = self.given.lock();
+        if given.version.cell(number).is_none() {
+            return Err(ControllerError::Unknown(number));
+        }
         // Every instrument a voice may still sound, and the one that waits.
-        for version in self.work.kept() {
+        for version in given.work.kept() {
             if let Some(cell) = version.cell(number) {
                 cell.store(value);
             }
         }
-        match self.set.iter_mut().find(|(set, _)| *set == number) {
+        match given.values.iter_mut().find(|(set, _)| *set == number) {
             Some((_, set)) => *set = value,
-            None => self.set.push((number, value)),
+            None => given.values.push((number, value)),
         }
-        self.count += 1;
-        self.sets.set(self.count);
+        given.count += 1;
+        let count = given.count;
+        given.sets.set(count);
         Ok(())
     }
 
@@ -858,19 +888,14 @@ impl<F: Float> SfzControls<F> {
     ///
     /// As [`set_controller`](Self::set_controller).
     pub fn controller(&self, number: SourceNumber) -> Result<Normalized, ControllerError> {
-        Ok(self.cell(number)?.load())
-    }
-
-    /// The cell of `number` in the instrument set last.
-    fn cell(&self, number: SourceNumber) -> Result<&Param<Normalized>, ControllerError> {
-        self.version
-            .cell(number)
-            .ok_or(ControllerError::Unknown(number))
+        let given = self.given.lock();
+        let cell = given.version.cell(number);
+        Ok(cell.ok_or(ControllerError::Unknown(number))?.load())
     }
 
     /// Returns the instrument set last, applied or not.
-    pub fn loaded(&self) -> &Arc<LoadedSfz<F>> {
-        &self.loaded
+    pub fn loaded(&self) -> Arc<LoadedSfz<F>> {
+        Arc::clone(&self.given.lock().loaded)
     }
 }
 

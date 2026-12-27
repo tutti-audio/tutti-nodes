@@ -53,11 +53,11 @@ fn value(value: f64) -> Normalized {
 #[test]
 fn a_sounding_note_keeps_its_file_and_a_new_note_takes_the_new_one() {
     let mut rig = rig(&tone(5, 60, ""));
-    let first = Arc::clone(rig.controls.loaded());
+    let first = rig.controls.loaded();
     near(after(&mut rig, &[on(0, 60)]), level(0.5));
 
     let second = load(&mut rig, &(tone(3, 62, "") + &tone(9, 60, "")));
-    assert!(Arc::ptr_eq(rig.controls.loaded(), &second));
+    assert!(Arc::ptr_eq(&rig.controls.loaded(), &second));
     near(after(&mut rig, &[]), level(0.5));
     near(after(&mut rig, &[on(0, 62)]), level(0.5) + level(0.3));
     rig.serve();
@@ -119,7 +119,7 @@ fn a_controller_starts_nothing_of_the_file_before() {
 #[test]
 fn a_third_file_cuts_the_voices_of_the_first() {
     let mut rig = rig(&tone(5, 60, ""));
-    let first = Arc::clone(rig.controls.loaded());
+    let first = rig.controls.loaded();
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 62, ""));
     near(after(&mut rig, &[on(0, 62)]), level(0.5) + level(0.3));
@@ -162,7 +162,7 @@ fn a_file_set_before_the_node_has_run_waits() {
 /// A file is running once a block ran on it, not when the node is prepared to.
 #[test]
 fn a_file_set_before_prepare_runs_with_the_first_block() {
-    let (mut node, mut controls) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
+    let (mut node, controls) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
     let set = controls.set(loaded::<f64>(&tone(3, 60, "")));
     let mut rig = Rig::over(&mut node, controls);
     assert!(!rig.controls.running().generation.has_reached(set));
@@ -264,7 +264,7 @@ fn own_controllers_go_to_the_new_file() {
 #[test]
 fn a_reset_ends_the_file_before() {
     let mut rig = rig(&tone(5, 60, ""));
-    let first = Arc::clone(rig.controls.loaded());
+    let first = rig.controls.loaded();
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 60, ""));
     near(after(&mut rig, &[system_reset(0)]), 0.0);
@@ -276,7 +276,7 @@ fn a_reset_ends_the_file_before() {
 #[test]
 fn a_load_wakes_an_idle_node() {
     let mut rig = rig(&tone(5, 60, ""));
-    let first = Arc::clone(rig.controls.loaded());
+    let first = rig.controls.loaded();
     rig.honour_idle();
     after(&mut rig, &[]);
     load(&mut rig, &tone(3, 60, ""));
@@ -296,7 +296,7 @@ fn a_fork_has_the_file_the_level_and_the_set_controllers() {
     rig.controls.level.store(Amplitude::clamped(0.5));
 
     let (node, controls) = rig.controls.fork();
-    assert!(Arc::ptr_eq(controls.loaded(), &second));
+    assert!(Arc::ptr_eq(&controls.loaded(), &second));
     assert_eq!(controls.controller(CC200), Ok(value(0.5)));
     let mut fork = Rig::from_node(node, controls);
     // It has heard no message.

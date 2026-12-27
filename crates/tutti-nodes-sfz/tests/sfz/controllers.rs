@@ -27,7 +27,7 @@ fn reset() -> Vec<tutti_events::Timed<tutti_ump::Ump>> {
 
 #[test]
 fn a_controller_reads_what_was_set_else_the_files() {
-    let mut rig = Rig::new(ON_LOCC, config(8));
+    let rig = Rig::new(ON_LOCC, config(8));
     assert_eq!(rig.controls.controller(CC200), Ok(value(0.25)));
     assert_eq!(rig.controls.set_controller(CC200, value(0.75)), Ok(()));
     assert_eq!(rig.controls.controller(CC200), Ok(value(0.75)));
@@ -105,7 +105,7 @@ fn a_set_before_the_node_is_prepared_starts_nothing() {
     let text = "<region> sample=c5.wav key=60 amp_veltrack=0 on_locc200=64 on_hicc200=127 \
                     seq_length=2 seq_position=1\n\
                 <region> sample=c3.wav key=62 amp_veltrack=0 locc200=64";
-    let (node, mut controls) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
+    let (node, controls) = tutti_nodes_sfz::SfzNode::new(loaded::<f64>(text), config(8));
     controls
         .set_controller(CC200, value(0.75))
         .expect("its own");

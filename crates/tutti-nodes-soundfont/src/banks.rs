@@ -104,7 +104,8 @@ pub struct BanksInUse;
 /// The controls of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
 /// and its bank.
 ///
-/// Keep it when the node goes into the graph.
+/// Keep them when the node goes into the graph. Clones control the same node, so any thread but
+/// the audio thread can have one.
 ///
 /// New notes sound the bank last [`set`](Self::set), from the start of a block. A note that sounds
 /// keeps the bank it started with until it ends, and so does a released or pedaled one. The
@@ -131,7 +132,7 @@ pub struct BanksInUse;
 ///
 /// A node in a graph that is not rendering takes nothing, so only the waiting bank changes. A `set`
 /// wakes a sleeping node.
-#[derive(Debug, Controls)]
+#[derive(Clone, Debug, Controls)]
 pub struct SoundFontControls {
     /// The volume of the whole output, as a linear gain: 1 changes nothing.
     ///
@@ -167,8 +168,9 @@ impl SoundFontControls {
     /// node's work or an offline render. The newest bank wins: one that waits is dropped for it,
     /// and the node never gets it.
     ///
-    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
-    /// the audio thread.
+    /// Returns the number to compare [`running`](Self::running) with. It allocates and locks, so
+    /// call it off the audio thread. Of two clones that call it at once, one comes last, and its
+    /// bank is the one new notes sound.
     ///
     /// # Examples
     ///
@@ -229,7 +231,7 @@ impl SoundFontControls {
     ///     Ok(Arc::new(BankLoader::new(square_wave_file()?).run()?))
     /// };
     /// let first = load()?;
-    /// let (mut node, mut controls) = soundfont_instrument(VoiceConfig::default(), first.clone());
+    /// let (mut node, controls) = soundfont_instrument(VoiceConfig::default(), first.clone());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = Node::<f32>::take_work(&mut node).ok_or("a node rendered live has work")?;
@@ -251,7 +253,7 @@ impl SoundFontControls {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set(&mut self, bank: Arc<Bank>) -> Generation {
+    pub fn set(&self, bank: Arc<Bank>) -> Generation {
         self.places.set(bank)
     }
 

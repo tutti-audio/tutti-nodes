@@ -241,11 +241,31 @@ fn a_bank_set_before_the_node_has_run_waits_and_the_latest_wins() {
     assert!(played.controls.running().generation.has_reached(set));
 }
 
+// Clones of the controls cross threads.
+const _: () = {
+    const fn shared<T: Clone + Send + Sync>() {}
+    shared::<SoundFontControls>();
+};
+
+#[test]
+fn a_clone_of_the_controls_changes_the_same_node() {
+    let mut played = Played::new(half());
+    let clone = played.controls.clone();
+    played.block(&[]);
+    let set = clone.set(quarter());
+    near(
+        played.steady(&[on(0, 60, 127)]),
+        0.5 * one_note(),
+        "the clone's bank",
+    );
+    assert!(played.controls.running().generation.has_reached(set));
+}
+
 /// A bank is running once a block ran with it, not when the node is prepared, and stays running
 /// since that block when the node is prepared again.
 #[test]
 fn a_bank_runs_since_the_first_block_that_ran_with_it() {
-    let (node, mut controls) = soundfont_instrument(rules(), half());
+    let (node, controls) = soundfont_instrument(rules(), half());
     let set = controls.set(quarter());
     let mut played = Played::over(node, controls, 1_000);
     assert!(!played.controls.running().generation.has_reached(set));
@@ -324,7 +344,7 @@ fn a_second_processor_is_refused_by_name() {
 
     let Played {
         node,
-        mut controls,
+        controls,
         rig,
         ..
     } = played;
