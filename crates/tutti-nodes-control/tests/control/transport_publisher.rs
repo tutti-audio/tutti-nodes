@@ -760,3 +760,13 @@ fn a_latency_lowered_and_raised_with_no_block_between_takes_nothing_back() {
     assert!(!plays_on(&transport, 9_599));
     assert!(plays_on(&transport, 9_600));
 }
+
+/// A value given between `prepare` and the first block is new once.
+#[test]
+fn a_transport_given_before_the_first_block_is_new_once() {
+    let mut transport = TransportPublisher::new(stopped());
+    let (mut node, _collector) = synced(&transport.source());
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    assert_eq!(read_new(&mut node, 0), (true, true));
+    assert_eq!(read_new(&mut node, BLOCK), (true, false));
+}
