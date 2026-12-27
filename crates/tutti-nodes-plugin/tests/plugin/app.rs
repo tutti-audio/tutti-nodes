@@ -317,6 +317,10 @@ impl App {
         self.on_main(move |main| main.plugin(plugin).activation())
     }
 
+    pub(crate) fn is_converted_to_f32(&self, plugin: usize) -> bool {
+        self.on_main(move |main| main.plugin(plugin).is_converted_to_f32())
+    }
+
     pub(crate) fn port_configs(&self, plugin: usize) -> Vec<PortConfig> {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).port_configs();
@@ -379,6 +383,7 @@ trait Loaded {
     fn port_configs(&self) -> Reply<Vec<PortConfig>>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
     fn set_layout(&self, layout: Layout) -> Reply<()>;
+    fn is_converted_to_f32(&self) -> bool;
 }
 
 type AnyBox = Box<dyn Any + Send>;
@@ -435,6 +440,10 @@ macro_rules! loaded {
 
         fn set_layout(&self, layout: Layout) -> Reply<()> {
             self.0.set_layout(layout)
+        }
+
+        fn is_converted_to_f32(&self) -> bool {
+            self.0.is_converted_to_f32()
         }
     };
 }

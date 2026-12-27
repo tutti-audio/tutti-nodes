@@ -46,6 +46,8 @@ pub(crate) struct ActivatedPlugin {
     pub(crate) accepts: Accepts,
     pub(crate) setup: Setup,
     pub(crate) port_configs: PortConfigs,
+    /// The plugin takes `f32` alone, and the graph's samples are converted for it.
+    pub(crate) is_converted: bool,
 }
 
 pub(crate) struct SharedPlugin<P> {

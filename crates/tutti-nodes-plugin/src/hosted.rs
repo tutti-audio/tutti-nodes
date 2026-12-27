@@ -15,6 +15,7 @@ mod sealed {
     pub trait Sealed {}
     impl<F: tutti_buffers::Float> Sealed for tutti_plugin::in_process::Processor<F> {}
     impl<F: tutti_buffers::Float> Sealed for tutti_plugin::server::Processor<F> {}
+    impl<P, Q> Sealed for crate::processor::PluginProcessor<P, Q> {}
 }
 
 /// The wait for a limit that no clock has room for, such as `Duration::MAX`.

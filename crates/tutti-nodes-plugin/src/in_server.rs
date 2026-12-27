@@ -15,16 +15,16 @@ use tutti_param::{ParamId, Stamp};
 use tutti_plugin::raw_window_handle::HasWindowHandle;
 use tutti_plugin::server::futures_core::Stream;
 use tutti_plugin::server::{
-    Controller, Editor, Mark, Plugin, Processor, Reply, Report, Reports, Server,
+    self, Controller, Editor, Mark, Plugin, Reply, Report, Reports, Server,
 };
 use tutti_plugin::{
-    EditorSize, Error, ErrorKind, Host, Layout, NoteName, Output, PluginSource, PresetLocation,
-    ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Deactivated, EditorSize, Error, ErrorKind, Host, Layout, NoteName, Output, PluginSource,
+    PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
-    AutomationState, ControlMapping, ControlPage, MenuAction, MenuItem, ParamInfo, PortConfigId,
-    hosting,
+    Accepts, AutomationState, ControlMapping, ControlPage, MenuAction, MenuItem, ParamInfo,
+    PortConfigId, hosting,
 };
 use tutti_rt_lock::Mutex;
 use tutti_units::{Normalized, Seconds};
@@ -36,12 +36,90 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
+use crate::processor::{ConversionBuffers, Converted, PluginProcessor};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// How soon the work looks again while something waits for the plugin.
 const WAIT_WHILE_PENDING: Duration = Duration::from_millis(20);
 /// How often it looks with nothing to do.
 const WAIT_WHILE_IDLE: Duration = Duration::from_secs(1);
+/// The processor of a plugin in a server.
+pub(crate) type Processor<F> = PluginProcessor<server::Processor<F>, server::Processor<f32>>;
+
+impl<F: Float> Processor<F> {
+    fn accepts(&self) -> &Accepts {
+        match self {
+            Self::GraphSamples(processor) => processor.accepts(),
+            Self::Converted(converted) => converted.processor.accepts(),
+        }
+    }
+}
+
+/// Closes the plugin. The reply is not waited for: the server closes it.
+fn close<F: Float>(controller: Controller, processor: Processor<F>) {
+    match processor {
+        PluginProcessor::GraphSamples(processor) => drop(controller.close(processor)),
+        PluginProcessor::Converted(converted) => drop(controller.close(converted.processor)),
+    }
+}
+
+/// What [`deactivate`] returns where it could not: both halves where the server kept them, and why.
+type StillActive<F> = (Option<Box<(Controller, Processor<F>)>>, Error);
+
+/// Deactivates the plugin.
+fn deactivate<F: Float>(
+    controller: Controller,
+    processor: Processor<F>,
+) -> Result<Deactivated<Plugin>, StillActive<F>> {
+    match processor {
+        PluginProcessor::GraphSamples(processor) => {
+            controller.deactivate(processor).recv().map_err(|failed| {
+                let (kept, error) = failed.into_parts();
+                let kept = kept.map(|(c, p)| Box::new((c, PluginProcessor::GraphSamples(p))));
+                (kept, error)
+            })
+        }
+        PluginProcessor::Converted(converted) => {
+            let Converted { processor, buffers } = *converted;
+            controller.deactivate(processor).recv().map_err(|failed| {
+                let (kept, error) = failed.into_parts();
+                let kept = kept.map(|(controller, processor)| {
+                    let converted = Box::new(Converted { processor, buffers });
+                    Box::new((controller, PluginProcessor::Converted(converted)))
+                });
+                (kept, error)
+            })
+        }
+    }
+}
+
+/// Activates `plugin` in the samples `F`, or in `f32` if it takes no `F`.
+async fn activate<F: Float>(
+    plugin: Plugin,
+    setup: &Setup,
+) -> Result<(Controller, Processor<F>), (Option<Plugin>, Error)> {
+    let (plugin, refused) = match plugin.activate::<F>(setup.clone()).await {
+        Ok((controller, processor)) => {
+            return Ok((controller, PluginProcessor::GraphSamples(processor)));
+        }
+        Err(failed) => failed.into_parts(),
+    };
+    let Some(plugin) = plugin else {
+        return Err((None, refused));
+    };
+    if refused.kind() != ErrorKind::Unsupported {
+        return Err((Some(plugin), refused));
+    }
+    match plugin.activate::<f32>(setup.clone()).await {
+        Ok((controller, processor)) => {
+            let buffers = ConversionBuffers::new(setup, controller.activation().layout());
+            let converted = Box::new(Converted { processor, buffers });
+            Ok((controller, PluginProcessor::Converted(converted)))
+        }
+        Err(failed) => Err(failed.into_parts()),
+    }
+}
+
 /// How long no block must have run before the work gives the plugin its values itself.
 const QUIET_BEFORE_FLUSH: Duration = Duration::from_millis(20);
 /// How long the work waits for the block of a flush.
@@ -94,7 +172,7 @@ impl<F: Float> InServerData<F> {
         if let Some(controller) = self.shared_with_work.controller.lock().take() {
             match processor {
                 // The reply is not waited for: the server closes the plugin.
-                Some(processor) => drop(controller.close(processor)),
+                Some(processor) => close(controller, processor),
                 None => drop(controller),
             }
         }
@@ -146,18 +224,13 @@ async fn activate_with_ports<F: Float>(
     };
     let layout = choice.layout.clone();
     let setup = config.setup(layout.unwrap_or_else(|| Layout::default_for(&ports)));
-    match plugin.activate::<F>(setup.clone()).await {
-        Ok((controller, processor)) => Ok(Activated {
-            controller,
-            processor,
-            setup,
-            port_configs,
-        }),
-        Err(failed) => {
-            let (plugin, error) = failed.into_parts();
-            Err((plugin, error))
-        }
-    }
+    let (controller, processor) = activate::<F>(plugin, &setup).await?;
+    Ok(Activated {
+        controller,
+        processor,
+        setup,
+        port_configs,
+    })
 }
 
 /// Activates with `wanted`, and if that fails with `fallback`. Returns what it was activated
@@ -229,6 +302,7 @@ fn build_when_loaded<F: Float>(
             accepts: processor.accepts().clone(),
             setup,
             port_configs,
+            is_converted: matches!(processor, PluginProcessor::Converted(_)),
         };
         let losses = PluginLosses::new();
         let shared = shared_plugin(processor, &config, description, identity, cells, losses);
@@ -665,6 +739,16 @@ impl<F: Float> PluginEditor<'_, F> {
     }
 }
 
+/// Has the plugin take what it was set, with no block.
+fn flush<F: Float>(processor: &mut server::Processor<F>, out: &mut Output) {
+    if processor.flush().is_err() {
+        return;
+    }
+    // A flush that does not come back in time is taken up by the next block.
+    let _ = processor.recv_deadline(Instant::now() + FLUSH_TIMEOUT, &mut [], out);
+    out.clear();
+}
+
 /// The background work of one plugin in a server.
 struct PluginWork<F: Float> {
     shared: Arc<SharedPlugin<Processor<F>>>,
@@ -780,6 +864,7 @@ impl<F: Float> PluginWork<F> {
         } = activated;
         let description = ActivatedPlugin {
             port_configs,
+            is_converted: matches!(processor, PluginProcessor::Converted(_)),
             format: controller.plugin_id().format(),
             activation: controller.activation().clone(),
             accepts: processor.accepts().clone(),
@@ -803,11 +888,11 @@ impl<F: Float> PluginWork<F> {
             *held = Some(controller);
             return Err(gone_error("restart"));
         };
-        let deactivated = match controller.deactivate(processor).recv() {
+        let deactivated = match deactivate(controller, processor) {
             Ok(deactivated) => deactivated,
-            Err(failed) => {
-                let (kept, error) = failed.into_parts();
-                if let Some((controller, processor)) = kept {
+            Err((kept, error)) => {
+                if let Some(kept) = kept {
+                    let (controller, processor) = *kept;
                     *held = Some(controller);
                     self.shared.lent.lock().processor = Some(processor);
                 }
@@ -881,13 +966,11 @@ impl<F: Float> PluginWork<F> {
             return;
         };
         shared.is_woken.store(false, Ordering::Release);
-        if processor.flush().is_err() {
-            return;
-        }
         let out: &mut Output = &mut lent.playing.output;
-        // A flush that does not come back in time is taken up by the next block.
-        let _ = processor.recv_deadline(Instant::now() + FLUSH_TIMEOUT, &mut [], out);
-        out.clear();
+        match processor {
+            PluginProcessor::GraphSamples(processor) => flush(processor, out),
+            PluginProcessor::Converted(converted) => flush(&mut converted.processor, out),
+        }
     }
 
     /// Asks for a mark for the values that have gone to the plugin since the last one.
@@ -983,7 +1066,7 @@ impl<F: Float> PluginWork<F> {
         let shared_with_work = Arc::clone(&self.shared_with_work);
         let mut held = shared_with_work.controller.lock();
         if let (Some(old), Some(processor)) = (held.take(), old_processor) {
-            drop(old.close(processor));
+            close(old, processor);
         }
         self.reports = reports;
         self.is_listening = false;

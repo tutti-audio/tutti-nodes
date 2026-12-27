@@ -1,11 +1,10 @@
 //! The two hostings of a plugin: in a server, and in the app's own process.
 
 use tutti_buffers::Float;
-use tutti_plugin::{in_process, server};
 
 use crate::hosted::Hosted;
-use crate::in_process::InProcessData;
-use crate::in_server::InServerData;
+use crate::in_process::{self, InProcessData};
+use crate::in_server::{self, InServerData};
 
 mod sealed {
     pub trait Sealed {}
@@ -40,7 +39,7 @@ pub trait Hosting: sealed::Sealed + Sized + 'static {
 }
 
 impl Hosting for InServer {
-    type Processor<F: Float> = server::Processor<F>;
+    type Processor<F: Float> = in_server::Processor<F>;
     type HostingData<F: Float> = InServerData<F>;
 
     fn close<F: Float>(

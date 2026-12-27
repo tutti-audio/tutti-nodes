@@ -50,6 +50,8 @@ pub(crate) mod word {
     pub(crate) const ECHO: u32 = 9;
     /// The tail the plugin reports never ends.
     pub(crate) const TAIL_INFINITE: u32 = 1 << 4;
+    /// The plugin refuses `f64`.
+    pub(crate) const NO_F64: u32 = 1 << 12;
     /// `Gain` cannot be automated.
     pub(crate) const MANUAL_GAIN: u32 = 1 << 28;
 }
@@ -104,6 +106,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_plugin_at_rest_that_asks_for_a_block_gets_one,
         a_selected_port_configuration_asks_for_a_new_node,
         a_layout_switches_a_port_and_is_kept,
+        a_plugin_without_f64_plays_in_an_f64_graph,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
@@ -979,6 +982,38 @@ fn a_layout_switches_a_port_and_is_kept(app: &App, hosting: Hosting) {
     app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
     assert_eq!(app.activation(plugin).layout(), &layout);
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+}
+
+/// The test plugin refuses `f64` with this bit of its word.
+fn a_plugin_without_f64_plays_in_an_f64_graph(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::HALVE | word::NO_F64);
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f64>(&case);
+    assert!(app.is_converted_to_f32(plugin));
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    let ports: Vec<_> = player
+        .rig
+        .declaration()
+        .audio_inputs()
+        .iter()
+        .map(|(port, _)| port)
+        .collect();
+    // Every sample of the main input is 0.5, which an `f32` has exactly.
+    let mut input = player.rig.audio_input_mut(ports[0]);
+    for plane in input.iter_mut() {
+        plane.fill(0.5);
+    }
+    player.run();
+    assert_eq!(player.output(), [0.25; BLOCK]);
+
+    // A restart keeps converting.
+    app.script(plugin, word::HALVE | word::NO_F64, ASK_RESTART);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
+    player.run();
+    assert_eq!(player.output(), [0.25; BLOCK]);
+    assert!(app.is_converted_to_f32(plugin));
 }
 
 fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {

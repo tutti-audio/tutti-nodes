@@ -152,7 +152,9 @@ impl HostedConfig {
 /// [`load_in_process`](Self::load_in_process), stays on the main thread, and asks you to call
 /// [`try_next_event`](Self::try_next_event) now and then.
 ///
-/// `F` is the sample type of the graphs it plays in.
+/// `F` is the sample type of the graphs it plays in. A plugin that takes no `f64` plays in an
+/// `f64` graph too: it is given `f32`, converted at its ports
+/// ([`is_converted_to_f32`](Self::is_converted_to_f32)).
 ///
 /// # One place at a time
 ///
@@ -207,6 +209,13 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
     #[must_use]
     pub fn activation(&self) -> Activation {
         self.shared.description.lock().activation.clone()
+    }
+
+    /// Returns whether the plugin takes `f32` alone while the graph is `f64`: its audio is then
+    /// converted at each of its ports.
+    #[must_use]
+    pub fn is_converted_to_f32(&self) -> bool {
+        self.shared.description.lock().is_converted
     }
 
     /// Returns which plugin this is.

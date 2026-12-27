@@ -8,15 +8,15 @@ use std::sync::atomic::Ordering;
 
 use tutti_buffers::Float;
 use tutti_param::{ParamId, Stamp};
-use tutti_plugin::in_process::{Controller, Editor, Plugin, Processor, then_on_this_thread};
+use tutti_plugin::in_process::{self, Controller, Editor, Plugin, then_on_this_thread};
 use tutti_plugin::{
-    Error, ErrorKind, Host, Layout, MainThreadMarker, NoteName, PluginSource, PresetLocation,
-    ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Deactivated, Error, ErrorKind, Host, Layout, MainThreadMarker, NoteName, PluginSource,
+    PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
-    AutomationState, ControlMapping, ControlPage, MenuAction, MenuItem, ParamInfo, PortConfigId,
-    Reply,
+    Accepts, AutomationState, ControlMapping, ControlPage, MenuAction, MenuItem, ParamInfo,
+    PortConfigId, Reply,
 };
 use tutti_units::{Losses, Normalized};
 
@@ -27,7 +27,83 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
+use crate::processor::{ConversionBuffers, Converted, PluginProcessor};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+
+/// The processor of a plugin in your process.
+pub(crate) type Processor<F> =
+    PluginProcessor<in_process::Processor<F>, in_process::Processor<f32>>;
+
+impl<F: Float> Processor<F> {
+    fn accepts(&self) -> &Accepts {
+        match self {
+            Self::GraphSamples(processor) => processor.accepts(),
+            Self::Converted(converted) => converted.processor.accepts(),
+        }
+    }
+}
+
+fn close<F: Float>(controller: Controller, processor: Processor<F>) {
+    // What a plugin says as it closes is nothing to anybody.
+    match processor {
+        PluginProcessor::GraphSamples(processor) => drop(controller.close(processor)),
+        PluginProcessor::Converted(converted) => drop(controller.close(converted.processor)),
+    }
+}
+
+/// Both halves of a plugin that could not be deactivated, and why.
+type StillActive<F> = (Box<(Controller, Processor<F>)>, Error);
+
+/// Deactivates the plugin.
+fn deactivate<F: Float>(
+    controller: Controller,
+    processor: Processor<F>,
+) -> Result<Deactivated<Plugin>, StillActive<F>> {
+    match processor {
+        PluginProcessor::GraphSamples(processor) => {
+            controller.deactivate(processor).map_err(|failed| {
+                let ((controller, processor), error) = failed.into_parts();
+                let processor = PluginProcessor::GraphSamples(processor);
+                (Box::new((controller, processor)), error)
+            })
+        }
+        PluginProcessor::Converted(converted) => {
+            let Converted { processor, buffers } = *converted;
+            controller.deactivate(processor).map_err(|failed| {
+                let ((controller, processor), error) = failed.into_parts();
+                let converted = Box::new(Converted { processor, buffers });
+                (
+                    Box::new((controller, PluginProcessor::Converted(converted))),
+                    error,
+                )
+            })
+        }
+    }
+}
+
+/// Activates `plugin` in the samples `F`, or in `f32` if it takes no `F`.
+fn activate<F: Float>(
+    plugin: Plugin,
+    setup: &Setup,
+) -> Result<(Controller, Processor<F>), (Plugin, Error)> {
+    let (plugin, refused) = match plugin.activate::<F>(setup.clone()) {
+        Ok((controller, processor)) => {
+            return Ok((controller, PluginProcessor::GraphSamples(processor)));
+        }
+        Err(failed) => failed.into_parts(),
+    };
+    if refused.kind() != ErrorKind::Unsupported {
+        return Err((plugin, refused));
+    }
+    match plugin.activate::<f32>(setup.clone()) {
+        Ok((controller, processor)) => {
+            let buffers = ConversionBuffers::new(setup, controller.activation().layout());
+            let converted = Box::new(Converted { processor, buffers });
+            Ok((controller, PluginProcessor::Converted(converted)))
+        }
+        Err(failed) => Err(failed.into_parts()),
+    }
+}
 
 /// What is kept of a plugin in your process, on its main thread.
 struct LocalPlugin {
@@ -58,7 +134,7 @@ impl InProcessData {
     pub(crate) fn close<F: Float>(&mut self, processor: Option<Processor<F>>) {
         if let Some(controller) = self.local.borrow_mut().controller.take() {
             match processor {
-                Some(processor) => drop(controller.close(processor)),
+                Some(processor) => close(controller, processor),
                 None => drop(controller),
             }
         }
@@ -108,15 +184,13 @@ fn activate_with_ports<F: Float>(
     };
     let layout = choice.layout.clone();
     let setup = config.setup(layout.unwrap_or_else(|| Layout::default_for(&ports)));
-    match plugin.activate::<F>(setup.clone()) {
-        Ok((controller, processor)) => Ok(Activated {
-            controller,
-            processor,
-            setup,
-            port_configs,
-        }),
-        Err(failed) => Err(failed.into_parts()),
-    }
+    let (controller, processor) = activate::<F>(plugin, &setup)?;
+    Ok(Activated {
+        controller,
+        processor,
+        setup,
+        port_configs,
+    })
 }
 
 /// Activates with `wanted`, and if that fails with `fallback`. Returns what it was activated
@@ -143,6 +217,7 @@ fn describe<F: Float>(activated: &Activated<F>) -> ActivatedPlugin {
         accepts: activated.processor.accepts().clone(),
         setup: activated.setup.clone(),
         port_configs: activated.port_configs.clone(),
+        is_converted: matches!(activated.processor, PluginProcessor::Converted(_)),
     }
 }
 
@@ -292,10 +367,10 @@ impl LocalPlugin {
             self.controller = Some(controller);
             return Err(gone_error("restart"));
         };
-        let deactivated = match controller.deactivate(processor) {
+        let deactivated = match deactivate(controller, processor) {
             Ok(deactivated) => deactivated,
-            Err(failed) => {
-                let ((controller, processor), error) = failed.into_parts();
+            Err((kept, error)) => {
+                let (controller, processor) = *kept;
                 self.controller = Some(controller);
                 shared.lent.lock().processor = Some(processor);
                 return Err(error);
@@ -494,7 +569,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
             let old_processor = shared.lent.lock().processor.take();
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
-                drop(old.close(processor));
+                close(old, processor);
             }
             {
                 let mut reader = shared.cells.write_reader.lock();

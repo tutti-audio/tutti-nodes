@@ -188,6 +188,7 @@ mod param;
 mod params;
 mod plugin;
 mod port_choice;
+mod processor;
 mod rest;
 mod shared_plugin;
 mod song;
