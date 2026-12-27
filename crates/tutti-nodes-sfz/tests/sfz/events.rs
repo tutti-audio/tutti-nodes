@@ -13,8 +13,6 @@ use tutti_units::{Bpm, Losses, SampleRate, Samples};
 
 use crate::support::*;
 
-const GENERAL_MIDI_ON: [u8; 6] = [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7];
-
 fn tone(tenths: u8, more: &str) -> String {
     format!("<region> sample=c{tenths}.wav amp_veltrack=0 {more}\n")
 }
@@ -129,27 +127,24 @@ fn a_system_reset_ends_active_sensing() {
     near(rig.play(17_000, &events)[16_999], level(0.5));
 }
 
-/// General MIDI System On and System Reset cut what sounds, forget the keys and give the
-/// channels the file's controllers again.
+/// A System Reset cuts what sounds, forgets the keys and gives the channels the file's
+/// controllers again.
 #[test]
 fn a_reset_gives_the_file_its_controllers_again() {
-    let reset = system::Message::RealTime(RealTime::Reset);
-    let reset = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, reset).into());
-    for message in [vec![reset], sysex(0, &GENERAL_MIDI_ON)] {
-        let text = "<control> set_cc1=127\n".to_owned() + &tone(5, "key=60 amplitude_oncc1=100");
-        let mut rig = Rig::new(&text, config(8));
-        let out = rig.play(300, &[on(0, 60)]);
-        near(out[299], level(0.5));
-        let out = rig.play(300, &message);
-        near(out[0], level(0.5));
-        assert_eq!(out[299], 0.0);
-        let out = rig.play(300, &[control(0, 1, 0), on(0, 60)]);
-        assert_eq!(out[299], 0.0);
-        let out = rig.play(300, &message);
-        assert_eq!(out[299], 0.0);
-        let out = rig.play(300, &[on(0, 60)]);
-        near(out[299], level(0.5));
-    }
+    let message = [system_reset(0)];
+    let text = "<control> set_cc1=127\n".to_owned() + &tone(5, "key=60 amplitude_oncc1=100");
+    let mut rig = Rig::new(&text, config(8));
+    let out = rig.play(300, &[on(0, 60)]);
+    near(out[299], level(0.5));
+    let out = rig.play(300, &message);
+    near(out[0], level(0.5));
+    assert_eq!(out[299], 0.0);
+    let out = rig.play(300, &[control(0, 1, 0), on(0, 60)]);
+    assert_eq!(out[299], 0.0);
+    let out = rig.play(300, &message);
+    assert_eq!(out[299], 0.0);
+    let out = rig.play(300, &[on(0, 60)]);
+    near(out[299], level(0.5));
 }
 
 /// More than 330 ms with no message after Active Sensing releases every key and pedal.
@@ -306,16 +301,17 @@ fn a_message_for_another_is_not_read() {
     let mut rig = Rig::new(&tone(5, "key=60"), config(8));
     near(rig.play(100, &[other])[99], 0.0);
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
-    // General MIDI On to device 0x11, which the node, at the default, is not.
+    // Master Volume to device 0x11, which the node, numbered 0x10, is not, then to its own.
     let mut own = config(8);
     own.device = tutti_universal_sysex::DeviceId::new(0x10).unwrap();
     let mut rig = Rig::new(&tone(5, "key=60"), own);
     let out = rig.play(300, &[on(0, 60)]);
     near(out[299], level(0.5));
-    let elsewhere = [0xF0, 0x7E, 0x11, 0x09, 0x01, 0xF7];
-    near(rig.play(300, &sysex(0, &elsewhere))[299], level(0.5));
-    let here = [0xF0, 0x7E, 0x10, 0x09, 0x01, 0xF7];
-    near(rig.play(300, &sysex(0, &here))[299], 0.0);
+    let halved = |device: u8| sysex(0, &[0xF0, 0x7F, device, 0x04, 0x01, 0x00, 0x40, 0xF7]);
+    near(rig.play(300, &halved(0x11))[299], level(0.5));
+    // General MIDI 2's square law: the square of the value's share of the largest.
+    let square = (f64::from(0x2000) / 16_383.0).powi(2);
+    near(rig.play(300, &halved(0x10))[299], level(0.5) * square);
 }
 
 /// 256 released keys can wait for a pedal; those past them end at once and are counted.

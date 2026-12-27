@@ -368,13 +368,9 @@ impl NoteVoice for SynthVoice {
     }
 
     fn control(&mut self, control: NoteControl) {
-        if let NoteControl::Pitch(pitch) = control {
-            self.pitch.set_pitch(pitch.to_semitones());
+        if let NoteControl::Pitch { key, per_note_bend } = control {
+            self.pitch.set_pitch(key + per_note_bend);
         }
-    }
-
-    fn reset_controls(&mut self) {
-        self.pitch.clear_pitch();
     }
 
     fn level(&self) -> Amplitude {

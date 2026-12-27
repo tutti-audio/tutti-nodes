@@ -33,8 +33,6 @@ use crate::Glide;
 /// pitch.set_tune(Semitones::new(0.0));
 /// assert_eq!(pitch.pitch(), Semitones::new(62.25));
 /// assert_eq!(pitch.key_offset(), Semitones::new(2.25));
-/// pitch.clear_pitch();
-/// assert_eq!(pitch.pitch(), Semitones::new(60.0));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoicePitch {
@@ -74,12 +72,6 @@ impl VoicePitch {
         self.own_pitch = Some(pitch);
     }
 
-    /// Drops the pitch the note was told
-    /// ([`VoiceCommand::ResetControls`](crate::VoiceCommand::ResetControls)).
-    pub fn clear_pitch(&mut self) {
-        self.own_pitch = None;
-    }
-
     /// Returns the note's pitch, where a glide ends.
     #[must_use]
     pub fn pitch(&self) -> Semitones {
@@ -101,8 +93,8 @@ impl VoicePitch {
     /// A glide starts at the pitch of its source key, whatever pitch the note has. A note may be
     /// told its own pitch just after it starts or is moved, so take this from the pitch the note
     /// has when the voice first renders: until then, take it again after
-    /// [`set_pitch`](Self::set_pitch), [`set_tune`](Self::set_tune) or
-    /// [`clear_pitch`](Self::clear_pitch). What the note is told later moves the whole glide.
+    /// [`set_pitch`](Self::set_pitch) or [`set_tune`](Self::set_tune). What the note is told
+    /// later moves the whole glide.
     #[must_use]
     pub fn glide_offset(&self, glide: Glide) -> Semitones {
         let from = f64::from(glide.from.get()) + glide.from_tune.get();

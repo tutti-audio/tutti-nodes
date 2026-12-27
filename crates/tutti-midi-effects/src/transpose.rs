@@ -4,7 +4,7 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_ump::Address;
 
 use crate::effect::NoteEffect;
-use crate::ledger::NoteMap;
+use tutti_ump::sender::NoteMap;
 
 /// Moves every note up or down by a number of semitones.
 ///
@@ -13,7 +13,7 @@ use crate::ledger::NoteMap;
 ///
 /// A sounding note keeps the shift it started with. A note whose number leaves 0 to 127 is dropped
 /// with its per-note messages, and counted. What else it keeps to is
-/// [`NoteLedger`](crate::NoteLedger)'s.
+/// [`Relay`](tutti_ump::sender::Relay)'s.
 ///
 /// # A note that carries its own pitch
 ///

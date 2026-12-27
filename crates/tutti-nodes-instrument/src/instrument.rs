@@ -21,8 +21,8 @@ use tutti_ump::{Form, Group, Ump, sysex7};
 use tutti_units::{Amplitude, Frame, Losses, Samples, Seconds};
 use tutti_universal_sysex::tuning::KeyTable;
 use tutti_voice_allocation::{
-    Addressed, ControllerState, FrameClock, Input, InputReader, NoteVoice, Patch, ReadPacket,
-    VoiceConfig, VoiceTable,
+    Addressed, ChannelSettings, FrameClock, Input, InputReader, NoteVoice, Patch, ReadPacket,
+    VoiceAllocator, VoiceConfig, VoiceTable,
 };
 
 use crate::channel::VoiceChannel;
@@ -56,9 +56,9 @@ pub const MAX_LEVEL: f64 = 1.0e6;
 /// The replies answer [Universal System Exclusive](Instrument#replies) requests.
 pub const REPLIES_PER_BLOCK: usize = 4;
 
-/// The SysEx7 packets of the longest reply, a Bulk Tuning Dump with a bank: 407 bytes, six a
-/// packet.
-const REPLY_PACKETS: u32 = 68;
+/// The SysEx7 packets of the longest reply, six bytes each.
+const REPLY_PACKETS: u32 =
+    tutti_universal_sysex::receiver::Receiver::<u8>::MAX_REPLY_LEN.div_ceil(6) as u32;
 
 const CHANNELS: usize = 16;
 
@@ -475,7 +475,9 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             Played::new(voice, steps)
         });
         store_tuning(&mut table, self.tuning);
-        let heard_as = table.allocator().channels();
+        let allocator = table.allocator();
+        let heard_as = every_channel(|channel| *allocator.channel(channel));
+        let sounding = every_channel(|channel| Modulation::from_channel(allocator, channel));
         let span = block.max(CUT_FADE.get());
         let patch = self.patch.reader(cx, self.rules.polyphony)?;
         let core = Core {
@@ -490,6 +492,8 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             tuning: self.tuning,
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
             heard_as,
+            sounding,
+            stale: [false; CHANNELS],
             fade: CutFade::new(CUT_FADE),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
             settings,
@@ -529,7 +533,11 @@ struct Core<F, V: InstrumentVoice> {
     /// One voice's planes: its block, or the frames of one note fading out.
     note: [Vec<F>; PLANES],
     /// Each channel's state when it was last read for its notes, which a fade renders with.
-    heard_as: [ControllerState; CHANNELS],
+    heard_as: [ChannelSettings; CHANNELS],
+    /// What each channel does to its notes, as of the last message.
+    sounding: [Modulation; CHANNELS],
+    /// The channels whose `heard_as` is behind the allocator.
+    stale: [bool; CHANNELS],
     /// The notes silenced at once, still fading out.
     fade: CutFade<F, PLANES>,
     /// The voices summed on each plane of the outputs, before the level.
@@ -555,11 +563,15 @@ struct Core<F, V: InstrumentVoice> {
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
     /// Aims each note at the Master Volume and Balance, and the control outputs at what the effects
-    /// have, and keeps what each channel and key are now for a fade to render with.
+    /// have, and keeps what each key is now for a fade to render with.
     fn aim(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
-        self.heard_as = allocator.channels();
+        for channel in MidiChannel::all() {
+            if core::mem::take(&mut self.stale[channel.index()]) {
+                self.heard_as[channel.index()] = *allocator.channel(channel);
+            }
+        }
         self.table.retain(|played, allocator| {
             let volume = master::gain(allocator.master()).get();
             played.aim(master::side_gains(allocator.master()).map(|side| volume * side.get()));
@@ -590,17 +602,18 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         context: &V::Context,
         feed: &mut dyn VoiceFeed<V>,
     ) -> Option<Addressed> {
-        let ReadPacket { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
+        let ReadPacket { timed_out, input } = self
+            .input
+            .read(ump, self.clock.instant(Frame::new(frame)))?;
         if timed_out {
             self.table.turn_voices_off(context);
+            refresh(
+                self.table.allocator(),
+                &mut self.sounding,
+                &mut self.stale,
+                false,
+            );
         }
-        // What each channel's voices are sounding at, which the message may move.
-        let allocator = self.table.allocator();
-        let sounding: [Modulation; CHANNELS] = core::array::from_fn(|index| {
-            MidiChannel::new(index as u8).map_or_else(Modulation::default, |channel| {
-                Modulation::from_channel(allocator, channel)
-            })
-        });
         let reads = |channel| self.channel.is_none_or(|own| own == channel);
         let (channel, message) = match input {
             Input::Universal(&addressed) => {
@@ -608,17 +621,31 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                     table,
                     note,
                     heard_as,
+                    sounding,
                     fade,
                     ..
                 } = self;
-                return table.apply_universal_silencing(addressed, context, |played| {
-                    fade_out(fade, note, &sounding, heard_as, played, context, feed);
+                let reply = table.apply_universal_silencing(addressed, context, |played| {
+                    fade_out(fade, note, sounding, heard_as, played, context, feed);
                 });
+                refresh(
+                    self.table.allocator(),
+                    &mut self.sounding,
+                    &mut self.stale,
+                    false,
+                );
+                return reply;
             }
             Input::SystemReset => {
                 self.table.reset();
                 store_tuning(&mut self.table, self.tuning);
                 self.fade.clear();
+                refresh(
+                    self.table.allocator(),
+                    &mut self.sounding,
+                    &mut self.stale,
+                    true,
+                );
                 return None;
             }
             Input::Midi1(channel, message) if reads(channel) => {
@@ -632,12 +659,19 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             table,
             note,
             heard_as,
+            sounding,
             fade,
             ..
         } = self;
         table.receive_silencing(channel, message, patch, context, |played| {
-            fade_out(fade, note, &sounding, heard_as, played, context, feed);
+            fade_out(fade, note, sounding, heard_as, played, context, feed);
         });
+        refresh(
+            self.table.allocator(),
+            &mut self.sounding,
+            &mut self.stale,
+            false,
+        );
         None
     }
 
@@ -653,13 +687,20 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
     ) {
         let mut start = range.start;
         if let Some(deadline) = self.input.deadline() {
-            let timeout = self.clock.frame(deadline);
+            let timeout = self.clock.frame(deadline).get();
             if timeout < first + range.end as u64 {
                 // Before the range's end, so it fits in `usize`.
                 let at = (timeout.saturating_sub(first) as usize).max(start);
                 self.render_span(start..at, context, feed);
-                if self.input.on_timeout(self.clock.instant(first + at as u64)) {
+                let now = self.clock.instant(Frame::new(first + at as u64));
+                if self.input.on_timeout(now) {
                     self.table.turn_voices_off(context);
+                    refresh(
+                        self.table.allocator(),
+                        &mut self.sounding,
+                        &mut self.stale,
+                        false,
+                    );
                 }
                 self.aim();
                 start = at;
@@ -753,6 +794,36 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
     }
 }
 
+/// Reads again what each channel that the allocator's last call changed does to its notes, or
+/// every channel for `all`, and marks it in `stale` for the next aim.
+fn refresh(
+    allocator: &VoiceAllocator,
+    sounding: &mut [Modulation; CHANNELS],
+    stale: &mut [bool; CHANNELS],
+    all: bool,
+) {
+    let changes = allocator.changes();
+    let universal = changes.general_midi.universal;
+    // These move every channel.
+    let all =
+        all || changes.general_midi.status || changes.zones || universal.master || universal.tuning;
+    for channel in MidiChannel::all() {
+        if all
+            || universal.base.channels.contains(channel)
+            || universal.routes.contains(channel)
+            || changes.reset.contains(channel)
+        {
+            sounding[channel.index()] = Modulation::from_channel(allocator, channel);
+            stale[channel.index()] = true;
+        }
+    }
+}
+
+/// What `read` gives of each channel, by channel number.
+fn every_channel<T>(read: impl Fn(MidiChannel) -> T) -> [T; CHANNELS] {
+    core::array::from_fn(|index| read(MidiChannel::masked(index as u8)))
+}
+
 /// Puts the tuning an instrument was built with, if any, in program 0 of bank 0 of `table`,
 /// which every channel then plays.
 fn store_tuning<V: NoteVoice>(table: &mut VoiceTable<V>, tuning: Option<KeyTable>) {
@@ -805,7 +876,7 @@ fn fade_out<F: Float, V: InstrumentVoice>(
     fade: &mut CutFade<F, PLANES>,
     note: &mut [Vec<F>; PLANES],
     sounding: &[Modulation; CHANNELS],
-    heard_as: &[ControllerState; CHANNELS],
+    heard_as: &[ChannelSettings; CHANNELS],
     played: &mut Played<V>,
     context: &V::Context,
     feed: &mut dyn VoiceFeed<V>,

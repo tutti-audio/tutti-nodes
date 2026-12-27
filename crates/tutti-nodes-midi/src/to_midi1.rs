@@ -5,8 +5,8 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
-use tutti_midi_effects::SentNotes;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
+use tutti_ump::sender::Record;
 use tutti_ump::translation::Translation;
 use tutti_ump::{Message, Ump, byte_stream};
 use tutti_units::Losses;
@@ -186,7 +186,7 @@ struct ToMidi1Processor {
     input: EventInput,
     output: EventOutput,
     extremes: Translation,
-    sent: SentNotes,
+    sent: Record,
     counters: ToMidi1Counters,
 }
 

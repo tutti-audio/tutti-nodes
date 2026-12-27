@@ -8,6 +8,7 @@ static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 mod edge;
 mod gm2;
 mod receive_no_alloc;
+mod room;
 mod support;
 mod table;
 mod universal;

@@ -2,34 +2,19 @@
 
 use core::ops::Range;
 
-use tutti_midi1::U7;
-use tutti_midi1::system::{Common, Message as System, MessageType};
-use tutti_music::SmpteFrameRate;
 use tutti_timeline::{Locates, Playback, RunCursor, Transport};
-use tutti_ump::{Group, Message, Ump, sysex7};
+use tutti_ump::{Group, Ump};
 use tutti_units::{Frame, Samples, Seconds};
-use tutti_universal_sysex::mtc::{self, TimeCode};
-use tutti_universal_sysex::sample_dump::{self, Handshake, HandshakeFlag};
-use tutti_universal_sysex::{Addressed, Recipient, Universal, universal};
+use tutti_universal_sysex::mtc::{Generator, TimeCode};
 
 use crate::step::MIN_STEP;
-
-/// The Quarter Frames of a time code frame (MIDI 1.0 Detailed Specification 4.2.1, "MIDI Time
-/// Code").
-const QUARTERS: f64 = 4.0;
-
-/// The Quarter Frames of a cycle, which states one time and takes two frames.
-const CYCLE: i64 = 8;
 
 /// The Full Messages and the NAK of a window, beside its Quarter Frames.
 const EXTRA_MESSAGES: u64 = 8;
 
-/// The part of a time code frame by which a time is read as on a boundary, so that the rounding
-/// of a sum of seconds does not move it past.
+/// The part of an audio frame by which a time is read as on it, so that the rounding of a
+/// difference of seconds does not move it past.
 const ON: f64 = 1e-6;
-
-/// The SysEx7 packets of a Full Message: its eight bytes, six to a packet.
-type Full = [Ump; 2];
 
 /// What an [`MtcOut`] could not send. The count saturates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,18 +23,6 @@ pub struct MtcCounts {
     ///
     /// A refused Full Message or NAK is sent again. A refused Quarter Frame is not.
     pub refused: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum State {
-    Stopped,
-    Playing {
-        /// The number of the next Quarter Frame, counted from `00:00:00:00`; `None` for the
-        /// first cycle boundary there is.
-        next: Option<i64>,
-        /// The time, in time code frames, of the frame after the last one processed.
-        expected: f64,
-    },
 }
 
 /// Sends the song's time to other devices as MIDI Time Code, so that they play or record in step.
@@ -136,26 +109,11 @@ enum State {
 /// ```
 #[derive(Debug)]
 pub struct MtcOut {
-    group: Group,
-    rate: mtc::Rate,
-    /// The frames from `00:00:00:00` to the time code at beat 0.
-    origin: f64,
+    generator: Generator,
     /// Where the transport jumps, span after span.
     jumps: RunCursor,
-    state: State,
     /// The count of locates of the transport last processed.
     locates: Option<Locates>,
-    /// The frame the receivers were last told of by a Full Message, or left at by a stop.
-    told: Option<i64>,
-    /// The second packet of a Full Message whose first went: nothing may come before it.
-    tail: Option<Ump>,
-    /// A NAK to send.
-    nak_due: bool,
-    /// A Full Message to send, none of it sent. A newer one takes its place.
-    full: Option<Full>,
-    /// A Quarter Frame went since the last NAK.
-    running: bool,
-    counts: MtcCounts,
 }
 
 impl MtcOut {
@@ -166,18 +124,9 @@ impl MtcOut {
     #[must_use]
     pub fn new(group: Group, origin: TimeCode) -> Self {
         Self {
-            group,
-            rate: origin.rate(),
-            origin: origin.timecode().frame_count() as f64,
+            generator: Generator::new(group, origin),
             jumps: RunCursor::default(),
-            state: State::Stopped,
             locates: None,
-            told: None,
-            tail: None,
-            nak_due: false,
-            full: None,
-            running: false,
-            counts: MtcCounts::default(),
         }
     }
 
@@ -235,7 +184,9 @@ impl MtcOut {
     /// ```
     #[must_use]
     pub fn counts(&self) -> MtcCounts {
-        self.counts
+        MtcCounts {
+            refused: self.generator.losses().refused,
+        }
     }
 
     /// Gives `emit` what ends what the receivers were told, and changes nothing.
@@ -256,15 +207,8 @@ impl MtcOut {
     /// MtcOut::new(Group::MIN, origin).final_messages(|_| ends += 1);
     /// assert_eq!(ends, 0); // the receivers were told nothing
     /// ```
-    pub fn final_messages(&self, mut emit: impl FnMut(Ump)) {
-        if let Some(tail) = self.tail {
-            emit(tail);
-        }
-        if (self.running || self.nak_due)
-            && let Some(nak) = self.nak()
-        {
-            emit(nak);
-        }
+    pub fn final_messages(&self, emit: impl FnMut(Ump)) {
+        self.generator.final_packets().for_each(emit);
     }
 
     /// Returns whether nothing is to be sent until `transport` changes.
@@ -291,12 +235,7 @@ impl MtcOut {
     /// ```
     #[must_use]
     pub fn is_idle(&self, transport: &Transport) -> bool {
-        matches!(transport.playback(), Playback::Stopped { .. })
-            && self.state == State::Stopped
-            && !self.running
-            && !self.nak_due
-            && self.tail.is_none()
-            && self.full.is_none()
+        matches!(transport.playback(), Playback::Stopped { .. }) && self.generator.is_idle()
     }
 
     /// Stops, for a sender that has no transport to follow for now.
@@ -324,11 +263,9 @@ impl MtcOut {
     /// assert_eq!(sent, 0); // nothing was running
     /// ```
     pub fn halt(&mut self, at: Frame, mut emit: impl FnMut(Frame, Ump) -> bool) {
-        self.stop();
         self.locates = None;
-        self.told = None;
-        self.full = None;
-        self.flush(at, &mut emit);
+        self.generator.halt();
+        self.send(|_| at, &mut emit);
     }
 
     /// Gives `emit` the messages of the frames of `span` under `transport`, in the order of their
@@ -350,211 +287,49 @@ impl MtcOut {
             .is_some_and(|seen| seen != locates);
         match transport.playback() {
             Playback::Stopped { beat } => {
-                let time = self.time(transport.tempo_map().seconds_at(beat));
-                let was_playing = self.state != State::Stopped;
-                self.stop();
+                let at = transport.tempo_map().seconds_at(beat);
                 if located {
-                    self.locate(time);
-                } else if was_playing {
-                    self.told = frame_of(time);
+                    self.generator.locate(at);
+                } else {
+                    self.generator.stop(at);
                 }
-                self.flush(span.start, &mut emit);
+                self.send(|_| span.start, &mut emit);
             }
-            Playback::Playing { .. } => self.play(transport, span, &mut emit),
+            Playback::Playing { .. } => {
+                for run in self.jumps.runs(transport, span) {
+                    let frames = run.frames();
+                    let (start, end) = (frames.start.get(), frames.end.get());
+                    let from = run.seconds_at(frames.start);
+                    let step = run.seconds_per_frame();
+                    if run.jumped() {
+                        self.generator.jump(from);
+                    }
+                    // To the last frame of the run, which the next run goes on from.
+                    let last = end.saturating_sub(start).saturating_sub(1) as f64;
+                    self.generator.play(from, from + step * last);
+                    let frame_of = |due: Seconds| {
+                        let after = ((due - from).get() / step.get()).max(0.0);
+                        // The first frame at or after it: the cast truncates.
+                        let whole = after as u64;
+                        let up = u64::from(whole as f64 + ON < after);
+                        Frame::new(start.saturating_add(whole + up))
+                    };
+                    self.send(frame_of, &mut emit);
+                }
+            }
         }
     }
 
-    fn play(
+    /// Gives `emit` what the generator has to send, each packet on the frame of its time.
+    fn send(
         &mut self,
-        transport: &Transport,
-        span: Range<Frame>,
+        frame_of: impl Fn(Seconds) -> Frame,
         emit: &mut dyn FnMut(Frame, Ump) -> bool,
     ) {
-        if self.state == State::Stopped && self.nak_due {
-            // The receivers were not told of the stop: to them time still runs.
-            self.nak_due = false;
-            self.running = true;
-        }
-        let ratio = frames_per_second(self.rate);
-        for run in self.jumps.runs(transport, span) {
-            let frames = run.frames();
-            let (start, end) = (frames.start.get(), frames.end.get());
-            let time = self.time(run.seconds_at(frames.start));
-            let step = run.seconds_per_frame().get() * ratio;
-            let mut next = match self.state {
-                State::Stopped => {
-                    if frame_of(time) != self.told {
-                        self.locate(time);
-                    }
-                    None
-                }
-                State::Playing { next, expected } => {
-                    if run.jumped() || (time - expected).abs() > 1.0 + ON {
-                        self.locate(time);
-                        None
-                    } else {
-                        next
-                    }
-                }
-            };
-            if self.flush(frames.start, emit) && step > 0.0 {
-                // Each pass is one Quarter Frame on, and they are frames apart.
-                let mut quarter = next.unwrap_or_else(|| boundary(time));
-                loop {
-                    let after = (quarter as f64 / QUARTERS - time) / step;
-                    // The first frame at or after it: the cast truncates, and a time a
-                    // millionth of a frame past one is on it.
-                    let whole = after.max(0.0) as u64;
-                    let at =
-                        start.saturating_add(whole + u64::from(whole as f64 + ON < after.max(0.0)));
-                    if at >= end {
-                        break;
-                    }
-                    self.quarter(Frame::new(at), quarter, emit);
-                    quarter += 1;
-                }
-                next = Some(quarter);
-            } else {
-                // What goes late starts on a boundary again.
-                next = None;
-            }
-            self.state = State::Playing {
-                next,
-                expected: time + step * end.saturating_sub(start) as f64,
-            };
-        }
-    }
-
-    /// The time code frames from `00:00:00:00` to the position `seconds` after beat 0.
-    fn time(&self, seconds: Seconds) -> f64 {
-        self.origin + seconds.get() * frames_per_second(self.rate)
-    }
-
-    fn stop(&mut self) {
-        self.state = State::Stopped;
-        if self.running {
-            self.running = false;
-            self.nak_due = true;
-        }
-    }
-
-    /// Makes the Full Message of `time` the one to send; none before `00:00:00:00`.
-    fn locate(&mut self, time: f64) {
-        self.told = frame_of(time);
-        self.full = self.told.and_then(|frame| self.full_message(frame));
-    }
-
-    /// Sends what is to be sent ahead of any Quarter Frame, and returns whether all of it went.
-    fn flush(&mut self, at: Frame, emit: &mut dyn FnMut(Frame, Ump) -> bool) -> bool {
-        if let Some(tail) = self.tail {
-            if !self.send(at, tail, emit) {
-                return false;
-            }
-            self.tail = None;
-        }
-        if self.nak_due {
-            if let Some(nak) = self.nak()
-                && !self.send(at, nak, emit)
-            {
-                return false;
-            }
-            self.nak_due = false;
-        }
-        if let Some([head, tail]) = self.full {
-            if !self.send(at, head, emit) {
-                return false;
-            }
-            self.full = None;
-            if !self.send(at, tail, emit) {
-                self.tail = Some(tail);
-                return false;
+        while let Some(due) = self.generator.poll() {
+            if !emit(frame_of(due.at), due.packet) {
+                self.generator.put_back(due);
             }
         }
-        true
     }
-
-    /// The Quarter Frame numbered `quarter`, 0 or more.
-    fn quarter(&mut self, at: Frame, quarter: i64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
-        let piece = quarter.rem_euclid(CYCLE);
-        let cycle = self
-            .time_code((quarter - piece) / QUARTERS as i64)
-            .quarter_frames();
-        let piece = MessageType::masked(piece as u8);
-        let message = System::Common(Common::QuarterFrame(cycle.frame(piece)));
-        if self.send(at, Ump::from(Message::System(self.group, message)), emit) {
-            self.running = true;
-        }
-    }
-
-    /// The time code `frame` frames after `00:00:00:00`, 0 or more; its hours wrap at 24.
-    fn time_code(&self, frame: i64) -> TimeCode {
-        TimeCode::from_frame_count(frame.unsigned_abs(), self.rate)
-    }
-
-    /// The packets of the Full Message of `frame`, to all devices.
-    fn full_message(&self, frame: i64) -> Option<Full> {
-        let message = mtc::Message::FullMessage(self.time_code(frame));
-        let message = universal::RealTime::MidiTimeCode(message);
-        let mut packets = self.packets(Universal::RealTime(message));
-        Some([packets.next()?, packets.next()?])
-    }
-
-    /// The NAK, one packet: its payload is four bytes.
-    fn nak(&self) -> Option<Ump> {
-        let handshake = Handshake {
-            flag: HandshakeFlag::Nak,
-            packet: U7::MIN,
-        };
-        let message = sample_dump::Message::Handshake(handshake);
-        let message = universal::NonRealTime::SampleDump(message);
-        self.packets(Universal::NonRealTime(message)).next()
-    }
-
-    /// The SysEx7 packets of `message` to all devices.
-    fn packets(&self, message: Universal) -> impl Iterator<Item = Ump> {
-        let message = Addressed {
-            device_id: Recipient::AllCall,
-            message,
-        };
-        let payload = message.payload();
-        let mut packets = [None; 3];
-        let read = sysex7::Payload::from(payload.as_slice());
-        for (place, packet) in packets
-            .iter_mut()
-            .zip(sysex7::Packets::from_payload(self.group, read))
-        {
-            *place = Some(packet);
-        }
-        packets.into_iter().flatten()
-    }
-
-    fn send(&mut self, at: Frame, packet: Ump, emit: &mut dyn FnMut(Frame, Ump) -> bool) -> bool {
-        let taken = emit(at, packet);
-        if !taken {
-            self.counts.refused = self.counts.refused.saturating_add(1);
-        }
-        taken
-    }
-}
-
-/// The time code frames of a second.
-fn frames_per_second(rate: mtc::Rate) -> f64 {
-    let (frames, seconds) = SmpteFrameRate::from(rate).ratio();
-    frames as f64 / seconds as f64
-}
-
-/// The frame `time` is in, or `None` before `00:00:00:00`.
-fn frame_of(time: f64) -> Option<i64> {
-    let time = time + ON;
-    // The cast truncates, which is the floor of a number of 0 or more.
-    (time >= 0.0).then_some(time as i64)
-}
-
-/// The first Quarter Frame at or after `time` that starts a cycle, `00:00:00:00` at the
-/// earliest.
-fn boundary(time: f64) -> i64 {
-    let quarters = (time - ON).max(0.0) * QUARTERS;
-    let whole = quarters as i64;
-    let first = whole + i64::from((whole as f64) < quarters);
-    (first + CYCLE - 1) / CYCLE * CYCLE
 }

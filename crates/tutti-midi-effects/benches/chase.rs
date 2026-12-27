@@ -1,26 +1,26 @@
 //! The longest [`ClipPlayer::process`] call of a jump back to near the end of a clip that was
 //! played through, in blocks of 256 frames to an output that takes 1 024 packets a block: of a
 //! common clip (16 Channels with a General MIDI status and no tunings), of 60 000 events over 16
-//! Groups, and of 127 tuning programs with every key retuned, whose chase is some 17 000
-//! packets. And the time of the one piece of a chase that is not split, every setting that is no
-//! tuning program, of a receiver with every controller of 16 Channels set.
+//! Groups, and of 127 tuning programs with every key retuned. And a whole paced walk of the
+//! receiver a player reads by, with every setting of 16 Channels away from where it starts, and
+//! the walk that returns those to the start before it goes on.
 //!
 //! Which call that is is found by timing each call of the jump 20 times and taking the least
 //! time of each; the figure is that call's, timed alone.
 //!
-//! On a 32-thread x86-64 Linux machine that had other work, a call takes about 0.1 ms for the
-//! common clip, 0.8 ms for the 16 Groups and 0.2 ms for the tuning programs, against the
-//! 5.3 ms a block of 256 frames lasts at 48 kHz. A call writes 4 096 packets of the tuning
-//! programs' returns and chase and the rest of one program. The Settings piece, 1 846 packets,
-//! takes 80 µs; with every setting a receiver keeps, the Key-Based Instrument Controls of every
-//! key among them, it is some 10 200 packets and takes 0.4 ms.
+//! On a 32-thread x86-64 Linux machine that had other work, a call takes about 0.06 ms for the
+//! common clip, 0.6 ms for the 16 Groups and 0.7 ms for the tuning programs, against the
+//! 5.3 ms a block of 256 frames lasts at 48 kHz. Each paced walk is some 1 850 packets in one
+//! call, and takes 0.75 ms with the return to the start or without it.
 
 use std::hint::black_box;
 use std::num::NonZeroUsize;
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use criterion::{Criterion, criterion_group, criterion_main};
-use tutti_general_midi::receiver::{Config, Piece, Receiver};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use tutti_general_midi::mpe::{ChaseCursor, Checkpoint, Receiver};
+use tutti_general_midi::receiver::{Config, GeneralMidi, Level2, Modes};
 use tutti_midi_effects::tutti_midi_file::clip::Timeline;
 use tutti_midi_effects::tutti_timeline::{Command, Machine, Playback, Transport};
 use tutti_midi_effects::{ClipPlayer, ClipTimeline};
@@ -245,12 +245,32 @@ fn chase(c: &mut Criterion) {
     group.finish();
 }
 
-/// A receiver with every setting of the Settings piece away from where it starts: every
-/// controller and registered parameter of 16 Channels, their pressure and bend, and a Scale/Octave
-/// Tuning of them all.
+/// The configuration of the receiver a player reads its chases by.
+fn config() -> Config {
+    let level = Level2::new().with_recommended_ignores(false);
+    Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT)
+        .with_modes(Modes::GeneralMidi(GeneralMidi::Level2(level)))
+        .with_nrpn()
+}
+
+/// The System Exclusive message `payload` as the receiver reads it.
+fn heard(payload: &[u8]) -> universal::Received {
+    let payload = sysex7::Payload::try_from(payload).expect("a payload");
+    let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
+    sysex7::Packets::from_payload(Group::MIN, payload)
+        .filter_map(|packet| reader.push(packet))
+        .last()
+        .expect("a message")
+}
+
+/// A receiver with its settings away from where they start: General MIDI 2 System On, every
+/// controller and registered parameter of 16 Channels, their pressure and bend, and a
+/// Scale/Octave Tuning of them all.
 fn set_up() -> Box<Receiver<u32>> {
-    let config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT);
-    let mut receiver = Box::new(Receiver::<u32>::new(Group::MIN, config));
+    let mut receiver = Box::new(Receiver::<u32>::new(Group::MIN, config()));
+    if let universal::Received::Message(on) = heard(&[0x7E, 0x7F, 0x09, 0x03]) {
+        receiver.receive_universal(on);
+    }
     let mut told = |packet: Ump| {
         if let Ok(Message::Midi1ChannelVoice(address, voice)) = packet.decode()
             && let Some(voice) = receiver.translate(address.channel, voice)
@@ -279,31 +299,67 @@ fn set_up() -> Box<Receiver<u32>> {
     // Every Channel, 12 offsets of one byte.
     let mut payload = vec![0x7F, 0x7F, 0x08, 0x08, 0x03, 0x7F, 0x7F];
     payload.extend([0x41; 12]);
-    let payload = sysex7::Payload::try_from(payload.as_slice()).expect("a payload");
-    let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
-    for packet in sysex7::Packets::from_payload(Group::MIN, payload) {
-        if let Some(universal::Received::Message(heard)) = reader.push(packet) {
-            receiver.receive_universal(heard);
-        }
+    if let universal::Received::Message(tuning) = heard(&payload) {
+        receiver.receive_universal(tuning);
     }
     receiver
 }
 
-fn settings(c: &mut Criterion) {
-    let receiver = set_up();
-    let mut packets = 0;
-    receiver.chase_piece(Piece::Settings, |_| packets += 1);
-    c.bench_function(
-        &format!("the Settings piece, {packets} packets"),
-        |bencher| {
-            bencher.iter(|| {
-                receiver.chase_piece(black_box(Piece::Settings), |packet| {
-                    black_box(packet);
-                });
-            });
-        },
-    );
+/// Walks `told` towards `source` in calls of 4 096 packets; how long each took and what it
+/// wrote.
+fn walk(source: &Receiver<u32>, told: &mut Checkpoint) -> Vec<(Duration, usize)> {
+    let mut cursor = ChaseCursor::default();
+    let mut calls = Vec::new();
+    loop {
+        let mut written = 0;
+        let start = Instant::now();
+        let flow = source
+            .chase_paced(told, &mut cursor, |packet| {
+                black_box(packet);
+                written += 1;
+                if written == 4_096 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .expect("the same room");
+        calls.push((start.elapsed(), written));
+        if flow.is_continue() {
+            return calls;
+        }
+    }
 }
 
-criterion_group!(benches, chase, settings);
+/// The paced calls of a walk: to a source with everything set, over a fresh record; and to a
+/// source that was told no System On, over a record that was told one and all of it, so the
+/// return to the start goes first.
+fn paced(c: &mut Criterion) {
+    let set = set_up();
+    let fresh = Box::new(Receiver::<u32>::new(Group::MIN, config()));
+    let nothing = Box::new(Checkpoint::new(config()));
+    let mut had = nothing.clone();
+    walk(&set, &mut had);
+    let cases = [
+        ("every setting", &set, &nothing),
+        ("a return to the start first", &fresh, &had),
+    ];
+    for (name, source, record) in cases {
+        let calls = walk(source, &mut record.clone());
+        let written: usize = calls.iter().map(|call| call.1).sum();
+        let name = format!(
+            "a paced walk, {name}, {written} packets in {} calls",
+            calls.len()
+        );
+        c.bench_function(&name, |bencher| {
+            bencher.iter_batched(
+                || record.clone(),
+                |mut told| walk(source, &mut told),
+                BatchSize::SmallInput,
+            );
+        });
+    }
+}
+
+criterion_group!(benches, chase, paced);
 criterion_main!(benches);

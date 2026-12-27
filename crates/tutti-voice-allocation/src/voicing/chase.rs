@@ -1,5 +1,7 @@
 //! The messages that bring another receiver to this one's state, and the translation of MIDI 1.0.
 
+use core::ops::ControlFlow;
+
 use super::*;
 
 impl<L: Layout> VoiceAllocator<L> {
@@ -44,20 +46,16 @@ impl<L: Layout> VoiceAllocator<L> {
     /// let allocator = VoiceAllocator::new(VoiceConfig::default());
     /// let mut packets = 0;
     /// allocator.chase(Group::MIN, |_packet| packets += 1);
-    /// assert!(packets <= VoiceAllocator::chase_messages(Capacity::DEFAULT));
+    /// assert!(packets <= VoiceAllocator::chase_messages(VoiceConfig::default()));
     /// ```
     pub fn chase(&self, group: Group, mut emit: impl FnMut(Ump)) {
-        self.receiver.chase(|ump| match ump.decode() {
-            Ok(Message::Midi2ChannelVoice(address, voice)) => {
-                let address = Address {
-                    group,
-                    channel: address.channel,
-                };
-                emit(Message::Midi2ChannelVoice(address, voice).into());
-            }
-            Ok(Message::SysEx7(_, packet)) => emit(Message::SysEx7(group, packet).into()),
-            // The receiver writes no other kind.
-            _ => {}
+        let mut told = Checkpoint::new(self.receiver.general_midi().config())
+            .with_initialized_layout(self.layout_at_power_up);
+        let mut cursor = ChaseCursor::default().with_group(group);
+        // The record has this receiver's room, and the walk breaks nowhere.
+        let _ = self.receiver.chase_paced(&mut told, &mut cursor, |packet| {
+            emit(packet);
+            ControlFlow::Continue(())
         });
     }
 

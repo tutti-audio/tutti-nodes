@@ -8,7 +8,7 @@ use tutti_midi1::system;
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, Normalized};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, Losses, Normalized};
 
 use crate::common::{control, midi2, off, on};
 use crate::player::*;
@@ -443,7 +443,7 @@ fn a_key_past_the_capacity_takes_the_oldest_and_is_counted() {
     let events = chord(&[60, 62, 64]);
     let out = render(&mut repeat, &Timing::Rate(100.0), &events, 100);
     assert_eq!(ons(&out), [(0, 62), (0, 64)]);
-    assert_eq!(repeat.counts().refused_notes, 1);
+    assert_eq!(repeat.counts().refused_notes, Losses::evicted(1));
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn a_refused_note_off_is_sent_by_the_next_span() {
     // The gate ends at frame 24 000, where the output takes nothing.
     arp.begin(Frame::new(64)..Frame::new(30_000), timing, |_, _| true);
     arp.advance(Frame::new(30_000), timing, |_, _| false);
-    assert_eq!(arp.counts().late_note_offs, 1);
+    assert_eq!(arp.counts().late_note_offs, Losses::late(1));
     assert!(!arp.is_idle(timing));
     let mut out = Vec::new();
     arp.begin(Frame::new(30_000)..Frame::new(30_064), timing, |at, p| {

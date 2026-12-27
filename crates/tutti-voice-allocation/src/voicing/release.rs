@@ -17,11 +17,12 @@ impl<L: Layout> VoiceAllocator<L> {
             keys.next_back().map(|down| down.id)
         });
         for i in 0..self.received.len() {
-            let Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
-                ump_receiver::Event::Note(event),
-            ))) = self.received[i]
-            else {
-                continue;
+            let event = match self.received[i] {
+                Event::Note(event) => event,
+                event => {
+                    self.carry(event);
+                    continue;
+                }
             };
             match event {
                 channel_notes::Event::Start(back) => self.return_to(back, None, patch, levels),
@@ -37,10 +38,10 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Carries out what the receiver says of a note that already sounds.
-    pub(super) fn gate_event(&mut self, event: channel_notes::Event<NoteId, NoteData>) {
+    pub(super) fn gate_event(&mut self, event: NoteRule) {
         match event {
-            channel_notes::Event::Release { id, velocity } => {
-                let velocity = velocity.map_or(Velocity::CENTER, |data| data.velocity);
+            channel_notes::Event::Release { id, data } => {
+                let velocity = data.map_or(Velocity::CENTER, |data| data.velocity);
                 let release_number = self.take_release_number();
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];

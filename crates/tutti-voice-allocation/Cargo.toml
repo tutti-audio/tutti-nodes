@@ -25,12 +25,13 @@ serde = [
 ]
 
 [dependencies]
-tutti-ump = { workspace = true, features = ["receiver"] }
+tutti-ump = { workspace = true }
+tutti-midi-receiver = { workspace = true }
 tutti-midi1 = { workspace = true, features = ["receiver"] }
 tutti-midi-set = { workspace = true }
 tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 tutti-general-midi = { workspace = true, features = ["mpe"] }
-tutti-mpe = { workspace = true }
+tutti-mpe = { workspace = true, features = ["layout"] }
 tutti-units = { workspace = true }
 serde = { workspace = true, optional = true }
 

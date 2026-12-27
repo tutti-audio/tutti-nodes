@@ -7,7 +7,7 @@ use tutti_midi1::system::{Common, Message as System, RealTime};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, Bpm, Frame, Samples};
+use tutti_units::{Beat, Bpm, Frame, Losses, Samples};
 
 use crate::player::*;
 
@@ -189,7 +189,7 @@ fn a_position_past_the_last_pointer_is_counted_and_sends_nothing() {
     let mut clock = ClockOut::new(Group::MIN);
     let out = render(&mut clock, &[(0, from_beat(4_096.0))], 0, 48_000, BLOCK);
     assert_eq!(out, []);
-    assert_eq!(clock.counts().unplaced, 1);
+    assert_eq!(clock.counts().unplaced, Losses::refused(1));
     // The last pointer itself is sent.
     let out = once(from_beat(4_095.75), 100);
     assert_eq!(out[0], (0, Sent::Pointer(16_383)));
@@ -371,7 +371,7 @@ fn a_receiver_is_right_a_beat_after_a_clock_the_output_refused() {
     let out = render_taking(&mut clock, &transports, 0, 80_000, BLOCK, |at, _| {
         at != 10_000
     });
-    assert_eq!(clock.counts().refused, 1);
+    assert_eq!(clock.counts().refused, Losses::refused(1));
     assert_eq!(stops(&out), [24_000]);
     follows(&out, &transports[0].1, 24_000);
 }
@@ -465,7 +465,7 @@ fn a_refused_stop_is_sent_again_before_anything_else() {
     render(&mut clock, &[(0, rolling())], 0, 512, BLOCK);
     let halted = stopped(tempo(120.0), MeterMap::default());
     clock.process(&halted, Frame::new(512)..Frame::new(768), |_, _| false);
-    assert_eq!(clock.counts().refused, 1);
+    assert_eq!(clock.counts().refused, Losses::refused(1));
     assert!(!clock.is_idle(&halted));
     let out = render(&mut clock, &[(0, halted.clone())], 768, 1_024, BLOCK);
     assert_eq!(out, [(768, Sent::Stop)]);

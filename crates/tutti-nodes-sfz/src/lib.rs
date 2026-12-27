@@ -198,6 +198,7 @@ compile_error!(
 
 mod bus;
 mod channel;
+mod device;
 mod effects;
 mod feeder;
 mod load;
@@ -206,7 +207,6 @@ mod pool;
 mod processor;
 mod room;
 mod stream;
-mod tuning;
 mod version;
 
 pub use effects::{EffectBus, EffectPlan};

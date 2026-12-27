@@ -78,12 +78,6 @@ impl GlidingPitch {
         self.restart_glide();
     }
 
-    /// Drops the per-note pitch.
-    pub(crate) fn clear_pitch(&mut self) {
-        self.note.clear_pitch();
-        self.restart_glide();
-    }
-
     /// The note's pitch where its glide ends.
     pub(crate) fn pitch(&self) -> f64 {
         self.note.pitch().get()

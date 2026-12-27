@@ -237,8 +237,17 @@ pub enum VoiceCommand {
         /// Which controller, and its value.
         control: NoteControl,
     },
-    /// Returns a voice's per-note controllers to their defaults (M2-104 section 7.4.5).
-    ResetControls(VoiceId),
+    /// Takes a value of its own from a note, such as at a Per-Note Management reset.
+    ///
+    /// `control` is what stands in its place: a pitch of its key, no pressure, a centred knob. A
+    /// voice plays it as it plays a [`Control`](Self::Control); what only shows what a note was
+    /// told shows nothing for it.
+    Cleared {
+        /// The voice.
+        id: VoiceId,
+        /// Which controller, and what stands in its place.
+        control: NoteControl,
+    },
     /// Changes the tuning of a voice that is already sounding.
     ///
     /// A real-time tuning message, or a change of tuning program or bank, sends this. It moves the

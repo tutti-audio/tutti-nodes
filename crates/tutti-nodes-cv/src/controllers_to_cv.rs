@@ -5,16 +5,16 @@ use tutti_general_midi::pan;
 use tutti_graph_node::{
     AudioOutput, Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
+use tutti_midi_receiver::{ChannelItem, ChannelValue};
 use tutti_nodes_control::Ports;
 use tutti_nodes_idle::Idle;
 use tutti_ump::Group;
-use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi1::control_change::{ChannelState, ControllerNumber, StateValue};
-use tutti_ump::midi2::{ChannelVoice, ControlValue, RegisteredPerNoteController};
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController};
 use tutti_ump::translation::is_ignored_by_midi2_receivers;
 use tutti_units::{Normalized, RoundFrom, Tail};
-use tutti_voice_allocation::{DeviceId, Mode, NoteControl};
+use tutti_voice_allocation::{Changes, ChannelSettings, DeviceId, Mode, NoteControl};
 
 use crate::voice::{Expression, Filter, Heard, Voice, events_at};
 
@@ -220,16 +220,17 @@ impl ControllersToCv {
     }
 }
 
-/// The value of `signal` in a channel's state, for the signals the state keeps.
-fn kept(signal: Signal, state: &ControllerState) -> Option<f64> {
+/// The value of `signal` in a channel's settings, for the signals that have a default of their
+/// own.
+fn kept(signal: Signal, settings: &ChannelSettings) -> Option<f64> {
     match signal {
-        Signal::Controller(ControllerNumber::MODULATION_WHEEL) => Some(state.modulation().get()),
-        Signal::Controller(ControllerNumber::CHANNEL_VOLUME) => Some(state.volume().get()),
-        Signal::Controller(ControllerNumber::EXPRESSION) => Some(state.expression().get()),
+        Signal::Controller(ControllerNumber::MODULATION_WHEEL) => Some(settings.modulation().get()),
+        Signal::Controller(ControllerNumber::CHANNEL_VOLUME) => Some(settings.volume().get()),
+        Signal::Controller(ControllerNumber::EXPRESSION) => Some(settings.expression().get()),
         Signal::Controller(ControllerNumber::PAN) => {
-            Some(pan::stereo_position_from_steps(state.pan_steps()).get())
+            Some(pan::stereo_position_from_steps(settings.pan_steps()).get())
         }
-        Signal::ChannelPressure => Some(state.pressure().get()),
+        Signal::ChannelPressure => Some(settings.pressure().get()),
         _ => None,
     }
 }
@@ -238,63 +239,52 @@ pub(crate) fn fraction(value: ControlValue) -> f64 {
     Normalized::round_from(value).get()
 }
 
-/// The value Reset All Controllers gives controller `number`, if RP-015 names it.
-fn reset_value(number: ControllerNumber) -> Option<f64> {
-    ChannelState::RESET_ALL_CONTROLLERS
+/// The value a new node gives `signal`, in a channel whose settings are `settings`.
+fn initial(signal: Signal, settings: &ChannelSettings) -> f64 {
+    kept(signal, settings).unwrap_or(0.0)
+}
+
+/// Whether `changes` moved [`Signal::PitchBend`] to the pitch of `channel`, the last message's.
+fn bends(changes: &Changes, channel: MidiChannel) -> bool {
+    let items = changes.general_midi.universal.base.items;
+    changes.reset.contains(channel)
+        || [
+            ChannelValue::PitchBend,
+            ChannelValue::PitchBendSensitivity,
+            ChannelValue::FineTuning,
+            ChannelValue::CoarseTuning,
+        ]
         .into_iter()
-        .find_map(|state| match state.reset_value() {
-            Some(StateValue::Controller { controller, value }) if controller == number => {
-                Some(fraction(ControlValue::from(value)))
-            }
-            _ => None,
-        })
+        .any(|value| items.contains(ChannelItem::Value(value)))
 }
 
-/// The value a new node gives `signal`, in a channel whose state is `state`.
-fn initial(signal: Signal, state: &ControllerState) -> f64 {
-    kept(signal, state).unwrap_or(0.0)
-}
-
-/// Whether a channel voice message moves [`Signal::PitchBend`] to its channel's pitch.
-fn bends(message: ChannelVoice) -> bool {
-    match message {
-        ChannelVoice::PitchBend(_)
-        | ChannelVoice::RegisteredController { .. }
-        | ChannelVoice::RelativeRegisteredController { .. } => true,
-        ChannelVoice::ControlChange { controller, .. } => {
-            controller == ControllerNumber::RESET_ALL_CONTROLLERS
+/// The value `signal` takes from the last message, of `channel`, `None` if the message did not
+/// move it or it is the pitch bend ([`bends`]).
+fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
+    let changes = voice.changes();
+    let told = changes.general_midi.universal.base;
+    let moved = match signal {
+        Signal::Controller(number) => {
+            told.controllers.contains(number)
+                || number
+                    .lsb()
+                    .is_some_and(|lsb| told.controllers.contains(lsb))
         }
-        _ => false,
-    }
-}
-
-/// The value `signal` takes from a channel voice message, `None` if the message does not move it
-/// or it is the pitch bend ([`bends`]).
-/// `state` is the message's channel's, after it.
-fn moved(signal: Signal, message: ChannelVoice, state: &ControllerState) -> Option<f64> {
-    let reset = matches!(
-        message,
-        ChannelVoice::ControlChange { controller, .. }
-            if controller == ControllerNumber::RESET_ALL_CONTROLLERS
-    );
-    match signal {
-        Signal::Controller(number) => match (kept(signal, state), message) {
-            (Some(now), ChannelVoice::ControlChange { controller, .. }) => {
-                (reset || controller == number || number.lsb() == Some(controller)).then_some(now)
-            }
-            (None, ChannelVoice::ControlChange { controller, value }) if controller == number => {
-                Some(fraction(value))
-            }
-            (None, _) if reset => reset_value(number),
-            _ => None,
-        },
-        Signal::ChannelPressure => kept(signal, state)
-            .filter(|_| reset || matches!(message, ChannelVoice::ChannelPressure(_))),
+        Signal::ChannelPressure => told
+            .items
+            .contains(ChannelItem::Value(ChannelValue::Pressure)),
         Signal::PitchBend
         | Signal::NotePressure
         | Signal::NoteController(_)
-        | Signal::NoteAssignable(_) => None,
+        | Signal::NoteAssignable(_) => false,
+    };
+    if !moved && !changes.reset.contains(channel) {
+        return None;
     }
+    kept(signal, voice.channel(channel)).or_else(|| match signal {
+        Signal::Controller(number) => Some(fraction(voice.acting_controller(channel, number))),
+        _ => None,
+    })
 }
 
 /// One output and where it stands.
@@ -314,14 +304,12 @@ impl Output {
     /// node's values are of. A per-note signal is moved by [`express`](Self::express).
     fn follow(&mut self, heard: Heard, voice: &Voice, start: MidiChannel) {
         match heard {
-            Heard::Message {
-                channel, message, ..
-            } => {
+            Heard::Message { channel, .. } => {
                 if self.signal == Signal::PitchBend {
-                    if bends(message) {
+                    if bends(&voice.changes(), channel) {
                         self.channel = channel;
                     }
-                } else if let Some(value) = moved(self.signal, message, voice.channel(channel)) {
+                } else if let Some(value) = moved(self.signal, voice, channel) {
                     self.value = value;
                 }
             }
@@ -363,6 +351,21 @@ impl Output {
                 }
                 _ => {}
             },
+            Expression::Unset(control) => {
+                let of_this = match (self.signal, control) {
+                    (Signal::NotePressure, NoteControl::Pressure(_)) => true,
+                    (Signal::NoteController(own), NoteControl::Registered(number, _)) => {
+                        own == number
+                    }
+                    (Signal::NoteAssignable(own), NoteControl::Assignable(index, _)) => {
+                        own == index
+                    }
+                    _ => false,
+                };
+                if of_this {
+                    self.value = 0.0;
+                }
+            }
         }
     }
 }
@@ -377,14 +380,13 @@ impl<F: Float> Node<F> for ControllersToCv {
         // The per-note signals follow one note, the latest, which mono and legato agree on.
         let voice = Voice::new(Mode::Mono, self.filter, cx.config().sample_rate());
         let channel = self.filter.channel.unwrap_or(MidiChannel::MIN);
-        let start = voice.channel(channel);
         let outputs = self
             .signals
             .iter()
             .map(|&signal| Output {
                 signal,
                 port: ports.audio_output(ChannelMap::MONO),
-                value: initial(signal, start),
+                value: initial(signal, voice.channel(channel)),
                 channel,
                 zero: true,
             })

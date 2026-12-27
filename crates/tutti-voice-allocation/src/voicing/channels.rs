@@ -92,9 +92,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// ```
     #[must_use]
     pub fn controller_destinations(&self, channel: MidiChannel) -> Routing {
-        self.receiver
-            .general_midi()
-            .controller_destinations(channel)
+        self.universal().controller_destinations(channel)
     }
 
     /// Returns what Key-Based Instrument Control set for `key` of `channel`.
@@ -167,18 +165,6 @@ impl<L: Layout> VoiceAllocator<L> {
         self.receiver.general_midi().ignores(channel, message)
     }
 
-    /// Returns the [`ControllerState`] of all 16 channels, by channel number.
-    ///
-    /// See [`channel`](Self::channel) for one of them.
-    #[must_use]
-    pub fn channels(&self) -> [ControllerState; CHANNELS] {
-        let mut channels = [*self.channel(MidiChannel::MIN); CHANNELS];
-        for channel in MidiChannel::all() {
-            channels[channel.index()] = *self.channel(channel);
-        }
-        channels
-    }
-
     /// Returns what `channel` has been told apart from its notes.
     ///
     /// That is its controllers, pressure, pitch wheel and tuning. Read the ones you apply, such as
@@ -206,8 +192,33 @@ impl<L: Layout> VoiceAllocator<L> {
     /// assert_eq!(allocator.channel(MidiChannel::MIN).controller(volume), ControlValue::MAX);
     /// ```
     #[must_use]
-    pub fn channel(&self, channel: MidiChannel) -> &ControllerState {
+    pub fn channel(&self, channel: MidiChannel) -> &ChannelSettings {
         self.channel_voice().channel(channel)
+    }
+
+    /// Returns the value `controller` of `channel` acts at: the one the channel has, but for a
+    /// controller that a Controller Destination Setting routes, and its LSB, which do the work of
+    /// their destinations alone (General MIDI 2 section 4.6.2) and so act at the channel's start
+    /// for their own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi1::{MidiChannel, control_change::ControllerNumber};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig};
+    ///
+    /// let allocator = VoiceAllocator::new(VoiceConfig::default());
+    /// let volume = ControllerNumber::CHANNEL_VOLUME;
+    /// let start = allocator.channel(MidiChannel::MIN).controller(volume);
+    /// assert_eq!(allocator.acting_controller(MidiChannel::MIN, volume), start);
+    /// ```
+    #[must_use]
+    pub fn acting_controller(
+        &self,
+        channel: MidiChannel,
+        controller: tutti_midi1::control_change::ControllerNumber,
+    ) -> tutti_ump::midi2::ControlValue {
+        self.universal().acting_controller(channel, controller)
     }
 
     /// Returns what keeps the voice `id` sounding, such as its key or a pedal.

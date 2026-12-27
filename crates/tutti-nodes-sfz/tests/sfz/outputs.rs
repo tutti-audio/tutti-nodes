@@ -2,8 +2,6 @@
 //! Master Balance.
 
 use tutti_nodes_sfz::{MAX_LEVEL, Outputs, SfzConfig};
-use tutti_ump::midi1::system::{self, RealTime};
-use tutti_ump::{Group, Message};
 use tutti_units::Amplitude;
 use tutti_universal_sysex::DeviceId;
 
@@ -208,33 +206,29 @@ fn master_balance_takes_from_the_far_side() {
 
 #[test]
 fn a_reset_puts_master_volume_and_balance_back() {
-    let reset = system::Message::RealTime(RealTime::Reset);
-    let reset = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, reset).into());
-    let general_midi_on = sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
-    for message in [vec![reset], general_midi_on] {
-        let mut rig = Rig::new(SENDING, outputs(2));
-        let mut events = volume(0, 0x1000);
-        events.extend(balance(0, 0));
-        rig.play(10, &events);
-        rig.play(10, &message);
-        sends_at(&rig.buses(10, &[on(0, 60)]), 9, 1.0);
-    }
+    let mut rig = Rig::new(SENDING, outputs(2));
+    let mut events = volume(0, 0x1000);
+    events.extend(balance(0, 0));
+    rig.play(10, &events);
+    rig.play(10, &[system_reset(0)]);
+    sends_at(&rig.buses(10, &[on(0, 60)]), 9, 1.0);
 }
 
-/// A device keeps the volume sent to all devices apart from the one sent to its own number, which
-/// is its knob's: a General MIDI reset returns only the first (MIDI 1.0 p.57).
+/// A System Reset returns the device to its power-up condition (MIDI 1.0 p.33 item 7), where a
+/// device with no knob is at full volume (p.57): the volume sent to its own number returns with
+/// the one sent to all devices. A General MIDI System On leaves both, since the node is no
+/// General MIDI device.
 #[test]
-fn a_reset_leaves_the_master_volume_of_this_devices_own_number() {
-    let reset = system::Message::RealTime(RealTime::Reset);
-    let reset = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, reset).into());
+fn a_system_reset_returns_the_master_volume_of_every_device_number() {
     let general_midi_on = sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
     let own = DeviceId::DEFAULT.get();
-    for message in [vec![reset], general_midi_on] {
+    let both = square(0x2000) * square(0x1000);
+    for (message, wanted) in [(vec![system_reset(0)], 1.0), (general_midi_on, both)] {
         let mut rig = Rig::new(SENDING, outputs(2));
         let mut events = sysex(0, &[0xF0, 0x7F, own, 0x04, 0x01, 0x00, 0x40, 0xF7]);
         events.extend(volume(0, 0x1000));
         rig.play(10, &events);
         rig.play(10, &message);
-        sends_at(&rig.buses(10, &[on(0, 60)]), 9, square(0x2000));
+        sends_at(&rig.buses(10, &[on(0, 60)]), 9, wanted);
     }
 }

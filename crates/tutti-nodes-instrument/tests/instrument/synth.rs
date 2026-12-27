@@ -9,7 +9,7 @@ use tutti_nodes_instrument::{
     DAMP_TIME, Instrument, InstrumentVoice, MelodicPatch, Modulation, SynthControls, SynthVoice,
 };
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi2::{Pitch, Velocity};
+use tutti_ump::midi2::Velocity;
 use tutti_units::{Hz, Normalized, Seconds, Semitones};
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice, Patch, VoiceSpec};
 
@@ -74,11 +74,17 @@ fn a_note_sounds_at_its_keys_frequency_moved_by_tuning_bend_and_per_note_pitch()
         pitch_of(&a4, 0.0, |v| v.tune(Semitones::new(0.5))),
         equal(69.5),
     );
-    let told = |v: &mut SynthVoice| v.control(NoteControl::Pitch(Pitch::from(note_number(76))));
+    let at = |number: f64| NoteControl::Pitch {
+        key: Semitones::new(number),
+        per_note_bend: Semitones::new(0.0),
+    };
+    let told = |v: &mut SynthVoice| v.control(at(76.0));
     close(pitch_of(&a4, 0.0, told), equal(76.0));
+    // A note that loses its own pitch is told its key's.
+    let cleared = at(69.0);
     let reset = |v: &mut SynthVoice| {
         told(v);
-        v.reset_controls();
+        v.control(cleared);
     };
     close(pitch_of(&a4, 0.0, reset), 440.0);
 }
@@ -296,7 +302,10 @@ fn a_started_voice_keeps_nothing_of_the_note_before() {
     fresh.start(&start, &());
     let (mut used, _) = voice(1_000.0);
     used.start(&note(50, Velocity::CENTER, None), &());
-    used.control(NoteControl::Pitch(Pitch::from(note_number(80))));
+    used.control(NoteControl::Pitch {
+        key: Semitones::new(80.0),
+        per_note_bend: Semitones::new(0.0),
+    });
     let _ = rendered(&mut used, 1.0, 1_001);
     used.start(&start, &());
     assert_eq!(
@@ -467,7 +476,10 @@ fn a_glide_to_a_told_pitch_starts_at_its_source() {
         from_tune: Semitones::new(0.0),
         time: Seconds::new(2.0),
     };
-    let told_pitch = NoteControl::Pitch(Pitch::from(note_number(72)));
+    let told_pitch = NoteControl::Pitch {
+        key: Semitones::new(72.0),
+        per_note_bend: Semitones::new(0.0),
+    };
     // The first 0.1 s, in which the glide goes 0.75 of its 15 semitones, half at the middle.
     let from_the_source = |voice: &mut SynthVoice| {
         let heard = frequency(&rendered(voice, 0.0, 4_800));

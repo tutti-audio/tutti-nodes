@@ -6,12 +6,12 @@ use core::ops::Range;
 use tutti_midi1::system;
 use tutti_timeline::{Playback, Transport};
 use tutti_ump::{Address, Message, Ump};
-use tutti_units::{BeatDuration, Frame, Gain, Normalized, SampleRate, Seconds};
+use tutti_units::{BeatDuration, Frame, Gain, Losses, Normalized, SampleRate, Seconds};
 
 use crate::delay_clock::{DelayClock, Due, one_frame, tolerance};
-use crate::ledger::{Counts, NoteLedger, Unmoved, ends_all_notes};
 use crate::schedule::Scheduler;
 use crate::velocity::VelocityLaw;
+use tutti_ump::sender::{Counts, Relay};
 
 /// The most echoes a [`MidiDelay`] gives a note.
 pub const MAX_REPEATS: u8 = 16;
@@ -152,7 +152,7 @@ struct Sounding {
 ///
 /// An echo's Note Off follows when the input's arrives, as long after the echo's Note On as the
 /// input's was after its own, so every echo has the note's length. Echoes of one key that overlap
-/// end together, with one Note Off for each ([`NoteLedger`]'s rule).
+/// end together, with one Note Off for each ([`Relay`]'s rule).
 ///
 /// The queue has a fixed capacity. An echo is taken only with room for its Note Off too, and a
 /// refused one is counted.
@@ -211,8 +211,8 @@ struct Sounding {
 /// ```
 #[derive(Debug)]
 pub struct MidiDelay {
-    through: NoteLedger,
-    echoes: NoteLedger,
+    through: Relay,
+    echoes: Relay,
     /// By the time each is due.
     queue: Scheduler<Echo, Due>,
     clock: DelayClock,
@@ -246,8 +246,8 @@ impl MidiDelay {
     #[must_use]
     pub fn new(notes: usize, capacity: usize) -> Self {
         Self {
-            through: NoteLedger::new(notes),
-            echoes: NoteLedger::new(capacity),
+            through: Relay::new(notes),
+            echoes: Relay::new(capacity),
             queue: Scheduler::new(capacity),
             clock: DelayClock::default(),
             sounding: Vec::with_capacity(notes),
@@ -286,7 +286,7 @@ impl MidiDelay {
             self.queue.clear();
             self.sounding.clear();
             self.reserved = 0;
-            self.echoes.release_all(|packet| emit(start, packet));
+            self.echoes.end_notes(|packet| emit(start, packet));
         }
         self.was_playing = playing;
     }
@@ -337,8 +337,7 @@ impl MidiDelay {
     }
 
     fn sound(&mut self, at: Frame, echo: Echo, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
-        self.echoes
-            .receive(echo.packet, &Unmoved, |packet| emit(at, packet));
+        let _ = self.echoes.send(echo.packet, |packet| emit(at, packet));
     }
 
     /// Reads the packet at frame `at`.
@@ -356,8 +355,7 @@ impl MidiDelay {
                 self.clock.take_jump(transport);
             }
         }
-        self.through
-            .receive(packet, &Unmoved, |packet| emit(at, packet));
+        let _ = self.through.send(packet, |packet| emit(at, packet));
         let Ok(message) = packet.decode() else {
             return;
         };
@@ -369,7 +367,7 @@ impl MidiDelay {
         }
         match message {
             Message::Midi1ChannelVoice(address, _) | Message::Midi2ChannelVoice(address, _)
-                if ends_all_notes(&message) =>
+                if message.ends_notes() =>
             {
                 self.cancel(at, packet, |of| of == address, &mut emit);
             }
@@ -385,13 +383,13 @@ impl MidiDelay {
     pub fn is_idle(&self) -> bool {
         self.queue.is_empty()
             && self.reserved == 0
-            && self.through.pending_offs() == 0
-            && self.echoes.pending_offs() == 0
+            && self.through.pending() == 0
+            && self.echoes.pending() == 0
     }
 
     /// Gives `emit` what ends every note sounding, those made and those passed through.
     ///
-    /// The delay does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)). An
+    /// The delay does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)). An
     /// echo still to come was not sent and has none.
     ///
     /// # Examples
@@ -408,8 +406,8 @@ impl MidiDelay {
     /// ```
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
         // The echoes have no pedal: what goes through does, and its lifts come last.
-        self.echoes.releases(&mut emit);
-        self.through.releases(emit);
+        self.echoes.for_each_release(&mut emit);
+        self.through.for_each_release(emit);
     }
 
     /// Returns the room an output needs for a window beside what the window's own packets bring
@@ -430,8 +428,8 @@ impl MidiDelay {
     pub fn max_output(&self) -> usize {
         self.queue
             .capacity()
-            .saturating_add(self.echoes.max_output())
-            .saturating_add(self.through.max_output())
+            .saturating_add(self.echoes.capacity())
+            .saturating_add(self.through.capacity())
     }
 
     /// Returns the most messages [`releases`](Self::releases) gives.
@@ -443,8 +441,8 @@ impl MidiDelay {
     /// Returns what was refused, dropped or sent late so far. A refused echo is a refused note.
     #[must_use]
     pub fn counts(&self) -> Counts {
-        let mut counts = self.through.counts().plus(self.echoes.counts());
-        counts.refused_notes = counts.refused_notes.saturating_add(self.refused);
+        let mut counts = self.through.counts() + self.echoes.counts();
+        counts.refused_notes += Losses::refused(self.refused);
         counts
     }
 
@@ -536,7 +534,6 @@ impl MidiDelay {
             !gone
         });
         // The message itself has gone through.
-        self.echoes
-            .receive(packet, &Unmoved, |sent| sent == packet || emit(at, sent));
+        self.echoes.end_notes_for(packet, |packet| emit(at, packet));
     }
 }

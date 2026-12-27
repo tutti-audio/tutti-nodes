@@ -4,7 +4,7 @@ use tutti_general_midi::key_based_instrument_control::Controls;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_voice_allocation::{ControllerState, VoiceAllocator};
+use tutti_voice_allocation::{ChannelSettings, VoiceAllocator};
 
 use crate::modulation::Modulation;
 
@@ -26,14 +26,14 @@ pub struct VoiceChannel<'a> {
     pub modulation: Modulation,
     /// The channel's whole state.
     ///
-    /// That is every Control Change ([`controller`](ControllerState::controller)), Channel Pressure
-    /// ([`pressure`](ControllerState::pressure)), the pitch wheel
-    /// ([`wheel`](ControllerState::wheel)) and its sensitivity
-    /// ([`bend_range`](ControllerState::bend_range)), and the Assignable Controllers of SoundFont's
-    /// generators ([`assignable`](ControllerState::assignable)).
+    /// That is every Control Change ([`controller`](ChannelSettings::controller)), Channel Pressure
+    /// ([`pressure`](ChannelSettings::pressure)), the pitch wheel
+    /// ([`pitch_bend`](ChannelSettings::pitch_bend)) and its sensitivity
+    /// ([`pitch_bend_sensitivity`](ChannelSettings::pitch_bend_sensitivity)), and the Assignable
+    /// Controllers of SoundFont's generators ([`assignable`](ChannelSettings::assignable)).
     ///
     /// The wheel, over its sensitivity, is already part of [`Modulation::bend`].
-    pub controllers: &'a ControllerState,
+    pub controllers: &'a ChannelSettings,
     /// What Key-Based Instrument Control messages have set for the note's key (General MIDI 2
     /// section 4.8).
     ///
@@ -52,7 +52,7 @@ impl<'a> VoiceChannel<'a> {
     /// The channel of a note of `key` on `channel` now, with its state read from `controllers`.
     pub(crate) fn new(
         modulation: Modulation,
-        controllers: &'a ControllerState,
+        controllers: &'a ChannelSettings,
         allocator: &VoiceAllocator,
         channel: MidiChannel,
         key: NoteNumber,

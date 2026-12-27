@@ -8,9 +8,9 @@ use tutti_ump::{Group, Ump};
 use tutti_units::{Frame, Normalized, Samples};
 
 use crate::keys::Strike;
-use crate::ledger::Counts;
 use crate::step::StepTiming;
 use crate::stepper::{Choose, Stepper};
+use tutti_ump::sender::Counts;
 
 /// The most octaves an [`Arpeggiator`] plays over.
 pub const MAX_OCTAVES: u8 = 8;
@@ -233,7 +233,7 @@ impl Arpeggiator {
 
     /// Gives `emit` what ends every note sounding, those made and those passed through.
     ///
-    /// The arpeggiator does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)).
+    /// The arpeggiator does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
     ///
     /// # Examples
     ///

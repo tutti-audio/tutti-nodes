@@ -5,9 +5,8 @@ use tutti_midi1::MidiChannel;
 use tutti_midi1::system::{self, RealTime};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::SampleRate;
 use tutti_universal_sysex::DeviceId;
-use tutti_voice_allocation::{FrameClock, Input, InputReader, Instant, ReadPacket};
+use tutti_voice_allocation::{Input, InputReader, Instant, ReadPacket};
 
 fn group(number: u8) -> Group {
     Group::new(number).unwrap()
@@ -112,16 +111,4 @@ fn a_system_reset_ends_the_readers_active_sensing() {
         100
     ));
     assert_eq!(reader.deadline(), None);
-}
-
-/// The first frame at or after an instant: MIDI 1.0 p.32's 330 ms is frame 15840 at 48 kHz,
-/// and a frame between two microseconds is not a frame early.
-#[test]
-fn a_frame_clock_gives_the_first_frame_at_or_after_an_instant() {
-    let clock = FrameClock::new(SampleRate::HZ_48000);
-    assert_eq!(clock.instant(48_000), Instant::from_micros(1_000_000));
-    assert_eq!(clock.frame(Instant::from_micros(330_000)), 15_840);
-    // Frame 1 is at 20.8 us, so its instant is 20 us; 21 us is past it.
-    assert_eq!(clock.frame(Instant::from_micros(20)), 1);
-    assert_eq!(clock.frame(Instant::from_micros(21)), 2);
 }

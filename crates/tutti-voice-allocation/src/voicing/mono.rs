@@ -46,6 +46,7 @@ impl<L: Layout> VoiceAllocator<L> {
         let old = Retired::from_note(n);
         n.release_number = None;
         n.recapturable = true;
+        n.own_pitch = false;
         n.key = to.key;
         n.strike = self.strike;
         n.note = self.strike_note;
@@ -55,7 +56,7 @@ impl<L: Layout> VoiceAllocator<L> {
             id,
             key: to.key,
             tune,
-            velocity: to.velocity.velocity,
+            velocity: to.data.velocity,
             glide,
         });
     }
@@ -73,7 +74,7 @@ impl<L: Layout> VoiceAllocator<L> {
         let Struck {
             channel,
             key,
-            velocity: NoteData { velocity, .. },
+            data: Started { velocity, .. },
             glide_from,
             ..
         } = struck;

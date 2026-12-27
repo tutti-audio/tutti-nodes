@@ -12,13 +12,13 @@ use tutti_mpe::profile;
 use tutti_mpe::zone::{Configuration, Kind, MemberCount};
 use tutti_ump::Group;
 use tutti_ump::midi2::{
-    Attribute, BendValue, ChannelVoice, ControlValue, Pitch, RegisteredPerNoteController, Velocity,
+    Attribute, BendValue, ChannelVoice, ControlValue, RegisteredPerNoteController, Velocity,
 };
 use tutti_units::{Amplitude, Semitones};
 use tutti_universal_sysex::universal::{Reader, Received};
 use tutti_voice_allocation::{
-    NoteControl, Patch, Scope, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId,
-    VoiceSpec, Zones,
+    NoteControl, Patch, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoiceSpec,
+    Zones,
 };
 
 use super::support::{ALL, One, apply_universal, coarse_tuning, note_on, receive};
@@ -136,10 +136,25 @@ fn retuned(commands: &[VoiceCommand]) -> Vec<(u8, Semitones)> {
         .collect()
 }
 
-fn pitch(id: VoiceId, number: f64) -> VoiceCommand {
+/// A zone note's third dimension (Control Change 74).
+fn third(id: VoiceId, value: u32) -> VoiceCommand {
     VoiceCommand::Control {
         id,
-        control: NoteControl::Pitch(Pitch::from(note_number(0)).offset_by(Semitones::new(number))),
+        control: NoteControl::Registered(
+            RegisteredPerNoteController::SoundController5,
+            ControlValue::new(value),
+        ),
+    }
+}
+
+/// A note's pitch of its own: its key's, and the bend of its zone on it.
+fn pitch(id: VoiceId, key: f64, bend: f64) -> VoiceCommand {
+    VoiceCommand::Control {
+        id,
+        control: NoteControl::Pitch {
+            key: Semitones::new(key),
+            per_note_bend: Semitones::new(bend),
+        },
     }
 }
 
@@ -152,26 +167,29 @@ fn a_zone_note_follows_its_member_bend_and_the_manager_bend() {
     let first = strike(&mut core, 1, 60);
     let second = strike(&mut core, 2, 64);
     let member = receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
-    assert_eq!(member, [pitch(first, 108.0)]);
+    assert_eq!(member, [pitch(first, 60.0, 48.0)]);
     let manager = receive(&mut core, 0, ChannelVoice::PitchBend(BendValue::MAX));
-    assert_eq!(manager, [pitch(first, 110.0), pitch(second, 66.0)]);
+    assert_eq!(
+        manager,
+        [pitch(first, 60.0, 50.0), pitch(second, 64.0, 2.0)]
+    );
     assert_eq!(core.channel_pitch(channel(1)), Semitones::new(0.0));
     assert_eq!(core.channel_pitch(channel(0)), Semitones::new(0.0));
 }
 
-/// A tuning message moves a zone note's pitch: it is told the whole pitch, not a
-/// tune or a channel's bend. The Member Channels are in no Mono mode, whatever the
-/// instrument's own is.
+/// A tuning of the whole instrument moves every channel's pitch, a zone's Member
+/// Channels' too, and their notes are told nothing of their own. The Member
+/// Channels are in no Mono mode, whatever the instrument's own is.
 #[test]
 fn a_tuning_message_tells_a_zone_note_its_pitch() {
     let mut core = VoiceAllocator::new(VoiceConfig::mono());
     receive(&mut core, 0, configuration(7));
-    let first = strike(&mut core, 1, 60);
-    let second = strike(&mut core, 1, 64);
+    strike(&mut core, 1, 60);
+    strike(&mut core, 1, 64);
     let commands = apply_universal(&mut core, ALL, coarse_tuning(76));
-    let outside: Vec<u8> = retuned(&commands).iter().map(|r| r.0).collect();
-    assert_eq!(outside, (8..=15).collect::<Vec<u8>>());
-    assert_eq!(commands[8..], [pitch(first, 72.0), pitch(second, 76.0)]);
+    let moved: Vec<(u8, Semitones)> = (0..16).map(|on| (on, Semitones::new(12.0))).collect();
+    assert_eq!(retuned(&commands), moved);
+    assert_eq!(commands.len(), 16);
 }
 
 /// A note struck after its Member Channel's bend is told its pitch once its voice
@@ -183,7 +201,10 @@ fn a_zone_note_is_told_the_bend_it_starts_with() {
     let commands = receive(&mut core, 1, note_on(60));
     let id = started(&commands);
     assert!(matches!(commands[0], VoiceCommand::Start { .. }));
-    assert_eq!(commands[1..], [pitch(id, 108.0)]);
+    assert_eq!(
+        commands[1..],
+        [pitch(id, 60.0, 48.0), third(id, 0x8000_0000)]
+    );
 }
 
 /// The Manager Channel's damper keeps the notes of every Member Channel after
@@ -245,11 +266,8 @@ fn a_configuration_message_stops_the_notes_of_the_channels_it_changes() {
     let outside = strike(&mut core, 8, 62);
     let commands = receive(&mut core, 0, configuration(3));
     assert_eq!(cut_ids(&commands), [releasing, entering]);
-    let pitches = retuned(&commands);
-    for on in 0..=3 {
-        assert!(pitches.contains(&(on, Semitones::new(0.0))), "{on}");
-    }
-    assert!(pitches.iter().all(|&(on, _)| on <= 3));
+    // Channel 2 alone had a bend to lose.
+    assert_eq!(retuned(&commands), [(2, Semitones::new(0.0))]);
 
     // Shrinking the zone moves channels 2 and 3 out of it alone.
     let kept = strike(&mut core, 1, 64);
@@ -257,25 +275,25 @@ fn a_configuration_message_stops_the_notes_of_the_channels_it_changes() {
     let commands = receive(&mut core, 0, configuration(1));
     assert_eq!(cut_ids(&commands), [leaving]);
     assert!(!cut_ids(&commands).contains(&kept) && !cut_ids(&commands).contains(&outside));
-    let mut told: Vec<u8> = retuned(&commands).iter().map(|r| r.0).collect();
-    told.sort_unstable();
-    told.dedup();
-    assert_eq!(told, [2, 3]);
+    assert_eq!(retuned(&commands), [], "no channel's pitch moved");
 }
 
-/// A channel that leaves a zone takes its notes' bend from its Retune again,
-/// master tuning included.
+/// Zones the instrument sets cut the voices of the channels that enter or leave
+/// them and tell each channel's pitch that moved: a Member Channel keeps its
+/// tuning and loses its bend.
 #[test]
 fn zones_the_instrument_sets_act_as_a_configuration_message() {
     let mut core = VoiceAllocator::new(rules());
     apply_universal(&mut core, ALL, coarse_tuning(76));
+    receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     let before = strike(&mut core, 1, 60);
     let commands = core.set_layout(Some(zones(3))).to_vec();
     assert_eq!(cut_ids(&commands), [before]);
-    assert!(retuned(&commands).contains(&(1, Semitones::new(0.0))));
-    assert_eq!(core.channel_pitch(channel(1)), Semitones::new(0.0));
+    assert_eq!(retuned(&commands), [(1, Semitones::new(12.0))]);
+    assert_eq!(core.channel_pitch(channel(1)), Semitones::new(12.0));
+    let inside = strike(&mut core, 1, 60);
     let commands = core.set_layout(None).to_vec();
-    assert!(retuned(&commands).contains(&(1, Semitones::new(12.0))));
+    assert_eq!(cut_ids(&commands), [inside]);
     assert_eq!(core.channel_pitch(channel(1)), Semitones::new(12.0));
 }
 
@@ -294,7 +312,6 @@ fn all_sound_off_in_an_mpe_zone_is_a_member_channels_alone() {
         [first]
     );
     assert_eq!(receive(&mut core, 0, control_change(120, 0)), []);
-    assert_eq!(core.scope(), None);
 }
 
 /// Where the zone takes All Sound Off on the Manager Channel, as the MPE Profile
@@ -341,22 +358,23 @@ fn all_sound_off_cuts_a_damped_voice_too() {
     }
 }
 
-/// `receive` says which channels its message reaches, for a Program Change the
-/// instrument applies itself.
+/// A Program Change on a Manager Channel is every channel's of its zone, one on
+/// a Member Channel is ignored, and one outside the zone is its channel's.
 #[test]
-fn a_program_changes_scope_is_told() {
+fn a_program_change_reaches_its_zone() {
     let mut core = lower_zone(3);
     assert_eq!(core.layout().map(|z| z.zones().count()), Some(1));
-    let program = ChannelVoice::ProgramChange {
-        program: tutti_midi1::U7::new(48).unwrap(),
+    let program = |number| ChannelVoice::ProgramChange {
+        program: tutti_midi1::U7::new(number).unwrap(),
         bank: None,
     };
-    receive(&mut core, 0, program);
-    assert_eq!(core.scope(), Some(Scope::Zone(channel(0))));
-    receive(&mut core, 1, program);
-    assert_eq!(core.scope(), None);
-    receive(&mut core, 8, program);
-    assert_eq!(core.scope(), Some(Scope::Conventional));
+    let number = |core: &VoiceAllocator, at| core.program(channel(at)).number.get();
+    receive(&mut core, 0, program(48));
+    assert_eq!([0, 1, 3, 8].map(|at| number(&core, at)), [48, 48, 48, 0]);
+    receive(&mut core, 1, program(5));
+    assert_eq!(number(&core, 1), 48);
+    receive(&mut core, 8, program(9));
+    assert_eq!([number(&core, 8), number(&core, 0)], [9, 48]);
 }
 
 /// Under the MIDI-CI MPE Profile's rules a Member Channel's damper is ignored and
@@ -399,9 +417,9 @@ fn turning_the_voices_off_releases_every_voice() {
 fn reset_returns_to_the_zones_the_core_was_built_with() {
     let mut core = VoiceAllocator::with_layout(rules(), Some(zones(3)));
     receive(&mut core, 0, configuration(7));
-    assert_eq!(core.layout(), Some(&zones(7)));
+    assert_eq!(core.layout(), Some(zones(7)));
     core.reset();
-    assert_eq!(core.layout(), Some(&zones(3)));
+    assert_eq!(core.layout(), Some(zones(3)));
     core.set_layout(None);
     let mut successor = VoiceAllocator::with_layout(rules(), Some(zones(3)));
     core.chase(Group::MIN, |ump| {
@@ -411,7 +429,7 @@ fn reset_returns_to_the_zones_the_core_was_built_with() {
     });
     assert_eq!(successor.layout().map(|z| z.zones().count()), None);
     core.reset();
-    assert_eq!(core.layout(), Some(&zones(3)));
+    assert_eq!(core.layout(), Some(zones(3)));
 
     let mut core = VoiceAllocator::new(rules());
     receive(&mut core, 0, configuration(7));
@@ -427,7 +445,7 @@ fn a_chase_carries_the_zones() {
     receive(&mut core, 1, ChannelVoice::PitchBend(BendValue::MAX));
     let mut packets = Vec::new();
     core.chase(Group::MIN, |ump| packets.push(ump));
-    assert!(packets.len() <= VoiceAllocator::chase_messages(rules().tuning));
+    assert!(packets.len() <= VoiceAllocator::chase_messages(rules()));
 
     let mut successor = VoiceAllocator::new(rules());
     let mut reader = Reader::new(Group::MIN, tutti_voice_allocation::DeviceId::DEFAULT);
@@ -445,7 +463,11 @@ fn a_chase_carries_the_zones() {
         }
     }
     let commands = receive(&mut successor, 1, note_on(60));
-    assert_eq!(commands[1..], [pitch(started(&commands), 108.0)]);
+    let id = started(&commands);
+    assert_eq!(
+        commands[1..],
+        [pitch(id, 60.0, 48.0), third(id, 0x8000_0000)]
+    );
 }
 
 /// Zones, their messages and the timeout allocate nothing, with every voice

@@ -5,10 +5,10 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
-use tutti_midi_effects::SentNotes;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::sender::Record;
 use tutti_ump::translation::Translator;
 use tutti_ump::{Address, Group, Message, Ump};
 use tutti_units::{Losses, Samples, Seconds};
@@ -247,7 +247,7 @@ struct ToMidi2Processor {
     output: EventOutput,
     translator: Box<Translator>,
     pending: Pending,
-    sent: SentNotes,
+    sent: Record,
     losses: SharedCounterWriter<Losses>,
     /// The translator's count as the handle has it.
     seen: Losses,

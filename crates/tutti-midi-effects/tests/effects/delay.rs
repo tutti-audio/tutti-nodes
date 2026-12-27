@@ -6,7 +6,7 @@ use tutti_midi1::{U7, channel_voice};
 use tutti_music::MeterMap;
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Message, Ump};
-use tutti_units::{Beat, Bpm, Frame, Normalized};
+use tutti_units::{Beat, Bpm, Frame, Losses, Normalized};
 
 use crate::common::{channel, control, note, off, on};
 use crate::player::*;
@@ -142,13 +142,13 @@ fn a_full_queue_refuses_and_counts() {
     let out = render(&mut full, &Timing::Seconds(0.01), &events, 3_000);
     let echoed = |key| ons(&out).iter().filter(|o| o.1 == key).count() - 1;
     assert_eq!((echoed(60), echoed(64)), (3, 0));
-    assert_eq!(full.counts().refused_notes, 3);
+    assert_eq!(full.counts().refused_notes, Losses::refused(3));
     no_stuck_note(&out);
     // Room for two: the third echo of the first note is refused.
     let mut short = delay(3, 1.0, 4);
     let out = render(&mut short, &Timing::Seconds(0.01), &events[..1], 3_000);
     assert_eq!(ons(&out).len(), 3);
-    assert_eq!(short.counts().refused_notes, 1);
+    assert_eq!(short.counts().refused_notes, Losses::refused(1));
 }
 
 #[test]

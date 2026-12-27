@@ -6,17 +6,17 @@
 use core::num::NonZeroUsize;
 use tutti_buffers::Float;
 use tutti_graph_node::{EventInput, Io};
-use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi1::MidiChannel;
-use tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_ump::{Group, Ump};
-use tutti_units::{Amplitude, SampleRate, Samples, Semitones};
+use tutti_units::{Amplitude, Frame, SampleRate, Samples, Semitones};
 use tutti_universal_sysex::universal;
 use tutti_universal_sysex::{Addressed, Universal};
 use tutti_voice_allocation::{
-    DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode, NoteControl, Patch, ReadPacket,
-    ReleasedOrder, Steal, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceId, VoicePitch,
-    VoiceSpec,
+    Changes, ChannelSettings, DeviceId, FrameClock, Glide, Input, InputReader, Layout, Mode,
+    NoteControl, Patch, ReadPacket, ReleasedOrder, Steal, Strike, VoiceAllocator, VoiceCommand,
+    VoiceConfig, VoiceId, VoicePitch, VoiceSpec,
 };
 
 /// Every note is one voice.
@@ -79,8 +79,6 @@ pub(crate) enum Heard {
     /// A channel voice message.
     Message {
         channel: MidiChannel,
-        /// The message, in its MIDI 2.0 form.
-        message: ChannelVoice,
         /// The note it started or moved a voice to.
         struck: Option<Struck>,
     },
@@ -97,10 +95,12 @@ pub(crate) enum Heard {
 /// What a packet did to the per-note controllers of a voice's note.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Expression {
-    /// They are all back at their defaults: a new note, or a Per-Note Management reset.
+    /// The voice's note has none: it is a new one, or the voice plays none.
     Clear,
     /// One took a value.
     Set(NoteControl),
+    /// The note lost the value of one.
+    Unset(NoteControl),
 }
 
 /// Walks a block from frame `start`: gives `each` the packets at that frame and returns the frame
@@ -215,10 +215,10 @@ fn named(command: VoiceCommand) -> Option<VoiceId> {
         | VoiceCommand::Release { id, .. }
         | VoiceCommand::Tune { id, .. }
         | VoiceCommand::Control { id, .. }
+        | VoiceCommand::Cleared { id, .. }
         | VoiceCommand::Cut(id)
         | VoiceCommand::Damp(id)
-        | VoiceCommand::Recapture(id)
-        | VoiceCommand::ResetControls(id) => Some(id),
+        | VoiceCommand::Recapture(id) => Some(id),
         // The channel's bend is read from the allocator, and no node of this crate has programs
         // that a channel's role would change.
         VoiceCommand::Start { .. }
@@ -260,15 +260,18 @@ fn apply(
         VoiceCommand::Recapture(_) => note.released = false,
         VoiceCommand::Tune { tune, .. } => note.pitch.set_tune(tune),
         VoiceCommand::Control { control, .. } => {
-            if let NoteControl::Pitch(pitch) = control {
-                note.pitch.set_pitch(pitch.to_semitones());
+            if let NoteControl::Pitch { key, per_note_bend } = control {
+                note.pitch.set_pitch(key + per_note_bend);
             } else {
                 expression(voice, Expression::Set(control));
             }
         }
-        VoiceCommand::ResetControls(_) => {
-            note.pitch.clear_pitch();
-            expression(voice, Expression::Clear);
+        VoiceCommand::Cleared { control, .. } => {
+            if let NoteControl::Pitch { key, per_note_bend } = control {
+                note.pitch.set_pitch(key + per_note_bend);
+            } else {
+                expression(voice, Expression::Unset(control));
+            }
         }
         VoiceCommand::Start { .. }
         | VoiceCommand::Retune { .. }
@@ -523,19 +526,33 @@ impl<N: Notes> Voice<N> {
     }
 
     /// What `channel` has been told apart from its notes.
-    pub(crate) fn channel(&self, channel: MidiChannel) -> &ControllerState {
+    pub(crate) fn channel(&self, channel: MidiChannel) -> &ChannelSettings {
         self.allocator.channel(channel)
+    }
+
+    /// The value `controller` of `channel` acts at.
+    pub(crate) fn acting_controller(
+        &self,
+        channel: MidiChannel,
+        controller: ControllerNumber,
+    ) -> ControlValue {
+        self.allocator.acting_controller(channel, controller)
+    }
+
+    /// What the last message changed.
+    pub(crate) fn changes(&self) -> Changes {
+        self.allocator.changes()
     }
 
     /// The output frame at which the input has been silent too long, if Active Sensing has
     /// arrived.
     pub(crate) fn deadline_frame(&self) -> Option<u64> {
-        self.input.deadline().map(|at| self.clock.frame(at))
+        self.input.deadline().map(|at| self.clock.frame(at).get())
     }
 
     /// Turns the voices off if the input has been silent too long at output frame `frame`.
     pub(crate) fn on_timeout(&mut self, frame: u64) {
-        if self.input.on_timeout(self.clock.instant(frame)) {
+        if self.input.on_timeout(self.clock.instant(Frame::new(frame))) {
             // A timeout releases voices and moves no per-note controller.
             let commands = self.allocator.turn_voices_off();
             self.notes.follow(commands, frame, &mut |_, _| {});
@@ -550,7 +567,9 @@ impl<N: Notes> Voice<N> {
         frame: u64,
         mut expression: impl FnMut(usize, Expression),
     ) -> Option<Heard> {
-        let ReadPacket { timed_out, input } = self.input.read(ump, self.clock.instant(frame))?;
+        let ReadPacket { timed_out, input } = self
+            .input
+            .read(ump, self.clock.instant(Frame::new(frame)))?;
         if timed_out {
             let commands = self.allocator.turn_voices_off();
             self.notes.follow(commands, frame, &mut expression);
@@ -577,11 +596,7 @@ impl<N: Notes> Voice<N> {
             .allocator
             .receive(channel, message, &OneVoice, |id| notes.level(id, frame));
         let struck = self.notes.follow(commands, frame, &mut expression);
-        Some(Heard::Message {
-            channel,
-            message,
-            struck,
-        })
+        Some(Heard::Message { channel, struck })
     }
 
     /// Applies a Universal System Exclusive message. A reply (a Bulk Tuning Dump) is dropped:

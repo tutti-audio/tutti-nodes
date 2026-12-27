@@ -261,11 +261,13 @@ impl<F: Float> Processor<F> for PolyToCvProcessor {
                         return;
                     };
                     match expression {
-                        Expression::Clear => signals.pressure = 0.0,
+                        Expression::Clear | Expression::Unset(NoteControl::Pressure(_)) => {
+                            signals.pressure = 0.0;
+                        }
                         Expression::Set(NoteControl::Pressure(value)) => {
                             signals.pressure = fraction(value);
                         }
-                        Expression::Set(_) => {}
+                        Expression::Set(_) | Expression::Unset(_) => {}
                     }
                 });
                 match heard {

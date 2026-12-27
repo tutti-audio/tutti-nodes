@@ -345,15 +345,37 @@ fn a_system_reset_brings_back_the_tuning_built_in() {
 }
 
 #[test]
-fn a_general_midi_system_on_is_equal_temperament_until_the_tuning_is_selected() {
+fn a_general_midi_system_on_leaves_the_tuning() {
     let system_on = || sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x03, 0xF7]);
     let mut events = system_on();
     events.push(on(0, 60));
-    is(cents(&mut built_with_a_tuning(), &events), 0.0);
+    is(cents(&mut built_with_a_tuning(), &events), 200.0);
     let mut events = system_on();
     events.extend(rpn(3, 0));
     events.push(on(0, 60));
     is(cents(&mut built_with_a_tuning(), &events), 200.0);
+}
+
+/// General MIDI System On, of either level, and System Off ask a device to enter or leave
+/// General MIDI, which the node has none of: the sounding note goes on at its controller's
+/// level, its tuning and the Master Volume.
+#[test]
+fn a_general_midi_system_message_changes_nothing() {
+    // General MIDI 2's square law: the square of the value's share of the largest.
+    let volume = (f64::from(0x2000) / 16_383.0).powi(2);
+    for system in [0x01, 0x03, 0x02] {
+        let mut rig = keyed("amplitude_oncc1=100");
+        let mut events = vec![control(0, 1, 64)];
+        events.extend(retune(60, 62));
+        events.extend(master(1));
+        events.extend(sysex(0, &[0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x40, 0xF7]));
+        events.push(on(0, 60));
+        rig.play(1_000, &events);
+        let out = rig.play(2_000, &sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, system, 0xF7]));
+        let amplitude = 64.0 / 127.0 * volume;
+        let rate = (out[1_999] - out[999]) / level(1_000.0 / 100_000.0) / amplitude;
+        is(1_200.0 * rate.log2(), 300.0);
+    }
 }
 
 /// A bounce is a fork: it plays at the tuning its node was built with.

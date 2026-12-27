@@ -87,7 +87,7 @@ made.
 `a_message_wakes_a_sleeping_controllers_to_cv_at_its_frame`.
 
 <a id="m11"></a>**M11.** Modulation, Channel Volume, Expression, Pan, the pitch bend and Channel Pressure shall
-be read from the channel's `ControllerState`. The bend shall be in octaves over the channel's range, Pan in
+be read from the channel's `ChannelSettings`. The bend shall be in octaves over the channel's range, Pan in
 `-1..=1` by RP-036, and the rest in `0..=1` of full scale.
 
 *Test*: `the_channels_kept_controllers_start_at_their_defaults_and_take_their_lsb`;
@@ -286,8 +286,8 @@ sounding. These are `Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`, `Not
 `ClipPlayer`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of `tutti-nodes-inlet`.
 
 **The final call.** Such a node shall ask the graph for a final call with room for the most it can have to send:
-a Note Off for each note its ledgers (the record of the notes it has sent) keep, and the pedals of M92, three for
-each Channel of each Group and ledger.
+a Note Off for each note its senders (`tutti_ump::sender`, which keep the notes sent) keep, and the pedals of
+M92, three for each Channel of each Group and sender.
 
 **A removed wire.** When a wire out of the node is removed, it shall send over that wire, and over no other, one
 Note Off for each note sounding, in the protocol of its Note On, and go on as it was. On that wire they come
@@ -303,7 +303,7 @@ A `ClockOut` shall ask for a final call too. While its receivers are told to pla
 get a Stop, and no other wire one, and a removed node shall give one, at the frames a Note Off has above.
 
 A node that passes its packets on (`VelocityCurve`, `ToMidi1`, `ToMidi2`, `EventInlet`) changes none of them to
-keep this rule: it records what goes out (`SentNotes`), and does not send a Note On past its capacity, which it
+keep this rule: it records what goes out (`tutti_ump::sender::Record`), and does not send a Note On past its capacity, which it
 counts. No node here processes an event port in place, so every wire out of one can be released.
 
 *Test* (`tutti-nodes-midi`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;

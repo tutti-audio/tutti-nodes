@@ -75,6 +75,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_control_that_is_refused_is_an_error,
         notes_reach_the_plugin_at_their_frames,
         sysex_reaches_the_plugin_whole,
+        a_cut_system_exclusive_message_is_lost_input,
         the_plugins_events_reach_the_graph,
         what_the_plugin_sounds_is_released,
         the_plugin_is_told_the_transport,
@@ -97,7 +98,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     // A CLAP plugin says itself when it is done.
     let with_a_tail_alone = cases![
         a_new_tail_is_taken,
-        a_note_down_in_one_of_two_groups_is_down
+        a_note_down_in_one_of_two_groups_is_down,
+        a_key_struck_twice_is_down_until_both_notes_end
     ];
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     let in_a_server = cases![
@@ -1086,4 +1088,33 @@ fn a_note_down_in_one_of_two_groups_is_down(app: &App, hosting: Hosting) {
     assert_eq!(player.rest(2 * TAIL / BLOCK), None);
     player.play(&[timed(0, note(note_off(60)))]);
     assert!(player.rest(2 * TAIL / BLOCK).is_some());
+}
+
+fn a_key_struck_twice_is_down_until_both_notes_end(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::HALVE);
+    let Made { mut node, .. } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    let on = note(note_on(60, 0x8000));
+    player.play(&[timed(0, on), timed(0, on), timed(1, note(note_off(60)))]);
+    assert_eq!(player.rest(2 * TAIL / BLOCK), None);
+    player.play(&[timed(0, note(note_off(60)))]);
+    assert!(player.rest(2 * TAIL / BLOCK).is_some());
+}
+
+fn a_cut_system_exclusive_message_is_lost_input(app: &App, hosting: Hosting) {
+    let Made {
+        mut node,
+        plugin,
+        readings,
+        ..
+    } = app.make::<f32>(&case(hosting, word::HALVE));
+    let mut player = Player::new(&mut node);
+    let bytes: Vec<u8> = [0xF0].into_iter().chain(1..=20).chain([0xF7]).collect();
+    let message = sysex7::Message::try_from(&bytes[..]).expect("a message");
+    let first = message.packets(Group::MIN).next().expect("a packet");
+    // A note of its Group ends a message in progress.
+    player.play(&[timed(0, first), timed(1, note(note_on(60, 0x8000)))]);
+    drop(player);
+    assert_eq!(readings.input_lost.get().total(), 1);
+    assert_eq!(app.finish(plugin).of(Kind::SysEx).count(), 0);
 }

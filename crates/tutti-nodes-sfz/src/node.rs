@@ -128,7 +128,7 @@ pub struct SfzConfig {
     /// The Group (a set of 16 MIDI channels) whose messages the node reads.
     pub group: Group,
     /// The device ID the node answers to. It reads the Universal System Exclusive messages sent to
-    /// this ID or to all devices, of which General MIDI System On and Off reset it.
+    /// this ID or to all devices.
     pub device: DeviceId,
     /// The MPE zones the instrument starts in, and returns to at a reset; none by default. An MPE
     /// Configuration Message changes them. See [MPE](SfzNode#mpe).
@@ -249,8 +249,8 @@ impl Default for SfzConfig {
 /// Master Volume, by General MIDI 2's square law, and Master Balance, over the left and right of
 /// each output ([`balance_gains`](tutti_general_midi::master::balance_gains)), are over every
 /// output too. A change of either reaches what sounds over [`GAIN_RAMP`](crate::GAIN_RAMP); with
-/// nothing sounding it is there at once. General MIDI System On and Off and System Reset give both
-/// their initial values.
+/// nothing sounding it is there at once. A System Reset gives both their initial values, whatever
+/// device ID set them.
 ///
 /// # Tuning
 ///
@@ -261,9 +261,6 @@ impl Default for SfzConfig {
 /// instrument set later plays it too, and so does a [`fork`](SfzHandle::fork).
 ///
 /// - A System Reset puts the table there again and has every channel play it.
-/// - A General MIDI System On or Off puts every channel in equal temperament, as General MIDI 2
-///   asks of its initial status, and keeps the programs. A channel plays the table again once it
-///   selects it (RPN 00/03, value 0), or once a message stores into program 0.
 /// - A message that stores into program 0 replaces the table like any other.
 ///
 /// A note's pitch is the file's, moved by what the device says: MIDI Tuning (single note and
@@ -284,7 +281,7 @@ impl Default for SfzConfig {
 /// # MPE
 ///
 /// With [`SfzConfig::zones`], or after an MPE Configuration Message, the node reads the zones of
-/// MPE 1.1 (M1-100) with `tutti-mpe`'s receiver. SFZ says nothing of MPE. In a zone:
+/// MPE 1.1 (M1-100) with `tutti-general-midi`'s MPE receiver. SFZ says nothing of MPE. In a zone:
 ///
 /// - A note's pitch is bent by its Member Channel's Pitch Bend and its Manager Channel's, each over
 ///   the zone's sensitivity, on top of what tuning gives any note of its key. The region's
@@ -307,8 +304,8 @@ impl Default for SfzConfig {
 /// `lochan` and `hichan` choose by channel, in MIDI 1.0 or 2.0: Note On and Off, Control Change,
 /// Program Change, Pitch Bend, Channel and Polyphonic Pressure. A channel starts with the
 /// controllers the file sets (`set_ccN`, and CC 7, 10 and 11 where it sets none) and each
-/// Control Change is that controller's value: the node pairs no MSB with an LSB, and reads no
-/// Registered or Assignable Controller. A Pitch Bend reaches as far as the region's `bend_up`
+/// Control Change is that controller's value: the node pairs no MSB with an LSB, and no
+/// Registered or Assignable Controller is a source of the file's. A Pitch Bend reaches as far as the region's `bend_up`
 /// and `bend_down`.
 ///
 /// - All Sound Off cuts the channel's voices with a fade of [`CUT_FADE`](crate::CUT_FADE)
@@ -316,10 +313,18 @@ impl Default for SfzConfig {
 /// - All Notes Off, and the messages that also function as it, are a Note Off for each key that
 ///   is down on the channel, so a pedal still keeps a note.
 /// - Reset All Controllers sets what RP-015 lists.
-/// - System Reset and General MIDI System On and Off cut every voice with the fade, forget
-///   keys, pedals, switches and counters, and give the channels the file's controllers again.
+/// - System Reset cuts every voice with the fade, forgets keys, pedals, switches and counters,
+///   and gives the channels the file's controllers again.
 /// - Active Sensing: more than 330 ms with no message of the Group then releases every key and
 ///   lets the pedals up.
+///
+/// # General MIDI System messages
+///
+/// General MIDI System On and Off, of either level, ask a device to enter or leave General MIDI.
+/// An SFZ instrument has no General MIDI to enter, so the node ignores them: they cut no voice
+/// and change no controller, tuning or Master setting. An app that wants a clean instrument when
+/// a song starts sends a System Reset (the message `FF`,
+/// [`RealTime::Reset`](tutti_ump::midi1::system::RealTime::Reset)) to the node's event input.
 ///
 /// # Voices
 ///

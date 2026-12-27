@@ -114,8 +114,8 @@ fn controllers(channel: &VoiceChannel<'_>, pressure: f64) -> [f64; 6] {
         .map_or(0, soundfont_nrpn::offset);
     [
         f64::from(cc21.to_u7().get()) / 127.0,
-        state.wheel().get(),
-        state.bend_range().get() / 100.0,
+        state.pitch_bend().get(),
+        state.pitch_bend_sensitivity().get() / 100.0,
         f64::from(offset) / 1000.0,
         state.pressure().get(),
         pressure,

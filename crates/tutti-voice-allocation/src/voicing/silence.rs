@@ -34,8 +34,8 @@ impl<L: Layout> VoiceAllocator<L> {
     /// ```
     pub fn turn_voices_off(&mut self) -> &[VoiceCommand] {
         self.begin();
-        let events = self.receiver.turn_voices_off();
-        self.received.extend_from_slice(events);
+        self.receiver.turn_voices_off();
+        self.drain();
         self.carry_out();
         self.finish();
         &self.out

@@ -11,10 +11,10 @@ use tutti_dsp_oscillator::{LfoWave, OscillatorStep, PulseWidth, UnisonTarget};
 use tutti_dsp_section::Section;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController, Velocity};
+use tutti_ump::midi2::{RegisteredPerNoteController, Velocity};
 use tutti_units::{
-    Amplitude, Cents, Gain, Hz, Normalized, PhaseStep, RoundFrom, RunningPhase, SampleRate,
-    Samples, Seconds, Semitones,
+    Amplitude, Bipolar, Cents, Gain, Hz, Normalized, PhaseStep, RoundFrom, RunningPhase,
+    SampleRate, Samples, Seconds, Semitones,
 };
 use tutti_voice_allocation::{Glide, NoteControl, NoteStart, NoteVoice};
 
@@ -361,17 +361,6 @@ impl NoteRamps {
         self.pressure.jump_to_target();
         self.timbre.jump_to_target();
         self.volume.jump_to_target();
-    }
-}
-
-/// A controller's value from -1 at 0 through 0 at its centre to 1.
-fn about_centre(value: ControlValue) -> f64 {
-    const CENTRE: u32 = 1 << 31;
-    let value = value.get();
-    if value >= CENTRE {
-        f64::from(value - CENTRE) / f64::from(u32::MAX - CENTRE)
-    } else {
-        -f64::from(CENTRE - value) / f64::from(CENTRE)
     }
 }
 
@@ -1099,13 +1088,15 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
 
     fn control(&mut self, control: NoteControl) {
         match control {
-            NoteControl::Pitch(pitch) => self.pitch.set_pitch(pitch.to_semitones()),
+            NoteControl::Pitch { key, per_note_bend } => {
+                self.pitch.set_pitch(key + per_note_bend);
+            }
             NoteControl::Pressure(value) => self
                 .note
                 .pressure
                 .retarget(Normalized::round_from(value).get()),
             NoteControl::Registered(RegisteredPerNoteController::SoundController5, value) => {
-                self.note.timbre.retarget(about_centre(value));
+                self.note.timbre.retarget(Bipolar::round_from(value).get());
             }
             NoteControl::Registered(RegisteredPerNoteController::Volume, value) => {
                 self.note.volume.retarget(
@@ -1114,13 +1105,6 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
             }
             _ => {}
         }
-    }
-
-    fn reset_controls(&mut self) {
-        self.pitch.clear_pitch();
-        self.note.pressure.retarget(0.0);
-        self.note.timbre.retarget(0.0);
-        self.note.volume.retarget(1.0);
     }
 
     fn level(&self) -> Amplitude {

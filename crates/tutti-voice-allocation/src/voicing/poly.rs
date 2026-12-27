@@ -51,11 +51,12 @@ impl<L: Layout> VoiceAllocator<L> {
         self.feed_receiver(channel, message, id, |_| None);
         let mono = self.channel_notes().is_mono(channel);
         for i in 0..self.received.len() {
-            let Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
-                ump_receiver::Event::Note(event),
-            ))) = self.received[i]
-            else {
-                continue;
+            let event = match self.received[i] {
+                Event::Note(event) => event,
+                event => {
+                    self.carry(event);
+                    continue;
+                }
             };
             match event {
                 channel_notes::Event::Start(struck) if mono => {
@@ -105,7 +106,7 @@ impl<L: Layout> VoiceAllocator<L> {
         let Struck {
             channel,
             key,
-            velocity: NoteData { velocity, .. },
+            data: Started { velocity, .. },
             glide_from,
             ..
         } = struck;
@@ -236,7 +237,7 @@ impl<L: Layout> VoiceAllocator<L> {
             if !self.channel_notes().is_mono(channel) {
                 self.receiver.release(id);
             }
-            self.receiver.fade(id);
+            self.receiver.stop_fading(id);
         }
     }
 
@@ -291,6 +292,7 @@ impl<L: Layout> VoiceAllocator<L> {
             release_number: None,
             damped: false,
             recapturable: true,
+            own_pitch: false,
         });
         self.push(VoiceCommand::Start {
             id,

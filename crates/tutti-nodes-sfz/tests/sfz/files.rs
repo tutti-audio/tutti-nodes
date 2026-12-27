@@ -236,10 +236,7 @@ fn a_reset_ends_the_file_before() {
     let first = Arc::clone(rig.handle.loaded());
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 60, ""));
-    near(
-        after(&mut rig, &sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7])),
-        0.0,
-    );
+    near(after(&mut rig, &[system_reset(0)]), 0.0);
     let back = rig.handle.collect();
     assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &first));
     near(after(&mut rig, &[on(0, 60)]), level(0.3));
@@ -308,8 +305,7 @@ fn a_reset_and_a_note_off_in_one_block_sound_nothing_of_the_file_before() {
     let mut rig = rig(&text);
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 62, ""));
-    let mut events = sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
-    events.push(off(1, 60));
+    let events = [system_reset(0), off(1, 60)];
     // In the block of the two messages.
     near(rig.play(300, &events)[200], 0.0);
 }

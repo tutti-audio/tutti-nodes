@@ -7,7 +7,7 @@ use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message};
 
 use crate::effect::NoteEffect;
-use crate::ledger::NoteMap;
+use tutti_ump::sender::NoteMap;
 
 /// Keeps the messages that a [`Pass`] names and drops the rest.
 ///
@@ -19,7 +19,7 @@ use crate::ledger::NoteMap;
 /// A note is filtered with its per-note messages, by what the filter kept when it started: a filter
 /// that changes while a note sounds still passes its Note Off.
 ///
-/// A dropped note takes a place in the [`NoteLedger`](crate::NoteLedger) until its Note Off, and is
+/// A dropped note takes a place in the [`Relay`](tutti_ump::sender::Relay) until its Note Off, and is
 /// counted in [`Counts::dropped_notes`](crate::Counts::dropped_notes). Utility and UMP Stream
 /// messages have no Group and always pass.
 ///
@@ -203,26 +203,14 @@ impl NoteMap for Pass {
         };
         match message {
             // Its Group and channel are asked of `address`, and a note of `note`, so that one
-            // that is dropped is known to the ledger.
+            // that is dropped is known to the sender.
             Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..) => {
                 kind == Kind::Note || self.kinds.contains(kind)
             }
             _ => {
                 self.kinds.contains(kind)
-                    && message_group(message).is_some_and(|g| self.groups.contains(g))
+                    && message.group().is_some_and(|g| self.groups.contains(g))
             }
         }
-    }
-}
-
-/// The Group of a message that is not a channel voice message and has one.
-fn message_group(message: &Message) -> Option<Group> {
-    match *message {
-        Message::System(group, _)
-        | Message::SysEx7(group, _)
-        | Message::SysEx8(group, _)
-        | Message::MixedDataSet(group, _)
-        | Message::FlexData(group, _) => Some(group),
-        _ => None,
     }
 }

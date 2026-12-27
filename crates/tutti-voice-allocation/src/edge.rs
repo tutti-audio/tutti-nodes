@@ -1,4 +1,4 @@
-//! Reading packets for an instrument: which are its own, and the time of a frame.
+//! Reading packets for an instrument: which are its own.
 
 use tutti_midi1::active_sensing::Monitor;
 use tutti_midi1::channel_voice;
@@ -6,66 +6,8 @@ use tutti_midi1::system::{self, RealTime};
 use tutti_midi1::{Instant, MidiChannel};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::SampleRate;
 use tutti_universal_sysex::universal::{Reader, Received};
 use tutti_universal_sysex::{Addressed, DeviceId};
-
-/// Turns a count of audio frames into the times that Active Sensing is judged by.
-///
-/// A *frame* is one sample for each channel of a stream. An [`InputReader`] reads no clock, so
-/// you give it an [`Instant`] with each packet; this type makes one from the frame the packet
-/// arrived at. Frame 0 is the start of the clock.
-///
-/// # Examples
-///
-/// At 48 kHz, frame 48 000 is one second in:
-///
-/// ```
-/// use tutti_units::SampleRate;
-/// use tutti_voice_allocation::{FrameClock, Instant};
-///
-/// let clock = FrameClock::new(SampleRate::new(48_000.0).unwrap());
-/// assert_eq!(clock.instant(48_000), Instant::from_micros(1_000_000));
-/// assert_eq!(clock.frame(Instant::from_micros(1_000_000)), 48_000);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameClock {
-    sample_rate: SampleRate,
-}
-
-impl FrameClock {
-    /// Creates the clock of a stream at `sample_rate`.
-    ///
-    /// See [`FrameClock`] for an example.
-    #[must_use]
-    pub const fn new(sample_rate: SampleRate) -> Self {
-        Self { sample_rate }
-    }
-
-    /// Returns the time of frame `frame`, rounded down to a whole microsecond.
-    ///
-    /// See [`FrameClock`] for an example.
-    #[must_use]
-    pub fn instant(self, frame: u64) -> Instant {
-        Instant::from_micros((frame as f64 * 1e6 / self.sample_rate.get()) as u64)
-    }
-
-    /// Returns the first frame whose time is `at` or later.
-    ///
-    /// Use it to find the frame at which to call
-    /// [`InputReader::on_timeout`].
-    ///
-    /// See [`FrameClock`] for an example.
-    #[must_use]
-    pub fn frame(self, at: Instant) -> u64 {
-        // `as` rounds toward zero, so this is at or before the frame wanted.
-        let mut frame = (at.as_micros() as f64 * self.sample_rate.get() / 1e6) as u64;
-        while self.instant(frame) < at {
-            frame += 1;
-        }
-        frame
-    }
-}
 
 /// What one packet means to an instrument.
 ///

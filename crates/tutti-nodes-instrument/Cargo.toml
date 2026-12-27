@@ -56,7 +56,7 @@ tutti-dsp-oscillator.workspace = true
 tutti-dsp-section.workspace = true
 tutti-dsp-synthesis.workspace = true
 # `KeyTable`, the tuning an instrument is built with, which is in the public API.
-tutti-universal-sysex.workspace = true
+tutti-universal-sysex = { workspace = true, features = ["receiver"] }
 # `Param`, the cell of each control.
 tutti-param.workspace = true
 # `Amplitude`, `Seconds`, `Semitones`, `SampleRate` and `Losses`.

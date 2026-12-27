@@ -19,7 +19,7 @@ use tutti_nodes_control::{Published, Setting};
 /// A note keeps the route it started with: its Note Off and its per-note messages go where its Note
 /// On went. A message for a whole channel goes by the routes in force, so change a route with the
 /// pedals up. A message with no channel passes unchanged. Other rules are those of
-/// [`NoteLedger`](tutti_midi_effects::NoteLedger).
+/// [`Relay`](tutti_ump::sender::Relay).
 ///
 /// The routes are read at the start of each call.
 ///

@@ -18,7 +18,8 @@ use tutti_universal_sysex::tuning::{
 };
 use tutti_universal_sysex::{Addressed, Recipient, Universal, general_information, gm, universal};
 use tutti_voice_allocation::{
-    DeviceId, Patch, Role, Strike, VoiceAllocator, VoiceCommand, VoiceConfig, VoiceSpec,
+    ChannelSettings, DeviceId, Patch, Role, Strike, VoiceAllocator, VoiceCommand, VoiceConfig,
+    VoiceSpec,
 };
 
 fn control_change(n: u8, value7: u32) -> ChannelVoice {
@@ -148,18 +149,25 @@ fn every_voice_of_a_note_is_told_its_keys_tuning() {
     assert_eq!(told, [(1, 2.0), (2, 2.0)]);
 }
 
+/// Every channel's settings.
+fn channels(core: &VoiceAllocator) -> Vec<ChannelSettings> {
+    MidiChannel::all()
+        .map(|channel| *core.channel(channel))
+        .collect()
+}
+
 /// The Device Inquiry's messages are for whoever owns the wire: the note logic
 /// takes nothing from them.
 #[test]
 fn the_identity_messages_change_nothing() {
     let mut core = VoiceAllocator::new(VoiceConfig::poly(NonZeroUsize::new(4).unwrap()));
     receive(&mut core, 0, note_on(60));
-    let before = (core.channels().to_vec(), levels(&core));
+    let before = (channels(&core), levels(&core));
     let identity_request = Universal::NonRealTime(universal::NonRealTime::GeneralInformation(
         general_information::Message::IdentityRequest,
     ));
     assert!(apply_universal(&mut core, ALL, identity_request).is_empty());
-    assert_eq!((core.channels().to_vec(), levels(&core)), before);
+    assert_eq!((channels(&core), levels(&core)), before);
 }
 
 /// The frequency data word of a pitch in semitones and steps of 1/16384.

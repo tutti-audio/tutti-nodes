@@ -20,9 +20,9 @@ const ON_LOCC: &str = "<control> set_hdcc200=0.25\n\
 /// A constant half on key 60 while controller 200 is in its upper half.
 const LOCC: &str = "<region> sample=c5.wav key=60 amp_veltrack=0 locc200=64";
 
-/// System Reset by General MIDI System On.
+/// The MIDI System Reset.
 fn reset() -> Vec<tutti_events::Timed<tutti_ump::Ump>> {
-    sysex(0, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7])
+    vec![system_reset(0)]
 }
 
 #[test]

@@ -1,64 +1,68 @@
-//! What each channel has been told, and what selection and the voices read around them.
+//! What selection and the voices read of each channel, and around it.
 
+use tutti_midi_receiver::Receiver;
+use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7};
-use tutti_sfz::{Bank, ChannelInputs, NoteRecord, Transport, World};
+use tutti_sfz::{
+    Bank, ChannelInputs, NoteRecord, ReceivedChannel, Transport, World,
+    normalized_from_control_value,
+};
 use tutti_units::{Bipolar, Normalized, Seconds};
 
-/// One channel's state, each controller by its own number.
-///
-/// SFZ reads all 128 controllers apart and starts them at what the file sets, so this is not a
-/// General MIDI receiver's state, which pairs them and has values of its own at the start.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Channel {
-    pub(crate) controllers: [Normalized; 128],
-    pub(crate) wheel: Bipolar,
-    pub(crate) pressure: U7,
-    pub(crate) program: U7,
+use crate::device::Zoned;
+
+/// One channel as a voice reads it: what the receiver was told, and, for a note of an MPE zone,
+/// with the note's pressure and third dimension.
+#[derive(Clone, Copy)]
+pub(crate) struct Channel<'a> {
+    received: ReceivedChannel<'a, u32>,
+    note: Option<Zoned>,
+    /// Whether the channel is in a zone, where a bend is each note's pitch and the file's wheel
+    /// stays at its centre.
+    zoned: bool,
 }
 
-impl Channel {
-    /// A channel before any message, as `bank` has it.
-    pub(crate) fn initial(bank: &Bank) -> Self {
-        let mut controllers = [Normalized::MIN; 128];
-        for initial in bank.initial_controllers() {
-            if let Some(value) = controllers.get_mut(usize::from(initial.number.get())) {
-                *value = initial.value;
-            }
-        }
-        Self {
-            controllers,
-            wheel: Bipolar::NEUTRAL,
-            pressure: U7::MIN,
-            program: U7::MIN,
-        }
-    }
-}
-
-impl ChannelInputs for Channel {
+impl ChannelInputs for Channel<'_> {
     fn controller(&self, number: ControllerNumber) -> Normalized {
-        self.controllers[usize::from(number.get())]
+        match self.note.and_then(|note| note.timbre) {
+            Some(timbre) if number == ControllerNumber::SOUND_CONTROLLER_5 => {
+                normalized_from_control_value(timbre)
+            }
+            _ => self.received.controller(number),
+        }
     }
 
     fn pitch_wheel(&self) -> Bipolar {
-        self.wheel
+        if self.zoned {
+            Bipolar::NEUTRAL
+        } else {
+            self.received.pitch_wheel()
+        }
     }
 
     fn channel_pressure(&self) -> U7 {
-        self.pressure
+        match self.note {
+            Some(note) => note.pressure,
+            None => self.received.channel_pressure(),
+        }
+    }
+
+    fn poly_pressure(&self, key: NoteNumber) -> U7 {
+        self.received.poly_pressure(key)
     }
 
     fn program(&self) -> U7 {
-        self.program
+        self.received.program()
     }
 }
 
 /// What surrounds the instrument at one message or one stretch of a block.
 pub(crate) struct Surroundings<'a> {
-    pub(crate) channels: &'a [Channel; 16],
-    /// One channel as a note of an MPE zone reads it, with the note's pressure and third
-    /// dimension.
-    pub(crate) note: Option<(MidiChannel, &'a Channel)>,
+    pub(crate) receiver: &'a Receiver<u32>,
+    /// The file that reads: a controller nothing was sent for is where it sets it.
+    pub(crate) bank: &'a Bank,
+    pub(crate) note: Option<Zoned>,
     pub(crate) now: Seconds,
     pub(crate) transport: Option<Transport>,
     /// The note-ons that have a voice.
@@ -66,12 +70,16 @@ pub(crate) struct Surroundings<'a> {
 }
 
 impl World for Surroundings<'_> {
-    type Channel = Channel;
+    type Channel<'b>
+        = Channel<'b>
+    where
+        Self: 'b;
 
-    fn channel(&self, channel: MidiChannel) -> &Channel {
-        match self.note {
-            Some((own, state)) if own == channel => state,
-            _ => &self.channels[channel.index()],
+    fn channel(&self, channel: MidiChannel) -> Channel<'_> {
+        Channel {
+            received: ReceivedChannel::new(self.receiver, channel, self.bank),
+            note: self.note.filter(|note| note.channel == channel),
+            zoned: self.receiver.manager(channel).is_some(),
         }
     }
 

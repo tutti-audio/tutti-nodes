@@ -34,7 +34,7 @@
 //! zones ([`tutti_general_midi::mpe::Receiver`]): Note Off, the damper and
 //! Sostenuto, the all-off messages, Reset All Controllers, Mono and Poly, the
 //! Legato Footswitch, Portamento and Portamento Control, the
-//! [`ControllerState`] of each channel and the per-note state; which channels
+//! [`ChannelSettings`] of each channel and the per-note state; which channels
 //! are Rhythm Channels, what those do not respond to and which of their sounding
 //! notes a note of an exclusive percussion group mutes; the MIDI Tuning
 //! Standard's programs, the Master settings, which sounding notes a tuning
@@ -50,20 +50,20 @@
 //! without this section. The zones' own rules are the receiver's
 //! ([`tutti_general_midi::mpe`]). What reaches the instrument:
 //!
-//! - **A zone note's pitch, pressure and third dimension** are
+//! - **A zone note's bend, pressure and third dimension** are
 //!   [`VoiceCommand::Control`]s: [`NoteControl::Pitch`], [`NoteControl::Pressure`]
 //!   and the registered Per-Note Controller Sound Controller 5. Each is the
-//!   Member Channel's and the Manager Channel's together. The pitch is the whole
-//!   of it: it replaces the key and its tune, and the channel adds nothing (a
-//!   zone channel's [`channel_pitch`](VoiceAllocator::channel_pitch) is zero). A
-//!   note told none sounds at its key and tune, with no pressure and a centred
-//!   third dimension.
+//!   Member Channel's and the Manager Channel's together. A note is told its
+//!   third dimension as it starts, its pitch if it is not its key's and tune, and
+//!   its pressure if it has any.
+//! - **The pitch** is the note's two parts, its key and its bend: a Member
+//!   Channel's [`channel_pitch`](VoiceAllocator::channel_pitch) is its tuning
+//!   alone, and is added to it as any channel's is.
 //! - **What a Manager Channel says of the zone** (the pedals, the all-off
-//!   messages, its controllers) reaches every channel of the zone.
-//! - **A Program Change** is the instrument's to apply, to the channels
-//!   [`scope`](VoiceAllocator::scope) says it reaches.
+//!   messages, its controllers, its Program Changes) reaches every channel of
+//!   the zone.
 //! - **A change of zones** cuts the voices of each channel that enters, leaves or
-//!   moves, and sends its [`VoiceCommand::Retune`].
+//!   moves, and sends a [`VoiceCommand::Retune`] for each whose pitch moved.
 //!
 //! # Active Sensing
 //!
@@ -93,35 +93,35 @@
 //! Portamento On (CC 65) glides a note from the key struck before it. The
 //! [`Glide`] on a [`VoiceCommand::Start`] or [`VoiceCommand::Retarget`] says from which key
 //! and for how long (the channel's Portamento Time). What a channel holds
-//! besides notes is its [`ControllerState`].
+//! besides notes is its [`ChannelSettings`].
 
 use alloc::vec::Vec;
 use core::num::{NonZeroU16, NonZeroUsize};
 
 use tutti_general_midi::channel::Role;
-use tutti_general_midi::controller_destination_setting::Routing;
 use tutti_general_midi::key_based_instrument_control::Controls;
-use tutti_general_midi::mpe::{Event, Receiver, Scope};
-use tutti_general_midi::receiver::{Config, Event as Plain, InitializedMode, Program};
+use tutti_general_midi::mpe::{Changes, ChaseCursor, Checkpoint, Receiver};
+use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2, Modes, Program};
 use tutti_general_midi::{INITIAL_VALUES, chorus, portamento_time, reverb};
+use tutti_midi_receiver::{
+    self as channel_voice_receiver, Event, NoteData, NoteEvent, NoteStart as Started,
+};
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::receiver::{self as channel_notes, Overlap};
 use tutti_midi1::{MidiChannel, U7};
 use tutti_mpe::{Layout, Zones};
-use tutti_ump::controller_state::{ControllerState, InitialValues};
-use tutti_ump::midi2::{ChannelVoice, Velocity};
-use tutti_ump::per_note::{NOTE_CONTROLS, NoteEvent};
-use tutti_ump::receiver::{self as ump_receiver, NoteData};
-use tutti_ump::{Address, Group, Message, Ump};
+use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+use tutti_ump::{Group, Ump};
 use tutti_units::{Amplitude, Losses, Seconds, Semitones};
+use tutti_universal_sysex::controller_destination_setting::Routing;
 use tutti_universal_sysex::device_control::master::Master;
 use tutti_universal_sysex::receiver as universal_receiver;
 use tutti_universal_sysex::tuning::{Capacity, KeyTable, NoSuchTuning};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
-use crate::{Holds, NoteControl, NoteId, Phase};
+use crate::{ChannelSettings, Holds, NoteControl, NoteId, Phase};
 
 mod channels;
 mod chase;
@@ -148,11 +148,14 @@ const MAX_SPECS: usize = 32;
 /// The Note Numbers of one channel.
 const KEYS: usize = 128;
 
-/// What the receiver says of the channel and of the notes, under the tuning.
-type Heard = universal_receiver::Event<NoteId>;
+/// A strike with a sound, as the channel note receiver reports it: its start says its pitch.
+type Struck = channel_notes::Note<NoteId, Started>;
 
-/// A strike with a sound, as the channel note receiver reports it.
-type Struck = channel_notes::Note<NoteId, NoteData>;
+/// What the channel note rules tell of a note.
+type NoteRule = channel_notes::Event<NoteId, Started, NoteData>;
+
+/// The most values of its own a voice is told with its start, past which they are counted.
+const START_CONTROLS: usize = 16;
 
 impl From<VoiceId> for u64 {
     fn from(id: VoiceId) -> Self {
@@ -185,6 +188,8 @@ struct Note {
     /// Whether the damper may take it again: not once a rule of this crate's own
     /// released it.
     recapturable: bool,
+    /// The voice was told a pitch of its own, which a new tuning of its key does not move.
+    own_pitch: bool,
 }
 
 /// How a strike is placed on a Mono channel.
@@ -244,9 +249,16 @@ pub struct VoiceAllocator<L = Zones> {
     /// settings, each note known by its strike's id.
     receiver: Receiver<NoteId, L>,
     /// What the last message [`receive`](Self::receive) read reaches.
-    scope: Option<Scope>,
-    /// What the receiver said of the message being read.
+    /// The zones the receiver starts in, which a chase's record starts in too.
+    layout_at_power_up: Option<L>,
+    /// The events of the message being read.
     received: Vec<Event<NoteId>>,
+    /// What that message changed.
+    changes: Changes,
+    /// Whether it was a General MIDI System message that reset the device.
+    device_reset: bool,
+    /// The commands, events and values that found no room.
+    refused: Losses,
     /// Sorted by id: voices are appended as they start.
     notes: Vec<Note>,
     next: u64,
@@ -288,8 +300,11 @@ impl<L: Layout> Clone for VoiceAllocator<L> {
         Self {
             rules: self.rules,
             receiver: self.receiver.clone(),
-            scope: self.scope,
+            layout_at_power_up: self.layout_at_power_up,
             received: Vec::with_capacity(self.received.capacity()),
+            changes: self.changes,
+            device_reset: self.device_reset,
+            refused: self.refused,
             notes,
             next: self.next,
             strike: self.strike,
@@ -320,14 +335,14 @@ impl VoiceAllocator {
     /// # Examples
     ///
     /// ```
-    /// use tutti_voice_allocation::{Capacity, VoiceAllocator};
+    /// use tutti_voice_allocation::{VoiceAllocator, VoiceConfig};
     ///
-    /// let room = VoiceAllocator::chase_messages(Capacity::DEFAULT);
+    /// let room = VoiceAllocator::chase_messages(VoiceConfig::default());
     /// assert!(room > 0);
     /// ```
     #[must_use]
-    pub const fn chase_messages(tuning: Capacity) -> usize {
-        Receiver::<NoteId, Zones>::chase_messages(tuning)
+    pub fn chase_messages(rules: VoiceConfig) -> usize {
+        Receiver::<NoteId, Zones>::chase_messages(&receiver_config(rules))
     }
 }
 
@@ -351,7 +366,7 @@ impl<L: Layout> VoiceAllocator<L> {
     /// let count = MemberCount::new(3).unwrap();
     /// let zones = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
     /// let allocator = VoiceAllocator::with_layout(VoiceConfig::default(), Some(zones));
-    /// assert_eq!(allocator.layout(), Some(&zones));
+    /// assert_eq!(allocator.layout(), Some(zones));
     /// ```
     #[must_use]
     pub fn with_layout(rules: VoiceConfig, layout: Option<L>) -> Self {
@@ -359,15 +374,18 @@ impl<L: Layout> VoiceAllocator<L> {
         let config = receiver_config(rules);
         // The core serves one Group, and gives the receiver its messages alone.
         let receiver = Receiver::new(Group::MIN, config).with_initialized_layout(layout);
+        let events = Receiver::<NoteId, L>::max_events(&config);
         Self {
             receiver,
-            scope: None,
-            received: Vec::with_capacity(Receiver::<NoteId, L>::max_events(&config)),
+            layout_at_power_up: layout,
+            received: Vec::with_capacity(events),
+            changes: Changes::default(),
+            device_reset: false,
+            refused: Losses::ZERO,
             notes: Vec::with_capacity(polyphony + 1),
-            // A change of a whole zone says each voice's pitch from its Member
-            // and Manager Channels, its pressure and its third dimension, and
-            // each channel's pitch.
-            out: Vec::with_capacity(5 * polyphony + 3 * CHANNELS + MAX_SPECS * (2 + NOTE_CONTROLS)),
+            out: Vec::with_capacity(
+                5 * polyphony + 3 * CHANNELS + MAX_SPECS * (2 + START_CONTROLS) + events,
+            ),
             rules,
             next: 1,
             strike: 0,
@@ -389,7 +407,7 @@ impl<L: Layout> VoiceAllocator<L> {
     pub fn reset(&mut self) {
         self.notes.clear();
         self.receiver.reset();
-        self.scope = None;
+        let _ = self.receiver.take_changes();
     }
 
     /// Forgets every note, pedal and key that is down, and keeps the controllers.
@@ -406,6 +424,8 @@ impl<L: Layout> VoiceAllocator<L> {
         self.out.clear();
         self.received.clear();
         self.retired.clear();
+        self.changes = Changes::default();
+        self.device_reset = false;
     }
 
     /// Delivers the notes' values once their voices are placed, and ends the
@@ -421,7 +441,7 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     /// Each channel's controllers, and every note's and channel's pitch.
-    fn channel_voice(&self) -> &ump_receiver::Receiver<NoteId> {
+    fn channel_voice(&self) -> &channel_voice_receiver::Receiver<NoteId> {
         self.universal().channel_voice_receiver()
     }
 
@@ -449,10 +469,18 @@ impl<L: Layout> VoiceAllocator<L> {
     }
 
     fn push(&mut self, c: VoiceCommand) {
-        debug_assert!(self.out.len() < self.out.capacity(), "command buffer full");
         if self.out.len() < self.out.capacity() {
             self.out.push(c);
+        } else {
+            self.refused += Losses::refused(1);
         }
+    }
+
+    /// What the message of the last call changed: the settings, items, controllers, tuning and
+    /// Master settings to read again, and the zones.
+    #[must_use]
+    pub fn changes(&self) -> Changes {
+        self.changes
     }
 
     /// Reads one channel message and returns what your instrument must do.
@@ -547,68 +575,138 @@ impl<L: Layout> VoiceAllocator<L> {
         id: NoteId,
         choose: impl FnOnce(channel_notes::KeysDown<'_, NoteId, NoteData>) -> Option<NoteId>,
     ) {
-        let received = self.receiver.receive(channel, message, id, choose);
-        self.scope = received.scope;
+        let _ = self.receiver.receive(channel, message, id, choose);
+        self.drain();
+    }
+
+    /// Takes what the receiver changed and the events of its last call.
+    fn drain(&mut self) {
+        self.changes = self.receiver.take_changes();
+        self.device_reset = self.changes.general_midi.status;
         self.received.clear();
-        self.received.extend_from_slice(received.events);
-    }
-
-    /// Gives the receiver a `message` that strikes and ends no key, and carries
-    /// out what it says of the notes, the channel's pitch and the zones.
-    fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
-        let before = self.managers();
-        self.feed_receiver(channel, message, NoteId::default(), |_| None);
-        self.carry_out();
-        self.retune_moved(before);
-    }
-
-    /// Carries out what the receiver said, but for the per-note values, which
-    /// are delivered once the message's voices are placed
-    /// ([`deliver`](Self::deliver)).
-    fn carry_out(&mut self) {
-        for i in 0..self.received.len() {
-            match self.received[i] {
-                Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(event))) => match event {
-                    ump_receiver::Event::Note(event) => self.gate_event(event),
-                    ump_receiver::Event::ChannelPitch { channel, .. } => self.retune(channel),
-                    ump_receiver::Event::PerNote(_) => {}
-                },
-                Event::GeneralMidi(Plain::Universal(Heard::Retune { id, tuning })) => {
-                    self.tune_voices(id, tuning);
-                }
-                Event::GeneralMidi(Plain::Role { channel, role }) => {
-                    self.push(VoiceCommand::Role { channel, role });
-                }
-                Event::GeneralMidi(Plain::Reset(_)) => self.mute_all(),
-                // A zone note's values, delivered with the per-note ones.
-                Event::Expression(_) => {}
+        while let Some(event) = self.receiver.next_event() {
+            if self.received.len() < self.received.capacity() {
+                self.received.push(event);
+            } else {
+                self.refused += Losses::refused(1);
             }
         }
     }
 
-    /// Turns what the per-note state and the zones said of notes' values into
-    /// commands for the voices of each note named.
+    fn pass(&mut self, channel: MidiChannel, message: ChannelVoice) {
+        self.feed_receiver(channel, message, NoteId::default(), |_| None);
+        self.carry_out();
+    }
+
+    fn carry_out(&mut self) {
+        // A reset cuts everything: nothing else of its events is left to say.
+        if self.device_reset {
+            self.mute_all();
+            return;
+        }
+        for i in 0..self.received.len() {
+            match self.received[i] {
+                Event::Note(event) => self.gate_event(event),
+                event => self.carry(event),
+            }
+        }
+        self.roles();
+    }
+
+    /// Carries out an event that is no note rule's.
+    fn carry(&mut self, event: Event<NoteId>) {
+        match event {
+            Event::Note(_) => {}
+            Event::PerNote(NoteEvent::Control { id, control, .. }) => {
+                self.control_voices(id, control);
+            }
+            Event::PerNote(NoteEvent::Cleared { id, control, .. }) => {
+                self.clear_voices(id, control);
+            }
+            // A note put out with its key down is found by no later Note Off.
+            Event::PerNote(NoteEvent::Dropped { id, released, .. }) => {
+                if !released {
+                    self.cut_where(|n| n.note == id);
+                }
+            }
+            Event::PerNote(_) => {}
+            Event::ChannelPitch { channel, .. } => self.retune(channel),
+            Event::Retune { id, key } => self.tune_voices(id, key),
+            Event::SoundOff { channel } => self.cut_where(|n| n.channel == channel),
+        }
+    }
+
+    fn roles(&mut self) {
+        for channel in self.changes.general_midi.roles.iter() {
+            let role = self.role(channel);
+            self.push(VoiceCommand::Role { channel, role });
+        }
+    }
+
+    fn control_voices(&mut self, note: NoteId, control: NoteControl) {
+        for i in 0..self.notes.len() {
+            if self.notes[i].note == note {
+                self.control_voice(i, control);
+            }
+        }
+    }
+
+    fn clear_voices(&mut self, note: NoteId, control: NoteControl) {
+        for i in 0..self.notes.len() {
+            if self.notes[i].note == note {
+                // The pitch that stands in its place is still the note's own, not its key's.
+                self.notes[i].own_pitch |= matches!(control, NoteControl::Pitch { .. });
+                let id = self.notes[i].id;
+                self.push(VoiceCommand::Cleared { id, control });
+            }
+        }
+    }
+
+    fn control_voice(&mut self, i: usize, control: NoteControl) {
+        self.notes[i].own_pitch |= matches!(control, NoteControl::Pitch { .. });
+        let id = self.notes[i].id;
+        self.push(VoiceCommand::Control { id, control });
+    }
+
+    /// Tells the voices of each note this call started what the note has besides its key and
+    /// tuning.
     fn deliver(&mut self) {
         for e in 0..self.received.len() {
-            let (Event::GeneralMidi(Plain::Universal(Heard::ChannelVoice(
-                ump_receiver::Event::PerNote(event),
-            )))
-            | Event::Expression(event)) = self.received[e]
+            let Event::Note(
+                channel_notes::Event::Start(struck)
+                | channel_notes::Event::Retrigger { to: struck, .. }
+                | channel_notes::Event::Retarget { to: struck, .. },
+            ) = self.received[e]
             else {
                 continue;
             };
-            let (note, control) = match event {
-                NoteEvent::Control { id, control, .. } => (id, Some(control)),
-                NoteEvent::Reset { id } => (id, None),
-                _ => continue,
-            };
+            let Started {
+                pitch, pressure, ..
+            } = struck.data;
+            let tuned = f64::from(struck.key.get()) + self.note_tune(struck.id).get();
+            let own_pitch =
+                pitch.per_note_bend.get() != 0.0 || (pitch.key.get() - tuned).abs() > 1e-9;
             for i in 0..self.notes.len() {
-                if self.notes[i].note == note {
-                    let id = self.notes[i].id;
-                    self.push(match control {
-                        Some(control) => VoiceCommand::Control { id, control },
-                        None => VoiceCommand::ResetControls(id),
-                    });
+                if self.notes[i].note != struck.id {
+                    continue;
+                }
+                if own_pitch {
+                    let control = NoteControl::Pitch {
+                        key: pitch.key,
+                        per_note_bend: pitch.per_note_bend,
+                    };
+                    self.control_voice(i, control);
+                }
+                if pressure != ControlValue::MIN {
+                    self.control_voice(i, NoteControl::Pressure(pressure));
+                }
+                let mut at = 0;
+                loop {
+                    let Some(control) = self.channel_voice().note_values(struck.id).nth(at) else {
+                        break;
+                    };
+                    at += 1;
+                    self.control_voice(i, control);
                 }
             }
         }

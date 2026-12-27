@@ -1,0 +1,11 @@
+# Changelog
+
+## Unreleased
+
+- A channel that joins or leaves an MPE zone is read as it now stands, for every controller and not only CC 64, 66 and 69: a repeat of what it reads starts no `on_loccN` region and presses no pedal, and a press after it is one.
+- **Breaking:** General MIDI System On and Off are ignored: an SFZ instrument has no General MIDI mode to enter. They cut no voice and change no controller, tuning or Master setting. Send a System Reset where a clean instrument is wanted.
+- **Breaking:** a System Reset returns the Master Volume and Balance of every device ID, the node's own too (MIDI 1.0 p.33 item 7, p.57).
+- The node reads its messages with `tutti-general-midi`'s MPE receiver. So Controller Destination Setting, DLS On and MIDI Implementation messages now reach it.
+- After Reset All Controllers a 14-bit controller and its LSB read as the pair's value, not each as 7 bits.
+- A silent input (Active Sensing) lets CC 65, 67 and 68 go too, with the pedals.
+- A key struck a fifth time while still down leaves the first strike's voices at their key's pitch.

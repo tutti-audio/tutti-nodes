@@ -119,7 +119,7 @@ impl<F> VoiceOutputs<'_, F> {
 /// instrument's [`InstrumentPatch`](crate::InstrumentPatch).
 ///
 /// **The channel.** [`render`](Self::render) gets a [`VoiceChannel`] each time: the channel's pitch
-/// and modulation, its whole [`ControllerState`](tutti_voice_allocation::ControllerState), and what
+/// and modulation, its whole [`ChannelSettings`](tutti_voice_allocation::ChannelSettings), and what
 /// Key-Based Instrument Control set of the key. The values do not change during a call, since a
 /// message ends the stretch being rendered. A voice smooths what would step.
 ///

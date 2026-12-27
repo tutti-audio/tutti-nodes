@@ -5,7 +5,8 @@
 - `Transpose`, a shift of every note by semitones (`Transposition`), as a `NoteEffect`.
 - `ChannelMap` with `Routes`, and `MidiFilter` with `Pass` and `Kind`.
 - `VelocityLaw` and `Exponent`: the velocity of each Note On by a power, a factor, an offset or a fixed value.
-- `NoteLedger`, `NoteMap` and `Counts`: the output note of every sounding input note, for an effect that moves notes.
+- `NoteEffect` with a `NoteMap`, on the sender of `tutti_ump::sender`, which keeps the output note of every sounding input note; `NoteMap` and `Counts` are that module's.
 - `Scheduler` and `SchedulerFull`: a queue of a fixed capacity of events to come, by frame.
 - `Arpeggiator` (`ArpSettings`, `Pattern`) and `NoteRepeat` (`RepeatSettings`): the keys that are down played at the steps of a `StepClock`, free or on a transport's grid (`StepTiming`).
 - `MidiDelay` (`DelaySettings`, `DelayTiming`): each note again at an interval in time or beats, weaker each time.
+- `ClipPlayer` chases with the General MIDI 2 MPE receiver: a jump sends what the output lacks of the state at the new position, MPE zones among it, and a stop returns what the output was sent, over calls where it is large. Volume and the other pairs go as both halves.

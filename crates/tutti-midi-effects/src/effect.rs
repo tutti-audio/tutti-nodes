@@ -1,13 +1,13 @@
-//! [`NoteEffect`]: a ledger and the map it moves notes by.
+//! [`NoteEffect`]: a sender and the map it moves notes by.
 
 use tutti_ump::Ump;
 
-use crate::ledger::{Counts, NoteLedger, NoteMap};
+use tutti_ump::sender::{Counts, NoteMap, Relay};
 
 /// An effect that moves or drops notes, such as [`Transpose`](crate::Transpose).
 ///
-/// It is a [`NoteLedger`] with a [`NoteMap`] as its settings. The map says where a note goes, and
-/// the ledger remembers where each sounding note went. So the settings may change at any time, and
+/// It is a [`Relay`] with a [`NoteMap`] as its settings. The map says where a note goes, and
+/// the sender remembers where each sounding note went. So the settings may change at any time, and
 /// a sounding note keeps what it started with.
 ///
 /// You give it one packet at a time, with a closure that takes the output. The closure returns
@@ -44,12 +44,12 @@ use crate::ledger::{Counts, NoteLedger, NoteMap};
 /// ```
 #[derive(Debug)]
 pub struct NoteEffect<M> {
-    ledger: NoteLedger,
+    sender: Relay,
     settings: M,
 }
 
 impl<M: NoteMap> NoteEffect<M> {
-    /// Returns an effect with `settings` that keeps `capacity` notes (see [`NoteLedger`]).
+    /// Returns an effect with `settings` that keeps `capacity` notes (see [`Relay`]).
     ///
     /// It allocates here and nowhere else.
     /// # Examples
@@ -66,12 +66,12 @@ impl<M: NoteMap> NoteEffect<M> {
     /// let mut transpose = Transpose::new(1, Transposition(0));
     /// transpose.receive(on(60), |_| true);
     /// transpose.receive(on(64), |_| true);
-    /// assert_eq!(transpose.counts().refused_notes, 1);
+    /// assert_eq!(transpose.counts().refused_notes, tutti_units::Losses::refused(1));
     /// ```
     #[must_use]
     pub fn new(capacity: usize, settings: M) -> Self {
         Self {
-            ledger: NoteLedger::new(capacity),
+            sender: Relay::new(capacity),
             settings,
         }
     }
@@ -127,10 +127,11 @@ impl<M: NoteMap> NoteEffect<M> {
     /// assert_eq!(out, [on(60)]);
     /// ```
     pub fn receive(&mut self, packet: Ump, emit: impl FnMut(Ump) -> bool) {
-        self.ledger.receive(packet, &self.settings, emit);
+        // What was not sent is counted.
+        let _ = self.sender.send_mapped(packet, &self.settings, emit);
     }
 
-    /// Sends the Note Offs that `emit` refused earlier ([`NoteLedger::flush`]).
+    /// Sends the Note Offs that `emit` refused earlier ([`Relay::flush`]).
     ///
     /// # Examples
     ///
@@ -144,15 +145,15 @@ impl<M: NoteMap> NoteEffect<M> {
     /// let mut transpose = Transpose::new(64, Transposition(0));
     /// transpose.receive(on(60), |_| true);
     /// transpose.receive(off(60), |_| false); // the output is full
-    /// assert_eq!(transpose.pending_offs(), 1);
+    /// assert_eq!(transpose.pending(), 1);
     /// transpose.flush(|_| true);
-    /// assert_eq!(transpose.pending_offs(), 0);
+    /// assert_eq!(transpose.pending(), 0);
     /// ```
     pub fn flush(&mut self, emit: impl FnMut(Ump) -> bool) {
-        self.ledger.flush(emit);
+        self.sender.flush(emit);
     }
 
-    /// Ends every note that sounds, with a Note Off for each ([`NoteLedger::release_all`]).
+    /// Ends every note that sounds, with a Note Off for each ([`Relay::end_notes`]).
     ///
     /// # Examples
     ///
@@ -173,13 +174,14 @@ impl<M: NoteMap> NoteEffect<M> {
     /// assert_eq!(ended, 1);
     /// ```
     pub fn release_all(&mut self, emit: impl FnMut(Ump) -> bool) {
-        self.ledger.release_all(emit);
+        self.sender.end_notes(emit);
     }
 
-    /// Returns how many Note Offs are still to be sent ([`NoteLedger::pending_offs`]).
+    /// Returns how many messages wait to be sent because the output refused them
+    /// ([`Relay::pending`]).
     #[must_use]
-    pub fn pending_offs(&self) -> usize {
-        self.ledger.pending_offs()
+    pub fn pending(&self) -> usize {
+        self.sender.pending()
     }
 
     /// Returns what was refused, dropped or sent late so far.
@@ -199,6 +201,6 @@ impl<M: NoteMap> NoteEffect<M> {
     /// ```
     #[must_use]
     pub fn counts(&self) -> Counts {
-        self.ledger.counts()
+        self.sender.counts()
     }
 }

@@ -5,27 +5,28 @@ use std::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_general_midi::channel::Role;
-use tutti_general_midi::receiver::{Config, Piece, Receiver};
+use tutti_general_midi::receiver::{Config, GeneralMidi, Level2, Modes, Receiver};
+use tutti_general_midi::tutti_midi_receiver::{ChannelItem, ChannelValue};
 use tutti_general_midi::{chorus, reverb, slot_path};
 use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData, Timeline};
 use tutti_midi_effects::tutti_midi_file::smf::track::{Event, Track};
 use tutti_midi_effects::tutti_midi_file::{Clip, Tick};
 use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
 use tutti_midi_effects::{ClipPlayer, ClipTimeline, ClipTimelineError};
-use tutti_midi1::channel_voice;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::data_types::U28;
 use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::parameter_number::Rpn;
 use tutti_midi1::{MidiChannel, U7, U14};
+use tutti_midi1::{channel_voice, system};
 use tutti_music::MeterMap;
 use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::midi2::{Bank, BendValue, ChannelVoice, ControlValue, Velocity};
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::utility::TicksPerQuarterNote;
 use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
-use tutti_units::{Beat, Bpm, Frame, Semitones};
+use tutti_units::{Beat, Bpm, Frame, Losses, Semitones};
 use tutti_universal_sysex::controller_destination_setting::{
     ControlSource, ControllerNumber as Routed, Destination, Message as Setting,
 };
@@ -37,7 +38,7 @@ use tutti_universal_sysex::key_based_instrument_control::{
     Control, ControllerNumber as KeyController, Message as KeyMessage,
 };
 use tutti_universal_sysex::tuning::{
-    Capacity, Count, NonRealTime as Dumps, Offsets, RealTime as Tuning, ScaleOctave,
+    Capacity, NonRealTime as Dumps, Offsets, RealTime as Tuning, ScaleOctave,
 };
 use tutti_universal_sysex::universal::{self, NonRealTime, RealTime};
 use tutti_universal_sysex::{Addressed, DeviceId, Recipient, Universal};
@@ -199,6 +200,25 @@ fn events_go_out_on_the_frames_of_their_beats_under_a_tempo_change() {
     }
 }
 
+/// A System Reset in a clip goes out, and the notes it cuts get their Note Offs after it.
+#[test]
+fn a_system_reset_of_the_clip_goes_out_and_ends_its_notes() {
+    let reset = Ump::from(Message::System(
+        Group::MIN,
+        system::Message::RealTime(system::RealTime::Reset),
+    ));
+    let clip = clip(&[(0.0, on(60)), (0.5, reset)]);
+    let out = play(&mut player(), &clip, &[(0, rolling())], 20_000);
+    let notes: Vec<_> = out
+        .iter()
+        .filter(|&&(_, packet)| packet == reset || note_of(packet).is_some())
+        .copied()
+        .collect();
+    assert_eq!(notes.len(), 3, "{out:?}");
+    assert_eq!(notes[1], (12_000, reset));
+    assert_eq!(offs(&out), [(12_000, 60)]);
+}
+
 #[test]
 fn a_loop_wrap_ends_the_note_it_cuts_and_plays_the_loop_again() {
     // The loop is one beat, 24 000 frames. Note 62 goes on past its end.
@@ -286,7 +306,11 @@ fn a_stop_ends_all_notes_and_returns_the_controllers() {
     no_stuck_note(&out);
     let stopped = at_frame(&out, 30_000);
     assert_eq!(note_of(stopped[0]), Some((false, 60)));
-    assert_eq!(stopped[1..], [control(64, 0), control(7, 100), bend(8_192)]);
+    // Volume is a pair (CC 7 and CC 39), and both halves go back.
+    assert_eq!(
+        stopped[1..],
+        [control(64, 0), control(7, 100), control(39, 0), bend(8_192)]
+    );
     assert!(player.is_idle(&stop[1].1));
     assert!(!player.is_idle(&stop[0].1));
 }
@@ -300,7 +324,7 @@ fn a_return_refused_on_a_stop_is_sent_again() {
     player.process(&clip, &halted, Frame::new(512)..Frame::new(768), |_, _| {
         false
     });
-    assert_eq!(player.counts().refused_messages, 1);
+    assert_eq!(player.counts().refused_messages, Losses::refused(1));
     assert!(!player.is_idle(&halted));
     let out = play_from(
         &mut player,
@@ -416,6 +440,12 @@ fn releases_lift_a_pedal_only_a_chase_pressed() {
     assert_eq!(ends, [control(64, 0)]);
 }
 
+/// Playing from beat 4 from frame 0.
+fn from_beat_4() -> [(u64, Transport); 1] {
+    let stopped = stopped(tempo(120.0), MeterMap::default());
+    [(0, playing(stopped, 0, 4.0))]
+}
+
 #[test]
 fn a_midi2_clip_is_chased_in_midi2() {
     let volume = midi2(ChannelVoice::control_change(
@@ -425,7 +455,11 @@ fn a_midi2_clip_is_chased_in_midi2() {
     let strike = midi2(ChannelVoice::note_on(note(60), Velocity::new(0x8000)));
     let clip = clip(&[(0.0, volume), (8.0, strike)]);
     let out = play(&mut player(), &clip, &seek(30_000, 4.0), 31_000);
-    assert_eq!(at_frame(&out, 30_000), [volume]);
+    // The output has it: nothing goes again.
+    assert_eq!(at_frame(&out, 30_000), []);
+    // A fresh output is told it, in MIDI 2.0.
+    let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
+    assert_eq!(at_frame(&out, 0), [volume]);
 }
 
 #[test]
@@ -438,7 +472,10 @@ fn the_chase_carries_a_system_exclusive() {
     .collect();
     let clip = clip(&[(1.0, system_on[0]), (8.0, on(60))]);
     let out = play(&mut player(), &clip, &seek(30_000, 4.0), 31_000);
-    assert_eq!(at_frame(&out, 30_000), system_on);
+    // The output has it: nothing goes again.
+    assert_eq!(at_frame(&out, 30_000), []);
+    let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
+    assert_eq!(at_frame(&out, 0), system_on);
 }
 
 #[test]
@@ -596,9 +633,13 @@ fn a_stop_during_a_chase_ends_it() {
         at + 8 * BLOCK,
         BLOCK,
     );
-    // What the chase had moved returns, and nothing more of it follows.
-    assert!(out.iter().all(|s| s.0 == at + BLOCK));
+    // What the chase had moved returns, over calls as a chase goes, and nothing follows it.
     assert!(!out.is_empty());
+    for n in 1..8 {
+        let call = out.iter().filter(|s| s.0 == at + n * BLOCK).count();
+        assert!(call <= MOST_A_CALL, "{call} packets in call {n}");
+    }
+    assert!(out.iter().all(|s| s.0 < at + 4 * BLOCK));
     assert_eq!(receiver(&out).get(&7), Some(&100));
     assert_eq!(receiver(&out).get(&64), Some(&0));
     assert!(player.is_idle(&halted));
@@ -656,8 +697,10 @@ fn retuned() -> Vec<(f64, Ump)> {
 
 /// A receiver as the player's chases are read by, told `packets`.
 fn told(packets: impl IntoIterator<Item = Ump>) -> Box<Receiver<u32>> {
-    let mut config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT);
-    config.recommended_ignores = false;
+    let level = Level2::new().with_recommended_ignores(false);
+    let config = Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT)
+        .with_modes(Modes::GeneralMidi(GeneralMidi::Level2(level)))
+        .with_nrpn();
     let mut receiver = Box::new(Receiver::<u32>::new(Group::MIN, config));
     let mut reader = universal::Reader::new(Group::MIN, DeviceId::DEFAULT);
     for packet in packets {
@@ -684,6 +727,63 @@ fn whole_chase(receiver: &Receiver<u32>) -> Vec<Ump> {
     let mut packets = Vec::new();
     receiver.chase(|packet| packets.push(packet));
     packets
+}
+
+/// Asserts that `got` reads and acts as `want` does, on every Channel. What a receiver was told
+/// is not compared where it acts as what it starts with.
+pub(crate) fn assert_reads_as(got: &Receiver<u32>, want: &Receiver<u32>, what: &str) {
+    assert_eq!(got.status(), want.status(), "{what}");
+    assert_eq!(got.reverb(), want.reverb(), "{what}");
+    assert_eq!(got.chorus(), want.chorus(), "{what}");
+    let (a, b) = (got.universal_receiver(), want.universal_receiver());
+    assert_eq!(a.master(), b.master(), "{what}");
+    // Every stored tuning program of the first bank, selected or not.
+    for program in (0..128).filter_map(U7::new) {
+        let of = |store: &tutti_universal_sysex::tuning::Store| {
+            (0..128)
+                .filter_map(NoteNumber::new)
+                .map(|key| store.program_offset(U7::MIN, program, key))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of(a.tuning()),
+            of(b.tuning()),
+            "{what}, program {}",
+            program.get()
+        );
+    }
+    let voice = (a.channel_voice_receiver(), b.channel_voice_receiver());
+    for channel in MidiChannel::all() {
+        let what = format!("{what}, Channel {}", channel.get());
+        assert_eq!(got.role(channel), want.role(channel), "{what}");
+        // A number told to `got` alone does not differ by that: no message makes it untold.
+        let items = voice.1.items(channel).differences(&voice.0.items(channel));
+        // A program goes by the bank it plays, not by whether a message named the bank.
+        let program = ChannelItem::Value(ChannelValue::Program);
+        let differs: Vec<_> = items.iter().filter(|&item| item != program).collect();
+        assert_eq!(differs, [], "{what}");
+        assert_eq!(got.program(channel), want.program(channel), "{what}");
+        assert_eq!(
+            voice.0.parameters(channel).collect::<Vec<_>>(),
+            voice.1.parameters(channel).collect::<Vec<_>>(),
+            "{what}"
+        );
+        assert_eq!(
+            a.controller_destinations(channel),
+            b.controller_destinations(channel),
+            "{what}"
+        );
+        for key in (0..128).filter_map(NoteNumber::new) {
+            let of = |receiver: &Receiver<u32>| {
+                (
+                    receiver.key_controls(channel, key),
+                    receiver.key_pan(channel, key),
+                    receiver.universal_receiver().pitch_of_key(channel, key),
+                )
+            };
+            assert_eq!(of(got), of(want), "{what}, key {}", key.get());
+        }
+    }
 }
 
 /// The System Exclusive messages of `packets`, each with whether it is the dump of a program
@@ -769,7 +869,7 @@ fn sought_on(to: f64, at: u64) -> [(u64, Transport); 2] {
     ]
 }
 
-/// The most one call sends of a chase: the packets that end its writing, the piece that reaches
+/// The most one call sends of a chase: the packets that end its writing, the message that reaches
 /// them, and the few messages that are no tuning program.
 const MOST_A_CALL: usize = 4_096 + 68 + 16;
 
@@ -811,7 +911,7 @@ fn a_jump_in_the_middle_of_a_chase_in_pieces_ends_in_the_state_of_the_new_positi
         "{before} of {}",
         whole.len()
     );
-    assert_eq!(whole_chase(&heard), whole_chase(&told([])));
+    assert_reads_as(&heard, &told([]), "back at the start");
 }
 
 /// Two jumps to the same position in the pass of the tunings, to an output of 1 000 packets a
@@ -823,7 +923,7 @@ fn goes_on_after_jumps(least: usize) {
     // And once more: the chase of the first jump returns what was sent before it, and so does
     // that of the second, which goes on with it. It comes with the returns sent and the dumps
     // of the chase part way.
-    let at = 18 * BLOCK;
+    let at = 9 * BLOCK;
     let mut machine = Machine::new(transports[1].1.clone());
     let command = Command::Seek {
         to: Beat::new(2.0),
@@ -914,15 +1014,15 @@ fn wide_settings() -> Vec<(f64, Ump)> {
     packets
 }
 
-/// What `player` sends in 40 blocks under `transports` to an output that takes 50 packets a
-/// block.
-fn narrow(clip: &ClipTimeline, transports: &[(u64, Transport)]) -> Out {
+/// What `player` sends in 40 blocks under `transports` to an output that takes `most` packets
+/// a block.
+fn narrow(clip: &ClipTimeline, most: usize, transports: &[(u64, Transport)]) -> Out {
     let mut player = player();
     let mut out = Vec::new();
     for n in 0..40 {
         let from = n * BLOCK;
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
-        let mut room = 50;
+        let mut room = most;
         player.process(
             clip,
             transport,
@@ -947,8 +1047,8 @@ fn a_jump_to_the_same_position_part_way_through_the_settings_sends_the_rest_of_t
     // Block 2 of 4: a jump with the Settings piece part sent.
     let at = 2 * BLOCK;
     let [before, after] = sought_on(2.0, at);
-    let straight = narrow(&clip, std::slice::from_ref(&before));
-    let out = narrow(&clip, &[before, after]);
+    let straight = narrow(&clip, 50, std::slice::from_ref(&before));
+    let out = narrow(&clip, 50, &[before, after]);
     let packets_of = |out: &Out| out.iter().map(|sent| sent.1).collect::<Vec<_>>();
     assert!(straight.iter().any(|sent| sent.0 >= at + BLOCK), "part way");
     assert_eq!(packets_of(&out), packets_of(&straight));
@@ -959,7 +1059,7 @@ fn a_jump_elsewhere_part_way_through_the_settings_returns_what_was_sent() {
     let packets = wide_settings();
     let clip = clip(&packets);
     let at = 2 * BLOCK;
-    let out = narrow(&clip, &sought_on(0.0, at));
+    let out = narrow(&clip, 50, &sought_on(0.0, at));
     let sent = out.iter().filter(|sent| sent.0 < at).count();
     assert!(
         sent > 0 && sent < packets.len(),
@@ -967,7 +1067,147 @@ fn a_jump_elsewhere_part_way_through_the_settings_returns_what_was_sent() {
         packets.len()
     );
     let heard = told(out.iter().map(|sent| sent.1));
-    assert_eq!(whole_chase(&heard), whole_chase(&told([])));
+    assert_reads_as(&heard, &told([]), "back at the start");
+}
+
+/// A stop of an output that was told many tuning programs returns it over calls, as a chase goes.
+#[test]
+fn a_stop_returns_a_large_tuning_store_in_pieces() {
+    let clip = clip(&retuned());
+    let mut player = player();
+    let playing = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let mut out = play_from(&mut player, &clip, &[(0, playing)], 0, 20 * BLOCK, BLOCK);
+    let before = out.len();
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    let mut calls = 0;
+    for n in 20..60 {
+        if player.is_idle(&halted) {
+            break;
+        }
+        let from = n * BLOCK;
+        let transports = [(from, halted.clone())];
+        let sent = play_from(&mut player, &clip, &transports, from, from + BLOCK, BLOCK);
+        assert!(sent.len() <= MOST_A_CALL, "{} packets", sent.len());
+        calls += usize::from(!sent.is_empty());
+        out.extend(sent);
+    }
+    assert!(player.is_idle(&halted));
+    assert!(calls >= 3, "{calls} calls, {} packets", out.len() - before);
+    let heard = told(out.iter().map(|sent| sent.1));
+    assert_reads_as(&heard, &told([]), "stopped");
+}
+
+/// A stop returns the output to its start, so a play after it sends what the first one did.
+#[test]
+fn a_play_after_a_stop_sends_what_the_first_play_did() {
+    // And settings told at the value a receiver starts with, or that a return takes away only
+    // in part: only a record that begins anew writes them again.
+    let mut packets = retuned();
+    packets.extend([(0.5, control(71, 64)), (0.5, control(84, 3))]);
+    packets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let clip = clip(&packets);
+    let mut player = player();
+    let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let first = play_from(&mut player, &clip, &[(0, rolling)], 0, 20 * BLOCK, BLOCK);
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    play_from(
+        &mut player,
+        &clip,
+        &[(0, halted.clone())],
+        20 * BLOCK,
+        60 * BLOCK,
+        BLOCK,
+    );
+    assert!(player.is_idle(&halted));
+    let again = playing(halted, 60 * BLOCK, 2.0);
+    let second = play_from(
+        &mut player,
+        &clip,
+        &[(0, again)],
+        60 * BLOCK,
+        80 * BLOCK,
+        BLOCK,
+    );
+    let packets = |out: &Out| out.iter().map(|sent| sent.1).collect::<Vec<_>>();
+    assert!(first.len() > 8_000, "{}", first.len());
+    assert!(
+        packets(&second) == packets(&first),
+        "{} packets, the first play {}",
+        second.len(),
+        first.len()
+    );
+}
+
+/// The second walk of a chase reads the clip on to where it has played and no further, so what
+/// the clip plays while the unselected programs go out is sent once, on its own frame.
+#[test]
+fn a_clip_plays_on_while_the_unselected_programs_go_out() {
+    // A Control Change on the first frame of a block, and a Program Change in one.
+    let (change_at, program_at) = (8 * BLOCK, 9 * BLOCK + 16);
+    let beat = |frame: u64| 2.0 + frame as f64 / 24_000.0;
+    let mut packets = retuned();
+    let volume = ChannelVoice::control_change(
+        ControllerNumber::CHANNEL_VOLUME,
+        ControlValue::new(0x1234_5678),
+    );
+    let program = ChannelVoice::ProgramChange {
+        program: U7::new(9).unwrap(),
+        bank: None,
+    };
+    packets.extend([
+        (beat(change_at), midi2(volume)),
+        (beat(program_at), midi2(program)),
+    ]);
+    packets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let clip = clip(&packets);
+    let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let out = narrow(&clip, 1_000, &[(0, rolling)]);
+    let channel_voice: Vec<(u64, Ump)> = out
+        .iter()
+        .copied()
+        .filter(|sent| sent.1 == midi2(volume) || sent.1 == midi2(program))
+        .collect();
+    assert_eq!(
+        channel_voice,
+        [(change_at, midi2(volume)), (program_at, midi2(program))]
+    );
+    // Programs were still to go.
+    let last_of_the_programs = out
+        .iter()
+        .rposition(|sent| matches!(sent.1.decode(), Ok(Message::SysEx7(..))))
+        .unwrap();
+    assert!(out[last_of_the_programs].0 > program_at);
+    let heard = told(out.iter().map(|sent| sent.1));
+    let before = packets
+        .iter()
+        .filter(|p| p.0 <= beat(program_at))
+        .map(|p| p.1);
+    assert_reads_as(&heard, &told(before), "played on");
+}
+
+/// A stop or a jump while the unselected programs go out drops that walk for one from the new
+/// place.
+#[test]
+fn a_stop_or_a_jump_among_the_unselected_programs_starts_from_the_new_place() {
+    let clip = clip(&retuned());
+    let at = 7 * BLOCK;
+    let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    let [_, sought] = sought_on(0.0, at);
+    for then in [(at, halted), sought] {
+        let out = narrow(&clip, 1_000, &[(0, rolling.clone()), then]);
+        let before: Vec<Ump> = out
+            .iter()
+            .filter(|sent| sent.0 < at)
+            .map(|sent| sent.1)
+            .collect();
+        assert!(
+            messages(&before).iter().any(|message| message.0),
+            "not among the unselected programs"
+        );
+        let heard = told(out.iter().map(|sent| sent.1));
+        assert_reads_as(&heard, &told([]), "from the new place");
+    }
 }
 
 /// The SysEx7 packets of `message` to `to`.
@@ -982,7 +1222,7 @@ fn universal_packets(to: Recipient, message: Universal) -> Vec<Ump> {
 }
 
 /// A MIDI 2.0 clip that sets on beat 1 everything a General MIDI 2 receiver keeps but the tuning
-/// programs: on 16 Channels, each a Rhythm Channel, every controller, registered parameter and
+/// programs: on 16 Channels, each told to be a Rhythm Channel, every controller, registered parameter and
 /// SoundFont generator, a Scale/Octave Tuning of its own, both Controller Destination Settings
 /// and the Key-Based Instrument Controls of every key; and the effects and Master settings.
 fn everything() -> Vec<Ump> {
@@ -1019,7 +1259,9 @@ fn everything() -> Vec<Ump> {
             });
         }
         for bank in [0, 0x3D] {
-            for index in 0..=8 {
+            // Registered Parameter 6 of bank 0 configures an MPE zone, which clears its
+            // channels: no setting.
+            for index in (0..=8).filter(|&index| (bank, index) != (0, 6)) {
                 send(ChannelVoice::RegisteredController {
                     controller: Rpn::new(number(bank), number(index)),
                     value: word(0x0600_0000),
@@ -1142,35 +1384,23 @@ fn everything() -> Vec<Ump> {
 }
 
 #[test]
-fn a_chase_of_every_setting_there_is_has_room_for_its_pieces() {
+fn a_chase_of_every_setting_there_is_arrives_over_calls_as_the_clip_has_it() {
     let packets = everything();
     let timed: Vec<(f64, Ump)> = packets.iter().map(|&packet| (1.0, packet)).collect();
     let clip = clip(&timed);
     let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
-    let reference = told(packets.iter().copied());
-    let want = whole_chase(&reference);
-
-    // The bound of a piece: a whole chase with room for one tuning program.
-    let one = Capacity::new(Count::new(1).unwrap(), Count::new(1).unwrap());
-    let bound = Receiver::<u32>::chase_messages(one);
-    let mut settings = 0;
-    reference.chase_piece(Piece::Settings, |_| settings += 1);
-    assert!(
-        settings > 8_000 && settings <= bound,
-        "{settings} of {bound}"
-    );
-
-    // Its program selections go first.
     let mut player = player();
     let mut out = Vec::new();
     for n in 0..100 {
         let from = n * BLOCK;
         let transports = [(0, transport.clone())];
         let call = play_from(&mut player, &clip, &transports, from, from + BLOCK, BLOCK);
+        assert!(call.len() <= MOST_A_CALL, "{} packets", call.len());
         out.extend(call.iter().map(|sent| sent.1));
     }
-    assert_eq!(out.len(), 16 + want.len(), "of {settings} in the settings");
-    assert!(out[16..] == want[..]);
+    assert!(out.len() > 2_000, "{} packets", out.len());
+    let reference = told(packets.iter().copied());
+    assert_reads_as(&told(out), &reference, "every setting");
 }
 
 /// A MIDI 1.0 clip that on beat 1 sets the pitch bend range and two controllers of Channels 1
@@ -1281,9 +1511,49 @@ fn stopped_part_way(clip: &ClipTimeline, room: usize, refusing: u64) -> (Vec<Ump
     (out[..before].to_vec(), out)
 }
 
+/// [`wide_settings`], with Channel 10 told Legato Footswitch (CC 68) on while it is a Melody
+/// Channel: a Rhythm Channel drops that, so its chase makes it a Melody Channel on the way.
+fn wide_settings_with_legato_drums() -> Vec<(f64, Ump)> {
+    let address = Address {
+        group: Group::MIN,
+        channel: MidiChannel::new(9).unwrap(),
+    };
+    let bank = |msb| {
+        let program = ChannelVoice::ProgramChange {
+            program: U7::new(1).unwrap(),
+            bank: Some(Bank {
+                msb: U7::new(msb).unwrap(),
+                lsb: U7::MIN,
+            }),
+        };
+        (1.0, Ump::from(Message::midi2(address, program)))
+    };
+    let legato =
+        ChannelVoice::control_change(ControllerNumber::new(68).unwrap(), ControlValue::MAX);
+    let mut packets = wide_settings();
+    packets.extend([
+        bank(0x79),
+        (1.0, Ump::from(Message::midi2(address, legato))),
+        bank(0x78),
+    ]);
+    packets
+}
+
+#[test]
+fn a_stop_part_way_through_a_chase_of_controllers_ends_a_rhythm_channel_as_it_began() {
+    let clip = clip(&wide_settings());
+    let drums = MidiChannel::new(9).unwrap();
+    for refusing in [0, 3] {
+        for room in 0..60 {
+            let (_, all) = stopped_part_way(&clip, room, refusing);
+            assert_eq!(told(all).role(drums), Role::Rhythm, "room {room}");
+        }
+    }
+}
+
 #[test]
 fn a_stop_part_way_through_a_chase_leaves_a_rhythm_channel_a_rhythm_channel() {
-    let clip = clip(&wide_settings());
+    let clip = clip(&wide_settings_with_legato_drums());
     let drums = MidiChannel::new(9).unwrap();
     let mut melodic = 0;
     for refusing in [0, 3] {
@@ -1317,7 +1587,7 @@ fn a_stop_part_way_through_a_chase_leaves_no_parameter_the_clip_had_not_selected
 
 #[test]
 fn a_program_change_refused_at_a_stop_is_sent_by_a_later_call_and_the_player_is_not_idle() {
-    let clip = clip(&wide_settings());
+    let clip = clip(&wide_settings_with_legato_drums());
     let rolling = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
     let mut machine = Machine::new(rolling.clone());
     let stop = Command::Stop {

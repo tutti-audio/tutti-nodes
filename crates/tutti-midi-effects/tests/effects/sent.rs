@@ -1,23 +1,24 @@
-//! `SentNotes`: what it keeps of a stream passed on, and the Note Offs it gives.
+//! `Record`: what it keeps of a stream passed on, and the Note Offs it gives.
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_midi_effects::{NoteLedger, NoteMap, SentNotes};
+use tutti_midi_effects::NoteMap;
 use tutti_midi1::channel_voice;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::system::{Message as System, RealTime};
 use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
+use tutti_ump::sender::{Record, Relay};
 use tutti_ump::{Group, Message, Ump};
 
 use crate::common::{control, midi2, note, off, on};
 
 /// Sends `packet` to an output that takes it, under the allocation gate.
-fn send(sent: &mut SentNotes, packet: Ump) -> bool {
+fn send(sent: &mut Record, packet: Ump) -> bool {
     assert_no_alloc(|| sent.send(packet, |_| true))
 }
 
-fn ends(sent: &SentNotes) -> Vec<Ump> {
+fn ends(sent: &Record) -> Vec<Ump> {
     let mut offs = Vec::new();
-    sent.releases(|off| {
+    sent.for_each_release(|off| {
         offs.push(off);
         true
     });
@@ -31,7 +32,7 @@ fn end(number: u8) -> Ump {
 
 #[test]
 fn every_packet_is_offered_as_it_is_and_a_note_off_ends_one_note_on() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     let mut offered = Vec::new();
     // A Note Off with no Note On, two Note Ons of one key and one Note Off of it.
     for packet in [off(10), on(60), on(60), off(60)] {
@@ -46,7 +47,7 @@ fn every_packet_is_offered_as_it_is_and_a_note_off_ends_one_note_on() {
 
 #[test]
 fn a_note_is_ended_in_the_protocol_of_its_note_on() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     let played = midi2(ChannelVoice::note_on(note(64), Velocity::new(1)));
     assert!(send(&mut sent, played));
     assert_eq!(
@@ -57,7 +58,7 @@ fn a_note_is_ended_in_the_protocol_of_its_note_on() {
 
 #[test]
 fn what_the_output_did_not_take_is_not_kept() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     assert!(!sent.send(on(60), |_| false));
     assert!(send(&mut sent, on(61)));
     // A refused Note Off leaves its note to end.
@@ -67,7 +68,7 @@ fn what_the_output_did_not_take_is_not_kept() {
 
 #[test]
 fn a_note_on_past_the_capacity_is_not_offered() {
-    let mut sent = SentNotes::new(2);
+    let mut sent = Record::new(2);
     assert!(send(&mut sent, on(1)) && send(&mut sent, on(2)));
     let mut offered = 0;
     assert!(!sent.send(on(3), |_| {
@@ -80,7 +81,7 @@ fn a_note_on_past_the_capacity_is_not_offered() {
 
 #[test]
 fn all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes() {
-    let mut sent = SentNotes::new(2);
+    let mut sent = Record::new(2);
     assert!(send(&mut sent, on(1)) && send(&mut sent, on(2)));
     assert!(send(&mut sent, control(123, 0)));
     assert_eq!(ends(&sent), [end(1), end(2)]);
@@ -93,7 +94,7 @@ fn all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes() {
 
 #[test]
 fn a_system_reset_ends_the_notes_of_its_group() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     let other = Ump::masked([0x2190_3C64, 0, 0, 0]);
     assert!(send(&mut sent, on(1)) && send(&mut sent, other));
     let reset = Message::System(Group::MIN, System::RealTime(RealTime::Reset)).into();
@@ -125,7 +126,7 @@ fn control2(number: u8, value: u32) -> Ump {
 
 #[test]
 fn a_pedal_left_down_is_lifted_after_the_note_offs_in_its_protocol() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     // The damper in MIDI 2.0, Sostenuto and Hold 2 in MIDI 1.0, and a note under them.
     for packet in [
         control2(64, u32::MAX),
@@ -143,7 +144,7 @@ fn a_pedal_left_down_is_lifted_after_the_note_offs_in_its_protocol() {
 
 #[test]
 fn only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     // Lifted again, never down, not taken by the output, and pedals that keep no note: the Soft
     // pedal and the Legato Footswitch.
     for packet in [control(64, 127), control(64, 63), control(66, 0)] {
@@ -156,7 +157,7 @@ fn only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted() {
 
 #[test]
 fn reset_all_controllers_and_system_reset_leave_the_pedals_up() {
-    let mut sent = SentNotes::new(4);
+    let mut sent = Record::new(4);
     for pedal in [64, 66, 69] {
         assert!(send(&mut sent, control(pedal, 127)));
     }
@@ -172,14 +173,14 @@ fn reset_all_controllers_and_system_reset_leave_the_pedals_up() {
 fn a_ledger_lifts_the_pedals_it_passed_on() {
     struct Same;
     impl NoteMap for Same {}
-    let mut ledger = NoteLedger::new(4);
+    let mut ledger = Relay::new(4);
     for packet in [control(64, 127), on(60)] {
-        assert_no_alloc(|| ledger.receive(packet, &Same, |_| true));
+        assert_no_alloc(|| ledger.send_mapped(packet, &Same, |_| true)).unwrap();
     }
     // One the output does not take is not down there.
-    ledger.receive(control(66, 127), &Same, |_| false);
+    let _ = ledger.send_mapped(control(66, 127), &Same, |_| false);
     let mut ends = Vec::new();
-    ledger.releases(|packet| {
+    ledger.for_each_release(|packet| {
         ends.push(packet);
         true
     });

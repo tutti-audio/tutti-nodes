@@ -167,7 +167,7 @@ fn the_modulation_depth_range_scales_the_wheel() {
     s.control_change(0, 33, 127);
     let depth = |s: &Sim| {
         let c = s.core.channel(MidiChannel::new(0).unwrap());
-        modulation_depth(c.modulation(), c.modulation_range()).get()
+        modulation_depth(c.modulation(), c.modulation_depth_range()).get()
     };
     assert_eq!(depth(&s), 50.0);
     s.send(0, registered(5, 1 << 25), &One);

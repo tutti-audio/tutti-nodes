@@ -33,26 +33,33 @@ impl<L: Layout> VoiceAllocator<L> {
     /// ```
     #[must_use]
     pub fn channel_pitch(&self, channel: MidiChannel) -> Semitones {
-        if self.manager_of(channel).is_some() {
-            Semitones::new(0.0)
-        } else {
-            self.channel_voice().channel_pitch(channel)
-        }
+        self.channel_voice().channel_pitch(channel)
     }
 
-    /// Tells every voice of the note `note` that its key now sounds `tune` from
-    /// equal temperament.
-    pub(super) fn tune_voices(&mut self, note: NoteId, tune: Semitones) {
+    /// Tells every voice of the note `note` that its key now sounds at `key`, and its own bend
+    /// again where it has one.
+    pub(super) fn tune_voices(&mut self, note: NoteId, key: Semitones) {
+        let bend = self
+            .channel_voice()
+            .note_pitch(note)
+            .map_or(Semitones::new(0.0), |pitch| pitch.per_note_bend);
         for i in 0..self.notes.len() {
             if self.notes[i].note == note {
                 let id = self.notes[i].id;
+                let tune = Semitones::new(key.get() - f64::from(self.notes[i].key.get()));
                 self.push(VoiceCommand::Tune { id, tune });
+                if self.notes[i].own_pitch || bend.get() != 0.0 {
+                    let control = NoteControl::Pitch {
+                        key,
+                        per_note_bend: bend,
+                    };
+                    self.control_voice(i, control);
+                }
             }
         }
     }
 
-    /// How far the key of the note `note`, which sounds, is from equal
-    /// temperament.
+    /// How far the key of the note `note`, which sounds, is from equal temperament.
     pub(super) fn note_tune(&self, note: NoteId) -> Semitones {
         self.universal()
             .note_tuning(note)
@@ -135,11 +142,10 @@ impl<L: Layout> VoiceAllocator<L> {
     /// ```
     pub fn apply_universal(&mut self, heard: Addressed) -> Response<'_> {
         self.begin();
-        let response = self.receiver.receive_universal(heard);
-        let reply = response.reply;
-        self.received.extend_from_slice(response.events);
+        let reply = self.receiver.receive_universal(heard);
+        self.drain();
         self.carry_out();
-        self.deliver();
+        self.finish();
         Response {
             commands: &self.out,
             reply,
@@ -196,7 +202,11 @@ impl<L: Layout> VoiceAllocator<L> {
     /// nothing. *Evicted* counts per-note values and notes dropped from a full table.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.receiver.losses()
+        {
+            let mut losses = self.receiver.losses();
+            losses += self.refused;
+            losses
+        }
     }
 
     /// Returns the Master Volume, Balance and Tuning that Universal messages set.

@@ -39,7 +39,7 @@ tutti-param.workspace = true
 tutti-units = { workspace = true, features = ["metrics"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
-# `Ump`, the events of the graph, and the assembler of System Exclusive messages.
+# `Ump`, the events of the graph.
 tutti-ump.workspace = true
 tutti-midi1.workspace = true
 # `SharedCounter`, the counts the app reads.

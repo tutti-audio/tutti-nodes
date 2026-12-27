@@ -76,9 +76,6 @@ pub trait NoteVoice {
     /// Takes a value of a per-note controller. A voice without them ignores it.
     fn control(&mut self, _control: NoteControl) {}
 
-    /// Returns the per-note controllers to their defaults.
-    fn reset_controls(&mut self) {}
-
     /// Returns how loud the voice is now, for stealing the quietest one.
     fn level(&self) -> Amplitude;
 }
@@ -205,7 +202,7 @@ impl<V: NoteVoice, L: Layout> VoiceTable<V, L> {
     /// let count = MemberCount::new(3).unwrap();
     /// let zones = Zones::from_zone(Configuration::new(Kind::Lower, count).into());
     /// let table = VoiceTable::with_layout(VoiceConfig::default(), Some(zones), Beep::default);
-    /// assert_eq!(table.allocator().layout(), Some(&zones));
+    /// assert_eq!(table.allocator().layout(), Some(zones));
     /// ```
     pub fn with_layout(
         rules: VoiceConfig,
@@ -719,14 +716,9 @@ fn execute_silencing<V: NoteVoice>(
                     free.push(voice);
                 }
             }
-            VoiceCommand::Control { id, control } => {
+            VoiceCommand::Control { id, control } | VoiceCommand::Cleared { id, control } => {
                 if let Some(voice) = slot(active, id) {
                     voice.control(control);
-                }
-            }
-            VoiceCommand::ResetControls(id) => {
-                if let Some(voice) = slot(active, id) {
-                    voice.reset_controls();
                 }
             }
             // A channel's bend is the allocator's: an instrument reads it back

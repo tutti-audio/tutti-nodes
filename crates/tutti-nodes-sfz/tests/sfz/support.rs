@@ -15,11 +15,11 @@ use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_numbe
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode};
 use tutti_sfz::SampleSource;
 use tutti_sfz_file::{Limits, NoIncludes, Text};
-use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{MidiChannel, U7};
+use tutti_ump::midi1::{channel_voice, system};
 use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
-use tutti_ump::{Address, Group, Ump, sysex7};
+use tutti_ump::{Address, Group, Message, Ump, sysex7};
 use tutti_units::{Frame, Samples};
 
 pub(crate) const RATE: u32 = 48_000;
@@ -318,6 +318,11 @@ pub(crate) fn control(frame: u64, number: u8, value: u8) -> Timed<Ump> {
 }
 
 /// The SysEx7 packets of `bytes`, all at `frame`.
+pub(crate) fn system_reset(frame: u64) -> Timed<Ump> {
+    let reset = system::Message::RealTime(system::RealTime::Reset);
+    timed(frame, Message::System(Group::MIN, reset).into())
+}
+
 pub(crate) fn sysex(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
     let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
     let packets = message.packets(Group::MIN);

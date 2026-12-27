@@ -29,6 +29,8 @@ tutti-voice-allocation.workspace = true
 tutti-universal-sysex.workspace = true
 # The General MIDI laws a channel's state is read by (Pan, RP-036).
 tutti-general-midi.workspace = true
+# The items a message changed (`ChannelItem`).
+tutti-midi-receiver.workspace = true
 # `Ump`, its decoding and the MIDI 1.0 translation; `Group` and `MidiChannel` are in the public API.
 tutti-ump.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.

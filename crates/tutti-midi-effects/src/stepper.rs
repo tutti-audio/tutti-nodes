@@ -9,11 +9,11 @@ use tutti_midi1::{channel_voice, system};
 use tutti_timeline::{Run, RunCursor, Runs};
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::{Frame, Normalized, Samples};
+use tutti_units::{Frame, Losses, Normalized, Samples};
 
 use crate::keys::{Keys, Strength, Strike};
-use crate::ledger::{Counts, NoteLedger, Unmoved, ends_all_notes};
 use crate::step::{MIN_STEP, StepClock, StepTiming};
+use tutti_ump::sender::{Counts, Relay};
 
 /// The notes passing through that are kept at once, those of other Groups.
 const THROUGH: usize = 128;
@@ -35,9 +35,9 @@ pub(crate) struct Stepper {
     group: Group,
     keys: Keys,
     /// What comes through as it is.
-    through: NoteLedger,
+    through: Relay,
     /// The notes the steps sound.
-    made: NoteLedger,
+    made: Relay,
     clock: StepClock,
     /// The frame the sounding notes end at.
     gate_end: Option<u64>,
@@ -58,8 +58,8 @@ impl Stepper {
         Self {
             group,
             keys: Keys::new(capacity),
-            through: NoteLedger::new(THROUGH),
-            made: NoteLedger::new(capacity),
+            through: Relay::new(THROUGH),
+            made: Relay::new(capacity),
             clock: StepClock::new(),
             gate_end: None,
             cursor: 0,
@@ -157,7 +157,8 @@ impl Stepper {
     ) {
         let mut through = |packet| emit(at, packet);
         let Ok(message) = packet.decode() else {
-            return self.through.receive(packet, &Unmoved, through);
+            let _ = self.through.send(packet, through);
+            return;
         };
         match message {
             Message::Midi1ChannelVoice(address, _) | Message::Midi2ChannelVoice(address, _)
@@ -168,32 +169,34 @@ impl Stepper {
             Message::System(group, system::Message::RealTime(system::RealTime::Reset))
                 if group == self.group =>
             {
-                self.through.receive(packet, &Unmoved, &mut through);
+                let _ = self.through.send(packet, &mut through);
                 self.keys.clear();
                 self.clock.restart(None);
                 self.end_step(at.get(), emit);
             }
-            _ => self.through.receive(packet, &Unmoved, through),
+            _ => {
+                let _ = self.through.send(packet, through);
+            }
         }
     }
 
     pub(crate) fn is_idle(&self, timing: StepTiming<'_>) -> bool {
         self.gate_end.is_none()
-            && self.through.pending_offs() == 0
-            && self.made.pending_offs() == 0
+            && self.through.pending() == 0
+            && self.made.pending() == 0
             && (self.keys.active().is_empty() || !timing.is_running())
     }
 
     /// What ends everything sounding: the notes made and the notes passed through, then the pedals.
     pub(crate) fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
         // The notes made have no pedal: what goes through does, and its lifts come last.
-        self.made.releases(&mut *emit);
-        self.through.releases(emit);
+        self.made.for_each_release(&mut *emit);
+        self.through.for_each_release(emit);
     }
 
     /// The most keys that are down at once.
     pub(crate) fn max_keys(&self) -> usize {
-        self.made.max_output()
+        self.made.capacity()
     }
 
     /// The room of an output beside one message for each packet read, over a window of `frames`
@@ -205,8 +208,8 @@ impl Stepper {
         usize::try_from(steps)
             .unwrap_or(usize::MAX)
             .saturating_mul(2 * notes_per_step)
-            .saturating_add(self.made.max_output())
-            .saturating_add(self.through.max_output())
+            .saturating_add(self.made.capacity())
+            .saturating_add(self.through.capacity())
     }
 
     /// The most messages [`releases`](Self::releases) gives.
@@ -215,8 +218,8 @@ impl Stepper {
     }
 
     pub(crate) fn counts(&self) -> Counts {
-        let mut counts = self.through.counts().plus(self.made.counts());
-        counts.refused_notes = counts.refused_notes.saturating_add(self.keys.evicted());
+        let mut counts = self.through.counts() + self.made.counts();
+        counts.refused_notes += Losses::evicted(self.keys.evicted());
         counts
     }
 
@@ -280,23 +283,21 @@ impl Stepper {
             }
             _ => {}
         }
-        self.through
-            .receive(packet, &Unmoved, |packet| emit(at, packet));
-        if ends_all_notes(message) {
+        let _ = self.through.send(packet, |packet| emit(at, packet));
+        if message.ends_notes() {
             self.keys.clear_channel(channel);
             if self.keys.active().is_empty() {
                 self.clock.restart(None);
             }
             // The made notes of the channel end; the message itself has gone through.
-            self.made
-                .receive(packet, &Unmoved, |sent| sent == packet || emit(at, sent));
+            self.made.end_notes_for(packet, |packet| emit(at, packet));
         }
     }
 
     /// Ends the sounding notes.
     fn end_step(&mut self, at: u64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
         self.gate_end = None;
-        self.made.release_all(|packet| emit(Frame::new(at), packet));
+        self.made.end_notes(|packet| emit(Frame::new(at), packet));
     }
 
     fn sound(
@@ -334,8 +335,7 @@ impl Stepper {
                     Message::midi2(address, ChannelVoice::note_on(note.key, velocity))
                 }
             };
-            self.made
-                .receive(Ump::from(on), &Unmoved, |packet| emit(at, packet));
+            let _ = self.made.send(Ump::from(on), |packet| emit(at, packet));
         }
     }
 }

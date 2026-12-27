@@ -5,6 +5,7 @@ use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_units::{Amplitude, Bipolar, Cents, Normalized, RoundFrom, Semitones};
 use tutti_voice_allocation::VoiceAllocator;
+use tutti_voice_allocation::tutti_mpe::Layout;
 
 /// The Modulation Wheel's controller number.
 const MODULATION_WHEEL: u8 = 1;
@@ -128,21 +129,16 @@ impl Modulation {
         let state = allocator.channel(channel);
         let routing = allocator.controller_destinations(channel);
         let routed = routing.control_change;
-        let mut lfo_pitch = 0.0;
+        let mut wheel = 0.0;
         if routed.is_none_or(|to| to.controller.get() != MODULATION_WHEEL) {
-            lfo_pitch = modulation_depth(state.modulation(), state.modulation_range()).get();
+            wheel = modulation_depth(state.modulation(), state.modulation_depth_range()).get();
         }
-        let wheel = lfo_pitch;
-        let (mut cutoff, mut amplitude, mut lfo_filter, mut lfo_amplitude) = (0.0, 1.0, 0.0, 0.0);
-        let pressure = (routing.channel_pressure, state.pressure().get());
-        let control = routed.map(|to| (to.ranges, Normalized::round_from(to.position).get()));
-        for (ranges, at) in [Some(pressure), control].into_iter().flatten() {
-            cutoff += ranges.filter_cutoff_offset().get() * at;
-            amplitude += (ranges.amplitude_ratio().get() - 1.0) * at;
-            lfo_pitch += ranges.lfo_pitch().get() * at;
-            lfo_filter += ranges.lfo_filter().get() * at;
-            lfo_amplitude += ranges.lfo_amplitude().get() * at;
-        }
+        // Polyphonic Key Pressure is a note's own, and no part of its channel's.
+        let routed_to = routing.modulation(
+            Normalized::round_from(state.pressure()),
+            Normalized::MIN,
+            None,
+        );
         let routed_controller = routed.map(|to| to.controller.get());
         let sound = |controller: ControllerNumber| {
             state
@@ -150,11 +146,19 @@ impl Modulation {
                 .filter(|_| routed_controller != Some(controller.get()))
                 .unwrap_or_default()
         };
+        // In an MPE zone each note carries its Control Change 74, as its own third dimension.
+        let zoned = allocator
+            .layout()
+            .is_some_and(|zones| zones.manager_of(channel).is_some());
         let sound = SoundControllers {
             resonance: sound(ControllerNumber::SOUND_CONTROLLER_2),
             release: sound(ControllerNumber::SOUND_CONTROLLER_3),
             attack: sound(ControllerNumber::SOUND_CONTROLLER_4),
-            brightness: sound(ControllerNumber::SOUND_CONTROLLER_5),
+            brightness: if zoned {
+                Bipolar::default()
+            } else {
+                sound(ControllerNumber::SOUND_CONTROLLER_5)
+            },
             decay: sound(ControllerNumber::SOUND_CONTROLLER_6),
             vibrato_rate: sound(ControllerNumber::SOUND_CONTROLLER_7),
             vibrato_depth: sound(ControllerNumber::SOUND_CONTROLLER_8),
@@ -163,12 +167,12 @@ impl Modulation {
         Self {
             sound,
             bend: allocator.channel_pitch(channel),
-            lfo_pitch: Cents::new(lfo_pitch),
-            filter_cutoff: Cents::new(cutoff),
-            amplitude: Amplitude::clamped(amplitude),
-            lfo_filter: Cents::new(lfo_filter),
-            lfo_amplitude: Normalized::clamped(lfo_amplitude),
-            routed_lfo_pitch: Cents::new(lfo_pitch - wheel),
+            lfo_pitch: Cents::new(wheel) + routed_to.lfo_pitch,
+            filter_cutoff: routed_to.filter_cutoff,
+            amplitude: routed_to.amplitude,
+            lfo_filter: routed_to.lfo_filter,
+            lfo_amplitude: routed_to.lfo_amplitude,
+            routed_lfo_pitch: routed_to.lfo_pitch,
             routed: routed_controller.and_then(ControllerNumber::new),
         }
     }

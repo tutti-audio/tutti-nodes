@@ -5,12 +5,12 @@ use core::ops::Range;
 
 use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::Ump;
-use tutti_units::Frame;
+use tutti_units::{Frame, Losses};
 use tutti_universal_sysex::tuning::Capacity;
 
-use crate::chase::{Budget, Chase, Keep, Moved, Progress, waits_for_tunings};
+use crate::chase::{Budget, Chase, Progress, waits_for_tunings};
 use crate::clip::ClipTimeline;
-use crate::ledger::{Counts, NoteLedger, Unmoved};
+use tutti_ump::sender::{Counts, Relay};
 
 /// Plays a [`ClipTimeline`] under a transport: each event on the frame playback reaches its beat.
 ///
@@ -32,32 +32,23 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///
 /// # What a chase sends
 ///
-/// A General MIDI 2 receiver reads and writes the chase, for every Group the clip has settings on.
-/// For each Group it sends, in this order:
+/// A General MIDI 2 MPE receiver reads the clip. For each Group the player also keeps a record of what the
+/// output was sent of it, and a chase sends what the record lacks, so what the output already has
+/// does not go again. Each Group's is written as
+/// [`chase_paced`](tutti_general_midi::mpe::Receiver::chase_paced) writes it: the System message,
+/// the MPE zones, the roles and programs, the settings of each channel and of the device, and the
+/// tunings. A clip of MIDI 1.0 messages is chased in MIDI 1.0.
 ///
-/// 1. What returns the settings the output may have been given
-///    ([`chase_returns`](tutti_general_midi::receiver::Receiver::chase_returns)), if it was left
-///    elsewhere than at the new position.
-/// 2. The last Program Change of every channel, with the MIDI 1.0 Bank Selects in force for it.
-/// 3. The status there ([`chase`](tutti_general_midi::receiver::Receiver::chase)): each channel's
-///    controllers, pressure, bend, mode, pedals, registered parameters and SoundFont generators,
-///    and the device's effects, routings, Master settings and tunings.
-///
-/// A clip of MIDI 1.0 messages is chased in MIDI 1.0: a SoundFont generator by
-/// [`soundfont_nrpn::control_changes`](tutti_ump::soundfont_nrpn::control_changes), and the
-/// parameter the clip has selected for Data Entry is selected again. A setting that an instrument
-/// keeps and a General MIDI 2 receiver does not is not chased.
-///
-/// What is returned is what any clip played has set, so another clip's settings go back too. So
-/// does what a chase set on the way: a Rhythm Channel is a Melody Channel while its controllers are
-/// set, and goes back to what it was if a jump drops the rest of the chase. A tuning program a clip
-/// has stored into goes back to equal temperament: a table that an app put there is lost.
+/// A jump first lifts the pedals and switches the output has down. A setting the output was given
+/// that the clip does not have at the new position goes back. A setting that an instrument keeps
+/// and a General MIDI 2 receiver does not is not chased. A tuning program a clip has stored into
+/// goes back to equal temperament: a table that an app put there is lost.
 ///
 /// # What waits for the chase
 ///
 /// Nothing of the clip plays until the settings of every Group are sent, but for the tuning
-/// programs that no channel has selected (other than program 0 of bank 0). Those follow, after each
-/// call's events.
+/// programs that no channel has selected (other than program 0 of bank 0). Those follow, after
+/// each call's events.
 ///
 /// A System Exclusive message of the clip, a tuning selection, and in the MIDI 1.0 Protocol a Data
 /// Entry may depend on them. It waits until they are sent, and what comes after it in the clip
@@ -67,13 +58,8 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 ///
 /// A long chase takes more than one call. Each call reads at most
 /// [`CHASE_STEPS`](Self::CHASE_STEPS) steps: one for a message or event, 64 for one that completes
-/// a System Exclusive message, none for a note. It writes 4 096 packets and the rest of the piece
+/// a System Exclusive message, none for a note. It writes 4 096 packets and the rest of the message
 /// that reaches them.
-///
-/// A Group's chase is written in the pieces of
-/// [`chase_pieces`](tutti_general_midi::receiver::Receiver::chase_pieces): the System message, each
-/// tuning program by itself (68 packets at the most), and every other setting in one, which is not
-/// split and is 11 437 packets at the most.
 ///
 /// A Group's chase reads the status at the checkpoint before the position, then the clip's events
 /// since. Those are at most 1 024 steps, or one for each message of that status over all Groups,
@@ -87,21 +73,22 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// What the output refuses of a chase is not lost: a later call sends it. The notes end and the
 /// pedals lift on the frame of the jump. What the clip has from the new position on waits, and goes
 /// out late on the frame the chase is done. A jump elsewhere before then drops what is still to be
-/// sent and starts over, returning what was sent. A loop that wraps to the same position goes on
-/// where it was.
+/// sent, once the message part way sent is finished, and chases the new position. A loop that wraps
+/// to the same position goes on where it was.
 ///
 /// # Stopping
 ///
-/// A stop drops what is still to be sent of a chase, ends every sounding note, and returns the
-/// pedals, the bend, the pressure and every controller the clip moved (MIDI 1.0 Detailed
-/// Specification, "Stop Message").
+/// A stop drops what is still to be sent of a chase, ends every sounding note, lifts the pedals
+/// and switches, and returns everything the output was sent to where a receiver starts: the bend, the pressure and every controller the clip moved among it (MIDI 1.0
+/// Detailed Specification, "Stop Message"). A large return, of many tuning programs, goes over
+/// calls as a chase does, while the transport is stopped. A play after it sends what the first
+/// play did.
 ///
-/// What a cut chase had changed only on its way goes back too. A Rhythm Channel it had made a
-/// Melody Channel is sent the Program Change that was still to come. In the MIDI 1.0 Protocol the
-/// clip's parameter, or none, is selected again. A message part way sent is finished first.
+/// What a cut chase had changed only on its way goes back too: a Rhythm Channel it had made a
+/// Melody Channel, a parameter it had selected. A message part way sent is finished first.
 ///
 /// What the output refuses then is sent by later calls while the transport is stopped. A play
-/// before that chases anew, which returns it.
+/// before that chases anew.
 ///
 /// # Refusals and cost
 ///
@@ -111,7 +98,7 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// [`process`](Self::process) takes a number of steps of the order of the clip's events in the
 /// span. For a chase it reads [`CHASE_STEPS`](Self::CHASE_STEPS) steps and passes over at most 65
 /// 536 events of other Groups, each Group's chase reading only its own. It writes 4 096 packets of
-/// it and the rest of one piece. It allocates nothing.
+/// it and the rest of one message. It allocates nothing.
 ///
 /// # Examples
 ///
@@ -126,7 +113,7 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// # let off = |key: u32| Ump::masked([0x2080_0040 | key << 8, 0, 0, 0]);
 /// # use tutti_midi_effects::tutti_timeline::{Playback, Transport};
 /// # use tutti_tempo::TempoMap;
-/// # use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+/// # use tutti_units::{Losses, Beat, Bpm, Frame, SampleRate, Samples};
 /// // `transport` plays at 120 beats a minute from beat 0, at 48 kHz.
 /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
 /// # let playing = Playback::Playing { since: Frame::ZERO, from: Beat::ZERO };
@@ -146,12 +133,10 @@ use crate::ledger::{Counts, NoteLedger, Unmoved};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct ClipPlayer {
-    ledger: NoteLedger,
+    sender: Relay,
     /// Where the transport jumps, span after span.
     jumps: RunCursor,
     chase: Chase,
-    /// What the output was given that is off its initial value.
-    sent: Moved,
     /// The next event of the clip.
     cursor: usize,
     /// Whether the cursor is at the transport's position.
@@ -199,10 +184,9 @@ impl ClipPlayer {
     #[must_use]
     pub fn new(notes: usize) -> Self {
         Self {
-            ledger: NoteLedger::new(notes),
+            sender: Relay::new(notes),
             jumps: RunCursor::default(),
             chase: Chase::new(Capacity::DEFAULT),
-            sent: Moved::new(),
             cursor: 0,
             playing: false,
             lost: 0,
@@ -219,14 +203,12 @@ impl ClipPlayer {
     ///
     /// # What the room costs
     ///
-    /// Memory is 512 bytes a program. A chase is written a piece at a time, so the room for what is
-    /// yet to be sent is that of the largest piece, whatever the room for tunings: 11,506 packets
-    /// of 16 bytes, the [`chase_messages`](tutti_general_midi::receiver::Receiver::chase_messages)
-    /// of a receiver with room for one tuning program. A piece is one program (68 packets at the
-    /// most) or settings that receiver has all of.
+    /// Memory is 512 bytes a program for the receiver that reads and for each Group's record of
+    /// what the output was sent, seventeen times over. A chase is written as it is read, so it
+    /// takes no room of its own.
     ///
-    /// Time: each chase of a Group looks at every program, and writes those the clip changed, 68
-    /// packets each, over the calls (see "A long chase" on [`ClipPlayer`]).
+    /// Time: each chase of a Group looks at every program, and writes those the record lacks, over
+    /// the calls (see "A long chase" on [`ClipPlayer`]).
     ///
     /// # Examples
     ///
@@ -244,12 +226,12 @@ impl ClipPlayer {
 
     /// Returns what was refused or dropped so far.
     ///
-    /// These are the ledger's counts, with the refused messages of a chase among
+    /// These are the sender's counts, with the refused messages of a chase among
     /// `refused_messages`. A Note Off of a note that a seek ended is among `unmatched_note_offs`.
     #[must_use]
     pub fn counts(&self) -> Counts {
-        let mut counts = self.ledger.counts();
-        counts.refused_messages = counts.refused_messages.saturating_add(self.refused);
+        let mut counts = self.sender.counts();
+        counts.refused_messages += Losses::refused(self.refused);
         counts
     }
 
@@ -257,7 +239,7 @@ impl ClipPlayer {
     ///
     /// That is a Note Off for each, and what lifts the pedals the output was left with that keep
     /// notes sounding, whether the clip's events or a chase pressed them. The rules are those of
-    /// [`NoteLedger::releases`](crate::NoteLedger::releases).
+    /// [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release).
     ///
     /// # Examples
     ///
@@ -272,13 +254,13 @@ impl ClipPlayer {
     /// assert_eq!(ends, 0); // nothing sounds
     /// ```
     pub fn releases(&self, emit: impl FnMut(Ump) -> bool) {
-        self.ledger.releases(emit);
+        self.sender.for_each_release(emit);
     }
 
     /// Returns the most messages [`releases`](Self::releases) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
-        self.ledger.max_releases()
+        self.sender.max_releases()
     }
 
     /// Says that [`process`](Self::process) gets another clip from the next call on.
@@ -333,10 +315,8 @@ impl ClipPlayer {
     pub fn is_idle(&self, transport: &Transport) -> bool {
         matches!(transport.playback(), Playback::Stopped { .. })
             && !self.playing
-            && self.ledger.pending_offs() == 0
-            && self.sent.is_clear()
-            && self.chase.progress() == Progress::Done
-            && !self.chase.has_way_back()
+            && self.sender.pending() == 0
+            && self.chase.is_idle()
     }
 
     /// Gives `emit` what `clip` plays in the frames of `span` under `transport`, in order of frame.
@@ -353,37 +333,26 @@ impl ClipPlayer {
     ) {
         let (start, end) = (span.start, span.end);
         self.budget = Budget::of_a_call(Self::CHASE_STEPS);
-        self.ledger.flush(|packet| emit(start, packet));
+        self.sender.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
             self.playing = false;
             // What is part way sent is finished: nothing may cut a System Exclusive message.
-            let ledger = &mut self.ledger;
-            if !self.chase.stop(clip, self.midi1, &mut |packet| {
-                past_the_ledger(ledger, packet, |packet| emit(start, packet))
+            let sender = &mut self.sender;
+            if !self.chase.finish_message(&mut |packet| {
+                past_the_sender(sender, packet, |packet| emit(start, packet))
             }) {
                 return;
             }
-            if !self.sent.is_clear() {
-                self.chase.returned();
-            }
-            self.ledger.release_all(|packet| emit(start, packet));
-            let ledger = &mut self.ledger;
-            let refused = self
-                .sent
-                .give_back(self.midi1, Keep::Nothing, &mut |packet| {
-                    past_the_ledger(ledger, packet, |packet| emit(start, packet))
-                });
-            self.refused = self.refused.saturating_add(refused);
-            let ledger = &mut self.ledger;
-            self.chase.send_back(self.midi1, &mut |packet| {
-                past_the_ledger(ledger, packet, |packet| emit(start, packet))
-            });
+            self.end_notes(start, &mut emit);
+            self.chase.go_back();
+            self.catch_up(clip, true, start, &mut emit);
+            self.count_losses();
             return;
         }
         // Nothing may cut a System Exclusive message, so the rest of one goes first.
-        let ledger = &mut self.ledger;
-        let finished = self.chase.finish_message(self.midi1, &mut |packet| {
-            past_the_ledger(ledger, packet, |packet| emit(start, packet))
+        let sender = &mut self.sender;
+        let finished = self.chase.finish_message(&mut |packet| {
+            past_the_sender(sender, packet, |packet| emit(start, packet))
         });
         if !finished {
             return;
@@ -420,6 +389,11 @@ impl ClipPlayer {
         if self.chase.progress() == Progress::Tunings && end > start {
             self.catch_up(clip, true, Frame::new(end.get() - 1), &mut emit);
         }
+        self.count_losses();
+    }
+
+    /// Counts what the chase lost since the last call.
+    fn count_losses(&mut self) {
         let lost = self.chase.losses();
         self.refused = self.refused.saturating_add(lost.saturating_sub(self.lost));
         self.lost = lost;
@@ -434,7 +408,7 @@ impl ClipPlayer {
         at: Frame,
         emit: &mut dyn FnMut(Frame, Ump) -> bool,
     ) {
-        self.ledger.release_all(|packet| emit(at, packet));
+        self.end_notes(at, emit);
         let beat = transport.position_at(at).beat.get();
         // An event less than a frame behind the position is on this frame.
         let frame = transport
@@ -445,18 +419,20 @@ impl ClipPlayer {
         self.playing = true;
         // A loop may wrap before the chase of where it starts is over: it goes on, and what it
         // has sent stays.
-        if !self.chase.resumes(clip, self.cursor) {
-            // A pedal down would keep the notes just ended sounding.
-            let ledger = &mut self.ledger;
-            let lifted = self
-                .sent
-                .give_back(self.midi1, Keep::Continuous, &mut |packet| {
-                    past_the_ledger(ledger, packet, |packet| emit(at, packet))
-                });
-            self.refused = self.refused.saturating_add(lifted);
-        }
         self.chase.start(clip, self.cursor);
         self.catch_up(clip, false, at, emit);
+    }
+
+    /// Ends the notes sounding, on frame `at`.
+    fn end_notes(&mut self, at: Frame, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
+        let chase = &mut self.chase;
+        self.sender.end_notes(|packet| {
+            let taken = emit(at, packet);
+            if taken {
+                chase.sent(packet);
+            }
+            taken
+        });
     }
 
     /// Reads and sends on towards the status at the position, on frame `at`; the tuning
@@ -468,14 +444,11 @@ impl ClipPlayer {
         at: Frame,
         emit: &mut dyn FnMut(Frame, Ump) -> bool,
     ) {
-        let (ledger, sent) = (&mut self.ledger, &mut self.sent);
+        // The walk keeps the record of what it sends itself.
+        let sender = &mut self.sender;
         self.chase
             .work(clip, self.midi1, tunings, &mut self.budget, &mut |packet| {
-                let taken = past_the_ledger(ledger, packet, |packet| emit(at, packet));
-                if taken {
-                    sent.sent(packet);
-                }
-                taken
+                past_the_sender(sender, packet, |packet| emit(at, packet))
             });
     }
 
@@ -505,11 +478,11 @@ impl ClipPlayer {
                 break;
             };
             self.cursor += 1;
-            let sent = &mut self.sent;
-            self.ledger.receive(packet, &Unmoved, |packet| {
+            let chase = &mut self.chase;
+            let _ = self.sender.send(packet, |packet| {
                 let taken = emit(at, packet);
                 if taken {
-                    sent.sent(packet);
+                    chase.sent(packet);
                 }
                 taken
             });
@@ -518,11 +491,11 @@ impl ClipPlayer {
     }
 }
 
-/// Sends a packet the ledger does not read, and tells it of one the output took.
-fn past_the_ledger(ledger: &mut NoteLedger, packet: Ump, emit: impl FnOnce(Ump) -> bool) -> bool {
+/// Sends a packet the sender does not read, and tells it of one the output took.
+fn past_the_sender(sender: &mut Relay, packet: Ump, emit: impl FnOnce(Ump) -> bool) -> bool {
     let taken = emit(packet);
     if taken {
-        ledger.passed(packet);
+        sender.track(packet);
     }
     taken
 }

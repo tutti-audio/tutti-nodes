@@ -18,7 +18,7 @@ use tutti_nodes_control::{Published, Setting};
 ///
 /// A note is kept or dropped together with its per-note messages. The Note Off of a note that was
 /// kept passes, whatever the pass is by then. Other rules are those of
-/// [`NoteLedger`](tutti_midi_effects::NoteLedger).
+/// [`Relay`](tutti_ump::sender::Relay).
 ///
 /// The pass is read at the start of each call.
 ///

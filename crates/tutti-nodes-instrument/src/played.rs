@@ -95,10 +95,6 @@ impl<V: NoteVoice> NoteVoice for Played<V> {
         self.voice.control(control);
     }
 
-    fn reset_controls(&mut self) {
-        self.voice.reset_controls();
-    }
-
     fn level(&self) -> Amplitude {
         self.voice.level()
     }

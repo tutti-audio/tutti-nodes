@@ -180,10 +180,6 @@ pub struct VoiceConfig {
     pub device: DeviceId,
 }
 
-/// Channels 10 and 11, as the bits of their numbers.
-pub(super) const CHANNELS_10_AND_11: Set<MidiChannel> =
-    Set::from_bits(0b0000_0110_0000_0000).unwrap();
-
 impl VoiceConfig {
     /// The polyphony of [`default`](Self::default), [`mono`](Self::mono) and
     /// [`legato`](Self::legato): 8, enough for the layers of one note.
@@ -218,7 +214,7 @@ impl VoiceConfig {
             bend_range: Semitones::new(2.0),
             per_note_bend_range: Semitones::new(48.0),
             rhythm_channels: Set::EMPTY,
-            switchable_channels: CHANNELS_10_AND_11,
+            switchable_channels: Level2::new().switchable_channels,
             recommended_ignores: true,
             tuning: Capacity::DEFAULT,
             device: DeviceId::DEFAULT,
@@ -543,18 +539,14 @@ impl Default for VoiceConfig {
 
 /// What a channel starts with: General MIDI 2's initial values, with a pitch wheel
 /// that spans `bend_range`.
-pub(super) fn initial_values(bend_range: Semitones) -> InitialValues {
-    InitialValues {
-        bend_range,
-        ..INITIAL_VALUES
-    }
+pub(super) fn initial_values(bend_range: Semitones) -> ChannelSettings {
+    INITIAL_VALUES.with_pitch_bend_sensitivity(bend_range)
 }
 
 /// What the receiver is built with for `rules`.
 pub(super) fn receiver_config(rules: VoiceConfig) -> Config {
-    // Room for every key of every channel down beside the sounding notes, so a
-    // key with no voice keeps its place.
-    let notes = rules.polyphony.saturating_add(CHANNELS * KEYS);
+    // Room for the voices and for one key of each note number; what is past it is counted.
+    let notes = rules.polyphony.saturating_add(KEYS);
     Config::new(notes, rules.per_note_bend_range, rules.tuning)
         .with_mono_overlap(if rules.mode == Mode::Mono {
             Overlap::Retrigger
@@ -563,12 +555,19 @@ pub(super) fn receiver_config(rules: VoiceConfig) -> Config {
         })
         .with_sostenuto(rules.sostenuto)
         .with_redamper(rules.redamper)
-        .with_recommended_ignores(rules.recommended_ignores)
-        .with_switchable_channels(rules.switchable_channels)
         .with_device(rules.device)
-        .with_initialized_mode(InitializedMode {
-            initial_values: initial_values(rules.bend_range),
-            mono: rules.mode != Mode::Poly,
-            rhythm_channels: rules.rhythm_channels,
-        })
+        // An instrument of its own reads them: SoundFont's generators are set by NRPN.
+        .with_nrpn()
+        .with_modes(Modes::GeneralMidiWithOwnStart(
+            InitializedMode {
+                initial_values: initial_values(rules.bend_range),
+                mono: rules.mode != Mode::Poly,
+                rhythm_channels: rules.rhythm_channels,
+            },
+            GeneralMidi::Level2(
+                Level2::new()
+                    .with_switchable_channels(rules.switchable_channels)
+                    .with_recommended_ignores(rules.recommended_ignores),
+            ),
+        ))
 }

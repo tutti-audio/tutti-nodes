@@ -4,17 +4,17 @@
 use core::num::NonZeroUsize;
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_general_midi::receiver::{Config, InitializedMode, Receiver};
+use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2, Modes, Receiver};
 use tutti_midi_effects::tutti_timeline::Transport;
 use tutti_midi_effects::{Capacity, ClipPlayer, ClipTimeline, Count};
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
-use tutti_units::{Frame, Semitones};
+use tutti_units::{Frame, Losses, Semitones};
 use tutti_universal_sysex::{DeviceId, universal};
 
-use crate::clip_player::{clip, play_from, player, seek};
+use crate::clip_player::{assert_reads_as, clip, play_from, player, seek};
 use crate::common::{control, on};
 use crate::player::*;
 
@@ -36,11 +36,16 @@ impl Downstream {
         let receivers = groups
             .clone()
             .map(|group| {
-                let mut config =
-                    Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT);
-                config.recommended_ignores = false;
                 // One that takes a GM System Off: it can be returned to where it started.
-                let config = config.with_initialized_mode(InitializedMode::general_midi_2());
+                let level = Level2::new().with_recommended_ignores(false);
+                let modes = Modes::OwnAndGeneralMidi(
+                    InitializedMode::general_midi_2(),
+                    GeneralMidi::Level2(level),
+                );
+                let config =
+                    Config::new(NonZeroUsize::MIN, Semitones::new(48.0), Capacity::DEFAULT)
+                        .with_modes(modes)
+                        .with_nrpn();
                 Receiver::new(group, config)
             })
             .collect();
@@ -68,6 +73,13 @@ impl Downstream {
                     receiver.receive_universal(heard);
                 }
             }
+        }
+    }
+
+    /// Asserts that each Group's receiver reads and acts as `want`'s does.
+    fn assert_reads_as(&self, want: &Self, what: &str) {
+        for (group, (got, want)) in self.receivers.iter().zip(&want.receivers).enumerate() {
+            assert_reads_as(got, want, &format!("{what}, Group {group}"));
         }
     }
 
@@ -325,13 +337,9 @@ fn a_seek_is_as_playing_from_the_start(events: fn(&mut Random) -> Vec<Ump>) {
         ));
         let straight = from_the_start(now, frames(to) + BEAT);
         let (sought, played) = (Downstream::of(&out), Downstream::of(&straight));
-        for (group, (sought, played)) in sought.status().iter().zip(played.status()).enumerate() {
-            assert_eq!(
-                *sought, played,
-                "round {round}, Group {group}, from {from} to {to}"
-            );
-        }
-        assert_eq!(player.counts().refused_messages, 0);
+        let case = format!("round {round}, from {from} to {to}");
+        sought.assert_reads_as(&played, &case);
+        assert_eq!(player.counts().refused_messages, Losses::ZERO);
     }
 }
 
@@ -380,7 +388,12 @@ fn a_program_of_a_bank_general_midi_2_has_not_is_chased_on_its_group() {
     let jump = BEAT / 2;
     let out = play_from(&mut player(), &clip, &seek(jump, 4.0), 0, jump + 256, 256);
     let chased: Vec<Ump> = out.iter().filter(|s| s.0 == jump).map(|s| s.1).collect();
-    assert_eq!(chased[..2], [bank, program], "{chased:?}");
+    // Bank Select goes as its pair: the LSB the clip never set is written with the MSB.
+    assert_eq!(
+        chased[..3],
+        [bank, change(at, 32, 0), program],
+        "{chased:?}"
+    );
     assert!(
         chased.iter().all(|p| p.group() == at.group.into()),
         "{chased:?}"
@@ -465,16 +478,14 @@ fn tunings() -> ClipTimeline {
 fn notes_wait_for_the_tunings_their_channels_selected_and_not_for_the_others() {
     let clip = tunings();
     let mut player = player();
-    // All of it is played, then playback goes back to the note: what was given is returned and
-    // the status sent, about 17 000 packets.
+    // A fresh output is told all of it from the note's beat, some 8 000 packets and more.
     let end = 3 * BEAT;
-    let mut out = play_from(&mut player, &clip, &[(0, rolling())], 0, end, 256);
-    let before = out.len();
     let [_, (_, back)] = seek(end, 2.0);
-    out.extend(with_room(&mut player, &clip, &back, end..end + BEAT));
+    let out = with_room(&mut player, &clip, &back, end..end + BEAT);
+    let before = 0;
     let sent = &out[before..];
     let note = sent.iter().position(|s| s.1 == on(60)).unwrap();
-    assert!(sent.len() > 16_000, "{} sent, note {note}", sent.len());
+    assert!(sent.len() > 8_000, "{} sent, note {note}", sent.len());
     assert!(note < sent.len() / 4, "the note was packet {note}");
 
     let straight = from_the_start(&clip, 2 * BEAT + BEAT / 2);
@@ -497,7 +508,7 @@ fn notes_wait_for_the_tunings_their_channels_selected_and_not_for_the_others() {
     assert_eq!(tuned(&at_note), tuned(&played));
     // And in the end all is, with the key retuned after the note.
     assert_eq!(Downstream::of(&out).status(), played.status());
-    assert_eq!(player.counts().refused_messages, 0);
+    assert_eq!(player.counts().refused_messages, Losses::ZERO);
 }
 
 /// A Real Time Single Note Tuning Change of one key of program `program` of bank `bank`.
@@ -518,11 +529,11 @@ fn a_tuning_is_chased_when_there_is_room_for_its_bank() {
     };
     let mut without = player();
     assert_eq!(chased(&mut without), 0);
-    assert!(without.counts().refused_messages > 0);
+    assert!(without.counts().refused_messages.total() > 0);
     let banks = |count| Count::new(count).unwrap();
     let mut with = player().with_tuning(Capacity::new(banks(2), banks(128)));
     assert!(chased(&mut with) > 0);
-    assert_eq!(with.counts().refused_messages, 0);
+    assert_eq!(with.counts().refused_messages, Losses::ZERO);
 }
 
 #[test]

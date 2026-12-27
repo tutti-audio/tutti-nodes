@@ -377,9 +377,9 @@ allocator crate's, and serves the CV nodes and the instrument.
 - **The settings are read at the start of a call**: the grid is for an aimed runner, and an event effect has none. A
   shift is a `Param`; the routes, the pass and the velocity law are each a `Setting`, as each must not be read half
   written.
-- **The velocity law has no ledger**, since it moves no note.
+- **The velocity law has no note map**: it records what goes out and relays nothing, since it moves no note.
 - **`ToMidi1` translates channel voice messages alone.** Every other packet belongs to neither protocol and passes.
-- **The note ledger sends one Note Off for each Note On** (two inputs on one output note are both sent), because MIDI
+- **The note sender sends one Note Off for each Note On** (two inputs on one output note are both sent), because MIDI
   1.0 asks a transmitter for one for every Note On.
 
 ### Effects in time
@@ -407,11 +407,11 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 - A clip is a `tutti-midi-file` timeline, checked and in order, published as a `ClipTimeline`. `deny.toml` allows
   BSD-3-Clause for `encoding_rs`, which comes with `tutti-midi-file`.
-- The chase is the General MIDI 2 receiver's, fed the clip's events before the position. Every Group the clip uses is
+- The chase is the paced walk of the receiver that reads the clip (a General MIDI 2 MPE one), fed the clip's events before the position. Every Group the clip uses is
   chased (*owner*), so the player takes no Group. A clip keeps checkpoints of its status, so a jump reads from the one
   before the position.
-- A receiver downstream is not fresh, so the player returns, with the receiver's `chase_returns`, what every clip
-  played has set and the position does not.
+- A receiver downstream is not fresh, so the player keeps, for each Group, a record of what it sent. A chase sends
+  what the record lacks and takes back what the position does not have.
 - Tuning programs no Channel has selected go last, and events that may depend on them wait.
 - A stop returns every controller the clip moved, as MIDI 1.0 asks of a sequencer; the next play chases them back.
 

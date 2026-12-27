@@ -7,9 +7,9 @@ use tutti_ump::{Group, Ump};
 use tutti_units::{Frame, Normalized, Samples};
 
 use crate::keys::Strike;
-use crate::ledger::Counts;
 use crate::step::StepTiming;
 use crate::stepper::{Choose, Stepper};
+use tutti_ump::sender::Counts;
 
 /// The settings of a [`NoteRepeat`].
 ///
@@ -162,7 +162,7 @@ impl NoteRepeat {
 
     /// Gives `emit` what ends every note sounding, those made and those passed through.
     ///
-    /// The repeat does not change (see [`NoteLedger::releases`](crate::NoteLedger::releases)).
+    /// The repeat does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
     ///
     /// See [`Arpeggiator::releases`](crate::Arpeggiator::releases) for an example.
     pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {

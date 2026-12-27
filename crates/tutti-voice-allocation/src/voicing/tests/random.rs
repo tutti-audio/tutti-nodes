@@ -247,7 +247,7 @@ fn random_streams_keep_their_invariants() {
                         | VoiceCommand::Retarget { id, .. }
                         | VoiceCommand::Tune { id, .. }
                         | VoiceCommand::Control { id, .. }
-                        | VoiceCommand::ResetControls(id) => Some(id),
+                        | VoiceCommand::Cleared { id, .. } => Some(id),
                         VoiceCommand::Start { steal, .. } => steal,
                         VoiceCommand::ResetPitches
                         | VoiceCommand::Retune { .. }

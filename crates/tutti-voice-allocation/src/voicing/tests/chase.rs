@@ -2,6 +2,7 @@
 
 use super::*;
 use tutti_midi1::U14;
+use tutti_ump::Message;
 use tutti_universal_sysex::device_control;
 use tutti_universal_sysex::tuning::FrequencyData;
 
@@ -41,7 +42,7 @@ fn a_chase_after_a_system_on_gives_a_fresh_core_the_roles_and_modes() {
     let group = Group::new(3).unwrap();
     let mut packets = Vec::new();
     writer.core.chase(group, |ump| packets.push(ump));
-    assert!(packets.len() <= VoiceAllocator::chase_messages(rules.tuning));
+    assert!(packets.len() <= VoiceAllocator::chase_messages(rules));
     assert!(packets.iter().all(|ump| ump.group() == Some(group)));
 
     let mut successor = Sim::new(rules);

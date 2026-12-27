@@ -10,6 +10,7 @@ use tutti_ump::midi2::{
 };
 use tutti_ump::reserved::MaybeReserved;
 use tutti_ump::{Group, Message, Ump};
+use tutti_units::Losses;
 
 use crate::common::*;
 
@@ -72,7 +73,7 @@ fn a_full_ledger_refuses_a_note_and_counts_it() {
         out.receive(&mut transpose, on(n));
     }
     assert_eq!(out.drain(), [on(61), on(62)]);
-    assert_eq!(transpose.counts().refused_notes, 1);
+    assert_eq!(transpose.counts().refused_notes, Losses::refused(1));
     // The refused note's Note Off matches nothing and is not sent.
     out.receive(&mut transpose, off(62));
     assert_eq!(out.drain(), []);
@@ -92,12 +93,12 @@ fn a_refused_note_off_is_kept_counted_once_and_sent_later() {
     out.receive(&mut transpose, off(60));
     out.flush(&mut transpose);
     assert_eq!(out.drain(), []);
-    assert_eq!(transpose.pending_offs(), 1);
-    assert_eq!(transpose.counts().late_note_offs, 1);
+    assert_eq!(transpose.pending(), 1);
+    assert_eq!(transpose.counts().late_note_offs, Losses::late(1));
     out.take_only(usize::MAX);
     out.flush(&mut transpose);
     assert_eq!(out.drain(), [off(60)]);
-    assert_eq!(transpose.pending_offs(), 0);
+    assert_eq!(transpose.pending(), 0);
     out.flush(&mut transpose);
     assert_eq!(out.drain(), []);
 }
@@ -112,7 +113,7 @@ fn a_pending_note_off_goes_before_a_new_note_on_of_its_note() {
     out.drain();
     // Still refused: the new note is refused too, so the late Note Off cannot end it.
     out.receive(&mut transpose, on(60));
-    assert_eq!(transpose.counts().refused_notes, 1);
+    assert_eq!(transpose.counts().refused_notes, Losses::refused(1));
     out.take_only(usize::MAX);
     out.receive(&mut transpose, on(60));
     assert_eq!(out.drain(), [off(60), on(60)]);
@@ -127,7 +128,7 @@ fn a_refused_note_on_has_no_note_off() {
     out.take_only(usize::MAX);
     out.receive(&mut transpose, off(60));
     assert_eq!(out.drain(), []);
-    assert_eq!(transpose.counts().refused_notes, 1);
+    assert_eq!(transpose.counts().refused_notes, Losses::refused(1));
     assert_eq!(transpose.counts().unmatched_note_offs, 0);
 }
 

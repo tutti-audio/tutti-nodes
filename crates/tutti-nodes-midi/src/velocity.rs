@@ -5,9 +5,10 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
-use tutti_midi_effects::{SentNotes, VelocityLaw};
+use tutti_midi_effects::VelocityLaw;
 use tutti_param::Controls;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
+use tutti_ump::sender::Record;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::NOTES;
@@ -178,7 +179,7 @@ struct VelocityProcessor {
     input: EventInput,
     output: EventOutput,
     law: Published<VelocityLaw>,
-    sent: SentNotes,
+    sent: Record,
     losses: SharedCounterWriter<Losses>,
 }
 

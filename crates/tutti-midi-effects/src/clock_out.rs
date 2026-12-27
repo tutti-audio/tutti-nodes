@@ -2,48 +2,30 @@
 
 use core::ops::Range;
 
-use tutti_midi1::system::{Common, Message as System, RealTime};
+use tutti_midi1::FrameClock;
+use tutti_midi1::clock::Sequence;
+use tutti_midi1::system::Message as System;
 use tutti_timeline::{Playback, Run, RunCursor, Transport};
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, Frame, Samples};
+use tutti_units::{BeatDuration, Frame, Losses, Samples};
 
 use crate::step::MIN_STEP;
-
-/// The Timing Clocks of a quarter note (MIDI 1.0 Detailed Specification 4.2.1, "System Real Time
-/// Messages").
-const PER_BEAT: f64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as f64;
-
-/// [`PER_BEAT`] as a count.
-const PER_QUARTER: i64 = System::TIMING_CLOCKS_PER_QUARTER_NOTE as i64;
-
-/// The Timing Clocks of one MIDI beat, a sixteenth note (the same, "Song Position Pointer").
-const PER_MIDI_BEAT: i64 = 6;
 
 /// The messages of a jump and of a start, beside the Clocks of a window.
 const EXTRA_MESSAGES: u64 = 8;
 
-/// What a [`ClockOut`] could not send. Both counts saturate.
+/// What a [`ClockOut`] could not send. Both only grow.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClockCounts {
     /// Messages the output refused.
     ///
     /// A refused Stop, Start, Continue or Song Position Pointer is sent again. A refused Timing
     /// Clock is not: the receivers are told the place on the next quarter note.
-    pub refused: u64,
+    pub refused: Losses,
     /// Starts of playback past the last position a Song Position Pointer names (16 383 sixteenths).
     ///
     /// Nothing is sent until the next jump or stop.
-    pub unplaced: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum State {
-    /// The receivers have been told nothing, or to stop.
-    Stopped,
-    /// A Start or a Continue is sent.
-    Rolling,
-    /// Playback is where no Song Position Pointer reaches.
-    Unplaced,
+    pub unplaced: Losses,
 }
 
 /// Sends the song's position to other devices as MIDI Beat Clock, so that they play in time.
@@ -130,19 +112,8 @@ pub struct ClockOut {
     group: Group,
     /// Where the transport jumps, span after span.
     jumps: RunCursor,
-    state: State,
-    /// The number of the next Clock to send, counted from beat 0.
-    next: i64,
-    /// The number the receivers take the next Clock they get as: less than `next` where one did
-    /// not reach them.
-    counted: i64,
-    /// The first frame a Clock may go out on.
-    earliest: u64,
-    /// A Clock of a line that falls before `earliest`, to go out on this frame.
-    delayed: Option<u64>,
-    /// A Stop the output refused.
-    stop_due: bool,
-    counts: ClockCounts,
+    /// What the receivers have been told, and where they stand in the song.
+    sequence: Sequence,
 }
 
 impl ClockOut {
@@ -175,13 +146,7 @@ impl ClockOut {
         Self {
             group,
             jumps: RunCursor::default(),
-            state: State::Stopped,
-            next: 0,
-            counted: 0,
-            earliest: 0,
-            delayed: None,
-            stop_due: false,
-            counts: ClockCounts::default(),
+            sequence: Sequence::new(),
         }
     }
 
@@ -232,12 +197,15 @@ impl ClockOut {
     ///
     /// let mut clock = ClockOut::new(Group::MIN);
     /// clock.process(&transport, Frame::ZERO..Frame::new(64), |_, _| false);
-    /// assert!(clock.counts().refused > 0);
+    /// assert!(clock.counts().refused.total() > 0);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn counts(&self) -> ClockCounts {
-        self.counts
+        ClockCounts {
+            refused: self.sequence.refused(),
+            unplaced: self.sequence.unplaced(),
+        }
     }
 
     /// Returns the Stop that ends what the receivers were told, if there is one.
@@ -267,12 +235,8 @@ impl ClockOut {
     /// ```
     #[must_use]
     pub fn final_stop(&self) -> Option<Ump> {
-        (self.state == State::Rolling || self.stop_due).then(|| {
-            Ump::from(Message::System(
-                self.group,
-                System::RealTime(RealTime::Stop),
-            ))
-        })
+        let stop = self.sequence.final_stop()?;
+        Some(Ump::from(Message::System(self.group, stop)))
     }
 
     /// Returns whether nothing is to be sent until `transport` changes.
@@ -297,8 +261,7 @@ impl ClockOut {
     #[must_use]
     pub fn is_idle(&self, transport: &Transport) -> bool {
         matches!(transport.playback(), Playback::Stopped { .. })
-            && self.state != State::Rolling
-            && !self.stop_due
+            && self.sequence.final_stop().is_none()
     }
 
     /// Gives `emit` the messages of the frames of `span` under `transport`, in the order of their
@@ -315,14 +278,16 @@ impl ClockOut {
         mut emit: impl FnMut(Frame, Ump) -> bool,
     ) {
         let (start, end) = (span.start.get(), span.end.get());
-        if self.stop_due {
-            if !self.send(start, System::RealTime(RealTime::Stop), &mut emit) {
-                return;
-            }
-            self.stop_due = false;
+        let group = self.group;
+        let mut out = Output {
+            group,
+            emit: &mut emit,
+        };
+        if !self.sequence.flush(out.on_frame(start)) {
+            return;
         }
         if matches!(transport.playback(), Playback::Stopped { .. }) {
-            self.stop(start, &mut emit);
+            self.sequence.stop(out.on_frame(start));
             return;
         }
         let mut jumps = self
@@ -331,152 +296,95 @@ impl ClockOut {
             .filter(Run::jumped)
             .map(|run| run.frames().start.get())
             .peekable();
-        if self.state == State::Stopped {
+        if !self.sequence.is_playing() {
             // A jump on the first frame is where playback starts from.
             while jumps.next_if(|&at| at <= start).is_some() {}
-            self.locate(transport, start, &mut emit);
+            play(&mut self.sequence, transport, start, out.on_frame(start));
         }
         let mut from = start;
         loop {
             let jump = jumps.next();
             let to = jump.unwrap_or(end).clamp(from, end);
-            self.clocks(transport, from..to, &mut emit);
+            clocks(&mut self.sequence, transport, from..to, &mut out);
             let Some(at) = jump else { break };
-            self.stop(at, &mut emit);
-            if !self.stop_due {
-                self.locate(transport, at, &mut emit);
-            }
+            play(&mut self.sequence, transport, at, out.on_frame(at));
             from = at;
         }
     }
+}
 
-    /// Tells the receivers to stop, if they were told to play.
-    fn stop(&mut self, at: u64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
-        if self.state == State::Rolling {
-            self.stop_due = !self.send(at, System::RealTime(RealTime::Stop), emit);
+/// The output of a span, which takes what the sequence says as a packet of `group`.
+struct Output<'a> {
+    group: Group,
+    emit: &'a mut dyn FnMut(Frame, Ump) -> bool,
+}
+
+impl Output<'_> {
+    /// Returns what takes the messages that go out on `frame`.
+    fn on_frame(&mut self, frame: u64) -> impl FnMut(System) -> bool + '_ {
+        move |message| {
+            (self.emit)(
+                Frame::new(frame),
+                Ump::from(Message::System(self.group, message)),
+            )
         }
-        self.state = State::Stopped;
-        self.delayed = None;
     }
+}
 
-    /// Tells the receivers, which are stopped, to play from where the transport is at `at`.
-    fn locate(&mut self, transport: &Transport, at: u64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
-        let beat = transport.position_at(Frame::new(at)).beat.get();
-        // A position less than a frame past a sixteenth is on it.
-        let frame = transport
-            .frames_per_beat_at(Frame::new(at))
-            .map_or(0.0, |fpb| 1.0 / fpb.get());
-        let midi_beats = (beat - frame) * PER_BEAT / PER_MIDI_BEAT as f64;
-        // The cast truncates toward zero, which is the ceiling of a negative number.
-        let whole = midi_beats as i64;
-        let next = (whole + i64::from((whole as f64) < midi_beats - 1e-9)).max(0);
-        let place = Beat::new(next as f64 * PER_MIDI_BEAT as f64 / PER_BEAT);
-        let Some(pointer) = System::song_position(place) else {
-            self.state = State::Unplaced;
-            self.counts.unplaced = self.counts.unplaced.saturating_add(1);
-            return;
+/// Tells the receivers to play from where the transport is at frame `at`.
+fn play(sequence: &mut Sequence, transport: &Transport, at: u64, emit: impl FnMut(System) -> bool) {
+    let position = transport.position_at(Frame::new(at)).beat;
+    // A refusal is counted, and leaves the receivers stopped: the next span tries again.
+    let _ = sequence.play(
+        position,
+        frame_step(transport, at),
+        frames(transport).instant(Frame::new(at)),
+        emit,
+    );
+}
+
+/// The Timing Clocks of `span`.
+fn clocks(sequence: &mut Sequence, transport: &Transport, span: Range<u64>, out: &mut Output<'_>) {
+    let mut from = span.start;
+    // Each pass goes at least one frame on.
+    while from < span.end {
+        let position = transport.position_at(Frame::new(from)).beat;
+        let Some(beat) = sequence.next_clock(position, frame_step(transport, from)) else {
+            break;
         };
-        let told = if next == 0 {
-            self.send(at, System::RealTime(RealTime::Start), emit)
+        let line = if beat <= position {
+            Some(Frame::new(from))
         } else {
-            self.send(
-                at,
-                System::Common(Common::SongPositionPointer(pointer)),
-                emit,
-            ) && self.send(at, System::RealTime(RealTime::Continue), emit)
+            transport.next_frame_at(beat, Frame::new(from))
         };
-        // A refused one leaves the receivers stopped, and the next span tries again.
-        if told {
-            self.state = State::Rolling;
-            self.next = next * PER_MIDI_BEAT;
-            self.counted = self.next;
-            let millisecond = (transport.sample_rate().get() / 1_000.0 + 0.999) as u64;
-            self.earliest = at.saturating_add(millisecond);
+        let Some(line) = line.filter(|line| line.get() < span.end) else {
+            break;
+        };
+        let clock = frames(transport);
+        let due = clock.instant(line);
+        let now = sequence.earliest_from(due);
+        let at = if now > due {
+            clock.frame(now).get()
+        } else {
+            line.get()
+        };
+        if at >= span.end {
+            break;
         }
+        sequence.send_clock(beat, now, out.on_frame(at));
+        from = line.get() + 1;
     }
+}
 
-    /// The Timing Clocks of `span`.
-    fn clocks(
-        &mut self,
-        transport: &Transport,
-        span: Range<u64>,
-        emit: &mut dyn FnMut(Frame, Ump) -> bool,
-    ) {
-        if self.state != State::Rolling {
-            return;
-        }
-        if let Some(at) = self.delayed {
-            if at >= span.end {
-                return;
-            }
-            self.delayed = None;
-            self.clock(at.max(span.start), emit);
-        }
-        let mut from = span.start;
-        // Each pass goes at least one frame on.
-        while from < span.end {
-            let position = transport.position_at(Frame::new(from)).beat.get();
-            // A Clock less than a frame behind the position is on this frame.
-            let frame = transport
-                .frames_per_beat_at(Frame::new(from))
-                .map_or(0.0, |fpb| 1.0 / fpb.get());
-            let passed = (position - frame * (1.0 - 1e-6)) * PER_BEAT;
-            // The first Clock past that: the cast truncates toward zero.
-            let whole = passed as i64;
-            let first = (whole + i64::from((whole as f64) <= passed)).max(0);
-            // With the count off, or the song too far back to wait for, the Clocks go with the
-            // song until the receivers are pointed at it.
-            if first < self.next && (self.counted != self.next || self.next - first > PER_QUARTER) {
-                self.next = first;
-            }
-            let number = self.next.max(first);
-            let beat = Beat::new(number as f64 / PER_BEAT);
-            let line = if beat.get() <= position {
-                Some(Frame::new(from))
-            } else {
-                transport.next_frame_at(beat, Frame::new(from))
-            };
-            let Some(line) = line.filter(|line| line.get() < span.end) else {
-                break;
-            };
-            if number % PER_QUARTER == 0 && self.counted != number {
-                self.stop(line.get(), emit);
-                if !self.stop_due {
-                    self.locate(transport, line.get(), emit);
-                }
-                if self.state != State::Rolling {
-                    return;
-                }
-                // The Clock of this line is the first after the Continue.
-                from = line.get();
-                continue;
-            }
-            self.next = number + 1;
-            from = line.get() + 1;
-            let at = line.get().max(self.earliest);
-            if at >= span.end {
-                self.delayed = Some(at);
-                return;
-            }
-            self.clock(at, emit);
-        }
-    }
+/// The beats one frame at `at` lasts: the step of the positions a span is read at.
+fn frame_step(transport: &Transport, at: u64) -> BeatDuration {
+    let beats = transport
+        .frames_per_beat_at(Frame::new(at))
+        .map_or(0.0, |per_beat| 1.0 / per_beat.get());
+    BeatDuration::new(beats)
+}
 
-    /// Sends a Timing Clock, which the receivers count where the output takes it.
-    fn clock(&mut self, at: u64, emit: &mut dyn FnMut(Frame, Ump) -> bool) {
-        if self.send(at, System::RealTime(RealTime::TimingClock), emit) {
-            self.counted += 1;
-        }
-    }
-
-    fn send(&mut self, at: u64, message: System, emit: &mut dyn FnMut(Frame, Ump) -> bool) -> bool {
-        let taken = emit(
-            Frame::new(at),
-            Ump::from(Message::System(self.group, message)),
-        );
-        if !taken {
-            self.counts.refused = self.counts.refused.saturating_add(1);
-        }
-        taken
-    }
+/// The instants of the frames of `transport`'s stream.
+fn frames(transport: &Transport) -> FrameClock {
+    FrameClock::new(transport.sample_rate())
 }

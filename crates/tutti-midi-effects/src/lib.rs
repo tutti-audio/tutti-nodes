@@ -43,8 +43,8 @@
 //! The timed effects read a [`Transport`](tutti_timeline::Transport) where they follow a song. A
 //! *transport* is its play, stop and position.
 //!
-//! To build your own: [`NoteEffect`] with a [`NoteMap`], a [`NoteLedger`], [`SentNotes`], a
-//! [`StepClock`] and a [`Scheduler`].
+//! To build your own: [`NoteEffect`] with a [`NoteMap`], a [`StepClock`] and a [`Scheduler`],
+//! over [`tutti_ump::sender`].
 //!
 //! # What every effect does
 //!
@@ -91,13 +91,10 @@ mod effect;
 mod filter;
 mod index;
 mod keys;
-mod ledger;
 mod mtc_out;
-mod pedals;
 mod reading;
 mod repeat;
 mod schedule;
-mod sent;
 mod step;
 mod stepper;
 mod transpose;
@@ -111,11 +108,9 @@ pub use clock_out::{ClockCounts, ClockOut};
 pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
 pub use filter::{Kind, MidiFilter, Pass};
-pub use ledger::{Counts, NoteLedger, NoteMap};
 pub use mtc_out::{MtcCounts, MtcOut};
 pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
-pub use sent::SentNotes;
 pub use step::{MIN_STEP, Step, StepClock, StepTiming};
 pub use transpose::{Transpose, Transposition};
 /// Clips and MIDI files, whose timelines a [`ClipTimeline`] is made from.
@@ -130,6 +125,8 @@ pub use tutti_midi1;
 pub use tutti_timeline;
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;
+/// How a [`NoteEffect`] is told where notes go, and what it counted.
+pub use tutti_ump::sender::{Counts, NoteMap};
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
 pub use tutti_units;
 /// The Universal messages an effect reads and sends, a time code among them

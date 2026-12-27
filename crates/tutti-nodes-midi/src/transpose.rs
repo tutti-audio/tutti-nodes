@@ -18,7 +18,7 @@ use crate::notes::{self, Settings};
 /// A note keeps the shift it started with: its Note Off and its per-note messages go to the note
 /// its Note On went to, whatever the shift is by then. A note that would leave the range 0 to 127
 /// is dropped with its per-note messages, and counted. Other rules are those of
-/// [`NoteLedger`](tutti_midi_effects::NoteLedger).
+/// [`Relay`](tutti_ump::sender::Relay).
 ///
 /// The setting is read at the start of each call. It is rounded to the nearest semitone, and a
 /// shift past -128 or 127 reads as that end.

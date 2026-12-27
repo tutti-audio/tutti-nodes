@@ -258,10 +258,10 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         if now != self.seen {
             self.counters
                 .losses
-                .add(Losses::refused(now.refused - self.seen.refused));
+                .add(now.refused.saturating_sub(self.seen.refused));
             self.counters
                 .unplaced
-                .add(Losses::lost(now.unplaced - self.seen.unplaced));
+                .add(now.unplaced.saturating_sub(self.seen.unplaced));
             self.seen = now;
         }
         if idle {

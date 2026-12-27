@@ -236,10 +236,10 @@ fn a_key_returned_to_keeps_its_note_on_attribute() {
             [
                 VoiceCommand::Start { .. },
                 VoiceCommand::Control {
-                    control: NoteControl::Pitch(told),
+                    control: NoteControl::Pitch { key: told, .. },
                     ..
                 }
-            ] if told.to_semitones() == Semitones::new(72.5)
+            ] if told == Semitones::new(72.5)
         ),
         "{back:?}"
     );

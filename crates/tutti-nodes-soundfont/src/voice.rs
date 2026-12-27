@@ -16,7 +16,7 @@ use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::Velocity;
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
 use tutti_voice_allocation::{
-    self as allocation, ControllerState, NoteControl, NoteStart, NoteVoice, VoicePitch,
+    self as allocation, ChannelSettings, NoteControl, NoteStart, NoteVoice, VoicePitch,
 };
 
 use crate::banks::BankTable;
@@ -30,7 +30,7 @@ const DEEPEST: f64 = 48.0;
 /// Sound Controller at its default, and the Sound Controllers' offsets beside its NRPN ones.
 #[derive(Clone, Copy, Debug)]
 struct Unrouted<'a> {
-    state: &'a ControllerState,
+    state: &'a ChannelSettings,
     routed: Option<ControllerNumber>,
     offsets: Offsets,
 }
@@ -38,15 +38,11 @@ struct Unrouted<'a> {
 impl ChannelInputs for Unrouted<'_> {
     fn control(&self, controller: SourceController) -> U7 {
         let number = controller.get().get();
-        let default = match number {
-            // The Modulation Wheel rests at 0, a Sound Controller at the middle.
-            1 => Some(0),
-            71..=78 => Some(64),
-            _ => None,
-        };
-        match default {
-            Some(value) if self.routed.is_some_and(|routed| routed.get() == number) => {
-                U7::masked(value)
+        match self.routed {
+            // A routed controller does only its routing: the sound reads it at rest
+            // (General MIDI 2 section 4.6.2).
+            Some(routed) if routed.get() == number => {
+                ChannelSettings::DEFAULT.controller(routed).to_u7()
             }
             _ => ChannelInputs::control(self.state, controller),
         }
@@ -57,16 +53,16 @@ impl ChannelInputs for Unrouted<'_> {
     }
 
     fn pitch_wheel(&self) -> U14 {
-        self.state.pitch_wheel()
+        ChannelInputs::pitch_wheel(self.state)
     }
 
     fn pitch_wheel_sensitivity(&self) -> U7 {
-        self.state.pitch_wheel_sensitivity()
+        ChannelInputs::pitch_wheel_sensitivity(self.state)
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
         let sound = self.offsets.of(generator);
-        self.state.nrpn_offset(generator).saturating_add(sound)
+        ChannelInputs::nrpn_offset(self.state, generator).saturating_add(sound)
     }
 }
 
@@ -114,7 +110,7 @@ impl Note {
 ///
 /// The bank's *modulators* (its own rules from a controller to a setting) are the channel's laws
 /// (SoundFont 2.04 sections 8.4 and 9.5), and they read the channel's controllers, pressure, wheel
-/// and SoundFont NRPN offsets ([`ControllerState`]). A controller no modulator names moves nothing,
+/// and SoundFont NRPN offsets ([`ChannelSettings`]). A controller no modulator names moves nothing,
 /// the Sound Controllers aside (below): the voice applies none of
 /// [`ChannelStrip`](tutti_nodes_instrument::ChannelStrip)'s laws.
 ///
@@ -481,8 +477,8 @@ impl NoteVoice for SoundFontVoice {
 
     fn control(&mut self, control: NoteControl) {
         match control {
-            NoteControl::Pitch(pitch) => {
-                self.note.pitch.set_pitch(pitch.to_semitones());
+            NoteControl::Pitch { key, per_note_bend } => {
+                self.note.pitch.set_pitch(key + per_note_bend);
                 self.apply_offset();
             }
             NoteControl::Pressure(pressure) => {
@@ -491,13 +487,6 @@ impl NoteVoice for SoundFontVoice {
             }
             _ => {}
         }
-    }
-
-    fn reset_controls(&mut self) {
-        self.note.pitch.clear_pitch();
-        self.note.pressure = U7::MIN;
-        self.apply_offset();
-        self.voice.set_pressure(U7::MIN);
     }
 
     fn level(&self) -> Amplitude {

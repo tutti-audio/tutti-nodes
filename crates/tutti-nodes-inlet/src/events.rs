@@ -9,9 +9,9 @@ use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor,
 };
-use tutti_midi_effects::SentNotes;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_ump::Ump;
+use tutti_ump::sender::Record;
 use tutti_units::{Frame, Losses, Samples};
 
 /// An event and the frame of the graph's outputs it is due at.
@@ -227,7 +227,7 @@ impl<F: Float> Node<F> for EventInlet {
         let mut ports = Declaration::new();
         let out = ports.event_output(rate);
         // The largest rate an output can declare.
-        let sent = SentNotes::new(self.notes.min(1 << 20));
+        let sent = Record::new(self.notes.min(1 << 20));
         let releases = u32::try_from(sent.max_releases())
             .ok()
             .and_then(FixedRate::new)
@@ -249,7 +249,7 @@ struct EventProcessor {
     consumer: Loan<Consumer<Due>>,
     losses: CounterWriter<Losses>,
     out: EventOutput,
-    sent: SentNotes,
+    sent: Record,
 }
 
 impl<F: Float> Processor<F> for EventProcessor {
@@ -289,11 +289,11 @@ impl<F: Float> Processor<F> for EventProcessor {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.out);
         self.sent
-            .releases(|off| out.push_at(Samples::ZERO, off).is_ok());
+            .for_each_release(|off| out.push_at(Samples::ZERO, off).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.sent
-            .releases(|off| events.push_at(Samples::ZERO, off).is_ok());
+            .for_each_release(|off| events.push_at(Samples::ZERO, off).is_ok());
     }
 }

@@ -52,10 +52,11 @@ impl NoteCounters {
         if now == *seen {
             return;
         }
-        let refused = (now.refused_notes - seen.refused_notes)
-            .saturating_add(now.refused_messages - seen.refused_messages);
-        self.losses
-            .add(Losses::refused(refused) + Losses::late(now.late_note_offs - seen.late_note_offs));
+        self.losses.add(
+            now.refused_notes.saturating_sub(seen.refused_notes)
+                + now.refused_messages.saturating_sub(seen.refused_messages)
+                + now.late_note_offs.saturating_sub(seen.late_note_offs),
+        );
         let unmapped = (now.dropped_notes - seen.dropped_notes)
             .saturating_add(now.dropped_messages - seen.dropped_messages);
         self.unmapped.add(Losses::lost(unmapped));

@@ -98,7 +98,7 @@ mod pitch;
 mod table;
 mod voicing;
 
-pub use edge::{FrameClock, Input, InputReader, ReadPacket};
+pub use edge::{Input, InputReader, ReadPacket};
 pub use note_id::NoteId;
 pub use phase::Phase;
 pub use pitch::VoicePitch;
@@ -106,29 +106,29 @@ pub use table::{NoteStart, NoteVoice, VoiceTable};
 /// The General MIDI settings, such as programs and controllers, re-exported.
 pub use tutti_general_midi;
 pub use tutti_general_midi::channel::Role;
-pub use tutti_general_midi::controller_destination_setting::{ControlChange, Ranges, Routing};
 pub use tutti_general_midi::key_based_instrument_control::Controls;
-pub use tutti_general_midi::mpe::Scope;
+pub use tutti_general_midi::mpe::Changes;
 pub use tutti_general_midi::receiver::Program;
 pub use tutti_general_midi::{chorus, reverb};
+pub use tutti_midi_receiver::ChannelSettings;
+pub use tutti_midi_receiver::NoteControl;
 /// Sets of MIDI channels and other small values, re-exported.
 pub use tutti_midi_set;
 /// The MIDI channel, note and controller numbers this crate takes, re-exported.
 pub use tutti_midi1;
-pub use tutti_midi1::Instant;
 pub use tutti_midi1::holds::{Holds, Release};
+pub use tutti_midi1::{FrameClock, Instant};
 /// The zones and layouts of MIDI Polyphonic Expression, re-exported.
 pub use tutti_mpe;
 pub use tutti_mpe::{Layout, Zones};
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;
-pub use tutti_ump::controller_state::ControllerState;
 pub use tutti_ump::midi2::Bank;
-pub use tutti_ump::per_note::NoteControl;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
 pub use tutti_units;
 /// MIDI device numbers and tunings, re-exported.
 pub use tutti_universal_sysex;
+pub use tutti_universal_sysex::controller_destination_setting::{ControlChange, Ranges, Routing};
 pub use tutti_universal_sysex::device_control::master::Master;
 pub use tutti_universal_sysex::tuning::{Capacity, Count, NoSuchTuning};
 pub use tutti_universal_sysex::{Addressed, DeviceId};

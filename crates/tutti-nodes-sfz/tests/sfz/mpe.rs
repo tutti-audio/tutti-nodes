@@ -348,3 +348,54 @@ fn a_joined_channels_pedals_are_its_managers() {
     near(last(&mut rig, &[up(3, 60)]), level(0.5));
     near(last(&mut rig, &[on_channel_control(0, 66, 0)]), 0.0);
 }
+
+/// A channel that joins a zone has what the Manager Channel was told (M1-100 section 2.3.1), so
+/// the Manager's next message of the same value is a repeat on it too: a Sostenuto pedal that
+/// was down does not go down again and catch the note struck since.
+#[test]
+fn a_channel_that_joins_a_zone_has_the_managers_pedal_down_already() {
+    let text = "<region> sample=c5.wav key=60 amp_veltrack=0 sostenuto_cc=67";
+    let mut rig = Rig::new(text, zone(1));
+    rig.play(1_000, &[on_channel_control(0, 67, 127)]);
+    rig.play(1_000, &configure(2));
+    near(last(&mut rig, &[on_channel(0, 2, 60)]), level(0.5));
+    rig.play(1_000, &[on_channel_control(0, 67, 127)]);
+    near(last(&mut rig, &[off_channel(2, 60)]), 0.0);
+}
+
+/// A controller the Member Channel got from its Manager on joining starts nothing when the
+/// Member Channel sends the value it then has.
+#[test]
+fn a_channel_that_joins_a_zone_has_the_managers_controllers_already() {
+    let text = "<region> sample=c5.wav key=60 amp_veltrack=0 on_locc1=127 on_hicc1=127";
+    let mut rig = Rig::new(text, zone(1));
+    near(last(&mut rig, &[on_channel_control(0, 1, 127)]), level(0.5));
+    rig.play(1_000, &configure(2));
+    near(last(&mut rig, &[on_channel_control(2, 1, 127)]), level(0.5));
+}
+
+/// A channel that joins a zone starts from its Manager Channel's values, so a pedal it had down
+/// and its Manager never had is up: the Manager's press is a press on it.
+#[test]
+fn a_channel_that_joins_a_zone_has_its_own_pedal_up() {
+    let text = "<region> sample=c5.wav key=60 amp_veltrack=0 sostenuto_cc=67";
+    let mut rig = Rig::new(text, zone(1));
+    rig.play(1_000, &[on_channel_control(2, 67, 127)]);
+    rig.play(1_000, &configure(2));
+    near(last(&mut rig, &[on_channel(0, 2, 60)]), level(0.5));
+    rig.play(1_000, &[on_channel_control(0, 67, 127)]);
+    near(last(&mut rig, &[off_channel(2, 60)]), level(0.5));
+}
+
+/// A channel that leaves a zone has its own values again, so what its Manager Channel had down is
+/// up on it: its own next press is a press.
+#[test]
+fn a_channel_that_leaves_a_zone_has_the_managers_pedal_up() {
+    let text = "<region> sample=c5.wav key=60 amp_veltrack=0 sostenuto_cc=67";
+    let mut rig = Rig::new(text, zone(2));
+    rig.play(1_000, &[on_channel_control(0, 67, 127)]);
+    rig.play(1_000, &configure(1));
+    near(last(&mut rig, &[on_channel(0, 2, 60)]), level(0.5));
+    rig.play(1_000, &[on_channel_control(2, 67, 127)]);
+    near(last(&mut rig, &[off_channel(2, 60)]), level(0.5));
+}

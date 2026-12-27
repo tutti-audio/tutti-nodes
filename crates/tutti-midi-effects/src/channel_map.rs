@@ -4,7 +4,7 @@ use tutti_midi1::MidiChannel;
 use tutti_ump::{Address, Group};
 
 use crate::effect::NoteEffect;
-use crate::ledger::NoteMap;
+use tutti_ump::sender::NoteMap;
 
 /// Moves messages from one Group and channel to another.
 ///
@@ -14,7 +14,7 @@ use crate::ledger::NoteMap;
 /// # What a change of route does
 ///
 /// A sounding note keeps its route: its Note Off and its per-note messages go where its Note On
-/// went ([`NoteLedger`](crate::NoteLedger)).
+/// went ([`Relay`](tutti_ump::sender::Relay)).
 ///
 /// A message for a whole channel (controllers, pitch bend, pressure, program) goes by the route in
 /// force. A damper pedal that is down when its route changes stays down on the old channel, so

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Breaking:** the notes, controllers, zones and tuning are read by `tutti-midi-receiver` and `tutti-general-midi`'s receivers. `VoiceAllocator::channel` returns `ChannelSettings` and `NoteControl` is the receiver's, its pitch a key and a bend; `changes` returns the receiver's `Changes` and `acting_controller` the value a controller acts at. `PerNoteState`, `ControllerState`, `ResetControls` and `FrameClock` of this crate are gone (`FrameClock` is `tutti-midi1`'s, re-exported).
+- **Breaking:** `VoiceCommand::Cleared` takes the place of `ResetControls`: a note that loses a value of its own is told what stands in its place.
+- A note put out with its key still down, as by a fifth strike of one key, has its voice cut; All Sound Off and a channel that changes zone cut its voices.
+- A Member Channel of an MPE zone has its bend in each of its notes, not in `channel_pitch`, which has its tuning alone.
+- An allocator keeps `polyphony + 128` notes; keys past them are counted in `losses`.
+- An allocator reads NRPN (SoundFont's generators are set by it).
 - A MIDI 2.0 Note On at velocity 0 starts its voice at velocity 0, not 1: the instrument's velocity curve says how the softest note sounds.
 - The crate is `tutti-voicing` of tutti-midi under its new name.
 - `MasterGain` and `master_gain` are gone: `master` gives the levels, and the instrument applies them.
