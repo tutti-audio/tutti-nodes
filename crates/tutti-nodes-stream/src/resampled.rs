@@ -157,27 +157,29 @@ impl<F: Float + rubato::Sample> Converter<F> {
         let width = self.channels.count();
         let length = source.frames().get();
         let start = index.saturating_mul(self.block_sizes.input);
-        let want = self.block_sizes.input.min(length.saturating_sub(start));
-        if want > 0 && source.position() != Frame::new(start as u64) {
+        let frames_asked = self.block_sizes.input.min(length.saturating_sub(start));
+        if frames_asked > 0 && source.position() != Frame::new(start as u64) {
             source.seek(Frame::new(start as u64))?;
         }
-        let mut got = 0;
-        while got < want {
-            let room =
-                InterleavedMut::new(&mut self.input[got * width..want * width], self.channels)
-                    .expect("the block is whole frames of the source's width");
-            let read = source.read(room)?.get().min(want - got);
+        let mut frames_read = 0;
+        while frames_read < frames_asked {
+            let room = InterleavedMut::new(
+                &mut self.input[frames_read * width..frames_asked * width],
+                self.channels,
+            )
+            .expect("the block is whole frames of the source's width");
+            let read = source.read(room)?.get().min(frames_asked - frames_read);
             if read == 0 {
                 // The block after the one the source ended in starts past the end and reads
                 // nothing: the least of the two is the end.
-                let end = self.converted_frames(start + got);
+                let end = self.converted_frames(start + frames_read);
                 self.early_end_frames =
                     Some(self.early_end_frames.map_or(end, |least| least.min(end)));
                 break;
             }
-            got += read;
+            frames_read += read;
         }
-        self.input[got * width..].fill(F::default());
+        self.input[frames_read * width..].fill(F::default());
         let input = Interleaved::new(&self.input, self.channels)
             .expect("the block is whole frames of the source's width");
         let mut output = InterleavedMut::new(&mut self.output, self.channels)
@@ -262,9 +264,9 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for ResampledSou
         }
         let width = channels.count();
         let start = usize::try_from(self.position.get()).map_or(length, |at| at.min(length));
-        let wanted = out.frames().get().min(length - start);
+        let frames_to_read = out.frames().get().min(length - start);
         let mut done = 0;
-        while done < wanted {
+        while done < frames_to_read {
             let at = start + done + converter.resampler_delay;
             let index = at / converter.block_sizes.output;
             if let Err(error) = converter.load_output_block(&mut self.source, index) {
@@ -275,7 +277,7 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for ResampledSou
             let available = converter.early_end_frames.unwrap_or(length);
             let offset = at % converter.block_sizes.output;
             let take = (converter.block_sizes.output - offset)
-                .min(wanted - done)
+                .min(frames_to_read - done)
                 .min(available.saturating_sub(start + done));
             if take == 0 {
                 break;

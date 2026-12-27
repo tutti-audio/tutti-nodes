@@ -12,7 +12,8 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut, Planes, SignalSpec};
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_nodes_stream::{
-    ClipSource, Fault, FeedError, Feeder, Filled, MemorySource, Pages, SourcePanicked, Wanted,
+    ClipSource, Fault, FeedError, Feeder, FillProgress, LoadRequest, MemorySource, Pages,
+    SourcePanicked,
 };
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -119,15 +120,15 @@ fn span(frames: Range<usize>) -> [Range<Samples>; 1] {
 fn fill<T: ClipSource<f32>>(
     feeder: &mut Feeder<f32, T>,
     frames: &[Range<Samples>],
-) -> Result<Filled, FeedError> {
-    feeder.fill(&mut Wanted::new(frames), &mut [])
+) -> Result<FillProgress, FeedError> {
+    feeder.fill(&mut LoadRequest::new(frames), &mut [])
 }
 
 /// Steps until nothing more is sent without the reading side, and says how many swaps were.
-fn send_all(feeder: &mut Feeder<f32, Source>, frames: &[Range<Samples>]) -> (usize, Filled) {
+fn send_all(feeder: &mut Feeder<f32, Source>, frames: &[Range<Samples>]) -> (usize, FillProgress) {
     for sent in 0..FRAMES {
         match fill(feeder, frames).unwrap() {
-            Filled::More => {}
+            FillProgress::PageSent => {}
             done => return (sent, done),
         }
     }
@@ -143,7 +144,7 @@ fn load_all(feeder: &mut Feeder<f32, Source>, pages: &mut Pages<f32>, frames: &[
     for _ in 0..FRAMES {
         let (_, done) = send_all(feeder, frames);
         drain(pages);
-        if done == Filled::Ready {
+        if done == FillProgress::Complete {
             return;
         }
     }
@@ -169,7 +170,7 @@ fn the_wanted_pages_reach_the_slots_with_the_sources_samples() {
     let (mut feeder, mut pages, _) = pair(4, 0);
     assert!(!pages.has_swaps());
     let (sent, done) = send_all(&mut feeder, &span(20..50));
-    assert_eq!((sent, done), (3, Filled::Ready));
+    assert_eq!((sent, done), (3, FillProgress::Complete));
     assert!(pages.has_swaps());
     has(&pages, &[]);
     drain(&mut pages);
@@ -183,12 +184,21 @@ fn the_wanted_pages_reach_the_slots_with_the_sources_samples() {
 #[test]
 fn a_slot_has_one_swap_on_its_way() {
     let (mut feeder, mut pages, _) = pair(2, 0);
-    assert_eq!(send_all(&mut feeder, &span(0..32)), (2, Filled::Ready));
+    assert_eq!(
+        send_all(&mut feeder, &span(0..32)),
+        (2, FillProgress::Complete)
+    );
     // Other frames are asked for before an answer: nothing more is sent.
-    assert_eq!(send_all(&mut feeder, &span(64..96)), (0, Filled::Waiting));
+    assert_eq!(
+        send_all(&mut feeder, &span(64..96)),
+        (0, FillProgress::WaitingForReader)
+    );
     drain(&mut pages);
     has(&pages, &[(0, 32)]);
-    assert_eq!(send_all(&mut feeder, &span(64..96)), (2, Filled::Ready));
+    assert_eq!(
+        send_all(&mut feeder, &span(64..96)),
+        (2, FillProgress::Complete)
+    );
     drain(&mut pages);
     has(&pages, &[(64, 96)]);
 }
@@ -198,7 +208,10 @@ fn the_buffers_are_one_a_slot_and_two_more_and_none_when_nothing_is_wanted() {
     let (mut feeder, mut pages, _) = pair(4, 0);
     load_all(&mut feeder, &mut pages, &span(0..64));
     assert_eq!(feeder.buffers(), 4);
-    assert_eq!(send_all(&mut feeder, &span(64..128)), (2, Filled::Waiting));
+    assert_eq!(
+        send_all(&mut feeder, &span(64..128)),
+        (2, FillProgress::WaitingForReader)
+    );
     assert_eq!(feeder.buffers(), 6);
     load_all(&mut feeder, &mut pages, &span(64..128));
     has(&pages, &[(64, 128)]);
@@ -206,7 +219,7 @@ fn the_buffers_are_one_a_slot_and_two_more_and_none_when_nothing_is_wanted() {
 
     load_all(&mut feeder, &mut pages, &[]);
     has(&pages, &[]);
-    assert_eq!(fill(&mut feeder, &[]), Ok(Filled::Ready));
+    assert_eq!(fill(&mut feeder, &[]), Ok(FillProgress::Complete));
     assert_eq!(feeder.buffers(), 0);
 }
 
@@ -215,13 +228,19 @@ fn what_does_not_fit_is_refused_and_marked() {
     let (mut feeder, mut pages, _) = pair(2, 1);
     let ahead = span(0..64);
     let (big, small) = (span(100..140), span(180..190));
-    let mut ahead = Wanted::new(&ahead);
-    let mut targets = [Wanted::new(&big), Wanted::new(&small)];
-    while feeder.fill(&mut ahead, &mut targets).unwrap() == Filled::More {}
+    let mut ahead = LoadRequest::new(&ahead);
+    let mut targets = [LoadRequest::new(&big), LoadRequest::new(&small)];
+    while feeder.fill(&mut ahead, &mut targets).unwrap() == FillProgress::PageSent {}
     drain(&mut pages);
-    assert_eq!(ahead.refused.map(|r| r.frame), Some(Samples::new(32)));
-    assert_eq!(targets[0].refused.map(|r| r.frame), Some(Samples::new(112)));
-    assert_eq!(targets[1].refused, None);
+    assert_eq!(
+        ahead.first_not_loaded.map(|r| r.frame),
+        Some(Samples::new(32))
+    );
+    assert_eq!(
+        targets[0].first_not_loaded.map(|r| r.frame),
+        Some(Samples::new(112))
+    );
+    assert_eq!(targets[1].first_not_loaded, None);
     has(&pages, &[(0, 32), (176, 192)]);
 }
 
@@ -229,7 +248,10 @@ fn what_does_not_fit_is_refused_and_marked() {
 fn dropped_pages_are_answered_by_name() {
     let (mut feeder, pages, _) = pair(2, 0);
     drop(pages);
-    assert_eq!(fill(&mut feeder, &span(0..16)), Err(FeedError::Detached));
+    assert_eq!(
+        fill(&mut feeder, &span(0..16)),
+        Err(FeedError::ReaderDropped)
+    );
 }
 
 #[test]
@@ -237,12 +259,12 @@ fn a_read_that_fails_sends_the_frames_before_it_and_stands_until_retried() {
     let (mut feeder, mut pages, trouble) = pair(4, 0);
     trouble.set(Trouble::Fails(20));
     let wanted = span(0..48);
-    assert_eq!(fill(&mut feeder, &wanted), Ok(Filled::More));
-    assert_eq!(fill(&mut feeder, &wanted), Err(FeedError::Faulted));
+    assert_eq!(fill(&mut feeder, &wanted), Ok(FillProgress::PageSent));
+    assert_eq!(fill(&mut feeder, &wanted), Err(FeedError::SourceFailed));
     drain(&mut pages);
     has(&pages, &[(0, 20)]);
     trouble.set(Trouble::Nothing);
-    assert_eq!(fill(&mut feeder, &wanted), Err(FeedError::Faulted));
+    assert_eq!(fill(&mut feeder, &wanted), Err(FeedError::SourceFailed));
     assert!(matches!(feeder.fault(), Some(Fault::Source(Failed))));
     feeder.retry().unwrap();
     load_all(&mut feeder, &mut pages, &wanted);
@@ -253,7 +275,10 @@ fn a_read_that_fails_sends_the_frames_before_it_and_stands_until_retried() {
 fn a_source_that_ends_early_is_a_fault() {
     let (mut feeder, mut pages, trouble) = pair(4, 0);
     trouble.set(Trouble::Ends(10));
-    assert_eq!(fill(&mut feeder, &span(0..16)), Err(FeedError::Faulted));
+    assert_eq!(
+        fill(&mut feeder, &span(0..16)),
+        Err(FeedError::SourceFailed)
+    );
     drain(&mut pages);
     has(&pages, &[(0, 10)]);
     let Some(Fault::EndedEarly { frame }) = feeder.fault() else {
@@ -266,14 +291,20 @@ fn a_source_that_ends_early_is_a_fault() {
 fn a_source_that_panics_is_not_read_again() {
     let (mut feeder, mut pages, trouble) = pair(4, 0);
     trouble.set(Trouble::Panics(0));
-    assert_eq!(fill(&mut feeder, &span(0..16)), Err(FeedError::Faulted));
+    assert_eq!(
+        fill(&mut feeder, &span(0..16)),
+        Err(FeedError::SourceFailed)
+    );
     trouble.set(Trouble::Nothing);
     let Some(Fault::Panicked(message)) = feeder.fault() else {
         panic!("{:?}", feeder.fault());
     };
     assert!(message.contains("bad block"), "{message}");
     assert_eq!(feeder.retry(), Err(SourcePanicked));
-    assert_eq!(fill(&mut feeder, &span(0..16)), Err(FeedError::Faulted));
+    assert_eq!(
+        fill(&mut feeder, &span(0..16)),
+        Err(FeedError::SourceFailed)
+    );
     drain(&mut pages);
     has(&pages, &[]);
     assert_eq!(feeder.buffers(), 0);
@@ -313,7 +344,7 @@ fn a_reader_on_another_thread_finds_only_the_sources_samples() {
     let last = span(FRAMES - 8..FRAMES);
     // Each turn gives the reader the processor; the bound ends a test that would hang.
     let mut turns = 0;
-    while send_all(&mut feeder, &last).1 == Filled::Waiting {
+    while send_all(&mut feeder, &last).1 == FillProgress::WaitingForReader {
         turns += 1;
         assert!(turns < 10_000_000, "the reader's answers never arrive");
         std::thread::yield_now();

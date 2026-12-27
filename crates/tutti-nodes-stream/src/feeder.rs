@@ -22,40 +22,40 @@ use crate::ClipSource;
 /// one it replaces is still in its slot.
 const SPARE: usize = 2;
 
-/// The frames of a source you want loaded, the most urgent first.
+/// A request to have frames of a source loaded, the most urgent first.
 ///
 /// The frames are counted in the source, from its start. See the
 /// [crate page](crate#examples) for an example.
 #[derive(Clone, Debug, Default)]
-pub struct Wanted<'a> {
+pub struct LoadRequest<'a> {
     /// The spans of frames, the most urgent first.
     pub spans: &'a [Range<Samples>],
-    /// Set by [`Feeder::fill`]: the first frame left out because no slot was free.
-    pub refused: Option<Refused>,
+    /// Set by [`Feeder::fill`]: the first frame it could not load, as no slot was free.
+    pub first_not_loaded: Option<Refused>,
 }
 
-impl<'a> Wanted<'a> {
-    /// Creates a `Wanted` of `spans`, with nothing refused.
+impl<'a> LoadRequest<'a> {
+    /// Creates a request for `spans`.
     ///
     /// See the [crate page](crate#examples) for an example.
     #[must_use]
     pub fn new(spans: &'a [Range<Samples>]) -> Self {
         Self {
             spans,
-            refused: None,
+            first_not_loaded: None,
         }
     }
 }
 
 /// What one [`Feeder::fill`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filled {
+pub enum FillProgress {
     /// A swap was sent: a page read from the source, or a slot to empty. Call again.
-    More,
-    /// A wanted page has no slot or no buffer until the reading side answers: it must drain.
-    Waiting,
-    /// Every wanted page has been sent. The reading side has them once it has drained.
-    Ready,
+    PageSent,
+    /// A requested page has no slot or no buffer until the reading side answers: it must drain.
+    WaitingForReader,
+    /// Every requested page has been sent. The reading side has them once it has drained.
+    Complete,
 }
 
 /// The reason [`Feeder::fill`] did nothing more.
@@ -63,10 +63,10 @@ pub enum Filled {
 pub enum FeedError {
     /// The [`Pages`] were dropped: nothing reads what would be sent.
     #[error("the reading side of the pages was dropped")]
-    Detached,
+    ReaderDropped,
     /// The source failed; [`Feeder::fault`] says how.
     #[error("the source of the pages failed")]
-    Faulted,
+    SourceFailed,
 }
 
 /// How a source failed.
@@ -96,7 +96,7 @@ pub enum Fault<E: std::error::Error + 'static> {
 #[error("the source panicked, so it is not read again")]
 pub struct SourcePanicked;
 
-/// The loading side of a long source: it reads the pages you want and sends them to its [`Pages`].
+/// The loading side of a long source: it reads the pages you ask for and sends them to its [`Pages`].
 ///
 /// A *page* is a fixed number of frames. A *slot* is a place for one loaded page on the reading
 /// side. Run `Feeder` off the audio thread. It starts no thread, and [`fill`](Self::fill) is one
@@ -114,7 +114,7 @@ pub struct SourcePanicked;
 ///
 /// # Memory
 ///
-/// At most one page buffer for each slot, plus two, is alive. Once nothing is wanted and the
+/// At most one page buffer for each slot, plus two, is alive. Once nothing is requested and the
 /// reading side has answered, none is.
 pub struct Feeder<F: Float, T: ClipSource<F>> {
     source: T,
@@ -149,11 +149,11 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     /// Creates the two sides of `source`: a `Feeder` to load it and [`Pages`] to read it.
     ///
     /// - `page` is the frames in a page. It must be a power of two.
-    /// - `ahead` is the number of slots for what is about to be played.
+    /// - `playing_slots` is the number of slots for what is about to be played.
     /// - `pinned` is the number of slots for what is to stay loaded.
     ///
     /// It allocates the two queues and the slots. The buffer that [`fill`](Self::fill) reads into
-    /// is made at the first load, and page buffers as pages are first wanted. A feeder with nothing
+    /// is made at the first load, and page buffers as pages are first requested. A feeder with nothing
     /// to load keeps no audio.
     ///
     /// # Errors
@@ -179,13 +179,13 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     pub fn new(
         source: T,
         page: NonZeroUsize,
-        ahead: NonZeroUsize,
+        playing_slots: NonZeroUsize,
         pinned: usize,
     ) -> Result<(Self, Pages<F>), ShapeError> {
         let spec = source.spec();
         let channels = spec.channels.channels();
         let shape = PageShape::new(source.frames(), channels, page)?;
-        let (planner, slots) = paging::<F>(shape, ahead, pinned);
+        let (planner, slots) = paging::<F>(shape, playing_slots, pinned);
         let count = planner.slots();
         // A slot has one swap unanswered, so neither ring is ever full.
         let (swaps, to_read) = RingBuffer::new(count.max(1));
@@ -244,7 +244,7 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     /// ```
     /// # use std::num::NonZeroUsize;
     /// # use tutti_buffers::AudioBuf;
-    /// # use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+    /// # use tutti_nodes_stream::{Feeder, FillProgress, MemorySource, LoadRequest};
     /// # use tutti_units::{SampleRate, Samples};
     /// # let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 10_000]));
     /// # let page = NonZeroUsize::new(1024).unwrap();
@@ -253,8 +253,8 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
     /// let start = Samples::new(0)..Samples::new(1000);
     /// assert!(!feeder.sent(start.clone()));
     ///
-    /// let wanted = [start.clone()];
-    /// while feeder.fill(&mut Wanted::new(&wanted), &mut [])? == Filled::More {}
+    /// let spans = [start.clone()];
+    /// while feeder.fill(&mut LoadRequest::new(&spans), &mut [])? == FillProgress::PageSent {}
     /// assert!(feeder.sent(start));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -282,45 +282,45 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         Ok(())
     }
 
-    /// Loads one step of what you want: at most one page read and sent.
+    /// Loads one step of what you ask for: at most one page read and sent.
     ///
-    /// `ahead` fills the slots for what is about to be played. Each of `targets` then fills the
-    /// pinned slots, all of it or none. A [`Wanted`] is marked where the slots ran out.
+    /// `upcoming` fills the slots for what is about to be played. Each of `targets` then fills the
+    /// pinned slots, all of it or none. A [`LoadRequest`] is marked where the slots ran out.
     ///
     /// Frames are counted in the source, and what lies past its end is left out. With nothing
-    /// wanted, the slots are emptied.
+    /// requested, the slots are emptied.
     ///
     /// # Errors
     ///
-    /// Returns [`FeedError::Detached`] once the [`Pages`] are dropped. Returns
-    /// [`FeedError::Faulted`] on the step that meets a fault and on every one after it.
+    /// Returns [`FeedError::ReaderDropped`] once the [`Pages`] are dropped. Returns
+    /// [`FeedError::SourceFailed`] on the step that meets a fault and on every one after it.
     ///
     /// # Examples
     ///
     /// See the [crate page](crate#examples).
     pub fn fill(
         &mut self,
-        ahead: &mut Wanted<'_>,
-        targets: &mut [Wanted<'_>],
-    ) -> Result<Filled, FeedError> {
+        upcoming: &mut LoadRequest<'_>,
+        targets: &mut [LoadRequest<'_>],
+    ) -> Result<FillProgress, FeedError> {
         if self.swaps.is_abandoned() {
-            return Err(FeedError::Detached);
+            return Err(FeedError::ReaderDropped);
         }
         self.collect();
         if self.fault.is_some() {
-            return Err(FeedError::Faulted);
+            return Err(FeedError::SourceFailed);
         }
-        let nothing = ahead.spans.is_empty() && targets.iter().all(|t| t.spans.is_empty());
+        let nothing = upcoming.spans.is_empty() && targets.iter().all(|t| t.spans.is_empty());
         let buffers = self.planner.slots() + SPARE;
         let mut plan = self.planner.plan();
-        ahead.refused = plan.ahead(ahead.spans).err();
+        upcoming.first_not_loaded = plan.ahead(upcoming.spans).err();
         for target in targets {
-            target.refused = plan.target(target.spans).err();
+            target.first_not_loaded = plan.target(target.spans).err();
         }
         let swap = match plan.step() {
             Step::Load(loading) => {
                 if self.spare.iter().all(Option::is_none) && self.buffers >= buffers {
-                    return Ok(Filled::Waiting);
+                    return Ok(FillProgress::WaitingForReader);
                 }
                 if self.read.is_empty() {
                     let frames = self
@@ -335,7 +335,7 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
                         .interleaved_len(Samples::new(frames));
                     self.read = vec![F::ZERO; len].into_boxed_slice();
                 }
-                let (got, fault) = read_page(
+                let (frames_read, fault) = read_page(
                     &mut self.source,
                     &self.fuse,
                     &mut self.read,
@@ -345,8 +345,8 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
                 );
                 self.seek = fault.is_some();
                 self.fault = fault;
-                if got == 0 {
-                    return Err(FeedError::Faulted);
+                if frames_read == 0 {
+                    return Err(FeedError::SourceFailed);
                 }
                 let spare = self.spare.iter_mut().find_map(Option::take);
                 let page = spare.unwrap_or_else(|| {
@@ -358,33 +358,33 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
                     page,
                     &self.read,
                     self.spec.channels.channels(),
-                    got,
+                    frames_read,
                 ) {
                     Ok(swap) => swap,
                     // A page of another shape, which a feeder's own buffers are not.
                     Err(page) => {
                         self.keep(page);
-                        return Ok(Filled::Waiting);
+                        return Ok(FillProgress::WaitingForReader);
                     }
                 }
             }
             Step::Empty(emptying) => emptying.send(),
-            Step::Waiting => return Ok(Filled::Waiting),
+            Step::Waiting => return Ok(FillProgress::WaitingForReader),
             Step::Sent => {
                 if nothing && self.planner.unanswered() == 0 {
                     for spare in &mut self.spare {
                         self.buffers -= usize::from(spare.take().is_some());
                     }
                 }
-                return Ok(Filled::Ready);
+                return Ok(FillProgress::Complete);
             }
         };
         // The ring has room for a swap a slot, and a slot has at most one unanswered.
         let _ = self.swaps.push(swap);
         if self.fault.is_some() {
-            return Err(FeedError::Faulted);
+            return Err(FeedError::SourceFailed);
         }
-        Ok(Filled::More)
+        Ok(FillProgress::PageSent)
     }
 
     /// Takes the reading side's answers, and the buffers they bring back.
@@ -417,20 +417,20 @@ fn read_page<F: Float, T: ClipSource<F>>(
     seek: bool,
 ) -> (usize, Option<Fault<T::Error>>) {
     let start = Frame::new(span.start.get() as u64);
-    let wanted = span.end.get() - span.start.get();
+    let frames_asked = span.end.get() - span.start.get();
     let ran = fuse.run(|| {
         if (seek || source.position() != start)
             && let Err(error) = source.seek(start)
         {
             return (0, Some(Fault::Source(error)));
         }
-        let len = channels.interleaved_len(Samples::new(wanted));
+        let len = channels.interleaved_len(Samples::new(frames_asked));
         let Ok(out) = InterleavedMut::new(&mut into[..len], channels) else {
             // A page of whole frames is whole frames of the buffer.
             return (0, None);
         };
         match source.read(out) {
-            Ok(read) if read.get() >= wanted => (wanted, None),
+            Ok(read) if read.get() >= frames_asked => (frames_asked, None),
             Ok(read) => (
                 read.get(),
                 Some(Fault::EndedEarly {
@@ -440,7 +440,7 @@ fn read_page<F: Float, T: ClipSource<F>>(
             Err(error) => {
                 // At most the frames asked for.
                 let read = source.position().get().saturating_sub(start.get()) as usize;
-                (read.min(wanted), Some(Fault::Source(error)))
+                (read.min(frames_asked), Some(Fault::Source(error)))
             }
         }
     });
@@ -460,18 +460,18 @@ fn send<F: Float>(
     page: Box<Page<F>>,
     read: &[F],
     channels: ChannelCount,
-    got: usize,
+    frames_read: usize,
 ) -> Result<Swap<F>, Box<Page<F>>> {
     let mut filling = loading.fill(page)?;
     let width = channels.count();
     for c in 0..width {
         if let Some(plane) = filling.plane_mut(c) {
-            for (frame, sample) in plane.iter_mut().take(got).enumerate() {
+            for (frame, sample) in plane.iter_mut().take(frames_read).enumerate() {
                 *sample = read[frame * width + c];
             }
         }
     }
-    filling.truncate(Samples::new(got));
+    filling.truncate(Samples::new(frames_read));
     Ok(filling.send())
 }
 

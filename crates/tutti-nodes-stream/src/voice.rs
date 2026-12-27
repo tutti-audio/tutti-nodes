@@ -446,7 +446,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
     /// See [`VoiceSource`](VoiceSource#examples).
     pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
         if self.swaps.is_abandoned() {
-            return Err(FeedError::Detached);
+            return Err(FeedError::ReaderDropped);
         }
         self.steps = self.steps.wrapping_add(1);
         self.answered();

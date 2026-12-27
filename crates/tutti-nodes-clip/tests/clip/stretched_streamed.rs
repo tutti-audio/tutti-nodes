@@ -84,7 +84,7 @@ impl Streaming {
         }
     }
 
-    /// Blocks of 64 frames up to `to`, each after the feeder has sent what it wants.
+    /// Blocks of 64 frames up to `to`, each after the feeder has sent what it needs.
     fn to(&mut self, to: usize) {
         while self.rig.frame() < to {
             load(&mut self.feeder);

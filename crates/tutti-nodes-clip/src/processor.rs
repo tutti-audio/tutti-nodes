@@ -341,7 +341,7 @@ impl<F: Float> SplicedOutput<F> {
                 .zip(&self.ahead_states[..len])
                 .all(|(now, then)| now.sounds_same_as(then));
         if same {
-            // What was composed is kept, and so is what it counts as. A frame that wants no
+            // What was composed is kept, and so is what it counts as. A frame that needs no
             // pages now is not missing any: one composed past a queued seek, where the clip
             // would have sounded, is silent like the frame the seek puts there.
             for (now, then) in self.states[..len].iter_mut().zip(&self.ahead_states) {

@@ -9,7 +9,7 @@ use std::time::Duration;
 use arc_lend::Publisher;
 use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_nodes_control::{Published, TransportSource};
-use tutti_nodes_stream::{Fault, FeedError, Feeder, Filled, ResampledSource, Wanted};
+use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
@@ -100,7 +100,7 @@ pub(crate) struct ClipWork<F: ClipFloat> {
     /// The source frames each place playback can jump to reads.
     jump_target_spans: Vec<Vec<Range<Samples>>>,
     last_plan: Option<LastPlan>,
-    /// The output frame up to which everything wanted has been sent, under `last_plan`.
+    /// The output frame up to which everything requested has been sent, under `last_plan`.
     sent_until: Option<u64>,
     next_step: NextStep,
     /// The frames the node had missed when it was last filled.
@@ -267,7 +267,7 @@ impl<F: ClipFloat> ClipWork<F> {
     }
 
     /// Takes one step of what the node reads ahead: at most one page read and sent.
-    fn fill(&mut self) -> Result<Filled, FeedError> {
+    fn fill(&mut self) -> Result<FillProgress, FeedError> {
         let transport = self.parts.transport.current();
         let node = self.node_frame();
         let now = transport.at(node);
@@ -337,11 +337,11 @@ impl<F: ClipFloat> ClipWork<F> {
             config_version: number,
             cues_generation: cue_generation,
         });
-        let mut ahead = Wanted::new(&self.planned_spans);
+        let mut ahead = LoadRequest::new(&self.planned_spans);
         let mut targets: Vec<_> = self
             .jump_target_spans
             .iter()
-            .map(|spans| Wanted::new(spans))
+            .map(|spans| LoadRequest::new(spans))
             .collect();
         let filled = self.parts.feeder.fill(&mut ahead, &mut targets);
         let memory = self.parts.feeder.buffers() * self.parts.page_bytes;
@@ -349,13 +349,13 @@ impl<F: ClipFloat> ClipWork<F> {
         let filled = filled?;
         let refused = targets
             .iter()
-            .filter(|target| target.refused.is_some())
+            .filter(|target| target.first_not_loaded.is_some())
             .count();
         self.parts
             .stream_state
             .jump_targets_without_room
             .store(refused, Relaxed);
-        if filled == Filled::Ready && ahead.refused.is_none() {
+        if filled == FillProgress::Complete && ahead.first_not_loaded.is_none() {
             // The last of the window is what a node is past its block by.
             self.sent_until = Some(to.saturating_sub(READ_MARGIN_FRAMES));
         }
@@ -367,7 +367,7 @@ impl<F: ClipFloat> ClipWork<F> {
             Some(Fault::Source(error)) => error.clone(),
             Some(Fault::EndedEarly { frame }) => WorkError::new(SourceEndedEarly(*frame)),
             Some(fault) => WorkError::new(fault.to_string()),
-            None => WorkError::new(FeedError::Faulted),
+            None => WorkError::new(FeedError::SourceFailed),
         };
         match &self.parts.name {
             Some(name) => error.with_name(Arc::clone(name)),
@@ -388,11 +388,11 @@ impl<F: ClipFloat> ClipWork<F> {
             return Ok(());
         }
         match self.fill() {
-            Ok(Filled::More) => self.next_step = NextStep::Now,
-            Ok(Filled::Waiting) => self.next_step = NextStep::Soon,
-            Ok(Filled::Ready) => self.next_step = NextStep::Later,
-            Err(FeedError::Detached) => self.is_processor_gone = true,
-            Err(FeedError::Faulted) => {
+            Ok(FillProgress::PageSent) => self.next_step = NextStep::Now,
+            Ok(FillProgress::WaitingForReader) => self.next_step = NextStep::Soon,
+            Ok(FillProgress::Complete) => self.next_step = NextStep::Later,
+            Err(FeedError::ReaderDropped) => self.is_processor_gone = true,
+            Err(FeedError::SourceFailed) => {
                 let error = self.error();
                 self.parts.stream_state.set_failed(error.clone());
                 return Err(error);

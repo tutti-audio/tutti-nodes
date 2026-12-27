@@ -24,7 +24,7 @@
 //! use tutti_nodes_stream::tutti_buffers::AudioBuf;
 //! use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 //! use tutti_nodes_stream::tutti_units::{SampleRate, Samples};
-//! use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+//! use tutti_nodes_stream::{Feeder, FillProgress, MemorySource, LoadRequest};
 //!
 //! // Frame `n` of this recording has the value `n`. In a program it is a file, such as a `WavSource`.
 //! let audio: Vec<f32> = (0..480_000).map(|n| n as f32).collect();
@@ -37,7 +37,7 @@
 //!
 //! // Loading side: ask for the frames about to be played. Each call reads one page at most.
 //! let soon = [Samples::new(0)..Samples::new(8192)];
-//! while feeder.fill(&mut Wanted::new(&soon), &mut [])? == Filled::More {}
+//! while feeder.fill(&mut LoadRequest::new(&soon), &mut [])? == FillProgress::PageSent {}
 //!
 //! // Audio side: take in what has arrived, then read channel 0.
 //! pages.drain();
@@ -135,7 +135,7 @@ mod wav_sink;
 pub use aiff::AiffSource;
 pub use convert::{Conversion, DEFAULT_CHUNK};
 pub use error::{Cause, ConversionError, ConversionFailure, RunError};
-pub use feeder::{Fault, FeedError, Feeder, Filled, Pages, SourcePanicked, Wanted};
+pub use feeder::{Fault, FeedError, Feeder, FillProgress, LoadRequest, Pages, SourcePanicked};
 #[cfg(feature = "flac")]
 pub use flac::FlacSource;
 pub use memory::MemorySource;

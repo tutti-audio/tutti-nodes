@@ -181,7 +181,7 @@ pub use value::{ClipAudio, ClipInterpolation, ClipMap};
 ///
 /// A clip node taken out of the graph before a block has rendered these frames has its fade cut
 /// short. So a program that removes clips it has no more use for keeps each this long past the last
-/// frame it was wanted at.
+/// frame it was played at.
 pub const CLIP_FADE: tutti_units::Samples = tutti_dsp_splice::FADE_LENGTH;
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

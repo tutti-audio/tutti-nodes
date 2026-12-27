@@ -15,7 +15,7 @@
 //! - **A far seek** while rolling adds the clips there first, then stops, seeks, waits with a
 //!   [`Locate`] for them to be prepared, and rolls.
 //! - **A clip that fades** is left in the graph until its fade has rendered: the app waits
-//!   [`CLIP_FADE`] frames past the last output frame it wanted the clip at, and the removal lands
+//!   [`CLIP_FADE`] frames past the last output frame it played the clip at, and the removal lands
 //!   in a block after that. One that landed sooner would ramp what is left of the fade to silence
 //!   over its block.
 //!
@@ -83,8 +83,8 @@ fn song() -> Vec<Item> {
 /// A clip that is in the graph.
 struct Live {
     controls: ClipControls,
-    /// The output frame after the last one it was wanted at.
-    wanted_until: usize,
+    /// The output frame after the last one it was played at.
+    played_until: usize,
 }
 
 /// What the app was asked to do that waits for its clips.
@@ -124,7 +124,7 @@ struct App {
     /// Whether the graph has edits no commit has taken.
     edited: bool,
     intent: Option<Intent>,
-    /// The frames the clips taken out of the graph had left silent for want of pages.
+    /// The frames the clips taken out of the graph had left silent because pages were not loaded.
     lost: u64,
 }
 
@@ -238,7 +238,7 @@ impl App {
             .connect(Wire::audio(Port::new(key, out), self.speaker))?;
         Ok(Live {
             controls,
-            wanted_until: 0,
+            played_until: 0,
         })
     }
 
@@ -252,7 +252,7 @@ impl App {
         let taken = self.overlapping(&self.places(BEHIND, LEAD + SLACK));
         for index in &taken {
             if let Some(clip) = self.live.get_mut(index) {
-                clip.wanted_until = self.now + BLOCK;
+                clip.played_until = self.now + BLOCK;
             }
         }
         let due = needed.iter().any(|index| !self.live.contains_key(index));
@@ -260,20 +260,20 @@ impl App {
             for &index in &taken {
                 if !self.live.contains_key(&index) {
                     let mut clip = self.add(index)?;
-                    clip.wanted_until = self.now + BLOCK;
+                    clip.played_until = self.now + BLOCK;
                     self.live.insert(index, clip);
                     self.edited = true;
                 }
             }
-            // What is no longer wanted goes with the same commit, once `CLIP_FADE` frames have
-            // rendered past the last frame it was wanted at: a jump on that frame leaves it fading
+            // What is no longer played goes with the same commit, once `CLIP_FADE` frames have
+            // rendered past the last frame it was played at: a jump on that frame leaves it fading
             // that long. The removal then lands in the next block rendered.
             let gone: Vec<usize> = self
                 .live
                 .iter()
                 .filter(|(index, clip)| {
                     taken.binary_search(index).is_err()
-                        && self.now >= clip.wanted_until + CLIP_FADE.get()
+                        && self.now >= clip.played_until + CLIP_FADE.get()
                 })
                 .map(|(&index, _)| index)
                 .collect();
@@ -374,7 +374,7 @@ impl App {
             .all(|index| self.live.contains_key(index))
     }
 
-    /// The frames that clips left silent for want of pages.
+    /// The frames that clips left silent because pages were not loaded.
     fn missing(&self) -> u64 {
         self.lost
             + self

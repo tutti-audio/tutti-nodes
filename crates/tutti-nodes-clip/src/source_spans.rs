@@ -1,6 +1,5 @@
 //! The frames of its source that a clip reads for a span of output frames, under a transport.
 //!
-//!
 //! The span is cut where a path through the source may break: at the transport's runs, where the
 //! clip opens and where its map goes on to another segment. Between two cuts the position moves on
 //! a line, so one place of the clip states the interval the whole piece reads.

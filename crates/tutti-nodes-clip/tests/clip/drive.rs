@@ -356,7 +356,7 @@ pub(crate) enum Filled {
     Read {},
     /// The node has to give a page back first.
     Waiting {},
-    /// All that is wanted has been sent.
+    /// All that is requested has been sent.
     Ready {},
 }
 

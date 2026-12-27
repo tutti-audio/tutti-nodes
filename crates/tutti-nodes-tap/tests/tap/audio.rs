@@ -446,7 +446,7 @@ fn a_tap_never_reports_idle_so_silence_is_recorded_at_its_frames() {
 }
 
 /// The left channel of the recording from `*next` on, read with `read_from` into a buffer of `room`
-/// frames until there is no more, and how many of its frames were silence for want of sound.
+/// frames until there is no more, and how many of its frames were silence, the tap having no sound for them.
 fn follow(reader: &mut AudioTapReader<f32>, next: &mut Frame, room: usize) -> (Vec<f32>, usize) {
     let mut buffer = PlanesBuf::<f32>::zero(reader.channels(), Samples::new(room));
     let (mut left, mut lost) = (Vec::new(), 0);

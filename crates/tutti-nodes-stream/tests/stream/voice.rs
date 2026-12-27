@@ -429,5 +429,5 @@ fn a_feeder_whose_pages_were_dropped_says_so() {
         mut feeder, pages, ..
     } = Rig::new(1);
     drop(pages);
-    assert_eq!(feeder.fill(), Err(FeedError::Detached));
+    assert_eq!(feeder.fill(), Err(FeedError::ReaderDropped));
 }

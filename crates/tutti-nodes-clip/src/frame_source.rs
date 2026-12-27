@@ -64,7 +64,7 @@ pub(crate) trait FrameSource<F: Float>: Drain + Send + 'static {
         false
     }
 
-    /// Says that `frames` frames of a block were silent for want of pages.
+    /// Says that `frames` frames of a block were silent because pages were not loaded.
     fn count_not_loaded(&mut self, _frames: usize) {}
 
     /// Whether, under `transport` and the value of generation `value`, the node has what it is

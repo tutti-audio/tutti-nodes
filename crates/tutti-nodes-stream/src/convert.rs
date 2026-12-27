@@ -437,11 +437,14 @@ where
         let frames = self.frames();
         let mut budget = self.chunk.get();
         while budget > 0 && self.read < frames {
-            let want = budget.min(block - self.filled).min(frames - self.read);
-            let Pulled { frames: got, stop } = self.pull(want);
-            self.filled += got;
-            self.read += got;
-            budget -= got;
+            let step_frames = budget.min(block - self.filled).min(frames - self.read);
+            let Pulled {
+                frames: frames_read,
+                stop,
+            } = self.pull(step_frames);
+            self.filled += frames_read;
+            self.read += frames_read;
+            budget -= frames_read;
             if let Some(stop) = stop {
                 // What came before is converted as though the source ended there. A sink that
                 // refuses it too leaves `written` short; the source's error is the cause.
@@ -458,30 +461,30 @@ where
         Ok(())
     }
 
-    /// Reads `want` frames into the block, after those in it.
-    fn pull(&mut self, want: usize) -> Pulled<S::Error, K::Error> {
+    /// Reads `frames` frames into the block, after those in it.
+    fn pull(&mut self, frames: usize) -> Pulled<S::Error, K::Error> {
         let width = self.channels.count();
-        let room = &mut self.input[self.filled * width..(self.filled + want) * width];
+        let room = &mut self.input[self.filled * width..(self.filled + frames) * width];
         let room = InterleavedMut::new(room, self.channels)
             .expect("the block is whole frames of the source's width");
         let before = self.source.position();
         match self.source.read(room) {
-            Ok(got) if got.get() == 0 => Pulled {
+            Ok(read) if read.get() == 0 => Pulled {
                 frames: 0,
                 stop: Some(Stop::EndedEarly),
             },
-            Ok(got) => Pulled {
-                frames: got.get().min(want),
+            Ok(read) => Pulled {
+                frames: read.get().min(frames),
                 stop: None,
             },
             Err(error) => {
-                let got = self
+                let frames_read = self
                     .source
                     .position()
                     .checked_samples_since(before)
                     .map_or(0, Samples::get);
                 Pulled {
-                    frames: got.min(want),
+                    frames: frames_read.min(frames),
                     stop: Some(Stop::Source(error)),
                 }
             }
