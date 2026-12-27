@@ -3,6 +3,8 @@
 //! That plugin has no audio ports, no parameters and no state, so what these cases see is that no block of it is lost,
 //! and that the bound instance stays: its editor view answers for as long as that instance is alive.
 
+use std::time::{Duration, Instant};
+
 use libtest_mimic::Trial;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
@@ -319,9 +321,7 @@ fn a_bound_plugin_plays_and_stays_bound(app: &App, hosting: Hosting) {
     play(app, plugin);
     assert_eq!(tell_the_view(app, plugin), Ok(()));
 
-    app.drop_plugin(plugin);
-    // In this process the instance is destroyed with the plugin, and in a server closed with it.
-    assert_eq!(tell_the_view(app, plugin), Err(AraErrorKind::Gone));
+    drop_and_wait_until_closed(app, hosting, plugin);
     take_apart(app, plugin);
 }
 
@@ -333,6 +333,17 @@ fn a_plugin_handed_over_is_not_loaded_again(app: &App, hosting: Hosting) {
     // The plugin is as before.
     play(app, plugin);
     assert_eq!(tell_the_view(app, plugin), Ok(()));
-    app.drop_plugin(plugin);
+    drop_and_wait_until_closed(app, hosting, plugin);
     take_apart(app, plugin);
+}
+
+/// Drops the plugin and sees its instance gone: in this process at once, and in a server a moment
+/// later, once the server's audio thread has let go of it. Until then the document is in use.
+fn drop_and_wait_until_closed(app: &App, hosting: Hosting, plugin: usize) {
+    app.drop_plugin(plugin);
+    let started = Instant::now();
+    while hosting.in_server && tell_the_view(app, plugin).is_ok() && started.elapsed() < LIMIT {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(tell_the_view(app, plugin), Err(AraErrorKind::Gone));
 }
