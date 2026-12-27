@@ -50,6 +50,10 @@ impl KeptEvents {
         self.has_overflowed = false;
     }
 
+    pub(crate) fn len(&self) -> u64 {
+        self.events.len() as u64
+    }
+
     /// Keeps the events of the block at the node's event inputs `ports`, and returns how many
     /// there was no room for. After one of those, none is kept: they would come out of order.
     pub(crate) fn keep_block<F: Float>(&mut self, ports: &[EventInput], io: &Io<'_, '_, F>) -> u64 {

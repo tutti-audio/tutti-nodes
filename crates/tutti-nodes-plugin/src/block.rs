@@ -415,6 +415,15 @@ impl<P> PluginBlock<P> {
         }
     }
 
+    /// Forgets the events kept for a plugin this node will not give them to, and counts them.
+    fn drop_kept_events(&mut self) {
+        let dropped = self.kept_events.len();
+        if dropped > 0 {
+            self.shared.counters.input.add(Losses::lost(dropped));
+        }
+        self.kept_events.clear();
+    }
+
     /// Returns the lent plugin, or `None` where something else has it. An offline block waits for
     /// it, and for a flush to give the processor back.
     fn borrow_plugin<'a>(
@@ -548,6 +557,7 @@ impl<P> PluginBlock<P> {
             || shared.ports_and_latency_version.load(Ordering::Acquire)
                 != self.ports_and_latency_version;
         if is_gone {
+            self.drop_kept_events();
             self.release_sounding_notes(io);
             return self.silence(io);
         }
@@ -559,6 +569,7 @@ impl<P> PluginBlock<P> {
                     .must_release_sounding_notes
                     .store(true, Ordering::Release);
             }
+            self.drop_kept_events();
             self.release_sounding_notes(io);
             return self.silence(io);
         }
@@ -573,7 +584,7 @@ impl<P> PluginBlock<P> {
             != self.ports_and_latency_version
         {
             drop(lent);
-            self.kept_events.clear();
+            self.drop_kept_events();
             self.release_sounding_notes(io);
             return self.silence(io);
         }
@@ -683,6 +694,9 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     /// the plugin's next block, whichever node runs it.
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         self.leave_live_nodes();
+        // A note-off among them will not come.
+        let has_kept_events = !self.kept_events.is_empty();
+        self.kept_events.clear();
         self.silence(io);
         self.release_sounding_notes(io);
         if let Some(mut lent) = self.shared.lent_plugin.try_lock()
@@ -691,7 +705,7 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
             lent.playing.events_out.forget();
         }
         if self.shared.rights.give_up_right(self.node_number)
-            && std::mem::take(&mut self.has_run_plugin)
+            && (std::mem::take(&mut self.has_run_plugin) || has_kept_events)
         {
             self.shared
                 .must_release_sounding_notes
@@ -741,7 +755,9 @@ impl<P> Drop for PluginBlock<P> {
     /// plugin. Off the audio thread.
     fn drop(&mut self) {
         self.leave_live_nodes();
-        if self.shared.rights.give_up_right(self.node_number) && self.has_run_plugin {
+        if self.shared.rights.give_up_right(self.node_number)
+            && (self.has_run_plugin || !self.kept_events.is_empty())
+        {
             self.shared
                 .must_release_sounding_notes
                 .store(true, Ordering::Release);
