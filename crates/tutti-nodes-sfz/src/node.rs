@@ -11,7 +11,7 @@ use tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_graph_node::tutti_rt_notify::Notifiers;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode,
-    WorkContext,
+    Running, WorkContext,
 };
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
@@ -615,7 +615,7 @@ impl<F: Float> SfzHandle<F> {
     /// since the last set **waits**, and only [`collect`](Self::collect) or another `set` hands it
     /// over; a newer one takes the place of one that waits, which the node then never gets.
     ///
-    /// Returns the number to compare [`applied`](Self::applied) with. It allocates, so call it off
+    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
     /// the audio thread.
     ///
     /// # What the old file still hears
@@ -661,10 +661,10 @@ impl<F: Float> SfzHandle<F> {
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     ///
     /// let generation = handle.set(load("<region> sample=*saw")?);
-    /// assert!(!handle.applied().has_reached(generation)); // the node has not run yet
+    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.applied().has_reached(generation));
+    /// assert!(handle.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first instrument, so it comes back.
     /// let gone = handle.collect();
@@ -681,14 +681,17 @@ impl<F: Float> SfzHandle<F> {
         self.replacer.set(version)
     }
 
-    /// Returns the number of the last instrument that new notes sound.
+    /// Returns the number of the last instrument the node has taken for its new notes, and the first
+    /// frame it did.
     ///
-    /// One is applied once this [has reached](Generation::has_reached) what its [`set`](Self::set)
-    /// returned. One that a newer `set` replaced counts as applied with the newer one. See
-    /// [`set`](Self::set) for an example.
+    /// A instrument is running once [`running().generation`](Running::generation)
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) returned, from
+    /// [`since`](Running::since): the first frame of the first block that ran with it. No instrument
+    /// is running before a block has, also one the node was prepared with. One that a newer `set`
+    /// replaced counts with the newer one. See [`set`](Self::set) for an example.
     #[must_use]
-    pub fn applied(&self) -> Generation {
-        self.replacer.running().generation
+    pub fn running(&self) -> Running {
+        self.replacer.running()
     }
 
     /// Hands a waiting instrument to the node, and returns the instruments it is done with.

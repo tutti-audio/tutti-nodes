@@ -213,14 +213,51 @@ fn a_bank_set_before_the_node_has_run_waits_and_the_latest_wins() {
         one_note(),
         "the bank before",
     );
-    assert!(!played.handle.applied().has_reached(set));
+    assert!(!played.handle.running().generation.has_reached(set));
     played.handle.collect();
     near(
         played.steady(&[on(0, 62, 127)]),
         1.5 * one_note(),
         "and now the latest",
     );
-    assert!(played.handle.applied().has_reached(set));
+    assert!(played.handle.running().generation.has_reached(set));
+}
+
+/// A bank is running once a block ran with it, not when the node is prepared, and stays running
+/// since that block when the node is prepared again.
+#[test]
+fn a_bank_runs_since_the_first_block_that_ran_with_it() {
+    let (mut node, mut handle) = soundfont_instrument(rules(), half());
+    let set = handle.set(quarter());
+    let rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    let mut played = Played {
+        node,
+        handle,
+        rig,
+        frame: 1_000,
+    };
+    assert!(!played.handle.running().generation.has_reached(set));
+    played.block(&[]);
+    let running = played.handle.running();
+    assert!(running.generation.has_reached(set));
+    assert_eq!(running.since, Frame::new(1_000));
+
+    let Played {
+        mut node,
+        handle,
+        rig,
+        ..
+    } = played;
+    drop(rig);
+    let rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
+    let mut played = Played {
+        node,
+        handle,
+        rig,
+        frame: 5_000,
+    };
+    played.block(&[]);
+    assert_eq!(played.handle.running(), running);
 }
 
 #[test]
@@ -235,7 +272,7 @@ fn a_sleeping_node_takes_a_bank_set_meanwhile() {
     // It took that table, so the next does not wait: one more block has it.
     let next = played.handle.set(quarter());
     played.block(&[]);
-    assert!(played.handle.applied().has_reached(next));
+    assert!(played.handle.running().generation.has_reached(next));
 }
 
 #[test]

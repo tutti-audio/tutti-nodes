@@ -9,7 +9,7 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzNode};
 use tutti_sfz_file::{Limits, NoIncludes, SourceNumber};
 use tutti_ump::Ump;
-use tutti_units::{Amplitude, Normalized};
+use tutti_units::{Amplitude, Frame, Normalized};
 
 use crate::support::*;
 
@@ -145,21 +145,33 @@ fn a_file_set_before_the_node_has_run_waits() {
     let back = rig.handle.collect();
     assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &second));
     near(after(&mut rig, &[]), 0.0);
-    assert!(!rig.handle.applied().has_reached(set));
+    assert!(!rig.handle.running().generation.has_reached(set));
     rig.handle.collect();
     near(after(&mut rig, &[on(0, 60)]), level(0.1));
-    assert!(rig.handle.applied().has_reached(set));
+    assert!(rig.handle.running().generation.has_reached(set));
 }
 
 /// A file is running once a block ran on it, not when the node is prepared to.
 #[test]
 fn a_file_set_before_prepare_runs_with_the_first_block() {
-    let (node, mut handle) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
+    let (mut node, mut handle) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
     let set = handle.set(loaded::<f64>(&tone(3, 60, "")));
-    let mut rig = Rig::from_node(node, handle);
-    assert!(!rig.handle.applied().has_reached(set));
+    let mut rig = Rig::over(&mut node, handle);
+    assert!(!rig.handle.running().generation.has_reached(set));
+
+    rig.jump_to(1_000);
     near(after(&mut rig, &[on(0, 60)]), level(0.3));
-    assert!(rig.handle.applied().has_reached(set));
+    let running = rig.handle.running();
+    assert!(running.generation.has_reached(set));
+    assert_eq!(running.since, Frame::new(1_000));
+
+    // Prepared again, the same file is running since the same frame.
+    let Rig { handle, rig, .. } = rig;
+    drop(rig);
+    let mut rig = Rig::over(&mut node, handle);
+    rig.jump_to(5_000);
+    rig.play(300, &[]);
+    assert_eq!(rig.handle.running(), running);
 }
 
 /// A controller a message has set keeps its value; one no message has set takes the new file's,

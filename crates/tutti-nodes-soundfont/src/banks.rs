@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 use std::sync::Arc;
 
 use tutti_graph_node::tutti_rt_notify::Notifiers;
-use tutti_graph_node::{BackgroundWork, WorkContext};
+use tutti_graph_node::{BackgroundWork, Running, WorkContext};
 use tutti_graph_node::{PrepareContext, PrepareError};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer, ReplacerWork};
 use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
@@ -151,7 +151,7 @@ impl SoundFontHandle {
     /// [`collect`](Self::collect). The newest bank wins: one that waits is dropped for it, and the
     /// node never gets it.
     ///
-    /// Returns the number to compare [`applied`](Self::applied) with. It allocates, so call it off
+    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
     /// the audio thread.
     ///
     /// # Examples
@@ -215,10 +215,10 @@ impl SoundFontHandle {
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     ///
     /// let generation = handle.set(load()?);
-    /// assert!(!handle.applied().has_reached(generation)); // the node has not run yet
+    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.applied().has_reached(generation));
+    /// assert!(handle.running().generation.has_reached(generation));
     ///
     /// // No note sounds the first bank, so it comes back.
     /// let gone = handle.collect();
@@ -232,14 +232,17 @@ impl SoundFontHandle {
         self.places.set(bank)
     }
 
-    /// Returns the number of the last bank that new notes sound.
+    /// Returns the number of the last bank the node has taken for its new notes, and the first
+    /// frame it did.
     ///
-    /// A bank is applied once this [has reached](Generation::has_reached) what its
-    /// [`set`](Self::set) returned. One that a newer `set` replaced counts as applied with the
-    /// newer one. See [`set`](Self::set) for an example.
+    /// A bank is running once [`running().generation`](Running::generation)
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) returned, from
+    /// [`since`](Running::since): the first frame of the first block that ran with it. No bank
+    /// is running before a block has, also one the node was prepared with. One that a newer `set`
+    /// replaced counts with the newer one. See [`set`](Self::set) for an example.
     #[must_use]
-    pub fn applied(&self) -> Generation {
-        self.places.replacer.running().generation
+    pub fn running(&self) -> Running {
+        self.places.replacer.running()
     }
 
     /// Installs the waiting bank, and returns the banks no note sounds any more.
