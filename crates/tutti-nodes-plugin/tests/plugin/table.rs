@@ -29,7 +29,7 @@ struct Entry {
 macro_rules! entry {
     (node: $node:ident, name: $name:expr, word: $word:expr, latency: $latency:expr $(,)?) => {{
         // The name is a node of the crate: an entry for one that is gone does not build.
-        let _: core::marker::PhantomData<tutti_nodes_plugin::$node<()>>;
+        let _: core::marker::PhantomData<tutti_nodes_plugin::$node>;
         Entry {
             name: $name,
             word: $word,
@@ -131,7 +131,7 @@ fn instance<F: Float>(app: &App, hosting: Hosting, word: u32) -> Instance<F> {
 }
 
 fn shape(app: &App, hosting: Hosting, word: u32) -> Shape {
-    let signals = app.make::<f32>(&case(hosting, word)).inputs;
+    let signals = app.make::<f32>(&case(hosting, word)).audio_inputs;
     Shape {
         signals,
         controls: 0,

@@ -1,7 +1,7 @@
 //! The test plugin as an Audio Unit.
 
 use objc2_foundation::{NSDate, NSRunLoop};
-use tutti_nodes_plugin::tutti_plugin::in_process::{Plugin, Reply};
+use tutti_nodes_plugin::tutti_plugin::in_process::Reply;
 use tutti_nodes_plugin::tutti_plugin::{Format, PluginId, PluginSource, TryRecvError};
 
 use crate::app::LIMIT;
@@ -19,11 +19,12 @@ pub(crate) fn source() -> PluginSource {
 }
 
 /// Runs this thread's event loop until the plugin is loaded, as an app's does.
-pub(crate) fn answer(mut reply: Reply<Plugin>) -> Plugin {
+pub(crate) fn answer<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> T {
+    let reply = reply.borrow_mut();
     let end = NSDate::dateWithTimeIntervalSinceNow(LIMIT.as_secs_f64());
     loop {
         match reply.try_recv() {
-            Ok(plugin) => return plugin,
+            Ok(answer) => return answer,
             Err(TryRecvError::Failed(error)) => panic!("it does not load: {error}"),
             Err(TryRecvError::Empty) => {
                 assert!(end.timeIntervalSinceNow() > 0.0, "no answer");

@@ -13,6 +13,7 @@ use tutti_plugin::ump::Converter;
 use tutti_plugin::{Accepts, MAX_SYSEX_BYTES};
 use tutti_ump::Ump;
 use tutti_ump::function_block::GroupsSpanned;
+use tutti_ump::sender::Record;
 use tutti_units::{Losses, Samples, Semitones};
 
 use crate::hosted::Hosted;
@@ -30,13 +31,35 @@ struct InputPort {
     port: u16,
     /// Its own, since a converter tells notes apart by group and channel and not by port.
     converter: Converter,
+    /// The notes the plugin holds from this port, to end them where their note-offs will not come.
+    record: Record,
+    refused: Losses,
 }
 
 impl InputPort {
     fn push<F: Float>(&mut self, plugin: &mut impl Hosted<F>, event: Timed<Ump>) {
-        for given in self.converter.convert(self.port, event.value) {
-            plugin.event(Timed::new(event.offset, given));
+        let (converter, port) = (&mut self.converter, self.port);
+        let sent = self.record.send(event.value, |packet| {
+            for given in converter.convert(port, packet) {
+                plugin.event(Timed::new(event.offset, given));
+            }
+            true
+        });
+        // A note past those the record keeps: nothing could end it.
+        if !sent {
+            self.refused += Losses::refused(1);
         }
+    }
+
+    /// Ends every note the plugin holds from this port, and lifts the pedals left down.
+    fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
+        let (converter, port) = (&mut self.converter, self.port);
+        self.record.release(|packet| {
+            for given in converter.convert(port, packet) {
+                plugin.event(Timed::new(at, given));
+            }
+            true
+        });
     }
 }
 
@@ -46,6 +69,7 @@ impl EventsIn {
         accepts: &Accepts,
         groups: GroupsSpanned,
         bend_range: Semitones,
+        notes: usize,
     ) -> Self {
         let inputs = (0..).zip(&accepts.event_inputs).map(|(port, accepts)| {
             let converter = Converter::new(groups, bend_range);
@@ -58,6 +82,8 @@ impl EventsIn {
                 } else {
                     converter
                 },
+                record: Record::new(notes),
+                refused: Losses::ZERO,
             }
         });
         Self {
@@ -111,16 +137,27 @@ impl EventsIn {
     }
 
     /// Forgets the notes, after the plugin was reset.
+    /// Ends every note the plugin holds, at the frame `at` of its call.
+    pub(crate) fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
+        for port in &mut self.ports {
+            port.release(plugin, at);
+        }
+    }
+
+    /// Forgets the notes the plugin holds, which it was reset out of.
     pub(crate) fn clear(&mut self) {
         for port in &mut self.ports {
+            port.record.release(|_| true);
             port.converter.clear();
         }
     }
 
     /// The messages that did not fit, or came in pieces.
     pub(crate) fn losses(&self) -> Losses {
-        let counts = self.ports.iter().map(|port| port.converter.counts());
-        counts.map(|counts| counts.system_exclusive).sum()
+        let ports = self.ports.iter();
+        ports
+            .map(|port| port.converter.counts().system_exclusive + port.refused)
+            .sum()
     }
 
     /// The messages a plugin has no event for.

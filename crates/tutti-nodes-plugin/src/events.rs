@@ -1,0 +1,295 @@
+//! What happens to a plugin: [`PluginEvent`], and [`PluginEvents`] for one in a server.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use tutti_plugin::param::ParamId;
+use tutti_plugin::server::Exit;
+use tutti_plugin::server::futures_core::Stream;
+use tutti_plugin::{EditKind, Error, Notice};
+use tutti_rt_lock::{Condvar, Mutex};
+use tutti_rt_metrics::SharedCounterWriter;
+use tutti_units::{Latency, Losses};
+
+/// The parameters whose cells kept what the app wrote, while the plugin had other values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewerWrites {
+    pub(crate) ids: Vec<ParamId>,
+}
+
+impl NewerWrites {
+    /// Returns the parameters, in the order of their ids.
+    pub fn iter(&self) -> impl Iterator<Item = ParamId> + '_ {
+        self.ids.iter().copied()
+    }
+
+    /// Returns whether the cell of `id` kept what you wrote.
+    #[must_use]
+    pub fn contains(&self, id: ParamId) -> bool {
+        self.ids.contains(&id)
+    }
+
+    /// Returns their number.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// Returns whether every cell has the plugin's value.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
+/// Something that happened to a plugin, which you may want to know.
+///
+/// What the node has to do about it is done already: you only need the events your app shows or
+/// keeps.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PluginEvent {
+    /// Your user turned a knob in the plugin's window. The parameter's cell has the value.
+    Edit {
+        /// The parameter.
+        id: ParamId,
+        /// What happened to the knob.
+        kind: EditKind,
+    },
+    /// The plugin's values were read into the cells again, as after a preset.
+    ValuesRead {
+        /// The cells that kept what you wrote, which is on its way to the plugin.
+        newer_writes: NewerWrites,
+    },
+    /// The plugin was restarted, and goes on in the node it has.
+    Restarted,
+    /// The plugin came back with another latency or other ports. The node it had is silent: make a
+    /// new one with [`HostedPlugin::node`](crate::HostedPlugin::node).
+    NeedsNewNode {
+        /// The latency now.
+        latency: Latency,
+        /// Whether the ports changed, so the wires may have to too.
+        has_new_ports: bool,
+    },
+    /// The plugin asks to be closed and loaded again: see
+    /// [`HostedPlugin::reload`](crate::HostedPlugin::reload).
+    NeedsReload,
+    /// Something done for the plugin by itself failed, such as a restart. It is silent if it
+    /// cannot go on.
+    Failed(Error),
+    /// The server of the plugin ended: it crashed, hung or was killed. The plugin is silent.
+    Ended(Exit),
+    /// Anything else the plugin says.
+    Notice(Notice),
+}
+
+/// The most events kept for an app that does not read them.
+pub(crate) const MAX_EVENTS: usize = 1024;
+
+#[derive(Debug)]
+struct QueuedEvents {
+    events: VecDeque<PluginEvent>,
+    waker: Option<Waker>,
+    /// Nothing more comes.
+    is_closed: bool,
+    /// Nobody will read what comes.
+    is_abandoned: bool,
+    lost_events: SharedCounterWriter<Losses>,
+}
+
+#[derive(Debug)]
+pub(crate) struct EventQueue {
+    items: Mutex<QueuedEvents>,
+    event_arrived: Condvar,
+}
+
+impl EventQueue {
+    pub(crate) fn new(lost: SharedCounterWriter<Losses>) -> (Arc<Self>, PluginEvents) {
+        let queue = Arc::new(Self {
+            items: Mutex::new(QueuedEvents {
+                events: VecDeque::new(),
+                waker: None,
+                is_closed: false,
+                is_abandoned: false,
+                lost_events: lost,
+            }),
+            event_arrived: Condvar::new(),
+        });
+        let events = PluginEvents {
+            queue: Arc::clone(&queue),
+        };
+        (queue, events)
+    }
+
+    pub(crate) fn push(&self, event: PluginEvent) {
+        let waker = {
+            let mut items = self.items.lock();
+            if items.is_abandoned || items.is_closed {
+                return;
+            }
+            if items.events.len() == MAX_EVENTS {
+                items.events.pop_front();
+                items.lost_events.add(Losses::lost(1));
+            }
+            items.events.push_back(event);
+            items.waker.take()
+        };
+        self.event_arrived.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        let waker = {
+            let mut items = self.items.lock();
+            items.is_closed = true;
+            items.waker.take()
+        };
+        self.event_arrived.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// The events of a plugin in a server, as they happen.
+///
+/// A stream: await it, or wait with [`recv`](Self::recv) or a `for` loop. It ends when the
+/// `HostedPlugin` is dropped. The last 1024 you have not read are kept, and older ones are counted
+/// in [`PluginLosses::events`](crate::PluginLosses::events). Drop it if you want none: nothing
+/// then piles up.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_nodes_plugin::{PluginEvent, PluginEvents};
+///
+/// fn follow(events: PluginEvents) {
+///     for event in events {
+///         match event {
+///             PluginEvent::NeedsNewNode { .. } => { /* make one */ }
+///             PluginEvent::Ended(exit) => println!("the plugin's server ended: {exit:?}"),
+///             _ => {}
+///         }
+///     }
+/// }
+/// ```
+pub struct PluginEvents {
+    queue: Arc<EventQueue>,
+}
+
+impl PluginEvents {
+    /// Returns the next event, if one has happened. It never waits.
+    pub fn try_next(&mut self) -> Option<PluginEvent> {
+        self.queue.items.lock().events.pop_front()
+    }
+
+    /// Waits for the next event, or returns `None` if no more will come.
+    pub fn recv(&mut self) -> Option<PluginEvent> {
+        let mut items = self.queue.items.lock();
+        loop {
+            if let Some(event) = items.events.pop_front() {
+                return Some(event);
+            }
+            if items.is_closed {
+                return None;
+            }
+            items = self.queue.event_arrived.wait(items);
+        }
+    }
+
+    /// Waits for the next event for `timeout` at most.
+    ///
+    /// # Errors
+    ///
+    /// [`Timeout`](RecvTimeoutError::Timeout) if none came, and
+    /// [`Disconnected`](RecvTimeoutError::Disconnected) if none will.
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<PluginEvent, RecvTimeoutError> {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut items = self.queue.items.lock();
+        loop {
+            if let Some(event) = items.events.pop_front() {
+                return Ok(event);
+            }
+            if items.is_closed {
+                return Err(RecvTimeoutError::Disconnected);
+            }
+            let left = match deadline {
+                Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+                None => Duration::MAX,
+            };
+            if left.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+            items = self.queue.event_arrived.wait_timeout(items, left).0;
+        }
+    }
+}
+
+impl Stream for PluginEvents {
+    type Item = PluginEvent;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<PluginEvent>> {
+        let mut items = self.queue.items.lock();
+        if let Some(event) = items.events.pop_front() {
+            return Poll::Ready(Some(event));
+        }
+        if items.is_closed {
+            return Poll::Ready(None);
+        }
+        items.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+/// Waits for each event.
+impl Iterator for PluginEvents {
+    type Item = PluginEvent;
+
+    fn next(&mut self) -> Option<PluginEvent> {
+        self.recv()
+    }
+}
+
+impl Drop for PluginEvents {
+    fn drop(&mut self) {
+        let mut items = self.queue.items.lock();
+        items.is_abandoned = true;
+        items.events.clear();
+    }
+}
+
+impl fmt::Debug for PluginEvents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginEvents").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::losses::PluginLosses;
+
+    #[test]
+    fn events_nobody_reads_do_not_pile_up() {
+        let (counters, losses) = PluginLosses::new();
+        let (queue, mut events) = EventQueue::new(counters.events);
+        for _ in 0..MAX_EVENTS + 10 {
+            queue.push(PluginEvent::Restarted);
+        }
+        assert_eq!(losses.events.get(), Losses::lost(10));
+        let kept = std::iter::from_fn(|| events.try_next()).count();
+        assert_eq!(kept, MAX_EVENTS);
+        queue.push(PluginEvent::Restarted);
+        drop(events);
+        queue.push(PluginEvent::Restarted);
+        assert!(queue.items.lock().events.is_empty());
+        assert_eq!(losses.events.get(), Losses::lost(10));
+    }
+}

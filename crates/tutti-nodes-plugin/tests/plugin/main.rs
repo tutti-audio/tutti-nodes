@@ -17,6 +17,8 @@ mod au;
 #[cfg(not(target_family = "wasm"))]
 mod cases;
 #[cfg(not(target_family = "wasm"))]
+mod replaced;
+#[cfg(not(target_family = "wasm"))]
 mod table;
 
 #[cfg(not(target_family = "wasm"))]
@@ -28,6 +30,7 @@ fn main() {
     app::run(|app| {
         let mut trials = table::trials(app);
         trials.extend(cases::trials(app));
+        trials.extend(replaced::trials(app));
         trials
     });
 }

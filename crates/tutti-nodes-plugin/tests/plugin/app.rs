@@ -1,26 +1,31 @@
 //! The app of the cases: the main thread, and the plugins it loaded.
 
 use arc_lend::Publisher;
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use libtest_mimic::{Arguments, Trial};
 use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
-use tutti_nodes_plugin::tutti_plugin::server::Server;
+use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server};
 use tutti_nodes_plugin::tutti_plugin::{
-    Capacity, ChildProgram, Format, Host, Layout, MainThreadMarker, Notice, PluginSource,
-    ProcessMode, Setup, State, StatePurpose, in_process, server,
+    Activation, Capacity, ChildProgram, Format, Host, MainThreadMarker, PluginSource, ProcessMode,
+    State, StatePurpose, in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
-use tutti_nodes_plugin::{AddControlError, PluginControls, PluginNode, PluginReadings};
+use tutti_nodes_plugin::{
+    HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
+    PluginEvents, PluginLosses, PluginNodeConfig,
+};
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_ump::function_block::GroupsSpanned;
@@ -46,7 +51,10 @@ pub(crate) struct Main {
     servers: HashMap<usize, Server>,
     folder: tempfile::TempDir,
     plugins: HashMap<usize, Box<dyn Loaded>>,
+    states: HashMap<Format, State>,
     loaded: usize,
+    /// After the plugins, which are dropped first.
+    work: Work,
 }
 
 /// Runs the cases on threads of their own, and what they ask of the main thread on this one.
@@ -65,7 +73,9 @@ pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
         servers: HashMap::new(),
         folder: tempfile::tempdir().expect("a folder"),
         plugins: HashMap::new(),
+        states: HashMap::new(),
         loaded: 0,
+        work: Work::new(),
     };
     // Ends when the last case is dropped.
     for job in queue {
@@ -122,7 +132,8 @@ pub(crate) struct Case {
     pub(crate) hosting: Hosting,
     /// The test plugin's script word.
     pub(crate) word: u32,
-    pub(crate) controls: Vec<(u32, Param<Normalized>)>,
+    /// The parameters with a control input, each with the value its cell is given.
+    pub(crate) inputs: Vec<(u32, f64)>,
     pub(crate) transport: Publisher<Transport>,
     /// Whether the host records, where the case hands the node such a value.
     pub(crate) recording: Option<Param<bool>>,
@@ -135,22 +146,40 @@ pub(crate) struct Case {
     pub(crate) groups: GroupsSpanned,
     /// The events the plugin sends in a block.
     pub(crate) out_events: u32,
+    /// The state to load the plugin with, in place of one with the script.
+    pub(crate) state: Option<State>,
 }
 
-/// A node, and what a case reads of it.
+impl Case {
+    /// The config of a node as the case asks for it.
+    pub(crate) fn node_config(&self) -> PluginNodeConfig {
+        let mut config = PluginNodeConfig::new(&self.transport).with_block_limit(self.limit);
+        if let Some(recording) = &self.recording {
+            config = config.with_recording(recording);
+        }
+        for &(id, _) in &self.inputs {
+            config = config.with_control_input(self.hosting.param(id));
+        }
+        config
+    }
+}
+
+/// A node, and what a case reads of its plugin.
 pub(crate) struct Made<F: Float> {
-    pub(crate) node: AnyNode<F>,
+    pub(crate) node: PluginNodeOf<F>,
     pub(crate) plugin: usize,
-    pub(crate) readings: PluginReadings,
+    pub(crate) losses: PluginLosses,
     /// The audio inputs that are the plugin's.
-    pub(crate) inputs: usize,
-    pub(crate) controls: Vec<AudioInput>,
+    pub(crate) audio_inputs: usize,
+    pub(crate) control_inputs: Vec<AudioInput>,
+    /// The cells of the parameters that have control inputs.
+    pub(crate) cells: Vec<Param<Normalized>>,
 }
 
 /// The node of either hosting.
-pub(crate) struct AnyNode<F: Float>(Box<dyn Node<F> + Send>);
+pub(crate) struct PluginNodeOf<F: Float>(Box<dyn Node<F> + Send>);
 
-impl<F: Float> Node<F> for AnyNode<F> {
+impl<F: Float> Node<F> for PluginNodeOf<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
@@ -176,39 +205,134 @@ impl App {
         }
     }
 
+    /// Loads a plugin and makes its first node.
     pub(crate) fn make<F: Float>(&self, case: &Case) -> Made<F> {
-        self.try_make(case).expect("the plugin takes the controls")
+        self.try_make(case)
+            .expect("the plugin takes the control inputs")
     }
 
-    pub(crate) fn try_make<F: Float>(&self, case: &Case) -> Result<Made<F>, AddControlError> {
-        let case = case.clone();
-        self.on_main(move |main| main.make(&case))
-    }
-
-    /// Sets a parameter as a knob of the app does.
-    pub(crate) fn set(&self, plugin: usize, id: ParamId, value: f64) {
-        self.on_main(move |main| main.plugin(plugin).set(id, normalized(value)));
-    }
-
-    pub(crate) fn notice(&self, plugin: usize, notice: Notice) {
-        self.on_main(move |main| main.plugin(plugin).notice(&notice));
-    }
-
-    /// Whether the plugin's processor is back.
-    pub(crate) fn has_processor(&self, plugin: usize) -> bool {
-        self.on_main(move |main| main.plugin(plugin).take_back())
-    }
-
-    /// Deactivates the plugin with the processor the node gave back, and returns what the plugin recorded.
-    pub(crate) fn finish(&self, plugin: usize) -> Saved {
-        self.on_main(move |main| {
-            let plugin = main.plugins.remove(&plugin).expect("a loaded plugin");
-            plugin.finish()
+    pub(crate) fn try_make<F: Float>(&self, case: &Case) -> Result<Made<F>, NodeError> {
+        let plugin = self.load::<F>(case);
+        let cells = case.inputs.clone();
+        let cells: Vec<_> = cells
+            .into_iter()
+            .map(|(id, value)| {
+                // A case may ask for a parameter the plugin does not have.
+                let cell = self.find(plugin, case.hosting.param(id));
+                if let Some(cell) = &cell {
+                    cell.store(normalized(value));
+                }
+                cell
+            })
+            .collect();
+        let node = self.node::<F>(plugin, case.node_config())?;
+        let control_inputs = node.1;
+        let (losses, audio_inputs) = self.on_main(move |main| {
+            let plugin = main.plugin(plugin);
+            let layout = plugin.activation();
+            let inputs = layout.layout().inputs().iter().flatten().count();
+            (plugin.losses(), inputs)
+        });
+        Ok(Made {
+            node: node.0,
+            plugin,
+            losses,
+            audio_inputs,
+            control_inputs,
+            cells: cells.into_iter().flatten().collect(),
         })
     }
 
-    /// Drops the plugin's controller, which ends the plugin while the node still has its processor.
-    pub(crate) fn drop_controller(&self, plugin: usize) {
+    /// Loads the plugin of `case`, and returns its number.
+    pub(crate) fn load<F: Float>(&self, case: &Case) -> usize {
+        let case = case.clone();
+        self.on_main(move |main| main.load::<F>(&case))
+    }
+
+    /// Another node of a plugin, with its control inputs.
+    pub(crate) fn node<F: Float>(
+        &self,
+        plugin: usize,
+        config: PluginNodeConfig,
+    ) -> Result<(PluginNodeOf<F>, Vec<AudioInput>), NodeError> {
+        self.on_main(move |main| {
+            let (node, inputs) = main.plugin(plugin).node(config)?;
+            let node = node.downcast::<PluginNodeOf<F>>().expect("its sample type");
+            Ok((*node, inputs))
+        })
+    }
+
+    pub(crate) fn controls(&self, plugin: usize) -> PluginControls {
+        self.on_main(move |main| main.plugin(plugin).controls())
+    }
+
+    pub(crate) fn find(&self, plugin: usize, id: ParamId) -> Option<Param<Normalized>> {
+        self.controls(plugin).find_by_id(id)
+    }
+
+    /// Writes a parameter's cell, as a knob of the app does.
+    pub(crate) fn set(&self, plugin: usize, id: ParamId, value: f64) {
+        let cell = self.find(plugin, id).expect("a parameter");
+        cell.store(normalized(value));
+    }
+
+    /// Waits for an event of `plugin` that `is_it` says is the one, and returns it.
+    pub(crate) fn wait_for(
+        &self,
+        plugin: usize,
+        is_it: impl Fn(&PluginEvent) -> bool + Send + Copy + 'static,
+    ) -> PluginEvent {
+        let end = Instant::now() + LIMIT;
+        loop {
+            let found = self.on_main(move |main| {
+                let plugin = main.plugin(plugin);
+                std::iter::from_fn(|| plugin.try_next_event()).find(is_it)
+            });
+            if let Some(event) = found {
+                return event;
+            }
+            assert!(Instant::now() < end, "the event does not come");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The plugin's state.
+    pub(crate) fn save(&self, plugin: usize) -> State {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).save();
+            reply.recv().expect("a state")
+        })
+    }
+
+    pub(crate) fn restore(&self, plugin: usize, state: State) {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).restore(&state);
+            reply.recv().expect("it is restored");
+        });
+    }
+
+    /// Restores the plugin's state with the script `word`, and with `ask` as the value of its
+    /// `Script` parameter, which makes it tell its host something.
+    pub(crate) fn script(&self, plugin: usize, word: u32, ask: f64) {
+        let before = self.save(plugin);
+        let mut script = saved(&before);
+        script.values[4] = ask;
+        let state = with_script(&before, word, script.values);
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).restore(&state);
+            reply.recv().expect("its script");
+        });
+    }
+
+    /// Saves the plugin and drops it, and returns what it recorded.
+    pub(crate) fn finish(&self, plugin: usize) -> Saved {
+        let state = self.save(plugin);
+        self.drop_plugin(plugin);
+        saved(&state)
+    }
+
+    /// Drops the `HostedPlugin`, whatever nodes it has.
+    pub(crate) fn drop_plugin(&self, plugin: usize) {
         self.on_main(move |main| drop(main.plugins.remove(&plugin).expect("a loaded plugin")));
     }
 
@@ -222,82 +346,76 @@ pub(crate) fn normalized(value: f64) -> Normalized {
     Normalized::new(value).expect("a value from 0 to 1")
 }
 
-/// A plugin of either hosting, activated and in a node.
+/// A loaded plugin of either hosting.
 trait Loaded {
-    fn set(&mut self, id: ParamId, value: Normalized);
-    fn notice(&mut self, notice: &Notice);
-    /// Takes the processor back, and returns whether it is here.
-    fn take_back(&mut self) -> bool;
-    fn finish(self: Box<Self>) -> Saved;
+    fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError>;
+    fn controls(&self) -> PluginControls;
+    fn losses(&self) -> PluginLosses;
+    fn activation(&self) -> Activation;
+    fn try_next_event(&mut self) -> Option<PluginEvent>;
+    fn save(&self) -> Reply<State>;
+    fn restore(&self, state: &State) -> Reply<NewerWrites>;
 }
 
-struct Local<F: Float> {
-    controller: in_process::Controller,
-    controls: PluginControls<in_process::Processor<F>>,
-    processor: Option<in_process::Processor<F>>,
+type AnyBox = Box<dyn Any + Send>;
+
+fn boxed<F: Float, N: Node<F> + Send + 'static>(
+    node: N,
+    control_input: impl Fn(&N, ParamId) -> Option<AudioInput>,
+    config: &[ParamId],
+) -> (AnyBox, Vec<AudioInput>) {
+    let inputs = config.iter().filter_map(|&id| control_input(&node, id));
+    let inputs = inputs.collect();
+    (Box::new(PluginNodeOf::<F>(Box::new(node))), inputs)
 }
 
-struct Remote<F: Float> {
-    controller: server::Controller,
-    controls: PluginControls<server::Processor<F>>,
-    processor: Option<server::Processor<F>>,
+struct InProcessPlugin<F: Float>(HostedPlugin<F, InProcess>);
+
+struct InServerPlugin<F: Float>(HostedPlugin<F>, PluginEvents);
+
+macro_rules! loaded {
+    () => {
+        fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError> {
+            let ids = config.control_inputs.clone();
+            let node = self.0.node(config)?;
+            Ok(boxed::<F, _>(node, |node, id| node.control_input(id), &ids))
+        }
+
+        fn controls(&self) -> PluginControls {
+            self.0.controls()
+        }
+
+        fn losses(&self) -> PluginLosses {
+            self.0.losses()
+        }
+
+        fn activation(&self) -> Activation {
+            self.0.activation()
+        }
+
+        fn save(&self) -> Reply<State> {
+            self.0.save()
+        }
+
+        fn restore(&self, state: &State) -> Reply<NewerWrites> {
+            self.0.restore(state)
+        }
+    };
 }
 
-impl<F: Float> Loaded for Local<F> {
-    fn set(&mut self, id: ParamId, value: Normalized) {
-        self.controller
-            .set(id, value)
-            .expect("the plugin takes the value");
-    }
+impl<F: Float> Loaded for InProcessPlugin<F> {
+    loaded!();
 
-    fn notice(&mut self, notice: &Notice) {
-        self.controls.notice(notice);
-    }
-
-    fn take_back(&mut self) -> bool {
-        self.processor = self.processor.take().or_else(|| self.controls.take_back());
-        self.processor.is_some()
-    }
-
-    fn finish(mut self: Box<Self>) -> Saved {
-        assert!(self.take_back(), "the node has the processor");
-        let processor = self.processor.take().expect("it is here");
-        let mut plugin = self
-            .controller
-            .deactivate(processor)
-            .expect("the plugin is deactivated")
-            .plugin;
-        saved(&plugin.save(StatePurpose::Project).expect("a state"))
+    fn try_next_event(&mut self) -> Option<PluginEvent> {
+        self.0.try_next_event()
     }
 }
 
-impl<F: Float> Loaded for Remote<F> {
-    fn set(&mut self, id: ParamId, value: Normalized) {
-        self.controller
-            .set(id, value)
-            .expect("the plugin takes the value");
-    }
+impl<F: Float> Loaded for InServerPlugin<F> {
+    loaded!();
 
-    fn notice(&mut self, notice: &Notice) {
-        self.controls.notice(notice);
-    }
-
-    fn take_back(&mut self) -> bool {
-        self.processor = self.processor.take().or_else(|| self.controls.take_back());
-        self.processor.is_some()
-    }
-
-    fn finish(mut self: Box<Self>) -> Saved {
-        assert!(self.take_back(), "the node has the processor");
-        let processor = self.processor.take().expect("it is here");
-        let deactivated = self.controller.deactivate(processor).recv_timeout(LIMIT);
-        let mut plugin = deactivated.expect("the plugin is deactivated").plugin;
-        saved(
-            &plugin
-                .save(StatePurpose::Project)
-                .recv_timeout(LIMIT)
-                .expect("a state"),
-        )
+    fn try_next_event(&mut self) -> Option<PluginEvent> {
+        self.1.try_next()
     }
 }
 
@@ -307,10 +425,14 @@ fn saved(state: &State) -> Saved {
 
 /// The test plugin's state with the script `word`, from the state it has.
 fn scripted(before: &State, word: u32) -> State {
+    with_script(before, word, saved(before).values)
+}
+
+fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> State {
     let mut state = State::default();
     let script = transcript::encode(&Saved {
         word,
-        values: saved(before).values,
+        values,
         ..Saved::default()
     });
     state.component = au::state_like(&before.component, script);
@@ -339,22 +461,40 @@ impl Main {
         file.into()
     }
 
-    fn make<F: Float>(&mut self, case: &Case) -> Result<Made<F>, AddControlError> {
-        let source = self.source(case.hosting.format);
+    /// The state of the test plugin of `format` with nothing done to it.
+    fn fresh_state(&mut self, format: Format) -> State {
+        if let Some(state) = self.states.get(&format) {
+            return state.clone();
+        }
+        let source = self.source(format);
         let host = Host::new("tutti-nodes-plugin", "1");
-        let config = tutti_graph_node::RenderConfig::default();
+        let mut plugin = au::answer(in_process::Plugin::load(source, &host, self.marker));
+        let state = plugin.save(StatePurpose::Project).expect("a state");
+        self.states.insert(format, state.clone());
+        state
+    }
+
+    fn load<F: Float>(&mut self, case: &Case) -> usize {
+        let format = case.hosting.format;
+        let state = match &case.state {
+            Some(state) => state.clone(),
+            None => scripted(&self.fresh_state(format), case.word),
+        };
+        let source = self.source(format);
+        let host = Host::new("tutti-nodes-plugin", "1");
+        let render = tutti_graph_node::RenderConfig::default();
         let capacity = Capacity {
             out_events: NonZeroU32::new(case.out_events).expect("one or more"),
             ..Capacity::default()
         };
-        let setup = |layout| {
-            Setup::new(config.sample_rate(), config.max_block(), layout)
-                .with_mode(case.mode)
-                .with_capacity(capacity)
-        };
+        let mut config = HostedConfig::new(&render)
+            .with_capacity(capacity)
+            .with_groups(case.groups)
+            .with_state(state);
+        config.mode = case.mode;
         let id = self.loaded;
         self.loaded += 1;
-        if case.hosting.in_server {
+        let plugin: Box<dyn Loaded> = if case.hosting.in_server {
             let program = &self.program;
             let spawn = || Server::spawn(program, LIMIT).expect("a server");
             let server = if case.own_server {
@@ -362,90 +502,50 @@ impl Main {
             } else {
                 self.server.get_or_insert_with(spawn)
             };
-            let (mut plugin, _) = server
-                .load(source, &host)
-                .recv_timeout(LIMIT)
-                .expect("it loads");
-            let before = plugin
-                .save(StatePurpose::Project)
-                .recv_timeout(LIMIT)
-                .expect("a state");
-            let state = scripted(&before, case.word);
-            plugin
-                .restore(&state, StatePurpose::Project)
-                .recv_timeout(LIMIT)
-                .expect("its script");
-            let ports = plugin.ports().recv_timeout(LIMIT).expect("its ports");
-            let setup = setup(Layout::default_for(&ports));
-            let inputs = setup.layout.inputs().iter().flatten().count();
-            let (controller, processor) = plugin
-                .activate::<F>(setup.clone())
-                .recv_timeout(LIMIT)
-                .expect("it is activated");
-            let (node, controls) =
-                PluginNode::in_server(processor, &controller, &setup, &case.transport, case.limit);
-            let mut node = node.with_groups(case.groups);
-            if let Some(recording) = &case.recording {
-                node = node.with_recording(recording);
-            }
-            let added = case
-                .controls
-                .iter()
-                .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
-            let added = added.collect::<Result<_, _>>()?;
-            let readings = controls.readings.clone();
-            self.plugins.insert(
-                id,
-                Box::new(Remote {
-                    controller,
-                    controls,
-                    processor: None,
-                }),
-            );
-            Ok(Made {
-                node: AnyNode(Box::new(node)),
-                plugin: id,
-                readings,
-                inputs,
-                controls: added,
-            })
+            let mut reply =
+                HostedPlugin::<F>::load(server, source, &host, config, &self.work.queue);
+            let (plugin, events) = reply.recv_timeout(LIMIT).expect("it loads");
+            Box::new(InServerPlugin(plugin, events))
         } else {
-            let mut plugin = au::answer(in_process::Plugin::load(source, &host, self.marker));
-            let before = plugin.save(StatePurpose::Project).expect("a state");
-            plugin
-                .restore(&scripted(&before, case.word), StatePurpose::Project)
-                .expect("its script");
-            let setup = setup(Layout::default_for(&plugin.ports().expect("its ports")));
-            let inputs = setup.layout.inputs().iter().flatten().count();
-            let (controller, processor) = plugin
-                .activate::<F>(setup.clone())
-                .expect("it is activated");
-            let (node, controls) = PluginNode::new(processor, &controller, &setup, &case.transport);
-            let mut node = node.with_groups(case.groups);
-            if let Some(recording) = &case.recording {
-                node = node.with_recording(recording);
-            }
-            let added = case
-                .controls
-                .iter()
-                .map(|(id, value)| node.add_control(case.hosting.param(*id), value));
-            let added = added.collect::<Result<_, _>>()?;
-            let readings = controls.readings.clone();
-            self.plugins.insert(
-                id,
-                Box::new(Local {
-                    controller,
-                    controls,
-                    processor: None,
-                }),
-            );
-            Ok(Made {
-                node: AnyNode(Box::new(node)),
-                plugin: id,
-                readings,
-                inputs,
-                controls: added,
-            })
+            let mut reply =
+                HostedPlugin::<F, InProcess>::load_in_process(source, &host, config, self.marker);
+            Box::new(InProcessPlugin(au::answer(&mut reply)))
+        };
+        self.plugins.insert(id, plugin);
+        id
+    }
+}
+
+/// The thread that does the background work of the plugins in servers: the queue of a graph, served.
+pub(crate) struct Work {
+    pub(crate) queue: WorkQueue,
+    /// Its queue closes with it.
+    _graph: tutti_graph::Graph<f32>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Work {
+    fn new() -> Self {
+        let parts = tutti_graph::Graph::<f32>::builder()
+            .workers(0)
+            .build()
+            .expect("a graph");
+        let queue = parts.work;
+        let served = queue.clone();
+        let thread = thread::spawn(move || served.run(|_, error| panic!("{error}")));
+        Self {
+            queue,
+            _graph: parts.graph,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.queue.close();
+        if let Some(thread) = self.thread.take() {
+            thread.join().expect("the work ends");
         }
     }
 }

@@ -17,19 +17,19 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
-use tutti_nodes_plugin::AddControlError;
-use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
+use tutti_nodes_plugin::tutti_plugin::{Format, ProcessMode};
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
+use tutti_nodes_plugin::{NodeError, PluginEvent};
 use tutti_param::Param;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_ump::sysex7;
 use tutti_ump::{Group, Message, Ump};
-use tutti_units::{Beat, Bpm, Frame, Losses, Normalized, SampleRate, Samples, Tail};
+use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
-use crate::app::{AnyNode, App, Case, Hosting, LIMIT, Made, normalized};
+use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized};
 
 /// The test plugin's scripts, as its `core::script` documents them.
 pub(crate) mod word {
@@ -46,6 +46,10 @@ pub(crate) mod word {
     /// A block never returns.
     pub(crate) const HANG: u32 = 8;
     pub(crate) const REFUSE_PROCESS: u32 = 1 << 18;
+    /// Each note of the input comes out an octave up: notes of the plugin's own.
+    pub(crate) const ECHO: u32 = 9;
+    /// The tail the plugin reports never ends.
+    pub(crate) const TAIL_INFINITE: u32 = 1 << 4;
     /// `Gain` cannot be automated.
     pub(crate) const MANUAL_GAIN: u32 = 1 << 28;
 }
@@ -54,6 +58,10 @@ pub(crate) mod word {
 const GAIN: u32 = 0;
 /// Its value, of 255, tells the plugin what to do.
 const SCRIPT: u32 = 4;
+/// Restored as its value, of 255, this makes the plugin ask for a restart.
+const ASK_RESTART: f64 = 1.0 / 255.0;
+/// And this makes it say its latency changed.
+const ASK_LATENCY: f64 = 2.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
@@ -87,17 +95,21 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_of_recording_wakes_a_plugin_at_rest,
         the_steady_time_never_goes_back,
         a_failed_block_is_silent_and_counted,
-        the_processor_comes_back_when_the_node_is_gone,
         another_configuration_is_refused,
         a_plugin_at_rest_is_woken,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
         a_note_off_without_room_is_sent_later,
+        a_restart_goes_on_in_the_node_it_has,
+        a_new_latency_asks_for_a_new_node,
+        a_dropped_plugin_leaves_its_node_silent,
+        a_write_is_in_the_state_saved_with_no_block_run,
+        a_restore_puts_the_values_into_the_cells,
     ];
     // A CLAP plugin says itself when it is done.
     let with_a_tail_alone = cases![
-        a_new_tail_is_taken,
+        a_new_tail_is_taken_at_a_restart,
         a_note_down_in_one_of_two_groups_is_down,
         a_key_struck_twice_is_down_until_both_notes_end
     ];
@@ -142,7 +154,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
     Case {
         hosting,
         word,
-        controls: Vec::new(),
+        inputs: Vec::new(),
         transport: Publisher::new(Song::Stopped.transport()),
         recording: None,
         mode: ProcessMode::Realtime,
@@ -150,6 +162,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         own_server: false,
         groups: GroupsSpanned::MIN,
         out_events: 2048,
+        state: None,
     }
 }
 
@@ -162,7 +175,7 @@ struct Player<F: Float> {
 }
 
 impl<F: Float> Player<F> {
-    fn new(node: &mut AnyNode<F>) -> Self {
+    fn new(node: &mut PluginNodeOf<F>) -> Self {
         let mut rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
         rig.honour_idle(true);
         Self {
@@ -277,15 +290,16 @@ fn note(message: ChannelVoice) -> Ump {
 }
 
 fn a_control_input_moves_its_parameter(app: &App, hosting: Hosting) {
-    let value = Param::new(normalized(0.5));
     let mut case = case(hosting, word::LEVEL);
-    case.controls = vec![(GAIN, value.clone())];
+    case.inputs = vec![(GAIN, 0.5)];
     let Made {
         mut node,
         plugin,
-        controls,
+        control_inputs: controls,
+        cells,
         ..
     } = app.make::<f32>(&case);
+    let value = cells[0].clone();
     let mut player = Player::new(&mut node);
     // -12 dB plus the value of 12 dB.
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
@@ -335,32 +349,27 @@ fn a_control_input_moves_its_parameter(app: &App, hosting: Hosting) {
 fn a_control_that_is_refused_is_an_error(app: &App, hosting: Hosting) {
     let refused = |ids: &[u32]| {
         let mut case = case(hosting, word::HALVE);
-        case.controls = ids
-            .iter()
-            .map(|&id| (id, Param::new(Normalized::MIN)))
-            .collect();
+        case.inputs = ids.iter().map(|&id| (id, 0.0)).collect();
         app.try_make::<f32>(&case)
             .err()
             .expect("the control is refused")
     };
-    // `Meter` is read-only, and the plugin has no parameter 99.
-    for id in [2, 99] {
-        let error = refused(&[id]);
-        assert!(
-            matches!(error, AddControlError::Refused { id: of, .. } if of == hosting.param(id)),
-            "{error}"
-        );
-    }
+    // `Meter` is read-only.
+    let error = refused(&[2]);
+    assert!(
+        matches!(error, NodeError::Refused { id, .. } if id == hosting.param(2)),
+        "{error}"
+    );
+    // The plugin has no parameter 99.
+    let error = refused(&[99]);
+    assert_eq!(error, NodeError::NotAParameter(hosting.param(99)));
     // A CLAP parameter can be modulated and not automated; no other can be modulated.
     let mut manual = case(hosting, word::HALVE | word::MANUAL_GAIN);
-    manual.controls = vec![(GAIN, Param::new(Normalized::MIN))];
+    manual.inputs = vec![(GAIN, 0.0)];
     let taken = app.try_make::<f32>(&manual).is_ok();
     assert_eq!(taken, hosting.format == Format::Clap);
     let error = refused(&[GAIN, GAIN]);
-    assert!(
-        matches!(error, AddControlError::Twice(id) if id == hosting.param(GAIN)),
-        "{error}"
-    );
+    assert_eq!(error, NodeError::AlreadyAnInput(hosting.param(GAIN)));
 }
 
 fn notes_reach_the_plugin_at_their_frames(app: &App, hosting: Hosting) {
@@ -378,7 +387,7 @@ fn sysex_reaches_the_plugin_whole(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case(hosting, word::HALVE));
     let mut player = Player::new(&mut node);
@@ -415,7 +424,7 @@ fn sysex_reaches_the_plugin_whole(app: &App, hosting: Hosting) {
         .collect();
     assert_eq!(recorded, bytes);
     assert!(system_exclusive(&bytes[1..21]).eq(recorded));
-    assert_eq!(readings.input_lost.get(), Losses::ZERO);
+    assert_eq!(losses.input.get(), Losses::ZERO);
 }
 
 fn the_plugins_events_reach_the_graph(app: &App, hosting: Hosting) {
@@ -452,7 +461,7 @@ fn a_note_a_clap_plugin_writes_as_midi_ends(app: &App, hosting: Hosting) {
         ]
     );
     // Neither is left sounding, so a plugin that goes away has no note to be ended for it.
-    app.drop_controller(plugin);
+    app.drop_plugin(plugin);
     player.play(&[]);
     assert_eq!(player.notes_out(), []);
 }
@@ -635,7 +644,7 @@ fn a_queued_change_is_told_on_its_frame(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case);
     let mut player = Player::new(&mut node);
@@ -663,7 +672,7 @@ fn a_queued_change_is_told_on_its_frame(app: &App, hosting: Hosting) {
         .map(|told| told.0)
         .collect();
     assert_eq!(playing, [false, true, false]);
-    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+    assert_eq!(losses.blocks.get(), Losses::ZERO);
 }
 
 fn a_block_takes_a_full_queue_of_changes(app: &App, hosting: Hosting) {
@@ -680,7 +689,7 @@ fn a_block_takes_a_full_queue_of_changes(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case);
     Player::new(&mut node).play(&[]);
@@ -688,7 +697,7 @@ fn a_block_takes_a_full_queue_of_changes(app: &App, hosting: Hosting) {
     let starts: Vec<_> = saved.of(Kind::Block).map(|record| record.value).collect();
     let want: Vec<_> = (0..=Machine::CAPACITY).map(|frame| frame as f64).collect();
     assert_eq!(starts, want);
-    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+    assert_eq!(losses.blocks.get(), Losses::ZERO);
 }
 
 /// [`Song::Loop`]'s transport at 120 BPM, or one at `tempo` that counts frames at 44.1 kHz.
@@ -712,7 +721,7 @@ fn a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told(
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case);
     let error = NodeRig::prepare(&mut node, RenderConfig::default()).expect_err("a refusal");
@@ -729,7 +738,7 @@ fn a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told(
     player.play(&[]);
     case.transport.publish(at_44100(90.0));
     player.play(&[]);
-    assert_eq!(readings.transport_losses.get(), Losses::refused(1));
+    assert_eq!(losses.transport.get(), Losses::refused(1));
     drop(player);
     let saved = app.finish(plugin);
     let playing = told_states(hosting.format, &saved)
@@ -756,7 +765,7 @@ fn the_steady_time_never_goes_back(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case(hosting, word::HALVE));
     let mut player = Player::new(&mut node);
@@ -775,40 +784,19 @@ fn the_steady_time_never_goes_back(app: &App, hosting: Hosting) {
         .map(|record| record.value)
         .collect();
     assert_eq!(times, [1000.0, 1064.0, 5000.0]);
-    assert_eq!(readings.blocks_lost.get(), Losses::ZERO);
+    assert_eq!(losses.blocks.get(), Losses::ZERO);
 }
 
 fn a_failed_block_is_silent_and_counted(app: &App, hosting: Hosting) {
     let made = app.make::<f32>(&case(hosting, word::HALVE | word::REFUSE_PROCESS));
     let Made {
-        mut node, readings, ..
+        mut node, losses, ..
     } = made;
     let mut player = Player::new(&mut node);
     for blocks in 1..=3 {
         assert_eq!(player.play(&[]), [0.0; BLOCK]);
-        assert_eq!(readings.blocks_lost.get().total(), blocks);
+        assert_eq!(losses.blocks.get().total(), blocks);
     }
-}
-
-fn the_processor_comes_back_when_the_node_is_gone(app: &App, hosting: Hosting) {
-    let Made {
-        mut node, plugin, ..
-    } = app.make::<f32>(&case(hosting, word::HALVE));
-    let mut player = Player::new(&mut node);
-    player.play(&[]);
-    assert!(!app.has_processor(plugin), "the node has it");
-    let again = NodeRig::prepare(&mut node, RenderConfig::default()).err();
-    let again = again.expect("a node is prepared once").to_string();
-    assert!(again.contains("prepared before"), "{again}");
-    drop(player);
-    assert!(app.has_processor(plugin));
-    app.finish(plugin);
-
-    // A node that never was prepared gives it back too.
-    let Made { node, plugin, .. } = app.make::<f32>(&case(hosting, word::HALVE));
-    assert!(!app.has_processor(plugin));
-    drop(node);
-    assert!(app.has_processor(plugin));
 }
 
 fn another_configuration_is_refused(app: &App, hosting: Hosting) {
@@ -853,10 +841,10 @@ fn at_rest(app: &App, hosting: Hosting, case: &Case) -> (Player<f32>, usize) {
 }
 
 fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
-    let value = Param::new(normalized(0.5));
     let mut case = case(hosting, word::HALVE);
-    case.controls = vec![(GAIN, value.clone())];
+    case.inputs = vec![(GAIN, 0.5)];
     let (mut player, plugin) = at_rest(app, hosting, &case);
+    let value = app.find(plugin, hosting.param(GAIN)).expect("a gain");
     let mut calls_after = |wake: &dyn Fn()| {
         player.play(&[]);
         assert!(player.rig.is_skipped(), "it rests before");
@@ -868,7 +856,6 @@ fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
     // `Mode`, which has no control input, and `Gain`, which has.
     calls_after(&|| app.set(plugin, hosting.param(1), 1.0));
     calls_after(&|| value.store(normalized(0.75)));
-    calls_after(&|| app.notice(plugin, Notice::ProcessRequested));
     calls_after(&|| case.transport.publish(Song::Stopped.transport()));
 
     let note = [timed(0, note(note_on(60, 0x8000)))];
@@ -878,7 +865,7 @@ fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
 
 fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {
     let Made {
-        mut node, readings, ..
+        mut node, losses, ..
     } = app.make::<f32>(&case(hosting, word::HALVE));
     let mut player = Player::new(&mut node);
     let clock = Message::System(
@@ -887,24 +874,100 @@ fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {
     )
     .into();
     player.play(&[timed(0, clock)]);
-    assert_eq!(readings.unsupported.get().total(), 1);
+    assert_eq!(losses.unsupported.get().total(), 1);
     // A controller every format has a way for, or counts as an event that was not taken.
     player.play(&[timed(0, note(control_change(74, 1 << 31)))]);
-    assert_eq!(readings.unsupported.get().total(), 1);
+    assert_eq!(losses.unsupported.get().total(), 1);
 }
 
-fn a_new_tail_is_taken(app: &App, hosting: Hosting) {
+fn a_new_tail_is_taken_at_a_restart(app: &App, hosting: Hosting) {
+    let made = app.make::<f32>(&case(hosting, word::HALVE | word::TAIL_INFINITE));
     let Made {
         mut node, plugin, ..
-    } = app.make::<f32>(&case(hosting, word::HALVE));
+    } = made;
     let mut player = Player::new(&mut node);
     player.play(&[]);
-    app.notice(
-        plugin,
-        Notice::TailChanged(Tail::Finite(Samples::new(4 * BLOCK))),
+    assert_eq!(player.rest(2 * TAIL / BLOCK), None, "its tail never ends");
+    app.script(plugin, word::HALVE, ASK_RESTART);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
+    assert!(player.rest(2 * TAIL / BLOCK).is_some(), "the tail ends now");
+}
+
+fn a_restart_goes_on_in_the_node_it_has(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case(hosting, word::LEVEL));
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    app.script(plugin, word::LEVEL, ASK_RESTART);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+}
+
+fn a_new_latency_asks_for_a_new_node(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    app.script(plugin, word::DELAY, ASK_LATENCY);
+    let event = app.wait_for(plugin, |event| {
+        matches!(event, PluginEvent::NeedsNewNode { .. })
+    });
+    assert!(
+        matches!(
+            event,
+            PluginEvent::NeedsNewNode { latency, has_new_ports: false }
+                if latency.get().get() == 137
+        ),
+        "{event:?}"
     );
-    let blocks = player.rest(2 * TAIL / BLOCK).expect("it rests");
-    assert!(blocks < 10, "{blocks} blocks, and the tail is 4");
+    assert_eq!(player.play(&[]), [0.0; BLOCK], "the old node is silent");
+    let (mut new, _) = app
+        .node::<f32>(plugin, case.node_config())
+        .expect("a new node");
+    let rig = NodeRig::prepare(&mut new, RenderConfig::default()).expect("it prepares");
+    assert_eq!(rig.declaration().latency().get().get(), 137);
+}
+
+fn a_dropped_plugin_leaves_its_node_silent(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case(hosting, word::LEVEL));
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    app.drop_plugin(plugin);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+}
+
+fn a_write_is_in_the_state_saved_with_no_block_run(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    let Made { plugin, .. } = app.make::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    case.state = Some(app.save(plugin));
+    app.drop_plugin(plugin);
+    // A plugin loaded with the state has the value, and plays with it.
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
+    assert_eq!(Player::new(&mut node).play(&[]), [-9.0; BLOCK]);
+}
+
+fn a_restore_puts_the_values_into_the_cells(app: &App, hosting: Hosting) {
+    let Made { plugin, .. } = app.make::<f32>(&case(hosting, word::LEVEL));
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let state = app.save(plugin);
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    app.save(plugin);
+    app.restore(plugin, state);
+    assert_eq!(cell.load(), normalized(0.25));
 }
 
 fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {
@@ -914,19 +977,16 @@ fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case);
     let mut player = Player::new(&mut node);
     // The first is late, and the plugin is not done with it when the others come.
     for lost in 1..=3 {
         assert_eq!(player.play(&[]), [0.0; BLOCK]);
-        assert_eq!(readings.blocks_lost.get().total(), lost);
+        assert_eq!(losses.blocks.get().total(), lost);
     }
-    assert_eq!(
-        readings.blocks_lost.get(),
-        Losses::late(1) + Losses::refused(2)
-    );
+    assert_eq!(losses.blocks.get(), Losses::late(1) + Losses::refused(2));
     app.kill_server(plugin);
 }
 
@@ -953,19 +1013,19 @@ fn a_late_block_with_a_change_is_one_lost_block(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case);
     let mut player = Player::new(&mut node);
     let event = timed(30, note(note_on(60, 0x8000)));
     assert_eq!(player.play(&[event]), [0.0; BLOCK]);
-    assert_eq!(readings.blocks_lost.get(), Losses::late(1));
-    assert_eq!(readings.input_lost.get(), Losses::ZERO);
+    assert_eq!(losses.blocks.get(), Losses::late(1));
+    assert_eq!(losses.input.get(), Losses::ZERO);
     // The plugin never takes this block, and the event was in it.
     player.play(&[]);
-    assert_eq!(readings.input_lost.get(), Losses::refused(1));
+    assert_eq!(losses.input.get(), Losses::refused(1));
     let lost = Losses::late(1) + Losses::refused(1);
-    assert_eq!(readings.blocks_lost.get(), lost);
+    assert_eq!(losses.blocks.get(), lost);
     app.kill_server(plugin);
 }
 
@@ -983,7 +1043,7 @@ fn the_notes_of_a_server_that_ended_are_ended(app: &App, hosting: Hosting) {
 }
 
 fn the_notes_of_a_plugin_that_was_dropped_are_ended(app: &App, hosting: Hosting) {
-    ends_its_notes(app, &case(hosting, word::EMIT), App::drop_controller);
+    ends_its_notes(app, &case(hosting, word::EMIT), App::drop_plugin);
 }
 
 /// Plays a plugin that sounds notes, ends it with `end`, and reads that each note is ended once.
@@ -1014,17 +1074,15 @@ fn a_server_that_ended_is_silence(app: &App, hosting: Hosting) {
     let mut case = case(hosting, word::LEVEL);
     case.own_server = true;
     let Made {
-        mut node,
-        plugin,
-        readings,
-        ..
+        mut node, plugin, ..
     } = app.make::<f32>(&case);
     let mut player = Player::new(&mut node);
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
     app.kill_server(plugin);
-    for lost in 1..=3 {
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    for _ in 0..3 {
         assert_eq!(player.play(&[]), [0.0; BLOCK]);
-        assert_eq!(readings.blocks_lost.get().total(), lost);
     }
 }
 
@@ -1046,13 +1104,13 @@ fn messages_of_other_groups_are_counted(app: &App, hosting: Hosting) {
         let Made {
             mut node,
             plugin,
-            readings,
+            losses,
             ..
         } = app.make::<f32>(&case);
         let mut player = Player::new(&mut node);
         assert_eq!(player.play(&events), [key; BLOCK]);
         drop(player);
-        assert_eq!(readings.unsupported.get().total(), lost);
+        assert_eq!(losses.unsupported.get().total(), lost);
         assert_eq!(app.finish(plugin).of(Kind::SysEx).count(), messages);
     }
 }
@@ -1086,7 +1144,7 @@ fn a_note_off_without_room_is_sent_later(app: &App, hosting: Hosting) {
         notes > 0 && refused > 0,
         "{notes} notes, {refused} events refused"
     );
-    app.drop_controller(plugin);
+    app.drop_plugin(plugin);
     assert_eq!(play(16).0, 0);
 }
 
@@ -1121,7 +1179,7 @@ fn a_cut_system_exclusive_message_is_lost_input(app: &App, hosting: Hosting) {
     let Made {
         mut node,
         plugin,
-        readings,
+        losses,
         ..
     } = app.make::<f32>(&case(hosting, word::HALVE));
     let mut player = Player::new(&mut node);
@@ -1131,6 +1189,6 @@ fn a_cut_system_exclusive_message_is_lost_input(app: &App, hosting: Hosting) {
     // A note of its Group ends a message in progress.
     player.play(&[timed(0, first), timed(1, note(note_on(60, 0x8000)))]);
     drop(player);
-    assert_eq!(readings.input_lost.get().total(), 1);
+    assert_eq!(losses.input.get().total(), 1);
     assert_eq!(app.finish(plugin).of(Kind::SysEx).count(), 0);
 }

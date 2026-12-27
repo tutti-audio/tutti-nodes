@@ -55,6 +55,9 @@ pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
     /// Pushes a modulation for the next block, and returns whether it was taken.
     #[doc(hidden)]
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool;
+    /// Sets the value of a parameter that takes no automation, and returns whether it was taken.
+    #[doc(hidden)]
+    fn set(&mut self, change: ParamChange) -> bool;
     #[doc(hidden)]
     fn has_pending(&mut self) -> bool;
     #[doc(hidden)]
@@ -82,6 +85,10 @@ impl<F: Float> Hosted<F> for in_process::Processor<F> {
 
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool {
         self.push_modulation(modulation).is_ok()
+    }
+
+    fn set(&mut self, change: ParamChange) -> bool {
+        self.set_value(change).is_ok()
     }
 
     fn has_pending(&mut self) -> bool {
@@ -124,6 +131,11 @@ impl<F: Float> Hosted<F> for server::Processor<F> {
 
     fn modulation(&mut self, modulation: Timed<ParamModulation>) -> bool {
         self.push_modulation(modulation).is_ok()
+    }
+
+    /// Only its controller can: the plugin's background work does it.
+    fn set(&mut self, _: ParamChange) -> bool {
+        false
     }
 
     fn has_pending(&mut self) -> bool {

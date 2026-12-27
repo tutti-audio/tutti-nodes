@@ -28,14 +28,21 @@ tutti-nodes-control.workspace = true
 tutti-nodes-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
+# `WorkQueue`, which `HostedPlugin::load` takes for a plugin in a server.
+tutti-graph.workspace = true
 # `Offset`: a control input is added to the parameter's value.
 tutti-dsp-interpolation.workspace = true
 # The transport the plugin is told; `Transport` is in the public API.
 tutti-timeline.workspace = true
 # The cell a transport is published through; `Publisher` is in the public API.
 arc-lend.workspace = true
-# `Param`, the value of a parameter with a control input.
-tutti-param.workspace = true
+# The cells of a plugin's parameters, and `Controls`, which lists them.
+tutti-plugin-types.workspace = true
+tutti-param = { workspace = true, features = ["notify"] }
+# The lock of what a node borrows for a block: the audio thread only tries it.
+tutti-rt-lock.workspace = true
+# Which plugin settings are heard, and since which frame.
+tutti-rt-seqlock.workspace = true
 tutti-units = { workspace = true, features = ["metrics"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
@@ -64,7 +71,6 @@ assert_no_alloc.workspace = true
 libtest-mimic.workspace = true
 tempfile.workspace = true
 # The examples wire a plugin into a graph and move a parameter with a slow wave.
-tutti-graph.workspace = true
 tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

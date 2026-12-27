@@ -1,0 +1,905 @@
+//! A plugin in a server: loading it, what you ask of it, and the work done for it.
+
+use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tutti_buffers::Float;
+use tutti_graph::{BackgroundWork, Due, WorkContext, WorkError, WorkHandle, WorkQueue};
+use tutti_param::{ParamId, Stamp};
+use tutti_plugin::raw_window_handle::HasWindowHandle;
+use tutti_plugin::server::futures_core::Stream;
+use tutti_plugin::server::{
+    Controller, Editor, Mark, Plugin, Processor, Reply, Report, Reports, Server,
+};
+use tutti_plugin::{
+    EditorSize, Error, ErrorKind, Host, Layout, NoteName, Output, PluginSource, PresetLocation,
+    ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+};
+use tutti_plugin_types::{ParamInfo, hosting};
+use tutti_rt_lock::Mutex;
+use tutti_units::{Normalized, Seconds};
+
+use crate::events::{EventQueue, NewerWrites, PluginEvent, PluginEvents};
+use crate::follow::{NoticeAction, ValueFollower};
+use crate::hosting::InServer;
+use crate::losses::PluginLosses;
+use crate::params::{ParamCells, WriteRoute};
+use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
+use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+
+/// How soon the work looks again while something waits for the plugin.
+const WAIT_WHILE_PENDING: Duration = Duration::from_millis(20);
+/// How often it looks with nothing to do.
+const WAIT_WHILE_IDLE: Duration = Duration::from_secs(1);
+/// How long no block must have run before the work gives the plugin its values itself.
+const QUIET_BEFORE_FLUSH: Duration = Duration::from_millis(20);
+/// How long the work waits for the block of a flush.
+const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// What the work is asked to do.
+enum WorkRequest {
+    Save(hosting::Replier<State, Error>),
+    Restore(Box<State>, hosting::Replier<NewerWrites, Error>),
+    Reload(Reply<(Plugin, Reports)>, hosting::Replier<(), Error>),
+}
+
+/// What the `HostedPlugin` and its work share.
+struct SharedWithWork {
+    /// `None` once the server has ended or the plugin is closed.
+    controller: Mutex<Option<Controller>>,
+    requests: Mutex<VecDeque<WorkRequest>>,
+    events: Arc<EventQueue>,
+    is_closed: AtomicBool,
+}
+
+/// What a `HostedPlugin` in a server keeps beside what its nodes borrow.
+pub struct InServerData<F: Float> {
+    shared_with_work: Arc<SharedWithWork>,
+    work: WorkHandle,
+    source: PluginSource,
+    host: Host,
+    _sample: std::marker::PhantomData<fn() -> F>,
+}
+
+impl<F: Float> std::fmt::Debug for InServerData<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InServerData").finish_non_exhaustive()
+    }
+}
+
+fn gone_error(call: &str) -> Error {
+    Error::new(
+        ErrorKind::Gone,
+        format!("{call}: the plugin's server has ended"),
+    )
+}
+
+impl<F: Float> InServerData<F> {
+    pub(crate) fn close(&mut self, processor: Option<Processor<F>>) {
+        self.shared_with_work
+            .is_closed
+            .store(true, Ordering::Release);
+        if let Some(controller) = self.shared_with_work.controller.lock().take() {
+            match processor {
+                // The reply is not waited for: the server closes the plugin.
+                Some(processor) => drop(controller.close(processor)),
+                None => drop(controller),
+            }
+        }
+        self.shared_with_work.requests.lock().clear();
+        self.shared_with_work.events.close();
+        self.work.cancel();
+    }
+}
+
+/// Sets the values of a saved state that had not reached the plugin: it takes them once active.
+fn set_pending_values(controller: &mut Controller, state: Option<&State>) -> Result<(), Error> {
+    for &(id, value) in state.iter().flat_map(|state| &state.pending) {
+        controller.set(id, value)?;
+    }
+    Ok(())
+}
+
+/// Loads a plugin whose server was asked for it with `loading`.
+fn build_when_loaded<F: Float>(
+    loading: Reply<(Plugin, Reports)>,
+    source: PluginSource,
+    host: Host,
+    mut config: HostedConfig,
+    saving: Option<Reply<State>>,
+    queue: WorkQueue,
+) -> Reply<(HostedPlugin<F, InServer>, PluginEvents)> {
+    let mut loading = Box::pin(async move {
+        // The state of the plugin this one is a copy of, where it is one.
+        if let Some(saving) = saving {
+            config.state = Some(saving.await?);
+        }
+        let (mut plugin, mut reports) = loading.await?;
+        let state = config.state.take();
+        if let Some(state) = &state {
+            plugin.restore(state, StatePurpose::Project).await?;
+        }
+        let ports = plugin.ports().await?;
+        let infos = plugin.params().await?;
+        let setup = config.setup(Layout::default_for(&ports));
+        let (mut controller, processor) = plugin
+            .activate::<F>(setup.clone())
+            .await
+            .map_err(|failed| failed.into_parts().1)?;
+        set_pending_values(&mut controller, state.as_ref())?;
+        let asked = controller.read_values()?;
+        let mut earlier = VecDeque::new();
+        let values = loop {
+            let report = poll_fn(|cx| Pin::new(&mut reports).poll_next(cx)).await;
+            match report {
+                Some(Report::ValuesRead { at, values }) if at == asked => break values,
+                Some(Report::Ended(_)) | None => return Err(gone_error("load")),
+                Some(report) => earlier.push_back(report),
+            }
+        };
+        let cells = Arc::new(parameter_cells(
+            &mut controller,
+            &processor,
+            &infos,
+            &values,
+        ));
+        let description = ActivatedPlugin {
+            format: controller.plugin_id().format(),
+            activation: controller.activation().clone(),
+            accepts: processor.accepts().clone(),
+            setup,
+        };
+        let shared = shared_plugin(processor, &config, description, cells, PluginLosses::new());
+        let (events, app_events) = EventQueue::new(shared.counters.events.clone());
+        let shared_with_work = Arc::new(SharedWithWork {
+            controller: Mutex::new(Some(controller)),
+            requests: Mutex::new(VecDeque::new()),
+            events,
+            is_closed: AtomicBool::new(false),
+        });
+        let marked = shared.cells.write_reader.lock().sent_stamp;
+        let work = queue.add(Box::new(PluginWork {
+            shared: Arc::clone(&shared),
+            shared_with_work: Arc::clone(&shared_with_work),
+            reports,
+            is_listening: false,
+            unhandled_reports: earlier,
+            follower: ValueFollower::default(),
+            pending_marks: VecDeque::new(),
+            marked_stamp: marked,
+            values_request: None,
+            is_values_read_wanted: false,
+            blocks_seen: 0,
+            blocks_changed_at: Instant::now(),
+            config: config.clone(),
+        }));
+        let _ = shared.work_notifier.set(work.notifier().clone());
+        // A write wakes the work, which gives it to the plugin if no block does.
+        let _ = shared
+            .cells
+            .write_reader
+            .lock()
+            .writes
+            .set_notifier(work.notifier().clone());
+        let hosting_data = InServerData {
+            shared_with_work,
+            work,
+            source,
+            host,
+            _sample: std::marker::PhantomData,
+        };
+        Ok((
+            HostedPlugin {
+                shared,
+                config,
+                hosting_data,
+            },
+            app_events,
+        ))
+    });
+    hosting::from_poll(move |cx| loading.as_mut().poll(cx))
+}
+
+/// The cells of the parameters of an active plugin.
+fn parameter_cells<F: Float>(
+    controller: &mut Controller,
+    processor: &Processor<F>,
+    infos: &[Result<ParamInfo, Error>],
+    values: &[(ParamId, Normalized)],
+) -> ParamCells {
+    let writable = controller.check_writable();
+    let accepts = processor.accepts();
+    let parameters = infos.iter().filter_map(|info| {
+        let info = info.as_ref().ok()?;
+        let id = info.id();
+        let value = values.iter().find(|(of, _)| *of == id)?.1;
+        let is_set = writable.iter().any(|(of, why)| *of == id && why.is_ok());
+        let is_pushed = accepts.check_automation(id).is_ok();
+        Some((info, value, write_route(is_pushed, is_set)))
+    });
+    ParamCells::new(parameters.collect())
+}
+
+impl<F: Float> HostedPlugin<F, InServer> {
+    /// Loads the plugin `source` names in `server`, ready to play: what has to be done for it
+    /// from then on is background work of `queue`, so serve the queue. What happens to it comes
+    /// as the second value.
+    ///
+    /// The queue is your graph's, [`GraphParts::work`](tutti_graph::GraphParts::work). It closes
+    /// when that graph is dropped, and then the plugin gets no more work: the events end, and
+    /// [`save`](Self::save), [`restore`](Self::restore) and restarts no longer happen.
+    ///
+    /// # Errors
+    ///
+    /// Those of loading and activating a plugin, and [`ErrorKind::Gone`] if the server ends.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
+    /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
+    /// use tutti_nodes_plugin::tutti_plugin::server::Server;
+    /// use tutti_graph::WorkQueue;
+    ///
+    /// fn load(
+    ///     program: ChildProgram,
+    ///     queue: &WorkQueue,
+    ///     transport: &TransportPublisher,
+    /// ) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let server = Server::spawn(program, Duration::from_secs(10))?;
+    ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let host = Host::new("my app", "1.0");
+    ///     let (plugin, events) =
+    ///         HostedPlugin::<f32>::load(&server, "Synth.clap", &host, config, queue).recv()?;
+    ///     let node = plugin.node(PluginNodeConfig::new(transport))?;
+    ///     // Add the node to the graph and wire it. The plugin stays here.
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn load(
+        server: &Server,
+        source: impl Into<PluginSource>,
+        host: &Host,
+        config: HostedConfig,
+        queue: &WorkQueue,
+    ) -> Reply<(Self, PluginEvents)> {
+        let source = source.into();
+        let loading = server.load(source.clone(), host);
+        build_when_loaded(loading, source, host.clone(), config, None, queue.clone())
+    }
+
+    fn ask_controller<T: Send + 'static>(
+        &self,
+        call: &str,
+        ask: impl FnOnce(&mut Controller) -> Reply<T>,
+    ) -> Reply<T> {
+        match self
+            .hosting_data
+            .shared_with_work
+            .controller
+            .lock()
+            .as_mut()
+        {
+            Some(controller) => ask(controller),
+            None => Reply::ready(Err(gone_error(call))),
+        }
+    }
+
+    fn queue_request<T>(
+        &self,
+        request: impl FnOnce(hosting::Replier<T, Error>) -> WorkRequest,
+    ) -> Reply<T> {
+        let (replier, reply) = hosting::channel();
+        let mut requests = self.hosting_data.shared_with_work.requests.lock();
+        requests.push_back(request(replier));
+        drop(requests);
+        self.shared.notify_work();
+        reply
+    }
+
+    /// Asks for the plugin's state, to save with your project. What you wrote to its cells before
+    /// is in it.
+    ///
+    /// The reply is answered by the plugin's background work.
+    pub fn save(&self) -> Reply<State> {
+        self.queue_request(WorkRequest::Save)
+    }
+
+    /// Gives the plugin a saved state, and reads its values into the cells. What you wrote before
+    /// is replaced. What you write while it runs wins: the reply names those cells.
+    ///
+    /// The reply is answered by the plugin's background work.
+    pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
+        let state = Box::new(state.clone());
+        self.queue_request(|replier| WorkRequest::Restore(state, replier))
+    }
+
+    /// Loads the plugin again in `server`, with the state it has, or had last if its server has
+    /// ended. Use it after [`PluginEvent::NeedsReload`] or [`PluginEvent::Ended`].
+    ///
+    /// The plugin's nodes play on, unless it comes back with another latency or other ports.
+    pub fn reload(&self, server: &Server) -> Reply<()> {
+        let loading = server.load(self.hosting_data.source.clone(), &self.hosting_data.host);
+        self.queue_request(|replier| WorkRequest::Reload(loading, replier))
+    }
+
+    /// Loads a second instance of the plugin, in `server`, with the state and the values of this
+    /// one, to render offline: an export needs one while this one plays.
+    ///
+    /// Give it a server of its own: a crash of it would end the plugin that plays too.
+    pub fn try_clone_offline(
+        &self,
+        server: &Server,
+        queue: &WorkQueue,
+    ) -> Reply<(Self, PluginEvents)> {
+        let mut config = self.config.clone();
+        config.mode = ProcessMode::Offline;
+        let source = self.hosting_data.source.clone();
+        let loading = server.load(source.clone(), &self.hosting_data.host);
+        let host = self.hosting_data.host.clone();
+        let saving = Some(self.save());
+        let loading = build_when_loaded::<F>(loading, source, host, config, saving, queue.clone());
+        let original = self.controls();
+        let mut cloning = Box::pin(async move {
+            let (clone, events) = loading.await?;
+            let controls = clone.controls();
+            for (id, _, value) in original.iter() {
+                if let Some(cell) = controls.find_by_id(id) {
+                    cell.store(value.load());
+                }
+            }
+            Ok((clone, events))
+        });
+        hosting::from_poll(move |cx| cloning.as_mut().poll(cx))
+    }
+
+    /// Returns the plugin's editor, its window, or `None` if it has none.
+    #[must_use]
+    pub fn editor(&self) -> Option<PluginEditor<'_, F>> {
+        let has_editor = self
+            .hosting_data
+            .shared_with_work
+            .controller
+            .lock()
+            .as_mut()
+            .is_some_and(|controller| controller.editor().is_some());
+        has_editor.then_some(PluginEditor { plugin: self })
+    }
+
+    /// Asks for the plugin's parameters: their ranges, units and flags.
+    pub fn params(&self) -> Reply<Vec<Result<ParamInfo, Error>>> {
+        self.ask_controller("params", Controller::params)
+    }
+
+    /// Asks for the text the plugin shows for a value, such as `-6.0 dB`.
+    pub fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String> {
+        self.ask_controller("value_to_text", |c| c.value_to_text(id, value))
+    }
+
+    /// Asks the plugin what value a text such as `-6.0 dB` stands for.
+    pub fn text_to_value(&self, id: ParamId, text: &str) -> Reply<Normalized> {
+        self.ask_controller("text_to_value", |c| c.text_to_value(id, text))
+    }
+
+    /// Asks for the presets the plugin itself has.
+    pub fn programs(&self) -> Reply<Vec<ProgramList>> {
+        self.ask_controller("programs", Controller::programs)
+    }
+
+    /// Loads a preset. Its values come into the cells, and
+    /// [`PluginEvent::ValuesRead`] says so.
+    pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
+        self.ask_controller("load_preset", |c| c.load_preset(location, key))
+    }
+
+    /// Asks for the names the plugin gives notes, such as those of its drums.
+    pub fn note_names(&self) -> Reply<Vec<NoteName>> {
+        self.ask_controller("note_names", Controller::note_names)
+    }
+
+    /// Has the plugin pass its input to its output without processing it, or ends that.
+    pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
+        self.ask_controller("set_bypass", |c| c.set_bypass(bypass))
+    }
+
+    /// Asks whether the plugin is bypassed.
+    pub fn is_bypassed(&self) -> Reply<bool> {
+        self.ask_controller("is_bypassed", Controller::is_bypassed)
+    }
+
+    /// Tells the plugin the name, colour and place of its track.
+    pub fn set_track(&self, track: &TrackInfo) -> Reply<()> {
+        self.ask_controller("set_track", |c| c.set_track(track))
+    }
+}
+
+/// The editor of a plugin in a server, its window: [`HostedPlugin::editor`].
+///
+/// Each call asks the server. The window stays open when this value is dropped: close it with
+/// [`close`](Self::close), or drop the plugin.
+pub struct PluginEditor<'a, F: Float> {
+    plugin: &'a HostedPlugin<F, InServer>,
+}
+
+impl<F: Float> std::fmt::Debug for PluginEditor<'_, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginEditor").finish_non_exhaustive()
+    }
+}
+
+impl<F: Float> PluginEditor<'_, F> {
+    fn ask_controller<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(Editor<'_>) -> Reply<T>,
+    ) -> Reply<T> {
+        self.plugin
+            .ask_controller("editor", |controller| match controller.editor() {
+                Some(editor) => ask(editor),
+                None => Reply::ready(Err(gone_error("editor"))),
+            })
+    }
+
+    /// Opens the editor in a window of its own with `title`.
+    pub fn open_window(&self, title: &str) -> Reply<()> {
+        self.ask_controller(|mut editor| editor.open_window(title))
+    }
+
+    /// Opens the editor inside your window `parent`, at `scale`.
+    pub fn open_in(&self, parent: &impl HasWindowHandle, scale: f64) -> Reply<EditorSize> {
+        self.ask_controller(|mut editor| editor.open_in(parent, scale))
+    }
+
+    /// Asks for the editor's size.
+    pub fn size(&self) -> Reply<EditorSize> {
+        self.ask_controller(|mut editor| editor.size())
+    }
+
+    /// Asks whether your user may resize the editor.
+    pub fn can_resize(&self) -> Reply<bool> {
+        self.ask_controller(|mut editor| editor.can_resize())
+    }
+
+    /// Asks which size the editor takes instead of `size`.
+    pub fn adjust_size(&self, size: EditorSize) -> Reply<EditorSize> {
+        self.ask_controller(|mut editor| editor.adjust_size(size))
+    }
+
+    /// Gives the editor the size of the space your window has for it.
+    pub fn set_size(&self, size: EditorSize) -> Reply<()> {
+        self.ask_controller(|mut editor| editor.set_size(size))
+    }
+
+    /// Tells the editor the scale of the screen it is on.
+    pub fn set_scale(&self, scale: f64) -> Reply<()> {
+        self.ask_controller(|mut editor| editor.set_scale(scale))
+    }
+
+    /// Closes the editor.
+    pub fn close(&self) -> Reply<()> {
+        self.ask_controller(|mut editor| editor.close())
+    }
+
+    /// Returns whether the editor is open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        let mut controller = self.plugin.hosting_data.shared_with_work.controller.lock();
+        controller
+            .as_mut()
+            .and_then(Controller::editor)
+            .is_some_and(|mut editor| editor.is_open())
+    }
+}
+
+/// The background work of one plugin in a server.
+struct PluginWork<F: Float> {
+    shared: Arc<SharedPlugin<Processor<F>>>,
+    shared_with_work: Arc<SharedWithWork>,
+    reports: Reports,
+    /// The reports wake the work.
+    is_listening: bool,
+    unhandled_reports: VecDeque<Report>,
+    follower: ValueFollower,
+    /// Marks asked for, each with the stamp of the values that had gone to the plugin before.
+    pending_marks: VecDeque<(Mark, Stamp)>,
+    /// The stamp of the last values a mark was asked for.
+    marked_stamp: Stamp,
+    /// The values asked for, and the stamp of what the plugin had then.
+    values_request: Option<(Mark, Stamp)>,
+    is_values_read_wanted: bool,
+    /// The blocks that had run when it last looked, and when that count last changed.
+    blocks_seen: u64,
+    blocks_changed_at: Instant,
+    config: HostedConfig,
+}
+
+/// Waits for `future` on this thread.
+fn block_on<T>(future: impl Future<Output = T>) -> T {
+    struct Unpark(thread::Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    loop {
+        if let Poll::Ready(answer) = future.as_mut().poll(&mut cx) {
+            return answer;
+        }
+        thread::park();
+    }
+}
+
+impl<F: Float> PluginWork<F> {
+    fn push_event(&self, event: PluginEvent) {
+        self.shared_with_work.events.push(event);
+    }
+
+    /// Whether something waits to get to the plugin, or for its answer.
+    fn has_pending_work(&self) -> bool {
+        self.shared.cells.has_writes()
+            || self.shared.is_woken.load(Ordering::Acquire)
+            || !self.pending_marks.is_empty()
+    }
+
+    fn handle_report(&mut self, report: Report) {
+        match report {
+            Report::Notice(notice) => {
+                let (event, action) = self.follower.take_notice(&self.shared, notice);
+                if let Some(event) = event {
+                    self.push_event(event);
+                }
+                match action {
+                    NoticeAction::Restart => self.restart(),
+                    NoticeAction::ReadValues => self.is_values_read_wanted = true,
+                    NoticeAction::Nothing => {}
+                }
+            }
+            Report::ValuesRead { at, values } => {
+                if let Some((asked, since)) = self.values_request
+                    && asked == at
+                {
+                    self.values_request = None;
+                    let event = self.follower.follow_values(&self.shared, &values, since);
+                    self.push_event(event);
+                }
+            }
+            Report::Reached(reached) => {
+                while let Some(&(mark, stamp)) = self.pending_marks.front()
+                    && mark <= reached
+                {
+                    self.pending_marks.pop_front();
+                    self.shared.cells.write_reader.lock().processed_stamp = stamp;
+                }
+            }
+            Report::Lost(_) => self.is_values_read_wanted = true,
+            Report::Ended(exit) => {
+                *self.shared_with_work.controller.lock() = None;
+                let processor = self.shared.lent.lock().processor.take();
+                drop(processor);
+                self.pending_marks.clear();
+                self.values_request = None;
+                self.push_event(PluginEvent::Ended(exit));
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the processor from the nodes, waiting for the block that has it.
+    fn take_processor(&self) -> Option<Processor<F>> {
+        self.shared.lent.lock().processor.take()
+    }
+
+    /// Gives the nodes the processor of a new activation.
+    fn install(&mut self, controller: &Controller, processor: Processor<F>, setup: Setup) {
+        let description = ActivatedPlugin {
+            format: controller.plugin_id().format(),
+            activation: controller.activation().clone(),
+            accepts: processor.accepts().clone(),
+            setup,
+        };
+        let event = self
+            .shared
+            .install_processor(processor, &self.config, description);
+        self.push_event(event);
+    }
+
+    /// Deactivates the plugin and activates it again, as it asked.
+    fn restart(&mut self) {
+        let shared_with_work = Arc::clone(&self.shared_with_work);
+        let mut held = shared_with_work.controller.lock();
+        let Some(controller) = held.take() else {
+            return;
+        };
+        let Some(processor) = self.take_processor() else {
+            *held = Some(controller);
+            return;
+        };
+        let deactivated = match controller.deactivate(processor).recv() {
+            Ok(deactivated) => deactivated,
+            Err(failed) => {
+                let (kept, error) = failed.into_parts();
+                if let Some((controller, processor)) = kept {
+                    *held = Some(controller);
+                    self.shared.lent.lock().processor = Some(processor);
+                }
+                self.push_event(PluginEvent::Failed(error));
+                return;
+            }
+        };
+        let (mut plugin, pending) = (deactivated.plugin, deactivated.pending);
+        let activated = plugin.ports().recv().and_then(|ports| {
+            let setup = self.config.setup(Layout::default_for(&ports));
+            let activated = plugin.activate::<F>(setup.clone()).recv();
+            let (controller, processor) = activated.map_err(|failed| failed.into_parts().1)?;
+            Ok((controller, processor, setup))
+        });
+        match activated {
+            Ok((mut controller, processor, setup)) => {
+                for (id, value) in pending {
+                    let _ = controller.set(id, value);
+                }
+                self.install(&controller, processor, setup);
+                *held = Some(controller);
+                self.is_values_read_wanted = true;
+            }
+            Err(error) => self.push_event(PluginEvent::Failed(error)),
+        }
+    }
+
+    /// Gives the plugin the written values its blocks do not take: those of parameters that take
+    /// no automation, and with `is_all` every one, for while no block runs.
+    fn set_written_values(&mut self, is_all: bool) {
+        let shared_with_work = Arc::clone(&self.shared_with_work);
+        let mut held = shared_with_work.controller.lock();
+        let Some(controller) = held.as_mut() else {
+            return;
+        };
+        let cells = &self.shared.cells;
+        if !cells.has_writes() || self.shared.is_restoring.load(Ordering::Acquire) {
+            return;
+        }
+        let mut mark = None;
+        let mut reader = cells.write_reader.lock();
+        reader.writes.drain(|index, value| {
+            let parameter = &cells.parameters[index];
+            match parameter.write_route {
+                WriteRoute::IntoBlock if !is_all => return false,
+                WriteRoute::NotTaken => return true,
+                WriteRoute::IntoBlock | WriteRoute::ByController => {}
+            }
+            // It fails only if the server has ended, or the plugin takes none after all.
+            if let Ok(given) = controller.set(parameter.id, Normalized::clamped(value)) {
+                mark = Some(given);
+            }
+            true
+        });
+        if let Some(mark) = mark {
+            let stamp = reader.writes.stamp();
+            self.pending_marks.push_back((mark, stamp));
+        }
+    }
+
+    /// Has the plugin take what it was set, with no block: for while none runs.
+    fn flush_while_quiet(&mut self) {
+        self.set_written_values(true);
+        let shared = Arc::clone(&self.shared);
+        let Some(mut lent) = shared.lent.try_lock() else {
+            return;
+        };
+        let lent = &mut *lent;
+        let Some(processor) = lent.processor.as_mut() else {
+            return;
+        };
+        shared.is_woken.store(false, Ordering::Release);
+        if processor.flush().is_err() {
+            return;
+        }
+        let out: &mut Output = &mut lent.playing.output;
+        // A flush that does not come back in time is taken up by the next block.
+        let _ = processor.recv_deadline(Instant::now() + FLUSH_TIMEOUT, &mut [], out);
+        out.clear();
+    }
+
+    /// Asks for a mark for the values that have gone to the plugin since the last one.
+    fn request_mark(&mut self) {
+        let sent = self.shared.cells.write_reader.lock().sent_stamp;
+        if sent == self.marked_stamp {
+            return;
+        }
+        if let Some(controller) = self.shared_with_work.controller.lock().as_mut()
+            && let Ok(mark) = controller.mark()
+        {
+            self.pending_marks.push_back((mark, sent));
+            self.marked_stamp = sent;
+        }
+    }
+
+    fn request_values(&mut self) {
+        let is_wanted = self.is_values_read_wanted || !self.follower.to_ask_about.is_empty();
+        // Once the plugin has all that was sent, so that no older value of it is read.
+        if !is_wanted || self.values_request.is_some() || !self.pending_marks.is_empty() {
+            return;
+        }
+        if let Some(controller) = self.shared_with_work.controller.lock().as_mut()
+            && let Ok(asked) = controller.read_values()
+        {
+            let since = self.shared.cells.write_reader.lock().processed_stamp;
+            self.values_request = Some((asked, since));
+            self.is_values_read_wanted = false;
+            self.follower.to_ask_about.clear();
+        }
+    }
+
+    fn save(&mut self) -> Result<State, Error> {
+        // What was written before is to be in the state: the state has what was set and has not
+        // reached the plugin.
+        self.set_written_values(true);
+        let mut held = self.shared_with_work.controller.lock();
+        let controller = held.as_mut().ok_or_else(|| gone_error("save"))?;
+        controller.save(StatePurpose::Project).recv()
+    }
+
+    fn restore(&mut self, state: &State) -> Result<NewerWrites, Error> {
+        let shared = Arc::clone(&self.shared);
+        let shared_with_work = Arc::clone(&self.shared_with_work);
+        let mut held = shared_with_work.controller.lock();
+        let controller = held.as_mut().ok_or_else(|| gone_error("restore"))?;
+        shared.is_restoring.store(true, Ordering::Release);
+        shared.cells.write_reader.lock().writes.forget_writes();
+        let restored = controller
+            .restore(state, StatePurpose::Project)
+            .recv()
+            .and_then(|_| controller.read_values());
+        let kept = restored.and_then(|asked| {
+            // Writes from here on are the app's, and newer than what is read.
+            let since = shared.cells.write_reader.lock().writes.stamp();
+            let values = loop {
+                let report = block_on(poll_fn(|cx| Pin::new(&mut self.reports).poll_next(cx)));
+                match report {
+                    Some(Report::ValuesRead { at, values }) if at == asked => break values,
+                    Some(Report::Ended(exit)) => {
+                        self.unhandled_reports.push_back(Report::Ended(exit));
+                        return Err(gone_error("restore"));
+                    }
+                    None => return Err(gone_error("restore")),
+                    Some(report) => self.unhandled_reports.push_back(report),
+                }
+            };
+            let event = self.follower.follow_values(&shared, &values, since);
+            shared.cells.write_reader.lock().processed_stamp = since;
+            self.pending_marks.clear();
+            match event {
+                PluginEvent::ValuesRead { newer_writes } => Ok(newer_writes),
+                _ => Ok(NewerWrites::default()),
+            }
+        });
+        shared.is_restoring.store(false, Ordering::Release);
+        shared.change_count.fetch_add(1, Ordering::AcqRel);
+        shared.wake_node_and_work();
+        kept
+    }
+
+    fn reload(&mut self, loading: Reply<(Plugin, Reports)>) -> Result<(), Error> {
+        // The state it has now, or had when it was last saved.
+        let state = self.save()?;
+        let (mut plugin, reports) = loading.recv()?;
+        plugin.restore(&state, StatePurpose::Project).recv()?;
+        let ports = plugin.ports().recv()?;
+        let setup = self.config.setup(Layout::default_for(&ports));
+        let activated = plugin.activate::<F>(setup.clone()).recv();
+        let (mut controller, processor) = activated.map_err(|failed| failed.into_parts().1)?;
+        set_pending_values(&mut controller, Some(&state))?;
+        let old_processor = self.take_processor();
+        let shared_with_work = Arc::clone(&self.shared_with_work);
+        let mut held = shared_with_work.controller.lock();
+        if let (Some(old), Some(processor)) = (held.take(), old_processor) {
+            drop(old.close(processor));
+        }
+        self.reports = reports;
+        self.is_listening = false;
+        self.pending_marks.clear();
+        self.values_request = None;
+        {
+            let cells = &self.shared.cells;
+            let mut reader = cells.write_reader.lock();
+            for index in 0..cells.len() {
+                reader.writes.resend(index);
+            }
+        }
+        self.install(&controller, processor, setup);
+        *held = Some(controller);
+        Ok(())
+    }
+
+    fn handle_request(&mut self, request: WorkRequest) {
+        match request {
+            WorkRequest::Save(replier) => replier.send(self.save()),
+            WorkRequest::Restore(state, replier) => replier.send(self.restore(&state)),
+            WorkRequest::Reload(loading, replier) => replier.send(self.reload(loading)),
+        }
+    }
+}
+
+/// The queue was closed, as when its graph is dropped, or the plugin was: no more events come,
+/// and what was asked of the work is answered with an error.
+impl<F: Float> Drop for PluginWork<F> {
+    fn drop(&mut self) {
+        self.shared_with_work.requests.lock().clear();
+        self.shared_with_work.events.close();
+    }
+}
+
+impl<F: Float> BackgroundWork for PluginWork<F> {
+    fn due(&mut self, cx: &mut WorkContext<'_>) -> Due {
+        if self.shared_with_work.is_closed.load(Ordering::Acquire) {
+            return Due::Done;
+        }
+        if !std::mem::replace(&mut self.is_listening, true) {
+            self.reports.set_notifier(cx.notifier().clone());
+        }
+        if self.unhandled_reports.is_empty()
+            && let Some(report) = self.reports.try_next()
+        {
+            self.unhandled_reports.push_back(report);
+        }
+        let has_sent = self
+            .shared
+            .cells
+            .write_reader
+            .try_lock()
+            .is_some_and(|reader| reader.sent_stamp != self.marked_stamp);
+        let is_asked = !self.shared_with_work.requests.lock().is_empty();
+        if !self.unhandled_reports.is_empty() || is_asked || has_sent {
+            return Due::Now {
+                runs_out: Seconds::new(0.1),
+            };
+        }
+        let wait = if self.has_pending_work() {
+            WAIT_WHILE_PENDING
+        } else {
+            WAIT_WHILE_IDLE
+        };
+        Due::After {
+            wait,
+            runs_out: None,
+        }
+    }
+
+    fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
+        loop {
+            let report = self
+                .unhandled_reports
+                .pop_front()
+                .or_else(|| self.reports.try_next());
+            let Some(report) = report else { break };
+            self.handle_report(report);
+        }
+        loop {
+            let request = self.shared_with_work.requests.lock().pop_front();
+            let Some(request) = request else { break };
+            self.handle_request(request);
+        }
+        self.set_written_values(false);
+        let blocks = self.shared.blocks_run.load(Ordering::Acquire);
+        if blocks != self.blocks_seen {
+            self.blocks_seen = blocks;
+            self.blocks_changed_at = Instant::now();
+        }
+        if self.has_pending_work() && self.blocks_changed_at.elapsed() >= QUIET_BEFORE_FLUSH {
+            self.flush_while_quiet();
+        }
+        self.request_mark();
+        self.request_values();
+        Ok(())
+    }
+}

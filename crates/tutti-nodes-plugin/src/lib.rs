@@ -1,55 +1,65 @@
-//! Runs a CLAP, VST 3 or Audio Unit plugin as a node of an audio graph.
+//! Runs a CLAP, VST 3 or Audio Unit plugin in an audio graph.
 //!
 //! A *plugin* is an effect or an instrument made by someone else, which your program loads while it
-//! runs. An audio graph, from the crate `tutti-graph`, is made of *nodes* joined by wires. A node
-//! makes or changes sound. [`PluginNode`] is the node that runs a plugin loaded with
-//! `tutti-plugin`.
+//! runs. An audio graph, from the crate `tutti-graph`, is made of *nodes* joined by wires.
+//!
+//! A [`HostedPlugin`] is the plugin, as one value: it is loaded, ready to play, and has the
+//! plugin's parameters, its state and its window. A [`PluginNode`], made by
+//! [`HostedPlugin::node`], is its place in a graph. Replace the node as often as you like: the
+//! plugin goes on.
 //!
 //! # Examples
 //!
-//! Load a synthesizer plugin, send it to a speaker, and let a slow wave turn one of its knobs:
+//! Load a synthesizer plugin in a server, send it to a speaker, and let a slow wave turn one of
+//! its knobs:
 //!
 //! ```no_run
 //! use std::thread;
+//! use std::time::Duration;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
-//! use tutti_nodes_plugin::tutti_plugin::in_process::Plugin;
-//! use tutti_nodes_plugin::tutti_plugin::param::Param;
-//! use tutti_nodes_plugin::tutti_plugin::{Host, Layout, MainThreadMarker, Setup};
+//! use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
+//! use tutti_nodes_plugin::tutti_plugin::server::Server;
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
 //! use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-//! use tutti_nodes_plugin::{PluginNode, TransportPublisher};
+//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
 //!
-//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! fn play(program: ChildProgram) -> Result<(), Box<dyn std::error::Error>> {
 //!     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
 //!     let parts = Graph::<f32>::builder().build()?;
 //!     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
-//!     // Load the plugin, on the main thread.
-//!     let main_thread = MainThreadMarker::new().ok_or("not on the main thread")?;
+//!     // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
+//!     let queue = parts.work;
+//!     let work = queue.clone();
+//!     thread::spawn(move || work.run(|_, error| eprintln!("{error}")));
+//!     let server = Server::spawn(program, Duration::from_secs(10))?;
 //!     let host = Host::new("my app", "1.0");
-//!     // A CLAP or VST 3 plugin is there at once. An Audio Unit comes later: ask again
-//!     // when your event loop has run.
-//!     let mut plugin = Plugin::load("Synth.clap", &host, main_thread).try_recv()?;
-//!     let knob = plugin.params()?.remove(0)?.id(); // its first parameter
-//!     let value = Param::new(plugin.value(knob)?);
+//!     let (plugin, events) = HostedPlugin::<f32>::load(
+//!         &server,
+//!         "Synth.clap",
+//!         &host,
+//!         HostedConfig::new(&config),
+//!         &queue,
+//!     )
+//!     .recv()?;
 //!
-//!     // Activate it: it now has a controller, for this thread, and a processor, for the node.
-//!     let layout = Layout::default_for(&plugin.ports()?);
-//!     let setup = Setup::new(config.sample_rate(), config.max_block(), layout);
-//!     let (mut controller, processor) = plugin.activate::<f32>(setup.clone())?;
+//!     // Its parameters are cells, found by name, and saved and shown like those of any node.
+//!     let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;
+//!     cutoff.store(tutti_nodes_plugin::tutti_units::Normalized::new(0.5).ok_or("a value")?);
+//!     let knob = plugin.controls().id_of("Cutoff").ok_or("no such parameter")?;
 //!
-//!     // Make the node. A plugin is told the tempo and the position of the song.
+//!     // Make a node. A plugin is told the tempo and the position of the song.
 //!     let transport = TransportPublisher::new(Transport::new(
 //!         TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
 //!         Default::default(),
 //!         config.sample_rate(),
 //!         config.max_block().samples(),
 //!     ));
-//!     let (mut node, mut controls) = PluginNode::new(processor, &controller, &setup, &transport);
-//!     let knob_input = node.add_control(knob, &value)?;
+//!     let node = plugin.node(PluginNodeConfig::new(&transport).with_control_input(knob))?;
+//!     let knob_input = node.control_input(knob).ok_or("asked for above")?;
 //!
 //!     // Add it, a slow wave and a speaker to the graph, and wire them.
 //!     let (lfo, _) = Oscillator::<f32>::new(
@@ -68,14 +78,11 @@
 //!     graph.connect(Wire::audio(Port::new(plugin_key, plugin_out), speaker))?;
 //!     graph.commit()?;
 //!
-//!     // Render on another thread, never the one that loaded the plugin.
 //!     let audio = thread::spawn(move || {
 //!         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
 //!     });
-//!
-//!     // On the main thread, pass the plugin's notices to the node now and then.
-//!     for notice in controller.take_notices() {
-//!         controls.notice(&notice);
+//!     for event in events {
+//!         println!("{event:?}"); // until the plugin is dropped
 //!     }
 //!     audio.join().map_err(|_| "the audio thread panicked")?;
 //!     Ok(())
@@ -88,49 +95,21 @@
 //!
 //! # What do you want to do?
 //!
-//! - To run a plugin inside your own process, use [`PluginNode::new`].
-//! - To run it in a separate process, so that a crash does not take your program down, use
-//!   [`PluginNode::in_server`].
-//! - To move a parameter with a signal, use [`PluginNode::add_control`].
-//! - To handle what the plugin asks of you, and to get it back, use [`PluginControls`].
-//! - To see what was lost, read [`PluginReadings`].
+//! - To run a plugin in a process of its own, so that a crash does not take your program down, use
+//!   [`HostedPlugin::load`].
+//! - To run it inside your own process, use [`HostedPlugin::load_in_process`].
+//! - To read and write its parameters, use [`HostedPlugin::controls`].
+//! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
+//! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].
+//! - To export while it plays, use [`HostedPlugin::try_clone_offline`].
+//! - To see what was lost, read [`PluginLosses`].
 //!
-//! # When the plugin asks for a restart
+//! # When the plugin changes
 //!
 //! Some changes, such as a new latency (a delay the plugin adds), need the plugin deactivated and
-//! activated again. `take_notices` then returns `Notice::Restart`.
-//!
-//! Remove the node from the graph and commit. Once the graph has dropped the node, you get the
-//! plugin's processor back and can make a new node:
-//!
-//! ```no_run
-//! use tutti_nodes_plugin::tutti_plugin::Setup;
-//! use tutti_nodes_plugin::tutti_plugin::in_process::{Controller, Processor};
-//! use tutti_nodes_plugin::tutti_timeline::Transport;
-//! use tutti_nodes_plugin::{PluginControls, PluginNode, TransportPublisher};
-//!
-//! type Made = (Controller, PluginNode<Processor<f32>>, PluginControls<Processor<f32>>);
-//!
-//! fn restart(
-//!     controller: Controller,
-//!     processor: Processor<f32>, // from `PluginControls::take_back`
-//!     setup: &Setup,
-//!     transport: &TransportPublisher,
-//! ) -> Result<Made, Box<dyn std::error::Error>> {
-//!     let stopped = controller.deactivate(processor)?;
-//!     let (mut controller, processor) = stopped.plugin.activate::<f32>(setup.clone())?;
-//!     // Values that were set but had not reached the plugin yet.
-//!     for (id, value) in stopped.pending {
-//!         controller.set(id, value)?;
-//!     }
-//!     let (node, controls) = PluginNode::new(processor, &controller, setup, transport);
-//!     // Add the node to the graph, wire it as the old one was, and commit. The graph then
-//!     // knows the new latency.
-//!     Ok((controller, node, controls))
-//! }
-//! ```
-//!
-//! If the reasons contain `RestartReasons::RELOAD`, close the plugin and load it again instead.
+//! activated again. That is done by itself. The node plays on where the latency and the ports
+//! are as they were. Where they are not, it is silent and [`PluginEvent::NeedsNewNode`] says so:
+//! replace it with a new one from [`HostedPlugin::node`].
 //!
 //! # Playing the song
 //!
@@ -167,7 +146,7 @@
 //!
 //! Every node then starts on the same frame. If a command comes too late, a node that was already
 //! past the frame joins in as soon as it can, and counts it in
-//! [`transport_losses`](PluginReadings::transport_losses).
+//! [`transport_losses`](PluginLosses::transport).
 //!
 //! # Platform support
 //!
@@ -191,21 +170,36 @@ compile_error!(
 );
 
 mod block;
-mod controls;
+mod events;
 mod events_in;
 mod events_out;
+mod follow;
 mod hosted;
+mod hosting;
+mod in_process;
+mod in_server;
+mod losses;
 mod node;
 mod param;
+mod params;
+mod plugin;
 mod rest;
+mod shared_plugin;
 mod song;
 
-pub use controls::{PluginControls, PluginReadings};
-pub use hosted::Hosted;
-pub use node::{AddControlError, PluginNode};
+pub use events::{NewerWrites, PluginEvent, PluginEvents};
+pub use hosting::{Hosting, InProcess, InServer};
+pub use in_server::PluginEditor;
+pub use losses::PluginLosses;
+pub use node::{NodeError, PluginNode, PluginNodeConfig};
+pub use params::PluginControls;
+pub use plugin::{HostedConfig, HostedPlugin};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
+/// The audio graph, whose [`WorkQueue`](tutti_graph::WorkQueue) runs the background work of a
+/// plugin in a server, re-exported.
+pub use tutti_graph;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
