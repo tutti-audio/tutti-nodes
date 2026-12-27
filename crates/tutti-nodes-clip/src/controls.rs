@@ -2,7 +2,8 @@
 
 use core::fmt;
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Readiness, Running, WorkError};
@@ -38,6 +39,8 @@ pub(crate) struct Controls<F: Float> {
     pub(crate) late_primings: Counter<Losses>,
     pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
     pub(crate) prepared: Gauge<u64>,
+    /// Whether the node has had a processor.
+    pub(crate) built: AtomicBool,
 }
 
 /// The config in force and what its number was counted from.
@@ -103,6 +106,12 @@ impl<F: ClipFloat> Controls<F> {
     }
 
     pub(crate) fn is_ready(&self) -> bool {
+        // Out of its graph, or with nothing to read for it, it will not be more ready: the graph
+        // answers so too.
+        let is_removed = self.built.load(Acquire) && self.prepared.is_closed();
+        if is_removed || self.stream.is_gone() {
+            return true;
+        }
         // A clip that has failed has nothing left to wait for.
         if self.stream.is_failed() && !self.stream.is_retrying() {
             return true;
@@ -154,6 +163,7 @@ pub(crate) fn controls<F: ClipFloat>(
         late_primings,
         transport_losses: shared_counter(),
         prepared,
+        built: AtomicBool::new(false),
     }))
 }
 
@@ -364,7 +374,8 @@ impl<F: ClipFloat> ClipControls<F> {
         }
     }
 
-    /// Returns the bytes the clip holds of a streamed sound, as of the last reading.
+    /// Returns the bytes the clip holds of a streamed sound, as of the last reading, and 0 once
+    /// its node and its work are gone.
     ///
     /// A loaded sound is the program's, which may share it between clips, and is not counted.
     #[must_use]
@@ -375,7 +386,8 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Returns whether the clip has what a play from where the song is, or is going, starts with.
     ///
     /// It is what the clip tells its graph, so a program in a graph asks the graph. A clip that
-    /// has failed is ready, as it will not be more so.
+    /// has failed is ready, as it will not be more so. So is one taken out of its graph, or whose
+    /// work was dropped with its queue, as the graph waits for neither.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.controls.is_ready()

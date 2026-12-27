@@ -594,3 +594,26 @@ fn a_removed_clip_closes_its_source() {
     app.run(1);
     assert_eq!(Arc::strong_count(&switch), with_a_source - 1);
 }
+
+/// A clip taken out of its graph holds nothing of its sound, and reads ready, as the graph has
+/// nothing to wait for from it, wherever the song moves.
+#[test]
+fn a_removed_clip_holds_nothing_and_reads_ready() {
+    for mode in [RenderMode::Realtime, RenderMode::Offline] {
+        let mut app = App::new(mode);
+        let mut transport = TransportPublisher::new(transport());
+        let (sound, _) = streamed();
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let key = app.add(clip);
+        app.run(2);
+        assert!(controls.memory_used() > 0, "{mode:?}");
+        app.graph.remove(key).unwrap();
+        app.graph.commit().unwrap();
+        app.run(8);
+        app.graph.reclaim();
+        app.run(1);
+        app.send(&mut transport, seek(8.0, At::NextBlock));
+        assert_eq!(controls.memory_used(), 0, "{mode:?}");
+        assert!(controls.is_ready(), "{mode:?}");
+    }
+}

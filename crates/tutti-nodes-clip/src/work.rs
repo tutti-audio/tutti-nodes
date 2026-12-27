@@ -82,6 +82,8 @@ pub(crate) struct WorkParts<F: ClipFloat> {
     pub(crate) kept: u64,
     /// The bytes of one page.
     pub(crate) page_bytes: usize,
+    /// The number [`StreamState::reset`] gave this work.
+    pub(crate) number: usize,
 }
 
 pub(crate) struct ClipWork<F: ClipFloat> {
@@ -404,6 +406,12 @@ impl<F: ClipFloat> ClipWork<F> {
                 Next::Soon | Next::Later => break,
             }
         }
+    }
+}
+
+impl<F: ClipFloat> Drop for ClipWork<F> {
+    fn drop(&mut self) {
+        self.parts.state.end(self.parts.number);
     }
 }
 

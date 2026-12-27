@@ -43,6 +43,9 @@ pub(crate) struct StreamState {
     notifier: Mutex<Option<Notifier>>,
     /// The bytes of the pages alive.
     pub(crate) memory: AtomicUsize,
+    /// Which work is the one of the node's last `prepare`, and whether it is gone.
+    works: AtomicUsize,
+    gone: AtomicBool,
     /// The places playback can jump to whose pages found no room, as of the last step.
     pub(crate) refused: AtomicUsize,
 }
@@ -95,11 +98,29 @@ impl StreamState {
         self.failed.store(false, Ordering::Release);
     }
 
-    /// Starts over, for a new work that is told of retries through `notifier`.
-    pub(crate) fn reset(&self, notifier: Option<Notifier>) {
+    /// Whether nothing reads for the clip any more.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Acquire)
+    }
+
+    /// Says that the work numbered `work` was dropped, with the pages it kept.
+    pub(crate) fn end(&self, work: usize) {
+        // The work of an earlier `prepare` may be dropped after the next has begun.
+        if self.works.load(Ordering::Acquire) == work {
+            self.memory.store(0, Ordering::Relaxed);
+            self.gone.store(true, Ordering::Release);
+        }
+    }
+
+    /// Starts over, for a new work that is told of retries through `notifier`, and returns its
+    /// number.
+    pub(crate) fn reset(&self, notifier: Option<Notifier>) -> usize {
         *self.notifier.lock() = notifier;
         self.retrying.store(false, Ordering::Release);
         self.clear();
+        let work = self.works.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        self.gone.store(false, Ordering::Release);
+        work
     }
 }
 

@@ -201,6 +201,9 @@ impl<F: ClipFloat> Clip<F> {
                 sleep: Sleep::UNTIL_NEWS,
             },
         };
+        controls
+            .built
+            .store(true, std::sync::atomic::Ordering::Release);
         Ok((declaration, Box::new(processor)))
     }
 
@@ -228,7 +231,7 @@ impl<F: ClipFloat> Clip<F> {
         let (at, seen) = gauge(0);
         let needed = Publisher::new(None);
         let notifier = (!offline).then(|| cx.notifier());
-        controls.stream.reset(notifier.clone());
+        let number = controls.stream.reset(notifier.clone());
         let page = capacity.page.get();
         let width = controls.channels.channels().count();
         let work = Box::new(ClipWork::new(WorkParts {
@@ -245,6 +248,7 @@ impl<F: ClipFloat> Clip<F> {
             window: layout.window,
             kept: capacity.kept(session.get()),
             page_bytes: page * width * size_of::<F>(),
+            number,
         }));
         let kept = if offline {
             Some(work)
