@@ -587,12 +587,12 @@ impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {
     fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
         if self.0.has_work(&self.0.state()) {
             Due::Now {
-                runs_out: Seconds::ZERO,
+                time_left: Seconds::ZERO,
             }
         } else {
             Due::After {
                 wait: IDLE,
-                runs_out: None,
+                time_left: None,
             }
         }
     }

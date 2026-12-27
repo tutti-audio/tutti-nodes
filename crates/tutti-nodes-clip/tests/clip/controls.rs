@@ -157,7 +157,7 @@ impl App {
         Self {
             graph,
             renderer: parts.renderer,
-            work: parts.work,
+            work: parts.work_queue,
             speaker,
             reports: Vec::new(),
             out: Vec::new(),

@@ -219,15 +219,15 @@ where
         ) || feeder.has_unread_messages()
             || self.handle.0.retry_request_count.load(Ordering::Acquire)
                 != self.retry_requests_seen;
-        let (wait, runs_out) = match first_due {
+        let (wait, time_left) = match first_due {
             // What the other work has to do is due at once, ahead of any page.
             Due::Now { .. } => return first_due,
             _ if is_reading => {
                 return Due::Now {
-                    runs_out: time_until_empty,
+                    time_left: time_until_empty,
                 };
             }
-            Due::After { wait, runs_out } => (wait, runs_out),
+            Due::After { wait, time_left } => (wait, time_left),
             Due::Done => {
                 self.first_work = None;
                 (IDLE_CHECK_INTERVAL, None)
@@ -235,10 +235,10 @@ where
         };
         Due::After {
             wait,
-            runs_out: if is_waiting {
+            time_left: if is_waiting {
                 Some(time_until_empty)
             } else {
-                runs_out
+                time_left
             },
         }
     }

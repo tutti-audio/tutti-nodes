@@ -80,7 +80,7 @@ fn main() {
         .workers(0)
         .build()
         .expect("a graph");
-    let (mut graph, mut renderer, work) = (parts.graph, parts.renderer, parts.work);
+    let (mut graph, mut renderer, work_queue) = (parts.graph, parts.renderer, parts.work_queue);
     let speaker = graph
         .add_output(NodeKey::new(0), ChannelMap::STEREO)
         .expect("an output");
@@ -139,7 +139,7 @@ fn main() {
         renderer.render(Samples::new(BLOCK), |_, _, _| {});
         let rendered = timed.elapsed();
         let timed = Instant::now();
-        work.run_for(Duration::from_millis(5), |_, _| failures += 1);
+        work_queue.run_for(Duration::from_millis(5), |_, _| failures += 1);
         if now >= warm {
             rendering += rendered;
             reading += timed.elapsed();

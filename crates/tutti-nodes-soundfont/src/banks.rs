@@ -118,7 +118,7 @@ pub struct BanksInUse;
 /// # The node's work
 ///
 /// The node hands the graph background work, which you run on threads of your own (see
-/// `GraphParts::work`). The node takes one table of banks at a time, so a bank set before it has
+/// `GraphParts::work_queue`). The node takes one table of banks at a time, so a bank set before it has
 /// run since the last set **waits** for that work, or for another `set`, to hand it over. The work
 /// also lets go of the banks no note sounds any more, and reads the pages of streamed banks.
 /// **With the work never run** a waiting bank stays waiting, every bank stays in memory and a

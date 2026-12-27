@@ -125,7 +125,7 @@
 //! A load asked to stream ([`LoadSfz::streamed`]) keeps only the start of each recording, and what
 //! its loops and offsets need to sound at once, in memory. The node's background work reads the
 //! rest from the files while the notes play. A graph hands you that work to run on threads of your
-//! own, with `GraphParts::work`; it also lets a newly set instrument into the node and lets go of
+//! own, with `GraphParts::work_queue`; it also lets a newly set instrument into the node and lets go of
 //! one no note sounds:
 //!
 //! ```
@@ -151,9 +151,9 @@
 //!     .run()?;
 //!
 //! let parts = Graph::<f32>::builder().build()?;
-//! let work = parts.work.clone();
+//! let work_queue = parts.work_queue.clone();
 //! // `run` returns once the graph is dropped. It reports what fails to read.
-//! let worker = std::thread::spawn(move || work.run(|key, error| eprintln!("{key:?}: {error}")));
+//! let worker = std::thread::spawn(move || work_queue.run(|key, error| eprintln!("{key:?}: {error}")));
 //!
 //! let mut graph = parts.graph;
 //! let (instrument, _handle) = SfzNode::new(loaded, SfzConfig::default());

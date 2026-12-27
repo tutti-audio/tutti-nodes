@@ -350,7 +350,7 @@ impl BackgroundWork for Before {
     fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
         Due::After {
             wait: Duration::from_secs(1),
-            runs_out: None,
+            time_left: None,
         }
     }
 
@@ -459,7 +459,13 @@ fn a_failed_file_is_reported_once_by_its_name() {
 fn what_the_pages_send_makes_the_work_due() {
     let mut run = Run::new(Rig::new(1), false);
     assert!(!run.pages().take_wake_request());
-    assert!(matches!(run.due(), Due::After { runs_out: None, .. }));
+    assert!(matches!(
+        run.due(),
+        Due::After {
+            time_left: None,
+            ..
+        }
+    ));
     run.pages().state(0, Some(voice(0, 45_000)));
     assert!(run.pages().take_wake_request());
     assert!(!run.pages().take_wake_request(), "once");
@@ -467,11 +473,17 @@ fn what_the_pages_send_makes_the_work_due() {
     assert_eq!(
         run.due(),
         Due::Now {
-            runs_out: Seconds::ZERO
+            time_left: Seconds::ZERO
         }
     );
     run.serve();
-    assert!(matches!(run.due(), Due::After { runs_out: None, .. }));
+    assert!(matches!(
+        run.due(),
+        Due::After {
+            time_left: None,
+            ..
+        }
+    ));
 }
 
 /// With every page of a voice sent and not yet answered, the work waits to be woken and says how
@@ -492,7 +504,7 @@ fn a_work_with_no_slot_to_fill_waits_for_the_answers() {
         matches!(
             due,
             Due::After {
-                runs_out: Some(_),
+                time_left: Some(_),
                 ..
             }
         ),

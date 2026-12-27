@@ -139,8 +139,8 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
 
     // The reading of every clip, on a thread of the program's.
     let (report, reported) = mpsc::channel();
-    let work = parts.work;
-    let serving = work.clone();
+    let work_queue = parts.work_queue;
+    let serving = work_queue.clone();
     let server = thread::spawn(move || {
         serving.run(|key, error| {
             let key = key.map(NodeKey::get);
@@ -204,7 +204,7 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
     let opened_again = device.render_seconds(0.5);
 
     transport.advance(device.frame());
-    work.close();
+    work_queue.close();
     server.join().map_err(|_| "the reading panicked")?;
     Ok(OutputLevels {
         both_playing: both,

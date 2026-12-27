@@ -720,13 +720,16 @@ fn the_work_is_due_when_it_is_woken() {
     assert!(woken(&mut listener), "a note starts to read");
     // Before its first step it cannot say how long the pages last, so it is the most urgent.
     let at_once = |seconds| Due::Now {
-        runs_out: Seconds::new(seconds),
+        time_left: Seconds::new(seconds),
     };
     assert_eq!(work.due(&mut cx), at_once(0.0));
     serve(work.as_mut());
     assert!(matches!(
         work.due(&mut cx),
-        Due::After { runs_out: None, .. }
+        Due::After {
+            time_left: None,
+            ..
+        }
     ));
 
     woken(&mut listener);

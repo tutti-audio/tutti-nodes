@@ -89,7 +89,7 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
 pub(crate) struct ClipWork<F: ClipFloat> {
     parts: ClipWorkParts<F>,
     /// The last frame the graph says it has rendered.
-    rendered_frame: Frame,
+    first_unrendered_frame: Frame,
     /// The source frames of the plan made last, in the order they are needed.
     planned_spans: Vec<Range<Samples>>,
     /// The frame that plan starts at, where its spans depend on it, and how far it got from
@@ -226,7 +226,7 @@ impl<F: ClipFloat> ClipWork<F> {
             .store(0, Relaxed);
         Self {
             parts,
-            rendered_frame: Frame::ZERO,
+            first_unrendered_frame: Frame::ZERO,
             planned_spans: Vec::new(),
             planned_extent: (None, 0),
             stopped_span_count: 0,
@@ -241,7 +241,8 @@ impl<F: ClipFloat> ClipWork<F> {
 
     /// The output frame the node is at.
     fn node_frame(&self) -> Frame {
-        Frame::new(self.parts.node_position.get().saturating_sub(1)).max(self.rendered_frame)
+        Frame::new(self.parts.node_position.get().saturating_sub(1))
+            .max(self.first_unrendered_frame)
     }
 
     /// The time until the node runs out of what has been sent.
@@ -405,7 +406,7 @@ impl<F: ClipFloat> ClipWork<F> {
     /// Reads all that a node at `frame` needs, for one that reads for itself: it may block and
     /// allocate. `install` takes in the pages sent.
     pub(crate) fn read_all_needed(&mut self, frame: Frame, mut install: impl FnMut()) {
-        self.rendered_frame = frame;
+        self.first_unrendered_frame = frame;
         let mut waited = 0;
         loop {
             if self.take_step().is_err()
@@ -435,25 +436,25 @@ impl<F: ClipFloat> Drop for ClipWork<F> {
 
 impl<F: ClipFloat> BackgroundWork for ClipWork<F> {
     fn due(&mut self, cx: &mut WorkContext<'_>) -> Due {
-        self.rendered_frame = cx.rendered();
+        self.first_unrendered_frame = cx.first_unrendered_frame();
         if self.is_processor_gone {
             return Due::Done;
         }
         if self.parts.stream_state.is_failed() {
             return if self.parts.stream_state.is_retrying() {
                 Due::Now {
-                    runs_out: Seconds::ZERO,
+                    time_left: Seconds::ZERO,
                 }
             } else {
                 Due::After {
                     wait: CHECK_INTERVAL_STOPPED,
-                    runs_out: None,
+                    time_left: None,
                 }
             };
         }
         if self.next_step == NextStep::Now || self.is_plan_outdated() {
             return Due::Now {
-                runs_out: self.time_until_empty(),
+                time_left: self.time_until_empty(),
             };
         }
         let playing = self
@@ -467,12 +468,12 @@ impl<F: ClipFloat> BackgroundWork for ClipWork<F> {
         };
         Due::After {
             wait,
-            runs_out: playing.then(|| self.time_until_empty()),
+            time_left: playing.then(|| self.time_until_empty()),
         }
     }
 
     fn step(&mut self, cx: &mut WorkContext<'_>) -> Result<(), WorkError> {
-        self.rendered_frame = cx.rendered();
+        self.first_unrendered_frame = cx.first_unrendered_frame();
         self.take_step()
     }
 }
