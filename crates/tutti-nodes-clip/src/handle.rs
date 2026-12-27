@@ -43,7 +43,7 @@ pub(crate) struct Stored<F: Float, A = ClipAudio<F>> {
 
 /// The source a vocoder over a clip reads beside the clip's path: its windows, the frames that
 /// prime it and what its transient detector looks ahead at.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Reach {
     pub(crate) window: usize,
     pub(crate) hop: usize,
@@ -161,6 +161,14 @@ pub struct CheckedClipValue<F: Float, A = ClipAudio<F>> {
     fastest: f64,
     channels: ChannelMap,
     rate: SampleRate,
+}
+
+#[cfg(feature = "fft")]
+impl<F: Float, A> CheckedClipValue<F, A> {
+    /// What it was checked for: what the vocoder of the node reads beside the path.
+    pub(crate) fn reach(&self) -> Option<Reach> {
+        self.prepared.reach
+    }
 }
 
 impl<F: Float, A: fmt::Debug> fmt::Debug for CheckedClipValue<F, A> {
@@ -518,7 +526,8 @@ impl<F: Float> ClipHandle<F> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn set(&mut self, value: ClipValue<F>) -> Result<Generation, ClipError> {
-        self.set_read(value, Reading::DIRECT)
+        let value = self.check(value)?;
+        Ok(self.set_checked(value))
     }
 
     /// Checks `value` as [`set`](Self::set) does, and changes nothing yet.
@@ -573,7 +582,7 @@ impl<F: Float> ClipHandle<F> {
     }
 
     /// [`check`](Self::check) for a node that reads as `reading` says.
-    fn check_read(
+    pub(crate) fn check_read(
         &self,
         value: ClipValue<F>,
         reading: Reading,
@@ -594,16 +603,6 @@ impl<F: Float> ClipHandle<F> {
         }
         let (audio, frames) = (audio.clone(), audio.frames());
         self.prepare(value, audio, frames, reading)
-    }
-
-    /// [`set`](Self::set) for a node that reads as `reading` says.
-    pub(crate) fn set_read(
-        &mut self,
-        value: ClipValue<F>,
-        reading: Reading,
-    ) -> Result<Generation, ClipError> {
-        let value = self.check_read(value, reading)?;
-        Ok(self.set_checked(value))
     }
 
     /// Creates another clip node with the value set here now, under `transport`.
@@ -809,7 +808,8 @@ impl<F: Float> StreamedClipHandle<F> {
     ///
     /// See [`StreamedClip`](crate::StreamedClip#examples).
     pub fn set(&mut self, value: ClipValue<F, Streamed>) -> Result<Generation, ClipError> {
-        self.set_read(value, Reading::DIRECT)
+        let value = self.check(value)?;
+        Ok(self.set_checked(value))
     }
 
     /// Checks `value` as [`set`](Self::set) does, and changes nothing yet. See
@@ -856,7 +856,7 @@ impl<F: Float> StreamedClipHandle<F> {
     }
 
     /// [`check`](Self::check) for a node that reads as `reading` says.
-    fn check_read(
+    pub(crate) fn check_read(
         &self,
         value: ClipValue<F, Streamed>,
         reading: Reading,
@@ -880,16 +880,6 @@ impl<F: Float> StreamedClipHandle<F> {
     #[cfg(feature = "fft")]
     pub(crate) fn built(&self) -> (Samples, StreamCapacity) {
         (self.source.frames, self.capacity)
-    }
-
-    /// [`set`](Self::set) for a node that reads as `reading` says.
-    pub(crate) fn set_read(
-        &mut self,
-        value: ClipValue<F, Streamed>,
-        reading: Reading,
-    ) -> Result<Generation, ClipError> {
-        let value = self.check_read(value, reading)?;
-        Ok(self.set_checked(value))
     }
 
     /// Returns the generation of the value the node last played, as [`ClipHandle::applied`] does.

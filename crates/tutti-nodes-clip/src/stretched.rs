@@ -2,7 +2,8 @@
 
 use crate::error::ClipError;
 use crate::handle::{
-    ClipHandle, ClipReadings, Reading, Shared, StreamedClipHandle, StreamedClipReadings,
+    CheckedClipValue, ClipHandle, ClipReadings, Reading, Shared, StreamedClipHandle,
+    StreamedClipReadings,
 };
 use crate::level::ClipFade;
 use crate::material::Memory;
@@ -88,6 +89,19 @@ where
             transients: self.transients,
         }
     }
+}
+
+/// A value that a stretched clip can play, from [`StretchedClipHandle::check`] or
+/// [`StretchedStreamedClipHandle::check`].
+///
+/// # Examples
+///
+/// See [`ClipHandle::check`].
+#[derive(Debug)]
+#[must_use = "a checked value does nothing until it is set"]
+pub struct CheckedStretchedClipValue<F: Float, A = ClipAudio<F>> {
+    value: StretchedClipValue<F, A>,
+    checked: CheckedClipValue<F, A>,
 }
 
 impl<F: Float> StretchedClipValue<F> {
@@ -498,10 +512,46 @@ impl<F: Float> StretchedClipHandle<F> {
     ///
     /// See the [type's example](StretchedClip#examples).
     pub fn set(&mut self, value: StretchedClipValue<F>) -> Result<Generation, ClipError> {
+        let value = self.check(value)?;
+        Ok(self.set_checked(value))
+    }
+
+    /// Checks `value` as [`set`](Self::set) does, and changes nothing yet, as [`ClipHandle::check`]
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClipError`] as [`set`](Self::set) does.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClipHandle::check`].
+    pub fn check(
+        &self,
+        value: StretchedClipValue<F>,
+    ) -> Result<CheckedStretchedClipValue<F>, ClipError> {
         let reading = reading(&self.settings, value.transients);
-        let generation = self.handle.set_read(value.clip.clone(), reading)?;
+        let checked = self.handle.check_read(value.clip.clone(), reading)?;
+        Ok(CheckedStretchedClipValue { value, checked })
+    }
+
+    /// Sets a value from [`check`](Self::check), as [`ClipHandle::set_checked`] does.
+    ///
+    /// # Panics
+    ///
+    /// If the value was checked by the handle of another node, and this one cannot play it as it
+    /// is: the channels or the sample rate, or the [settings](VocoderSettings) of the vocoder
+    /// are others.
+    #[track_caller]
+    pub fn set_checked(&mut self, value: CheckedStretchedClipValue<F>) -> Generation {
+        let CheckedStretchedClipValue { value, checked } = value;
+        assert!(
+            checked.reach() == reading(&self.settings, value.transients).reach,
+            "the value was checked for a clip with other settings of the vocoder"
+        );
+        let generation = self.handle.set_checked(checked);
         self.current = Some(value);
-        Ok(generation)
+        generation
     }
 
     /// Creates another stretched clip node with the value set here now, under `transport`.
@@ -737,10 +787,46 @@ impl<F: Float> StretchedStreamedClipHandle<F> {
     ///
     /// See [`StreamedClip`](crate::StreamedClip#examples).
     pub fn set(&mut self, value: StretchedClipValue<F, Streamed>) -> Result<Generation, ClipError> {
+        let value = self.check(value)?;
+        Ok(self.set_checked(value))
+    }
+
+    /// Checks `value` as [`set`](Self::set) does, and changes nothing yet, as
+    /// [`StreamedClipHandle::check`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClipError`] as [`set`](Self::set) does.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClipHandle::check`].
+    pub fn check(
+        &self,
+        value: StretchedClipValue<F, Streamed>,
+    ) -> Result<CheckedStretchedClipValue<F, Streamed>, ClipError> {
         let reading = reading(&self.settings, value.transients);
-        let generation = self.handle.set_read(value.clip.clone(), reading)?;
+        let checked = self.handle.check_read(value.clip.clone(), reading)?;
+        Ok(CheckedStretchedClipValue { value, checked })
+    }
+
+    /// Sets a value from [`check`](Self::check), as [`StreamedClipHandle::set_checked`] does.
+    ///
+    /// # Panics
+    ///
+    /// If the value was checked by the handle of another node, and this one cannot play it as it
+    /// is: the channels, the sample rate, the length of the source or the capacity, or the
+    /// [settings](VocoderSettings) of the vocoder are others.
+    #[track_caller]
+    pub fn set_checked(&mut self, value: CheckedStretchedClipValue<F, Streamed>) -> Generation {
+        let CheckedStretchedClipValue { value, checked } = value;
+        assert!(
+            checked.reach() == reading(&self.settings, value.transients).reach,
+            "the value was checked for a clip with other settings of the vocoder"
+        );
+        let generation = self.handle.set_checked(checked);
         self.current = Some(value);
-        Ok(generation)
+        generation
     }
 
     /// Replaces the list of cues, as [`StreamedClipHandle::set_cues`] does.

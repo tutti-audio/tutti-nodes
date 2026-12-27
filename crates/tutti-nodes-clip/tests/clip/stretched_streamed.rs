@@ -12,8 +12,8 @@ use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{
-    ClipAudio, ClipFeeder, StreamCapacity, StretchedClip, StretchedClipHandle, StretchedClipValue,
-    StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
+    ClipAudio, ClipError, ClipFeeder, StreamCapacity, StretchedClip, StretchedClipHandle,
+    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
 };
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Samples, Seconds};
@@ -233,4 +233,20 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
             "{late}: {largest} from {first}"
         );
     }
+}
+
+#[test]
+fn a_streamed_value_is_checked_first_and_set_later() {
+    let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.25);
+    let applied = streamed.rig.handle.applied();
+    let value = |rate| StretchedClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
+    let checked = streamed.rig.handle.check(value(2.0)).unwrap();
+    streamed.to(512);
+    let before = streamed.rig.handle.applied();
+    assert_ne!(before, applied);
+    let set = streamed.rig.handle.set_checked(checked);
+    streamed.to(1_024);
+    assert_eq!(streamed.rig.handle.applied(), set);
+    let too_fast = streamed.rig.handle.check(value(5.0));
+    assert!(matches!(too_fast, Err(ClipError::Speed { .. })));
 }
