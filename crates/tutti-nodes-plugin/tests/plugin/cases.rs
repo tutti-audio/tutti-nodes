@@ -29,7 +29,7 @@ use tutti_ump::sysex7;
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
-use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized};
+use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized, send_signal};
 
 /// The test plugin's scripts, as its `core::script` documents them.
 pub(crate) mod word {
@@ -133,7 +133,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     ];
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     #[cfg(target_os = "linux")]
-    let of_linux = cases![the_work_rests_once_the_server_ended];
+    let of_linux = cases![
+        the_work_rests_once_the_server_ended,
+        a_plugin_that_does_not_answer_holds_up_no_call
+    ];
     #[cfg(not(target_os = "linux"))]
     let of_linux: [(&str, Run); 0] = [];
     let in_a_server = cases![
@@ -1662,4 +1665,33 @@ fn a_reload_ends_the_held_notes(app: &App, hosting: Hosting) {
     assert_eq!(player.play(&[]), [60.0; BLOCK]);
     player.play(&[timed(0, note(note_off(60)))]);
     assert_eq!(player.play(&[]), [0.0; BLOCK]);
+}
+
+/// The work waits for a state of a plugin that hangs, and your thread waits for nothing.
+#[cfg(target_os = "linux")]
+fn a_plugin_that_does_not_answer_holds_up_no_call(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let plugin = app.make::<f32>(&case).plugin;
+    let process = app.server_process(plugin);
+    app.signal_server(plugin, "-STOP");
+    app.start_save(plugin);
+    std::thread::sleep(Duration::from_millis(200));
+    // A call that waits would do so for good: then the server is ended, so that the case fails.
+    let (done, is_done) = std::sync::mpsc::channel::<()>();
+    let watch = std::thread::spawn(move || {
+        if is_done.recv_timeout(Duration::from_secs(10)).is_err() {
+            send_signal(&process, "-KILL");
+        }
+    });
+    let started = std::time::Instant::now();
+    app.check_writable(plugin);
+    app.call_without_waiting(plugin);
+    app.drop_plugin(plugin);
+    let waited = started.elapsed();
+    done.send(()).expect("the watch waits");
+    watch.join().expect("the watch ends");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+    // The work still waits for the state: the server's end answers it, so that the queue closes.
+    app.kill_server(plugin);
 }

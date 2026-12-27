@@ -49,6 +49,8 @@ pub(crate) struct Main {
     server: Option<Server>,
     /// The servers of the plugins that have their own.
     servers: HashMap<usize, Server>,
+    /// Their processes.
+    server_processes: HashMap<usize, String>,
     folder: tempfile::TempDir,
     plugins: HashMap<usize, Box<dyn Loaded>>,
     states: HashMap<Format, State>,
@@ -71,6 +73,7 @@ pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
         program,
         server: None,
         servers: HashMap::new(),
+        server_processes: HashMap::new(),
         folder: tempfile::tempdir().expect("a folder"),
         plugins: HashMap::new(),
         states: HashMap::new(),
@@ -461,14 +464,68 @@ impl App {
     }
 
     /// Drops the `HostedPlugin`, whatever nodes it has.
+    pub(crate) fn check_writable(&self, plugin: usize) {
+        self.on_main(move |main| drop(main.plugin(plugin).check_writable()));
+    }
+
     pub(crate) fn drop_plugin(&self, plugin: usize) {
         self.on_main(move |main| drop(main.plugins.remove(&plugin).expect("a loaded plugin")));
     }
 
     /// Ends the server of a plugin that has its own.
+    /// Stops the process of the plugin's own server, as one that hangs, or lets it go on.
+    pub(crate) fn signal_server(&self, plugin: usize, signal: &'static str) {
+        send_signal(&self.server_process(plugin), signal);
+    }
+
+    /// The process of the plugin's own server.
+    pub(crate) fn server_process(&self, plugin: usize) -> String {
+        self.on_main(move |main| main.server_processes[&plugin].clone())
+    }
+
+    /// Asks for the plugin's state and does not wait for it.
+    pub(crate) fn start_save(&self, plugin: usize) {
+        self.on_main(move |main| drop(main.plugin(plugin).save()));
+    }
+
+    /// Makes the calls that answer at once, and a call whose answer nobody waits for.
+    pub(crate) fn call_without_waiting(&self, plugin: usize) {
+        self.on_main(move |main| {
+            let plugin = main.plugin(plugin);
+            drop(plugin.value_to_text(ParamId::new(0), normalized(0.5)));
+            drop(plugin.port_configs());
+            drop(plugin.activation());
+        });
+    }
+
     pub(crate) fn kill_server(&self, plugin: usize) {
         self.on_main(move |main| main.servers.get(&plugin).expect("its own server").kill());
     }
+}
+
+/// Signals a process from the calling thread, whatever the main thread waits for.
+pub(crate) fn send_signal(process: &str, signal: &str) {
+    let sent = std::process::Command::new("kill")
+        .args([signal, process])
+        .status();
+    assert!(sent.expect("kill runs").success());
+}
+
+/// The processes this one has started, where the system says: `/proc` does on Linux.
+fn child_processes() -> std::collections::HashSet<String> {
+    let Ok(threads) = std::fs::read_dir("/proc/self/task") else {
+        return Default::default();
+    };
+    let children = threads
+        .flatten()
+        .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok());
+    children
+        .flat_map(|list| {
+            list.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 pub(crate) fn normalized(value: f64) -> Normalized {
@@ -481,6 +538,7 @@ trait Loaded {
     fn controls(&self) -> PluginControls;
     fn losses(&self) -> PluginLosses;
     fn activation(&self) -> Activation;
+    fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
     fn try_next_event(&mut self) -> Option<PluginEvent>;
     fn save(&self) -> Reply<State>;
     fn restore(&self, state: &State) -> Reply<NewerWrites>;
@@ -530,6 +588,10 @@ macro_rules! loaded {
 
         fn losses(&self) -> PluginLosses {
             self.0.losses()
+        }
+
+        fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
+            self.0.check_writable()
         }
 
         fn activation(&self) -> Activation {
@@ -700,7 +762,12 @@ impl Main {
                 Server::spawn(program, timeouts).recv().expect("a server")
             };
             let server = if case.own_server {
-                self.servers.entry(id).or_insert_with(spawn)
+                let before = child_processes();
+                let server = self.servers.entry(id).or_insert_with(spawn);
+                if let Some(process) = child_processes().difference(&before).next() {
+                    self.server_processes.insert(id, process.clone());
+                }
+                server
             } else {
                 self.server.get_or_insert_with(spawn)
             };
