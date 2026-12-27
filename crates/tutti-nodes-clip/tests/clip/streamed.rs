@@ -1,6 +1,10 @@
 //! A clip over the pages of a source: with every page in it renders what a clip over memory
 //! renders, and its pages belong to the node.
 
+use crate::drive::{
+    Built, ClipFeeder, ClipValue, FeedError, Filled, StreamedClipHandle, StreamedNode, memory_clip,
+    streamed_clip,
+};
 use crate::rig::*;
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
@@ -11,13 +15,10 @@ use tutti_dsp_sample::{Direction, Loop, LoopMode, ReadRate, SampleLayout};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, PrepareError, RenderConfig};
-use tutti_nodes_clip::Generation;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use crate::drive::{
-    Built, ClipFeeder, ClipValue, FeedError, Filled, StreamedClipHandle, StreamedNode, memory_clip,
-    streamed_clip,
+use tutti_nodes_clip::{
+    ClipAudio, ClipError, ClipFade, ClipInterpolation, ClipMap, StreamCapacity,
 };
-use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipFade, ClipInterpolation, ClipMap, StreamCapacity};
 use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
 
@@ -557,7 +558,13 @@ fn a_source_or_a_value_the_node_cannot_play_is_refused_by_name() {
     };
     let mono = || MemorySource::new(ramps(100, 1));
     // Loaded audio at another rate is refused. A source at another rate is converted.
-    assert!(new(MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 100])), 64).is_ok());
+    assert!(
+        new(
+            MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 100])),
+            64
+        )
+        .is_ok()
+    );
     let (mut odd, _handle, _feeder) = new(mono(), 100).unwrap();
     let refused = NodeRig::prepare(&mut odd, RenderConfig::default()).unwrap_err();
     assert!(
@@ -859,8 +866,7 @@ fn a_clip_that_comes_while_it_plays_misses_nothing() {
     let layout = SampleLayout::new(Samples::new(480_000)).unwrap();
     let config = RenderConfig::default();
     let transport = Publisher::new(playing(0, 0.0));
-    let (mut memory, memory_handle) =
-        memory_clip(ChannelMap::STEREO, &transport, Built::Direct);
+    let (mut memory, memory_handle) = memory_clip(ChannelMap::STEREO, &transport, Built::Direct);
     let audio = ClipAudio::Float(Arc::clone(&take));
     let value = ClipValue::new(audio, layout, Beat::ZERO);
     memory_handle.set(value).unwrap();

@@ -273,7 +273,6 @@ impl ClipAudioOf {
 
 #[cfg(feature = "fft")]
 fn stretched(seed: u64, tones: &tutti_nodes_clip::ClipAudio<f32>) -> (f64, String) {
-    use tutti_graph_node::RenderConfig;
     use crate::drive::{Built, ClipValue, memory_clip};
     use tutti_nodes_clip::VocoderSettings;
 

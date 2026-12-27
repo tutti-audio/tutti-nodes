@@ -1,11 +1,11 @@
 //! Locate, then roll: what a clip reports, and what it plays once playback rolls. A [`Machine`]
 //! makes the transports, as an app's would. At 120 BPM a beat is 24 000 frames.
 
+use crate::drive::{Built, ClipValue, memory_clip};
 use crate::rig::*;
 use arc_lend::Publisher;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
-use crate::drive::{Built, ClipValue, memory_clip};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, Machine, Roll};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};

@@ -4,28 +4,27 @@
 
 #[cfg(feature = "fft")]
 use arc_lend::Collector;
-use std::num::NonZeroUsize;
+use std::sync::Arc;
 #[cfg(feature = "fft")]
 use tutti_graph_node::NodeKey;
-use std::sync::{Arc, Mutex};
 
-use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, InterleavedMut, SignalSpec};
+use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::SampleLayout;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, Readiness,
-    RenderConfig, WorkContext, WorkError,
+    WorkContext, WorkError,
 };
 use tutti_nodes_clip::tutti_nodes_stream::ClipSource;
-#[cfg(feature = "fft")]
-use tutti_nodes_clip::{Transients, VocoderSettings};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipFade, ClipInterpolation, ClipMap,
     ClipPitch, ClipSound, Generation, StreamCapacity, TransportSource,
 };
+#[cfg(feature = "fft")]
+use tutti_nodes_clip::{Transients, VocoderSettings};
+use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Notifier, Notifiers};
-use tutti_tempo::TempoMap;
-use tutti_timeline::{Locates, Transport};
-use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Losses, SampleRate, Samples};
+use tutti_timeline::Locates;
+use tutti_units::{Beat, BeatDuration, Frame, Gain, Losses, Samples};
 
 /// The audio of a value for a streamed clip: that of its source.
 #[derive(Clone, Copy, Debug)]
@@ -157,6 +156,7 @@ pub(crate) struct Readings {
     pub(crate) missing: Count,
     pub(crate) out_of_range: Count,
     pub(crate) other_rate: Count,
+    #[cfg_attr(not(feature = "fft"), allow(dead_code))]
     pub(crate) late_primings: Count,
 }
 
@@ -250,10 +250,6 @@ impl<A: Audio + Clone> ClipHandle<A> {
     pub(crate) fn places_refused(&self) -> usize {
         self.controls.losses().places_refused
     }
-
-    pub(crate) fn channels(&self) -> ChannelMap {
-        self.channels
-    }
 }
 
 /// A transport of nothing, to make a clip that has not been given a value yet.
@@ -301,8 +297,8 @@ pub(crate) fn memory_clip(
 struct Kept<S>(Arc<Mutex<S>>);
 
 impl<S> Kept<S> {
-    fn source(&self) -> std::sync::MutexGuard<'_, S> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn source(&self) -> impl std::ops::DerefMut<Target = S> + '_ {
+        self.0.lock()
     }
 }
 
@@ -344,7 +340,7 @@ impl Node<f32> for StreamedNode {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let prepared = self.clip.prepare(cx)?;
-        *self.work.lock().unwrap() = Node::<f32>::take_work(&mut self.clip);
+        *self.work.lock() = Node::<f32>::take_work(&mut self.clip);
         Ok(prepared)
     }
 
@@ -383,7 +379,7 @@ pub(crate) struct ClipFeeder {
 
 impl ClipFeeder {
     pub(crate) fn fill(&mut self) -> Result<Filled, FeedError> {
-        let mut work = self.work.lock().unwrap();
+        let mut work = self.work.lock();
         let work = work.as_mut().expect("a node that has been prepared");
         let mut cx = WorkContext::new(self.rendered, &self.notifier);
         let failed = self.controls.fault().is_some();
@@ -400,7 +396,7 @@ impl ClipFeeder {
 
     /// Whether the work asks to be run at once.
     pub(crate) fn is_due(&mut self) -> bool {
-        let mut work = self.work.lock().unwrap();
+        let mut work = self.work.lock();
         let work = work.as_mut().expect("a node that has been prepared");
         let mut cx = WorkContext::new(self.rendered, &self.notifier);
         matches!(work.due(&mut cx), Due::Now { .. })
@@ -437,11 +433,10 @@ where
     S::Error: Send + Sync,
 {
     let kept = Arc::new(Mutex::new(source));
-    let sound = ClipSound::streamed(move || {
-        Ok::<_, std::convert::Infallible>(Kept(Arc::clone(&kept)))
-    })
-    .unwrap_or_else(|never| match never {})
-    .with_capacity(capacity);
+    let sound =
+        ClipSound::streamed(move || Ok::<_, std::convert::Infallible>(Kept(Arc::clone(&kept))))
+            .unwrap_or_else(|never| match never {})
+            .with_capacity(capacity);
     assert_eq!(
         sound.channels().channels(),
         channels.channels(),

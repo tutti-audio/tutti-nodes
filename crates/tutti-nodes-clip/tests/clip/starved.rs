@@ -1,6 +1,7 @@
 //! A streamed clip that does not have what it plays: pages not loaded in time, a source that
 //! fails, and the forks and notices that go with it.
 
+use crate::drive::{ClipValue, FeedError, Filled, Streamed};
 use crate::rig::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
@@ -9,10 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::{Direction, SampleLayout};
-use tutti_graph_node::RenderConfig;
+use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use crate::drive::{ClipValue, FeedError, Filled, Streamed};
-use tutti_nodes_clip::{ClipError, StreamCapacity};
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -30,18 +29,13 @@ pub(crate) fn whole(frames: usize) -> ClipValue<Streamed> {
 /// A mono streamed clip of the ramp of [`LONG`] frames from beat 0, under `at`, set.
 fn clip_of_ramp(at: Transport) -> Streaming {
     let source = MemorySource::new(ramps(LONG, 1));
-    let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), at);
+    let streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), at);
     streamed.handle.set(whole(LONG)).unwrap();
     streamed
 }
 
 /// Renders blocks of 64 frames up to `until`, the feeder run before each where `fed`.
-pub(crate) fn run(
-    out: &mut Rendering,
-    streamed: &mut Streaming,
-    until: usize,
-    fed: bool,
-) {
+pub(crate) fn run(out: &mut Rendering, streamed: &mut Streaming, until: usize, fed: bool) {
     while out.frame() < until {
         if fed {
             load(&mut streamed.feeder);
@@ -216,7 +210,11 @@ fn sets_before_the_first_block_wait_for_it() {
     assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
     // It plays the last value.
     run(&mut out, &mut streamed, 4_096, true);
-    on_time(&out.out[0], 256..4_096, 0_usize.wrapping_sub((sets - 1) * 5_000));
+    on_time(
+        &out.out[0],
+        256..4_096,
+        0_usize.wrapping_sub((sets - 1) * 5_000),
+    );
 }
 
 /// A seek queued for a frame and published ahead of it is loaded ahead, so a render that fills

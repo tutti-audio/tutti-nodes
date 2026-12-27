@@ -5,7 +5,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
-use tutti_buffers::{AudioBuf, BufferError, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
+use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire, WorkQueue};
 use tutti_graph_node::{
     AudioInput, BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor,
@@ -48,7 +48,7 @@ struct Switch {
 struct Switched(MemorySource, Arc<Switch>);
 
 #[derive(Debug)]
-struct Broken(Option<BufferError>);
+struct Broken;
 
 impl std::fmt::Display for Broken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -74,18 +74,18 @@ impl ClipSource<f32> for Switched {
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), Broken> {
-        ClipSource::<f32>::seek(&mut self.0, frame).map_err(|error| Broken(Some(error)))
+        ClipSource::<f32>::seek(&mut self.0, frame).map_err(|_| Broken)
     }
 
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
         if self.1.broken.load(SeqCst) {
-            return Err(Broken(None));
+            return Err(Broken);
         }
         let slow = self.1.slow.load(SeqCst);
         if slow > 0 {
             std::thread::sleep(Duration::from_millis(slow as u64));
         }
-        self.0.read(out).map_err(|error| Broken(Some(error)))
+        self.0.read(out).map_err(|_| Broken)
     }
 }
 
@@ -182,10 +182,9 @@ impl App {
 
     fn block(&mut self) {
         let out = &mut self.out;
-        self.renderer
-            .render(Samples::new(BLOCK), |_, _, planes| {
-                out.extend_from_slice(planes.plane(0));
-            });
+        self.renderer.render(Samples::new(BLOCK), |_, _, planes| {
+            out.extend_from_slice(planes.plane(0));
+        });
     }
 
     /// Serves and renders `blocks` blocks.
@@ -342,14 +341,21 @@ fn it_follows_a_hosts_transport() {
     block(&mut app, true, 8.0);
     // What played fades out over 64 frames, and nothing of the new place is there.
     let jumped = &app.out[app.out.len() - BLOCK..];
-    assert!(jumped[64..].iter().all(|x| *x == 0.0), "{:?}", &jumped[64..80]);
+    assert!(
+        jumped[64..].iter().all(|x| *x == 0.0),
+        "{:?}",
+        &jumped[64..80]
+    );
     for n in 1..4 {
         block(&mut app, true, 8.0 + n as f64 * a_block);
     }
     app.last_block_is(8 * BEAT + 3 * BLOCK);
     assert!(controls.is_ready(), "after the jump");
     let starved = controls.losses().starved;
-    assert!(starved.get() > 0 && starved.get() <= 2 * BLOCK, "{starved:?}");
+    assert!(
+        starved.get() > 0 && starved.get() <= 2 * BLOCK,
+        "{starved:?}"
+    );
 
     // Stopped and moved: ready once read, and a play from there loses nothing.
     block(&mut app, false, 4.0);
@@ -370,9 +376,7 @@ fn stopped_a_value_that_is_set_is_read_at_once() {
         .unwrap()
         .with_region(Samples::new(100_000)..Samples::new(LONG))
         .unwrap();
-    controls
-        .set(controls.config().with_layout(layout))
-        .unwrap();
+    controls.set(controls.config().with_layout(layout)).unwrap();
     assert!(!controls.is_ready(), "set");
     app.run(2);
     assert!(controls.is_ready(), "read");
@@ -394,7 +398,11 @@ fn a_source_that_fails_is_reported_once_and_retried() {
     assert_eq!(fault.name(), Some("take.wav"));
     assert_eq!(app.reports.len(), 1, "{:?}", app.reports);
     assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
-    assert!(app.reports[0].1.starts_with("take.wav: "), "{:?}", app.reports);
+    assert!(
+        app.reports[0].1.starts_with("take.wav: "),
+        "{:?}",
+        app.reports
+    );
     assert!(controls.is_ready(), "nothing to wait for");
 
     // Still broken: it fails again, and says so again.
@@ -517,7 +525,11 @@ fn set_refuses_what_needs_a_new_node() {
     );
     #[cfg(feature = "fft")]
     assert_eq!(
-        controls.check(&config.clone().with_pitch(ClipPitch::Kept(Default::default()))),
+        controls.check(
+            &config
+                .clone()
+                .with_pitch(ClipPitch::Kept(Default::default()))
+        ),
         Err(ClipError::NeedsNewNode)
     );
     let _ = (ClipPitch::default(), config);
@@ -555,7 +567,9 @@ fn beside_a_slow_source_a_clip_loses_nothing() {
     let start = std::time::Instant::now();
     for n in 0..300 {
         app.block();
-        std::thread::sleep((start + block * (n + 1)).saturating_duration_since(std::time::Instant::now()));
+        std::thread::sleep(
+            (start + block * (n + 1)).saturating_duration_since(std::time::Instant::now()),
+        );
     }
     assert_eq!(healthy.losses().starved, Samples::ZERO);
     assert!(slow.losses().starved.get() > 0, "the slow one kept up");

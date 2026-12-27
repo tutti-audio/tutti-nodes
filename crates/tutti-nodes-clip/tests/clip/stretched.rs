@@ -1,14 +1,13 @@
 //! A stretched clip: what it plays at a speed, when it is ready, and what each change costs. At
 //! 120 BPM a beat is 24 000 frames.
 
+use crate::drive::{Built, ClipHandle, ClipValue, Keyed, memory_clip};
 use crate::rig::*;
 use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_window::CosineWindow;
-use tutti_graph_node::RenderConfig;
-use crate::drive::{Built, ClipHandle, ClipValue, Keyed, memory_clip};
 use tutti_nodes_clip::tutti_dsp_stft::{
     ColaGeometry, HopSize, StftGeometry, Transients, WindowLength,
 };
@@ -32,7 +31,7 @@ fn rig_of(at: Transport, settings: VocoderSettings, offset: u32) -> Stretched {
 }
 
 fn rig(at: Transport, value: ClipValue) -> Stretched {
-    let mut rig = rig_of(at, settings(), 1);
+    let rig = rig_of(at, settings(), 1);
     rig.handle.set(value).unwrap();
     rig
 }
@@ -794,7 +793,7 @@ fn a_clip_moved_inside_a_drag_is_read_from_its_new_place_at_once() {
 /// A speed under a quarter or over four is refused, as is a hop over a quarter of its window.
 #[test]
 fn what_the_vocoder_cannot_follow_is_refused() {
-    let mut rig = rig_of(stopped(0.0), settings(), 0);
+    let rig = rig_of(stopped(0.0), settings(), 0);
     // A source is at the session's rate, so that a unit step is its own pitch.
     let other = ClipAudio::Float(Arc::new(tutti_buffers::AudioBuf::from_mono(
         SampleRate::HZ_44100,

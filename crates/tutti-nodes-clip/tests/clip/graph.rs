@@ -1,14 +1,12 @@
 //! The node in a graph: a change of latency, a removal, and idling.
 
+use crate::drive::{Built, memory_clip};
 use crate::rig::*;
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{
-    Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
-};
-use crate::drive::{Built, memory_clip};
+use tutti_graph_node::{Declaration, Io, Node, PrepareContext, PrepareError, Processor};
 use tutti_units::{Latency, Samples};
 
 const BLOCK: usize = 512;
@@ -191,9 +189,7 @@ mod stretched {
     }
 
     /// A graph with a stretched clip of `signal` from [`START`], at speed 1.
-    fn stretched(
-        signal: fn(usize) -> f64,
-    ) -> (Playing, ClipHandle) {
+    fn stretched(signal: fn(usize) -> f64) -> (Playing, ClipHandle) {
         let transport = Publisher::new(playing(0, 0.0));
         let (node, handle) = memory_clip(
             ChannelMap::MONO,

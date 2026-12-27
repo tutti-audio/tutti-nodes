@@ -1,14 +1,14 @@
 //! Locate, then roll, for a streamed clip: what it reports prepared, and what it plays then. A
 //! [`Machine`] makes the transports. At 120 BPM a beat is 24 000 frames.
 
+use crate::drive::ClipValue;
 use crate::rig::*;
 use crate::starved::{on_time, run, whole};
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use crate::drive::ClipValue;
 use tutti_nodes_clip::StreamCapacity;
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_timeline::{At, Command, Locates, Machine};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -17,7 +17,7 @@ fn at_the_head(capacity: StreamCapacity) -> (Streaming, Machine) {
     let machine = Machine::new(stopped(0.0));
     let source = MemorySource::new(ramps(LONG, 1));
     let transport = machine.transport().clone();
-    let mut streamed = streaming_with(ChannelMap::MONO, source, capacity, transport);
+    let streamed = streaming_with(ChannelMap::MONO, source, capacity, transport);
     streamed.handle.set(whole(LONG)).unwrap();
     (streamed, machine)
 }

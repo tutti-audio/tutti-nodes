@@ -1,10 +1,9 @@
 //! Every change in what plays is joined: the frames after it are the old side, run on, fading,
 //! and the new side taking what it leaves.
 
+use crate::drive::{Built, memory_clip};
 use crate::rig::*;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::RenderConfig;
-use crate::drive::{Built, memory_clip};
 use tutti_nodes_clip::{Clip, ClipAudio};
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap};
 use tutti_units::{BeatDuration, Frame, Seconds};

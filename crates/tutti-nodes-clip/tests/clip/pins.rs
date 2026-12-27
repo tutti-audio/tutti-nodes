@@ -1,13 +1,12 @@
 //! The pages a feeder keeps for the places a transport can jump to.
 
+use crate::drive::{Built, ClipValue, Filled, streamed_clip};
 use crate::rig::*;
 use crate::starved::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use crate::drive::{ClipValue, Built, Filled, streamed_clip};
 use tutti_nodes_clip::{ClipError, StreamCapacity};
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
@@ -353,7 +352,11 @@ fn each_cue_has_room_for_its_margin() {
     load(&mut streamed.feeder);
     assert_eq!(streamed.handle.places_refused(), 0);
     // Four or five pages a cue, besides what is about to sound.
-    assert!(streamed.feeder.buffers() >= 6 * 4, "{}", streamed.feeder.buffers());
+    assert!(
+        streamed.feeder.buffers() >= 6 * 4,
+        "{}",
+        streamed.feeder.buffers()
+    );
 }
 
 /// The page buffers [`StreamCapacity`] states for a default clip of a stereo source: what is about
@@ -410,4 +413,3 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
     assert!((alone.0 + 12..=alone.0 + 16).contains(&cued.0), "{cued:?}");
     assert!(cued.1 <= 47, "{cued:?}");
 }
-

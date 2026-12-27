@@ -1,6 +1,7 @@
 //! A clip node driven block by block, the transports and audio it is given, and the figures the
 //! tests expect.
 
+use crate::drive::{Built, ClipHandle, ClipValue, memory_clip};
 use arc_lend::Publisher;
 use assert_no_alloc::assert_no_alloc;
 use std::sync::Arc;
@@ -10,7 +11,6 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_clip::ClipAudio;
-use crate::drive::{Built, ClipHandle, ClipValue, memory_clip};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{
     At, Command, LoopRegion, Machine, Playback, SecondsPerBeat, Segment, StopMode, TimeMap,
@@ -257,7 +257,7 @@ impl Rig<f32> {
 
     /// A mono rig playing `value` under `at`.
     pub(crate) fn mono(at: Transport, value: ClipValue) -> Self {
-        let mut rig = Self::new(ChannelMap::MONO, at);
+        let rig = Self::new(ChannelMap::MONO, at);
         rig.handle.set(value).unwrap();
         rig
     }

@@ -1,8 +1,8 @@
 //! A value that is checked first and set later.
 
+use crate::drive::{Built, ClipValue, Streamed, StreamedClipHandle, streamed_clip};
 use crate::rig::*;
 use arc_lend::Publisher;
-use crate::drive::{Built, ClipValue, Streamed, StreamedClipHandle, streamed_clip};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::{ReadRate, SampleLayout};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
@@ -18,7 +18,7 @@ fn streamed(frames: usize, max_speed: f64) -> StreamedClipHandle {
     };
     let (_node, handle, _feeder) = streamed_clip(
         ChannelMap::MONO,
-        &Publisher::new(stopped(0.0)),
+        Publisher::new(stopped(0.0)),
         MemorySource::new(ramps(frames, 1)),
         capacity,
         Built::Direct,

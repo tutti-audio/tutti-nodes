@@ -2,21 +2,19 @@
 //! over memory renders, and it asks for the pages its vocoder reads. At 120 BPM a beat is 24 000
 //! frames.
 
+use crate::drive::{
+    Built, ClipFeeder, ClipHandle, ClipValue, StreamedClipHandle, memory_clip, streamed_clip,
+};
 use crate::rig::*;
 use crate::streamed::{capacity, load};
 use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_graph_node::RenderConfig;
-use crate::drive::{
-    Built, ClipFeeder, ClipHandle, ClipValue, StreamedClipHandle, memory_clip, streamed_clip,
-};
-use tutti_nodes_clip::tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, WindowLength};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
 use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity, VocoderSettings};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
-use tutti_units::{Beat, SampleRate, Samples, Seconds};
+use tutti_units::{Beat, Samples, Seconds};
 
 const FRAMES: usize = 120_000;
 
@@ -96,10 +94,9 @@ impl Streaming {
 
 fn memory(at: Transport, rate: f64, start: f64) -> Rig<f32, ClipHandle> {
     let transport = Publisher::new(at);
-    let (mut node, handle) =
-        memory_clip(ChannelMap::STEREO, &transport, Built::Kept(settings()));
-    let value = ClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start))
-        .with_map(speed(rate));
+    let (mut node, handle) = memory_clip(ChannelMap::STEREO, &transport, Built::Kept(settings()));
+    let value =
+        ClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start)).with_map(speed(rate));
     handle.set(value).unwrap();
     Rig::over(&mut node, handle, transport)
 }
@@ -258,4 +255,3 @@ fn a_streamed_fork_plays_the_value_that_is_set() {
     second.to(4_096);
     same(&first.rig.out, &second.rig.out);
 }
-

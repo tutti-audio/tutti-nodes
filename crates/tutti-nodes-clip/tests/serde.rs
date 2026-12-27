@@ -37,13 +37,19 @@ fn the_parts_of_a_clips_placement_save_by_name_and_read_back() {
     assert_eq!(serde_json::to_string(&parts).unwrap(), json);
     type Parts = (SampleLayout, ClipMap, ClipPitch, ClipFade, ClipFade);
     let read: Parts = serde_json::from_str(json).unwrap();
-    assert_eq!((read.0, read.2, read.3, read.4), (parts.0, parts.2, parts.3, parts.4));
+    assert_eq!(
+        (read.0, read.2, read.3, read.4),
+        (parts.0, parts.2, parts.3, parts.4)
+    );
     match read.1 {
         ClipMap::Seconds(read) => assert_eq!(*read, map),
         ClipMap::Beats(read) => panic!("read a map on beats: {read:?}"),
     }
     // A region past the end of the audio, and a map whose source time does not rise.
-    for (from, to) in [(r#""end":8"#, r#""end":9"#), (r#""slope":2.0"#, r#""slope":0.0"#)] {
+    for (from, to) in [
+        (r#""end":8"#, r#""end":9"#),
+        (r#""slope":2.0"#, r#""slope":0.0"#),
+    ] {
         let bad = json.replacen(from, to, 1);
         assert_ne!(bad, json);
         assert!(serde_json::from_str::<Parts>(&bad).is_err(), "{bad}");

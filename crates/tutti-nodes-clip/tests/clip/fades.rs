@@ -1,9 +1,9 @@
 //! Gain and fades: each frame is its sample times the factor of its place in the clip. At
 //! 120 BPM a beat is 24 000 frames, and 0.1 s of fade is 4 800.
 
+use crate::drive::ClipValue;
 use crate::rig::*;
 use tutti_nodes_clip::tutti_dsp_interpolation::{Exponent, Law};
-use crate::drive::ClipValue;
 use tutti_nodes_clip::{CLIP_FADE, ClipAudio, ClipError, ClipFade};
 use tutti_units::{BeatDuration, Gain, Seconds};
 
