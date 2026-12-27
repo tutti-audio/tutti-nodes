@@ -617,3 +617,22 @@ fn a_removed_clip_holds_nothing_and_reads_ready() {
         assert!(controls.is_ready(), "{mode:?}");
     }
 }
+
+/// A clip that has failed is not ready for a config it has been given and does not play yet: it
+/// is ready once it runs it.
+#[test]
+fn a_failed_clip_is_not_ready_before_it_runs_what_was_set() {
+    let (mut app, mut transport, controls, switch) = app();
+    switch.broken.store(true, SeqCst);
+    app.send(&mut transport, play());
+    app.run(4);
+    assert!(controls.fault().is_some());
+    assert!(controls.is_ready(), "nothing to wait for");
+    let gain = tutti_units::Gain::new(0.5);
+    let generation = controls.set(controls.config().with_gain(gain)).unwrap();
+    assert!(!controls.running().generation.has_reached(generation));
+    assert!(!controls.is_ready(), "set, not run");
+    app.run(2);
+    assert!(controls.running().generation.has_reached(generation));
+    assert!(controls.is_ready(), "run");
+}

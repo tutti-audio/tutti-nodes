@@ -112,10 +112,6 @@ impl<F: ClipFloat> Controls<F> {
         if is_removed || self.stream.is_gone() {
             return true;
         }
-        // A clip that has failed has nothing left to wait for.
-        if self.stream.is_failed() && !self.stream.is_retrying() {
-            return true;
-        }
         if !self
             .values
             .running()
@@ -123,6 +119,10 @@ impl<F: ClipFloat> Controls<F> {
             .has_reached(self.values.generation())
         {
             return false;
+        }
+        // A clip that has failed has nothing left to wait for.
+        if self.stream.is_failed() && !self.stream.is_retrying() {
+            return true;
         }
         self.prepared.get() == self.transport.locates().get().wrapping_add(1)
     }
