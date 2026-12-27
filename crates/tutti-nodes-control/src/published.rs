@@ -514,7 +514,9 @@ impl SyncedTransport {
             is_unread,
         } = self;
         reading.read(block.start, |transport, new| {
-            let is_new = new || std::mem::take(is_unread);
+            // Taken also when `new`, so that one value is not new twice.
+            let was_unread = std::mem::take(is_unread);
+            let is_new = new || was_unread;
             if transport.sample_rate() != *rate {
                 if new {
                     losses.add(Losses::refused(1));

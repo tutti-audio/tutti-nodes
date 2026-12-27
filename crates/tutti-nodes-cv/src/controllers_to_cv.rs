@@ -258,8 +258,8 @@ fn bends(changes: &Changes, channel: MidiChannel) -> bool {
 }
 
 /// The value `signal` takes from the last message, of `channel`, `None` if the message did not
-/// move it or it is the pitch bend ([`bends`]).
-fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
+/// move it or it is the pitch bend ([`bends`]). `current` is the channel the output's value is of.
+fn moved(signal: Signal, voice: &Voice, channel: MidiChannel, current: MidiChannel) -> Option<f64> {
     let changes = voice.changes();
     let told = changes.general_midi.universal.base;
     let moved = match signal {
@@ -277,10 +277,35 @@ fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
         | Signal::NoteController(_)
         | Signal::NoteAssignable(_) => false,
     };
-    if !moved && !changes.reset.contains(channel) {
-        return None;
+    if moved || (changes.reset.contains(channel) && has_value(signal, voice.channel(channel))) {
+        return acting(signal, voice, channel);
     }
-    kept(signal, voice.channel(channel)).or_else(|| match signal {
+    // A cleared channel has no value of a controller: the output that showed one of it is as new.
+    (changes.reset.contains(channel) && channel == current).then_some(0.0)
+}
+
+/// Whether `signal` has a value in `settings` without a message that sends it: a default of its
+/// own, or a controller the channel has received. A new output is 0, and the start its settings
+/// hold for a controller nobody sent is not to move it.
+fn has_value(signal: Signal, settings: &ChannelSettings) -> bool {
+    match signal {
+        Signal::Controller(number) => {
+            kept(signal, settings).is_some()
+                || [Some(number), number.lsb()]
+                    .into_iter()
+                    .flatten()
+                    .any(|number| settings.last_received(number).is_some())
+        }
+        _ => true,
+    }
+}
+
+/// The value `signal` has in `channel` as its settings act, `None` for a signal that is not a
+/// channel's setting or is the pitch bend ([`bends`]).
+fn acting(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
+    // A controller that Controller Destination Setting routes reads its start (General MIDI 2
+    // section 4.6.2).
+    kept(signal, &voice.acting_channel(channel)).or_else(|| match signal {
         Signal::Controller(number) => Some(fraction(voice.acting_controller(channel, number))),
         _ => None,
     })
@@ -292,7 +317,7 @@ struct Output {
     signal: Signal,
     port: AudioOutput,
     value: f64,
-    /// The channel a [`Signal::PitchBend`] is of: the last that moved it.
+    /// The channel the value is of: the last that moved it.
     channel: MidiChannel,
     /// Whether it is zero in every frame of the block so far.
     zero: bool,
@@ -308,11 +333,22 @@ impl Output {
                     if bends(&voice.changes(), channel) {
                         self.channel = channel;
                     }
-                } else if let Some(value) = moved(self.signal, voice, channel) {
+                } else if let Some(value) = moved(self.signal, voice, channel, self.channel) {
+                    self.channel = channel;
                     self.value = value;
                 }
             }
-            Heard::Universal => {}
+            // Routing a controller, or the routing leaving it, moves what it acts at.
+            Heard::Universal => {
+                let routes = voice.changes().general_midi.universal.routes;
+                if matches!(self.signal, Signal::Controller(_))
+                    && routes.contains(self.channel)
+                    && has_value(self.signal, voice.channel(self.channel))
+                    && let Some(value) = acting(self.signal, voice, self.channel)
+                {
+                    self.value = value;
+                }
+            }
             Heard::SystemMessage | Heard::PowerUp => {
                 self.channel = start;
                 self.value = initial(self.signal, voice.channel(start));
@@ -321,6 +357,14 @@ impl Output {
         // Read after any message: the Master Tuning and a channel's role move it too.
         if self.signal == Signal::PitchBend {
             self.value = voice.channel_bend(self.channel) / 12.0;
+        }
+    }
+
+    /// Takes the value of what a silent input lifted, such as the damper, in the output's
+    /// channel.
+    fn silenced(&mut self, voice: &Voice) {
+        if let Some(value) = moved(self.signal, voice, self.channel, self.channel) {
+            self.value = value;
         }
     }
 
@@ -420,7 +464,11 @@ impl<F: Float> Processor<F> for ControllersToCvProcessor {
         let mut at = 0;
         while at < frames.get() {
             let frame = first + at as u64;
-            self.voice.on_timeout(frame);
+            if self.voice.on_timeout(frame) {
+                for output in &mut self.outputs {
+                    output.silenced(&self.voice);
+                }
+            }
             let (voice, outputs, start) = (&mut self.voice, &mut self.outputs, self.channel);
             let mut end = events_at(io, self.events, at, |ump| {
                 let heard = voice.hear(ump, frame, |_, expression| {

@@ -107,7 +107,7 @@ impl Kind {
     ];
 
     /// The kind of `message`, or `None` for one that has no Group.
-    fn of(message: &Message) -> Option<Self> {
+    fn from_message(message: &Message) -> Option<Self> {
         use channel_voice::Message as One;
         Some(match message {
             Message::Midi1ChannelVoice(_, voice) => match voice {
@@ -198,7 +198,7 @@ impl NoteMap for Pass {
     }
 
     fn keeps(&self, message: &Message) -> bool {
-        let Some(kind) = Kind::of(message) else {
+        let Some(kind) = Kind::from_message(message) else {
             return true;
         };
         match message {

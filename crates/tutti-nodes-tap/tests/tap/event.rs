@@ -6,14 +6,20 @@ use std::pin::pin;
 use std::task::{Context, Waker};
 use tutti_events::Timed;
 use tutti_graph_node::testing::prepare_alone;
+use tutti_nodes_contract::midi::{first_address, midi1_ump};
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
 use tutti_rt_notify::Notifiers;
 use tutti_ump::Ump;
+use tutti_ump::midi1::U7;
+use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_units::{Frame, Losses, Samples};
 
 /// A MIDI 1.0 note on of `note`, distinct for each note.
 fn note_on(note: u32) -> Ump {
-    Ump::masked([0x2090_0040 | (note << 8), 0, 0, 0])
+    let note = u8::try_from(note).ok().and_then(NoteNumber::new);
+    let velocity = U7::new(64).expect("seven bits");
+    let message = channel_voice::Message::note_on(note.expect("a note number"), velocity);
+    midi1_ump(first_address(), message)
 }
 
 fn drain(reader: &mut EventTapReader) -> Vec<TapEvent> {

@@ -12,7 +12,7 @@ use tutti_ump::Group;
 use tutti_units::{Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
-use crate::stepped::{releases, write};
+use crate::stepped::{final_call_rate, write};
 use tutti_nodes_control::{SyncedTransport, TransportSource};
 use tutti_param::Controls;
 use tutti_timeline::Transport;
@@ -191,7 +191,7 @@ impl<F: Float> Node<F> for MtcOut {
             .unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
         let output = ports.event_output(RelativeRate::new(rate));
-        ports.set_final_call(releases(tutti_midi_effects::MtcOut::max_releases()));
+        ports.set_final_call(final_call_rate(tutti_midi_effects::MtcOut::max_releases()));
         let processor = MtcOutProcessor {
             output,
             effect: tutti_midi_effects::MtcOut::new(self.group, self.origin),

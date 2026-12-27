@@ -7,7 +7,7 @@
 //! given `output_does_not_depend_on_the_cut`, and the plain inlet is. The event inlet's ring is
 //! filled with events at frames of the graph, which its checks of events read.
 
-use crate::support::{RATE, config};
+use crate::support::{RATE, config, note_on};
 use tutti_buffers::{ChannelMap, Float, Interleaved};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::{
@@ -17,7 +17,6 @@ use tutti_nodes_contract::{
     writes_every_output_sample,
 };
 use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet};
-use tutti_ump::Ump;
 use tutti_units::{Frame, Samples};
 
 const SHAPE: Shape = Shape {
@@ -120,9 +119,8 @@ fn the_following_inlet_plays_the_same_stream_at_both_widths() {
 fn filled_events<F: Float>(from: u64) -> Instance<F> {
     let (node, mut writer) = EventInlet::new(64);
     for n in 0..16 {
-        let note = Ump::from_words(&[0x2090_0040 | (n << 8)]).unwrap();
         writer
-            .push(Frame::new(from + 3 + 37 * u64::from(n)), note)
+            .push(Frame::new(from + 3 + 37 * u64::from(n)), note_on(n))
             .unwrap();
     }
     Instance::new(node)

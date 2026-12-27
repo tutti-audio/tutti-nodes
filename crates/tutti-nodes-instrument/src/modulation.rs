@@ -7,9 +7,6 @@ use tutti_units::{Amplitude, Bipolar, Cents, Normalized, RoundFrom, Semitones};
 use tutti_voice_allocation::VoiceAllocator;
 use tutti_voice_allocation::tutti_mpe::Layout;
 
-/// The Modulation Wheel's controller number.
-const MODULATION_WHEEL: u8 = 1;
-
 /// The Sound Controllers of a note's channel, CC 71 to 78 (General MIDI 2 sections 3.3.11 to
 /// 3.3.18, RP-021).
 ///
@@ -17,9 +14,9 @@ const MODULATION_WHEEL: u8 = 1;
 /// at
 /// 127. What each changes, and by how much, is up to the voice.
 ///
-/// A controller that Controller Destination Setting routes reads 0 here, since it does only what
-/// that message says (section 4.6.2). So does every one on a Rhythm Channel that does not respond
-/// to them.
+/// A controller that Controller Destination Setting routes reads 0 here, its start, since it does
+/// only what that message says (section 4.6.2). So does every one on a Rhythm Channel that does
+/// not respond to them.
 ///
 /// General MIDI 2 system messages and System Reset return them to 0. Reset All Controllers leaves
 /// them (RP-015: "Do NOT reset Sound Controllers (#70-#79)").
@@ -100,11 +97,6 @@ pub struct Modulation {
     ///
     /// A voice whose own sound already follows the wheel adds this one.
     pub routed_lfo_pitch: Cents,
-    /// The Control Change that Controller Destination Setting routes.
-    ///
-    /// A voice whose own sound reads controllers uses it to end what that one had moved before
-    /// (section 4.6.2).
-    pub routed: Option<ControllerNumber>,
 }
 
 impl Default for Modulation {
@@ -118,7 +110,6 @@ impl Default for Modulation {
             lfo_amplitude: Normalized::MIN,
             sound: SoundControllers::default(),
             routed_lfo_pitch: Cents::new(0.0),
-            routed: None,
         }
     }
 }
@@ -126,26 +117,18 @@ impl Default for Modulation {
 impl Modulation {
     /// What `channel` does to its notes now.
     pub(crate) fn from_channel(allocator: &VoiceAllocator, channel: MidiChannel) -> Self {
-        let state = allocator.channel(channel);
+        // A routed controller reads its start here: the wheel and the Sound Controllers then
+        // move nothing of their own.
+        let state = allocator.acting_channel(channel);
         let routing = allocator.controller_destinations(channel);
-        let routed = routing.control_change;
-        let mut wheel = 0.0;
-        if routed.is_none_or(|to| to.controller.get() != MODULATION_WHEEL) {
-            wheel = modulation_depth(state.modulation(), state.modulation_depth_range()).get();
-        }
+        let wheel = modulation_depth(state.modulation(), state.modulation_depth_range()).get();
         // Polyphonic Key Pressure is a note's own, and no part of its channel's.
         let routed_to = routing.modulation(
             Normalized::round_from(state.pressure()),
             Normalized::MIN,
             None,
         );
-        let routed_controller = routed.map(|to| to.controller.get());
-        let sound = |controller: ControllerNumber| {
-            state
-                .sound_controller(controller)
-                .filter(|_| routed_controller != Some(controller.get()))
-                .unwrap_or_default()
-        };
+        let sound = |controller| state.sound_controller(controller).unwrap_or_default();
         // In an MPE zone each note carries its Control Change 74, as its own third dimension.
         let zoned = allocator
             .layout()
@@ -173,7 +156,6 @@ impl Modulation {
             lfo_filter: routed_to.lfo_filter,
             lfo_amplitude: routed_to.lfo_amplitude,
             routed_lfo_pitch: routed_to.lfo_pitch,
-            routed: routed_controller.and_then(ControllerNumber::new),
         }
     }
 }

@@ -8,7 +8,7 @@ use tutti_general_midi::receiver::{Config, GeneralMidi, InitializedMode, Level2,
 use tutti_midi_effects::tutti_timeline::Transport;
 use tutti_midi_effects::{Capacity, ClipPlayer, ClipTimeline, Count};
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_midi1::{MidiChannel, U7, U14, channel_voice};
+use tutti_midi1::{MidiChannel, U7, U14, channel_voice, system};
 use tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Frame, Losses, Semitones};
@@ -558,4 +558,37 @@ fn a_call_passes_over_a_bounded_number_of_other_groups_events() {
     // Group 15 reads its own in 15 calls of 4 096 steps; the others' passing over takes 14
     // calls of 65 536 events before them.
     assert!((27..=30).contains(&call), "the note came in call {call}");
+}
+
+/// A System Reset in a clip puts what reads it at its defaults (MIDI 1.0, System Real Time): a
+/// jump past one sends nothing from before it, and an output that took one is sent again what it
+/// had until then.
+#[test]
+fn a_system_reset_in_a_clip_is_chased() {
+    let at = address(0, 0);
+    let volume = change(at, 7, 30);
+    let reset = Ump::from(Message::System(
+        at.group,
+        system::Message::RealTime(system::RealTime::Reset),
+    ));
+    let clip = clip(&[(1.0, volume), (2.0, reset), (8.0, on(60))]);
+
+    let jump = BEAT / 2;
+    let past = play_from(&mut player(), &clip, &seek(jump, 4.0), 0, jump + 256, 256);
+    assert_eq!(past, []);
+
+    let mut player = player();
+    let played = 3 * BEAT;
+    let out = play_from(&mut player, &clip, &[(0, rolling())], 0, played, 256);
+    assert_eq!(out, [(BEAT, volume), (2 * BEAT, reset)]);
+    let [_, (_, back)] = seek(played, 1.5);
+    let out = play_from(
+        &mut player,
+        &clip,
+        &[(played, back)],
+        played,
+        played + 256,
+        256,
+    );
+    assert!(out.contains(&(played, volume)), "{out:?}");
 }

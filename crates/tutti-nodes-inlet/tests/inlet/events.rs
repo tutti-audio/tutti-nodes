@@ -1,20 +1,18 @@
 //! The event inlet: each event at its frame's offset in its block, late ones at the earliest
 //! offset open and counted, the rate's refusals counted, nothing allocated.
 
-use crate::support::config;
+use crate::support::{config, note_on};
 use assert_no_alloc::assert_no_alloc;
 use std::sync::mpsc::TrySendError;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
+use tutti_nodes_contract::midi::{first_address, midi1_ump, note_number};
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_inlet::EventInlet;
 use tutti_ump::Ump;
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, Losses, Samples};
-
-/// A note-on of `note`, a message each test tells apart by its note.
-fn note_on(note: u32) -> Ump {
-    Ump::from_words(&[0x2090_0040 | (note << 8)]).unwrap()
-}
 
 /// One call of `frames` frames starting at output frame `start`; the offset and the note of each
 /// event played.
@@ -133,7 +131,7 @@ fn process_allocates_nothing_while_it_plays_events() {
     let (mut inlet, mut writer) = EventInlet::new(32);
     let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
     for n in 0..20 {
-        writer.push(Frame::new(n * 10), note_on(n as u32)).unwrap();
+        writer.push(Frame::new(n * 10), note_on(n as u8)).unwrap();
     }
     let output = |start: u64| {
         OutputFrame::new(
@@ -155,11 +153,9 @@ fn an_event_inlet_releases_the_notes_it_played() {
             for (frame, note) in [(10, 60), (20, 64), (30, 67)] {
                 writer.push(Frame::new(frame), note_on(note)).unwrap();
             }
+            let off = channel_voice::Message::note_off(note_number(67), U7::new(64).unwrap());
             writer
-                .push(
-                    Frame::new(40),
-                    Ump::from_words(&[0x2080_0040 | (67 << 8)]).unwrap(),
-                )
+                .push(Frame::new(40), midi1_ump(first_address(), off))
                 .unwrap();
             Box::new(inlet)
         },
@@ -182,7 +178,13 @@ fn a_note_past_the_note_capacity_is_not_played_and_counts_as_refused() {
 
 #[test]
 fn an_event_inlet_lifts_the_pedals_it_played() {
-    let damper = |value: u32| Ump::from_words(&[0x20B0_4000 | value]).unwrap();
+    let damper = |value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::DAMPER_PEDAL,
+            value: U7::new(value).unwrap(),
+        };
+        midi1_ump(first_address(), message)
+    };
     let got = releases_what_it_sounds(
         || {
             let (inlet, mut writer) = EventInlet::new(16);

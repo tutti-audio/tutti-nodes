@@ -300,9 +300,9 @@ struct Arp {
 }
 
 impl Stepped for Arp {
-    fn read_settings(&mut self) {
+    fn read_settings(&mut self, first: Frame) {
         self.settings = ArpSettings {
-            pattern: self.pattern.read(|pattern| *pattern),
+            pattern: self.pattern.read(first, |pattern| *pattern),
             octaves: self.octaves.load(),
             gate: self.gate.load(),
             latch: self.latch.load(),
@@ -343,8 +343,8 @@ impl Stepped for Arp {
         self.effect.is_idle(timing)
     }
 
-    fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
-        self.effect.releases(emit);
+    fn for_each_release(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        self.effect.for_each_release(emit);
     }
 
     fn max_output(&self, frames: Samples) -> usize {

@@ -118,10 +118,10 @@ pub(crate) struct Rig {
 impl Rig {
     pub(crate) fn new(text: &str, config: SfzConfig) -> Self {
         let (node, handle) = SfzNode::new(loaded::<f64>(text), config);
-        Self::of(node, handle)
+        Self::from_node(node, handle)
     }
 
-    pub(crate) fn of(mut node: SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
+    pub(crate) fn from_node(mut node: SfzNode<f64>, handle: SfzHandle<f64>) -> Self {
         Self::over(&mut node, handle)
     }
 

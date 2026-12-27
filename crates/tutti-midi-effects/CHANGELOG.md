@@ -10,4 +10,5 @@
 - `Arpeggiator` (`ArpSettings`, `Pattern`) and `NoteRepeat` (`RepeatSettings`): the keys that are down played at the steps of a `StepClock`, free or on a transport's grid (`StepTiming`).
 - `MidiDelay` (`DelaySettings`, `DelayTiming`): each note again at an interval in time or beats, weaker each time.
 - `ClipPlayer` chases with the General MIDI 2 MPE receiver: a jump sends what the output lacks of the state at the new position, MPE zones among it, and a stop returns what the output was sent, over calls where it is large. Volume and the other pairs go as both halves.
+- `Arpeggiator`, `NoteRepeat`, `MidiDelay` and `ClipPlayer` give what ends their sounding notes by `for_each_release`, before named `releases`, as the `Relay` and `Record` of `tutti_ump::sender` do.
 - `ClipPlayer::with_modes` and `ClipTimeline::with_modes` read a clip as the instrument downstream does (`tutti_general_midi`, re-exported): an SFZ instrument is `Modes::Own`. `ClipTimeline::modes` says what a clip was made for.

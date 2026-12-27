@@ -216,6 +216,10 @@ pub(crate) fn moves(transport: &Transport) -> Locates {
     last.locates()
 }
 
+/// Nothing is notified of what is published through a bare [`Publisher`]: it has no way to tell
+/// anyone. So work given to [`add_change_notifier`](TransportSource::add_change_notifier), and
+/// that of a node with a [`SyncedTransport`](crate::SyncedTransport), sees a change only when it
+/// next looks. Use a [`TransportPublisher`](crate::TransportPublisher) where that is too late.
 impl From<Publisher<Transport>> for TransportSource {
     fn from(publisher: Publisher<Transport>) -> Self {
         Self(Source::Published {
@@ -226,6 +230,7 @@ impl From<Publisher<Transport>> for TransportSource {
     }
 }
 
+/// As from the publisher itself, which notifies nothing.
 impl From<&Publisher<Transport>> for TransportSource {
     fn from(publisher: &Publisher<Transport>) -> Self {
         publisher.clone().into()

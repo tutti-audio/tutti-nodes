@@ -10,7 +10,7 @@ use tutti_ump::sender::Relay;
 use tutti_units::{Frame, Samples};
 
 use crate::events::each_event;
-use crate::stepped::releases;
+use crate::stepped::final_call_rate;
 
 /// The most notes a sender is made for, which is the largest rate an output can declare.
 pub(crate) const MOST_NOTES: usize = 1 << 20;
@@ -21,7 +21,7 @@ pub(crate) trait Settings: Send + 'static {
     type Map: NoteMap;
 
     /// Calls `with` with the settings in force now.
-    fn read(&mut self, with: impl FnOnce(&Self::Map));
+    fn read(&mut self, first: Frame, with: impl FnOnce(&Self::Map));
 
     /// Whether the settings were written since the last [`read`](Self::read).
     fn written(&mut self) -> bool;
@@ -48,7 +48,7 @@ pub(crate) fn prepare<F: Float, S: Settings>(
     let mut ports = Declaration::new();
     let input = ports.event_input();
     let output = ports.event_output(RelativeRate::new(kept).with_term(input, 1));
-    ports.set_final_call(releases(sender.max_releases()));
+    ports.set_final_call(final_call_rate(sender.max_releases()));
     let processor = Notes {
         input,
         output,
@@ -79,7 +79,7 @@ impl<F: Float, S: Settings> Processor<F> for Notes<S> {
             settings,
             ..
         } = self;
-        settings.read(|map| {
+        settings.read(io.output_frame(), |map| {
             let mut out = io.event_output(*output);
             sender.flush(|packet| out.push_at(Samples::ZERO, packet).is_ok());
             each_event(io, *input, *output, |at, packet, out| {

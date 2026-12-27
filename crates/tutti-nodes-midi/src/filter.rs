@@ -5,6 +5,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Pass;
 use tutti_param::Controls;
+use tutti_units::Frame;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
@@ -155,8 +156,8 @@ impl<F: Float> Node<F> for MidiFilter {
 impl Settings for Published<Pass> {
     type Map = Pass;
 
-    fn read(&mut self, with: impl FnOnce(&Pass)) {
-        Published::read(self, with);
+    fn read(&mut self, first: Frame, with: impl FnOnce(&Pass)) {
+        Published::read(self, first, with);
     }
 
     fn written(&mut self) -> bool {

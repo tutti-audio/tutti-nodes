@@ -184,7 +184,7 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                 let (bank, sfz, _) = loader.into_parts();
                 self.parsed = bank.map(|bank| Parsed {
                     bank,
-                    effects: EffectPlan::of(&sfz),
+                    effects: EffectPlan::from_sfz(&sfz),
                     regions: sfz.indexed_regions().map(|(index, _)| index).collect(),
                 });
             }

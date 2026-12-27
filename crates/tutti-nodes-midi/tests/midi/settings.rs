@@ -20,18 +20,27 @@ fn pending_until_a_block<T: Clone + Send + Sync + 'static>(
 ) {
     let before = setting.set(value.clone());
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
-    assert!(!setting.applied().has_reached(before), "prepare");
+    assert!(!setting.running().generation.has_reached(before), "prepare");
     let mut block = |number: u64| {
         let frames = Samples::new(64);
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
         assert_no_alloc(|| rig.run(frames, at)).unwrap();
     };
     block(0);
-    assert!(setting.applied().has_reached(before), "the first block");
+    assert!(
+        setting.running().generation.has_reached(before),
+        "the first block"
+    );
     let after = setting.set(value);
-    assert!(!setting.applied().has_reached(after), "no block yet");
+    assert!(
+        !setting.running().generation.has_reached(after),
+        "no block yet"
+    );
     block(1);
-    assert!(setting.applied().has_reached(after), "the next block");
+    assert!(
+        setting.running().generation.has_reached(after),
+        "the next block"
+    );
 }
 
 #[test]

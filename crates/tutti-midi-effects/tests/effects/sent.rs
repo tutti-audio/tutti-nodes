@@ -2,6 +2,7 @@
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_effects::NoteMap;
+use tutti_midi1::U7;
 use tutti_midi1::channel_voice;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::system::{Message as System, RealTime};
@@ -9,7 +10,7 @@ use tutti_ump::midi2::{ChannelVoice, ControlValue, Velocity};
 use tutti_ump::sender::{Record, Relay};
 use tutti_ump::{Group, Message, Ump};
 
-use crate::common::{control, midi2, note, off, on};
+use crate::common::{control, midi1, midi2, note, off, on};
 
 /// Sends `packet` to an output that takes it, under the allocation gate.
 fn send(sent: &mut Record, packet: Ump) -> bool {
@@ -27,7 +28,8 @@ fn ends(sent: &Record) -> Vec<Ump> {
 
 /// The Note Off a MIDI 1.0 note is ended with: velocity 64.
 fn end(number: u8) -> Ump {
-    Ump::masked([0x2080_0040 | u32::from(number) << 8, 0, 0, 0])
+    let velocity = U7::new(64).unwrap();
+    midi1(channel_voice::Message::note_off(note(number), velocity))
 }
 
 #[test]
@@ -95,22 +97,25 @@ fn all_notes_off_keeps_the_note_offs_and_gives_up_places_to_new_notes() {
 #[test]
 fn a_system_reset_ends_the_notes_of_its_group() {
     let mut sent = Record::new(4);
-    let other = Ump::masked([0x2190_3C64, 0, 0, 0]);
+    let other_group = |message| {
+        let address = tutti_ump::Address {
+            group: Group::new(1).unwrap(),
+            channel: tutti_midi1::MidiChannel::new(0).unwrap(),
+        };
+        Ump::from(Message::midi1(address, message))
+    };
+    let velocity = |value| U7::new(value).unwrap();
+    let other = other_group(channel_voice::Message::note_on(note(60), velocity(100)));
     assert!(send(&mut sent, on(1)) && send(&mut sent, other));
     let reset = Message::System(Group::MIN, System::RealTime(RealTime::Reset)).into();
     assert!(send(&mut sent, reset));
-    assert_eq!(ends(&sent), [Ump::masked([0x2180_3C40, 0, 0, 0])]);
+    let end_of_other = channel_voice::Message::note_off(note(60), velocity(64));
+    assert_eq!(ends(&sent), [other_group(end_of_other)]);
     // A MIDI 1.0 Note On at velocity 0 is a Note Off.
-    let zero = Ump::from(Message::midi1(
-        tutti_ump::Address {
-            group: Group::new(1).unwrap(),
-            channel: tutti_midi1::MidiChannel::new(0).unwrap(),
-        },
-        channel_voice::Message::NoteOn {
-            note: note(60),
-            velocity: tutti_midi1::U7::MIN,
-        },
-    ));
+    let zero = other_group(channel_voice::Message::NoteOn {
+        note: note(60),
+        velocity: U7::MIN,
+    });
     assert!(send(&mut sent, zero));
     assert_eq!(ends(&sent), []);
 }

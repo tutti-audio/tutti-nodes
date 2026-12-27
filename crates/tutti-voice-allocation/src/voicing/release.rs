@@ -41,7 +41,7 @@ impl<L: Layout> VoiceAllocator<L> {
     pub(super) fn gate_event(&mut self, event: NoteRule) {
         match event {
             channel_notes::Event::Release { id, data } => {
-                let velocity = data.map_or(Velocity::CENTER, |data| data.velocity);
+                let velocity = data.map_or(Velocity::DEFAULT_RELEASE, |data| data.velocity);
                 let release_number = self.take_release_number();
                 for i in 0..self.notes.len() {
                     let n = &mut self.notes[i];

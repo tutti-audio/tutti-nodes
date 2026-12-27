@@ -11,20 +11,16 @@ use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::DEFAULT_RELEASE_VELOCITY;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
-use tutti_midi1::receiver::SWITCH_CONTROLLERS;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::{Gauge, GaugeWriter};
-use tutti_sfz::{
-    ChannelInputs, Note, NoteRecord, ReceivedChannel, Selector, Transport, Tuning, VoiceSettings,
-    Window,
-};
+use tutti_sfz::{Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings, Window};
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
-use tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_units::{Amplitude, Frame, Losses, Normalized, SampleRate, Samples, Seconds};
+use tutti_ump::midi2::ChannelVoice;
+use tutti_units::{Amplitude, Frame, Losses, SampleRate, Samples, Seconds};
 use tutti_voice_allocation::{self as allocation, FrameClock, Input, InputReader};
 
 use crate::bus::{BUSES, Buses, SENDS};
@@ -61,7 +57,7 @@ fn tuned<F: Float>(device: &Device, slot: &Slot<F>) -> Tuning {
 /// What a message of a channel has the node do, in either protocol. What it sets, the
 /// receiver keeps and the voices read there.
 #[derive(Debug, Clone, Copy)]
-enum Said {
+enum Action {
     NoteOn(NoteNumber, U7),
     NoteOff(NoteNumber, U7),
     Control(ControllerNumber),
@@ -72,10 +68,10 @@ enum Said {
 /// What a packet of the node's Group is to it.
 #[derive(Debug, Clone, Copy)]
 enum Heard {
-    Said {
+    Channel {
         channel: MidiChannel,
         /// What the node does about it, `None` for a message it has nothing to do about.
-        said: Option<Said>,
+        action: Option<Action>,
         /// The message in its MIDI 2.0 form, `None` for part of a sequence that is not
         /// complete.
         message: Option<ChannelVoice>,
@@ -86,29 +82,31 @@ enum Heard {
     Nothing,
 }
 
-fn said1(message: channel_voice::Message) -> Option<Said> {
+fn midi1_action(message: channel_voice::Message) -> Option<Action> {
     use channel_voice::Message;
     Some(match message {
         // A Note On that ends its note brings no release velocity.
         Message::NoteOn { note, .. } if message.ended_note().is_some() => {
-            Said::NoteOff(note, DEFAULT_RELEASE_VELOCITY)
+            Action::NoteOff(note, DEFAULT_RELEASE_VELOCITY)
         }
-        Message::NoteOn { note, velocity } => Said::NoteOn(note, velocity),
-        Message::NoteOff { note, velocity } => Said::NoteOff(note, velocity),
-        Message::ControlChange { controller, .. } => Said::Control(controller),
-        Message::ChannelPressure(_) => Said::Pressure,
-        Message::PitchBend(_) => Said::Bend,
+        Message::NoteOn { note, velocity } => Action::NoteOn(note, velocity),
+        Message::NoteOff { note, velocity } => Action::NoteOff(note, velocity),
+        Message::ControlChange { controller, .. } => Action::Control(controller),
+        Message::ChannelPressure(_) => Action::Pressure,
+        Message::PitchBend(_) => Action::Bend,
         Message::PolyphonicKeyPressure { .. } | Message::ProgramChange(_) => return None,
     })
 }
 
-fn said2(message: ChannelVoice) -> Option<Said> {
+fn midi2_action(message: ChannelVoice) -> Option<Action> {
     Some(match message {
-        ChannelVoice::NoteOn { note, velocity, .. } => Said::NoteOn(note, velocity.to_note_on_u7()),
-        ChannelVoice::NoteOff { note, velocity, .. } => Said::NoteOff(note, velocity.to_u7()),
-        ChannelVoice::ControlChange { controller, .. } => Said::Control(controller),
-        ChannelVoice::ChannelPressure(_) => Said::Pressure,
-        ChannelVoice::PitchBend(_) => Said::Bend,
+        ChannelVoice::NoteOn { note, velocity, .. } => {
+            Action::NoteOn(note, velocity.to_note_on_u7())
+        }
+        ChannelVoice::NoteOff { note, velocity, .. } => Action::NoteOff(note, velocity.to_u7()),
+        ChannelVoice::ControlChange { controller, .. } => Action::Control(controller),
+        ChannelVoice::ChannelPressure(_) => Action::Pressure,
+        ChannelVoice::PitchBend(_) => Action::Bend,
         _ => return None,
     })
 }
@@ -185,7 +183,7 @@ struct File<'t, F> {
 }
 
 impl<'t, F: Float> File<'t, F> {
-    fn of(table: &'t PlaceTable<Version<F>>, place: usize) -> Option<Self> {
+    fn get(table: &'t PlaceTable<Version<F>>, place: usize) -> Option<Self> {
         let version = table.get(place)?;
         Some(Self {
             place,
@@ -330,7 +328,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         // Read before the values it tells of.
         let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
-        let current = places.read(|table| {
+        let current = places.read(Frame::ZERO, |table| {
             let current = table.current();
             let version = table.get(current)?;
             *version.audio.try_borrow_mut().ok()? =
@@ -391,7 +389,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         if self.voices.pool.sounds(self.current) {
             if let Some(oldest) = self.former.take()
-                && let Some(file) = File::of(table, oldest)
+                && let Some(file) = File::get(table, oldest)
             {
                 self.cut_file(&file, frame);
             }
@@ -485,7 +483,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
 
     /// Has each side ramp to what Master Volume and Balance give it, or be there at once where
     /// nothing sounds.
-    fn aim(&mut self) {
+    fn retarget_sides(&mut self) {
         let master = self.device.master();
         let volume = master::gain(master).get();
         let silent = self.voices.is_silent();
@@ -560,7 +558,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     }
 
     /// Makes `call` to the selector of each file the node has and starts what it asks for.
-    fn tell(
+    fn select_each(
         &mut self,
         files: &mut Files<'_, F>,
         frame: u64,
@@ -641,14 +639,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         key: NoteNumber,
         velocity: U7,
     ) {
-        self.tell(files, frame, |selector, loaded, world, carry| {
+        self.select_each(files, frame, |selector, loaded, world, carry| {
             selector.note_off(&loaded.bank, channel, key, velocity, world, carry);
         });
     }
 
     /// Lifts every key that is down on `channels`, as one message.
     fn release_keys(&mut self, files: &mut Files<'_, F>, frame: u64, channels: Set<MidiChannel>) {
-        self.tell(files, frame, |selector, loaded, world, carry| {
+        self.select_each(files, frame, |selector, loaded, world, carry| {
             selector.all_notes_off(
                 &loaded.bank,
                 channels.iter(),
@@ -668,21 +666,21 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         reached: Set<MidiChannel>,
         numbers: &[SourceNumber],
     ) {
-        self.tell(files, frame, |selector, loaded, world, carry| {
+        self.select_each(files, frame, |selector, loaded, world, carry| {
             selector.controller(&loaded.bank, channel, reached.iter(), numbers, world, carry);
         });
     }
 
-    /// A channel voice message: `said` of it, and in its MIDI 2.0 form `message`.
+    /// A channel voice message: the `action` it asks for, and in its MIDI 2.0 form `message`.
     fn message(
         &mut self,
         files: &mut Files<'_, F>,
         frame: u64,
         channel: MidiChannel,
-        said: Option<Said>,
+        action: Option<Action>,
         message: Option<ChannelVoice>,
     ) {
-        if let Some(Said::NoteOn(key, velocity)) = said
+        if let Some(Action::NoteOn(key, velocity)) = action
             && let Some(message) = message
         {
             let note = Note {
@@ -695,9 +693,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         let Some(message) = message else {
             // Part of a sequence: its Control Change has its own number to tell of.
-            if let Some(said) = said {
+            if let Some(action) = action {
                 let reached = self.device.zone_of(channel);
-                self.apply(files, frame, channel, reached, said, Set::EMPTY);
+                self.apply(files, frame, channel, reached, action, Set::EMPTY);
             }
             return;
         };
@@ -708,16 +706,16 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         }
         let heard = changes.general_midi.universal.base;
         // A zone ignores it (M1-100 section 2.3.1). A Note Off is the selector's own to match.
-        if heard.channels.is_empty() && !matches!(said, Some(Said::NoteOff(..))) {
+        if heard.channels.is_empty() && !matches!(action, Some(Action::NoteOff(..))) {
             return;
         }
-        if let Some(said) = said {
+        if let Some(action) = action {
             self.apply(
                 files,
                 frame,
                 channel,
                 heard.channels,
-                said,
+                action,
                 heard.controllers,
             );
         }
@@ -759,7 +757,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         for channel in changed {
             self.cut_voices(files, frame, Some(channel));
         }
-        self.tell(files, frame, |selector, loaded, world, carry| {
+        self.select_each(files, frame, |selector, loaded, world, carry| {
             selector.restore_channels(&loaded.bank, changed, world, carry);
         });
     }
@@ -784,15 +782,15 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         frame: u64,
         channel: MidiChannel,
         reached: Set<MidiChannel>,
-        said: Said,
+        action: Action,
         returned: Set<ControllerNumber>,
     ) {
         let own = Set::from([channel]);
-        match said {
+        match action {
             // Read by `message`, which has its MIDI 2.0 form.
-            Said::NoteOn(..) => {}
-            Said::NoteOff(key, velocity) => self.note_off(files, frame, channel, key, velocity),
-            Said::Control(number) if number.is_channel_mode() => match number.stop() {
+            Action::NoteOn(..) => {}
+            Action::NoteOff(key, velocity) => self.note_off(files, frame, channel, key, velocity),
+            Action::Control(number) if number.is_channel_mode() => match number.stop() {
                 Some(Stop::Cut) => {
                     for reached in reached {
                         self.cut_voices(files, frame, Some(reached));
@@ -803,22 +801,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                     // One message: each selector is told of everything it returned at once. The
                     // controllers, the wheel and the pressure are at most these many.
                     let mut moved = ArrayVec::<SourceNumber, { 128 + 2 }>::new();
-                    moved.extend(
-                        returned
-                            .iter()
-                            .map(|number| SourceNumber::new(u16::from(number.get()))),
-                    );
+                    moved.extend(returned.iter().map(SourceNumber::from));
                     moved.extend([SourceNumber::PITCH_WHEEL, SourceNumber::CHANNEL_PRESSURE]);
                     self.moved(files, frame, channel, reached, &moved);
                 }
                 // Local Control says nothing to a receiver with no keyboard.
                 None => {}
             },
-            Said::Control(number) => {
-                let number = SourceNumber::new(u16::from(number.get()));
+            Action::Control(number) => {
+                let number = SourceNumber::from(number);
                 self.moved(files, frame, channel, reached, &[number]);
             }
-            Said::Pressure => {
+            Action::Pressure => {
                 self.moved(
                     files,
                     frame,
@@ -829,8 +823,8 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             }
             // In a zone a bend is each note's pitch, over the zone's sensitivity, and the
             // file's wheel stays at its centre.
-            Said::Bend if self.device.manager(channel).is_some() => {}
-            Said::Bend => {
+            Action::Bend if self.device.manager(channel).is_some() => {}
+            Action::Bend => {
                 self.moved(files, frame, channel, own, &[SourceNumber::PITCH_WHEEL]);
             }
         }
@@ -858,29 +852,23 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         // The selector has the file's values again; what the app set is not a message's to undo.
         file.audio.restore(file.loaded, file.own);
         self.device.system_reset();
-        self.aim();
+        self.retarget_sides();
         self.strikes.clear();
     }
 
     fn silent_input(&mut self, files: &mut Files<'_, F>, frame: u64) {
-        self.device.turn_voices_off();
+        let lifted = self.device.turn_voices_off();
         self.release_keys(files, frame, MidiChannel::all().collect());
-        for channel in MidiChannel::all() {
-            for number in SWITCH_CONTROLLERS {
-                let on = ReceivedChannel::new(
-                    self.device.channels(),
-                    channel,
-                    &files.current.loaded.bank,
-                )
-                .controller(number)
-                    != Normalized::MIN;
-                if on {
-                    let lift = ChannelVoice::control_change(number, ControlValue::MIN);
-                    let changes = self.device.receive(channel, lift);
-                    let number = SourceNumber::new(u16::from(number.get()));
-                    let reached = changes.general_midi.universal.base.channels;
-                    self.moved(files, frame, channel, reached, &[number]);
-                }
+        // Its pedals come up with it, which is a move of each to what reads it.
+        let pedals = [
+            (ControllerNumber::DAMPER_PEDAL, lifted.damper),
+            (ControllerNumber::SOSTENUTO, lifted.sostenuto),
+        ];
+        for (pedal, channels) in pedals {
+            let number = SourceNumber::from(pedal);
+            for channel in channels {
+                let reached = self.device.zone_of(channel);
+                self.moved(files, frame, channel, reached, &[number]);
             }
         }
     }
@@ -897,14 +885,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 Heard::Universal
             }
             Input::SystemReset => Heard::SystemReset,
-            Input::Midi1(channel, message) => Heard::Said {
+            Input::Midi1(channel, message) => Heard::Channel {
                 channel,
-                said: said1(message),
+                action: midi1_action(message),
                 message: self.device.translate(channel, message),
             },
-            Input::Midi2(channel, message) => Heard::Said {
+            Input::Midi2(channel, message) => Heard::Channel {
                 channel,
-                said: said2(message),
+                action: midi2_action(message),
                 message: Some(message),
             },
             Input::Other => Heard::Nothing,
@@ -913,14 +901,14 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             self.silent_input(files, frame);
         }
         match heard {
-            Heard::Said {
+            Heard::Channel {
                 channel,
-                said,
+                action,
                 message,
-            } => self.message(files, frame, channel, said, message),
+            } => self.message(files, frame, channel, action, message),
             Heard::Universal => {
                 self.cut_stopped(files, frame);
-                self.aim();
+                self.retarget_sides();
             }
             Heard::SystemReset => self.reset(files, frame),
             Heard::Nothing => {}
@@ -1060,10 +1048,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         self.mix.clear(0..frames);
         self.adopt(table, first);
         // There is one: the table always has the file new notes sound.
-        let Some(current) = File::of(table, self.current) else {
+        let Some(current) = File::get(table, self.current) else {
             return;
         };
-        let former = self.former.and_then(|place| File::of(table, place));
+        let former = self.former.and_then(|place| File::get(table, place));
         let mut files = Files { current, former };
         self.take_controllers(&mut files, first);
         for (range, events) in io.event_input(self.events).segments() {
@@ -1163,7 +1151,8 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let engine = &mut self.engine;
         engine.paging.install();
-        self.places.read(|table| engine.block(table, io));
+        self.places
+            .read(io.output_frame(), |table| engine.block(table, io));
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));

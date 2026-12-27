@@ -208,7 +208,7 @@ impl<F: Float> Node<F> for NoteRepeat {
             gate: self.gate.clone(),
             settings: RepeatSettings::default(),
         };
-        effect.read_settings();
+        effect.read_settings(Frame::ZERO);
         Ok(stepped::prepare(
             config,
             effect,
@@ -226,7 +226,7 @@ struct Repeat {
 }
 
 impl Stepped for Repeat {
-    fn read_settings(&mut self) {
+    fn read_settings(&mut self, _: Frame) {
         self.settings = RepeatSettings {
             gate: self.gate.load(),
         };
@@ -263,8 +263,8 @@ impl Stepped for Repeat {
         self.effect.is_idle(timing)
     }
 
-    fn releases(&self, emit: &mut dyn FnMut(Ump) -> bool) {
-        self.effect.releases(emit);
+    fn for_each_release(&self, emit: &mut dyn FnMut(Ump) -> bool) {
+        self.effect.for_each_release(emit);
     }
 
     fn max_output(&self, frames: Samples) -> usize {

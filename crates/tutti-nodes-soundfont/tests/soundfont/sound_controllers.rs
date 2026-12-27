@@ -134,12 +134,12 @@ fn a_bank_that_reads_the_vibrato_delay_control_gets_no_added_time() {
 
 #[test]
 fn the_vibrato_depth_control_adds_50_cents_and_takes_down_to_none() {
-    let of = |cents| [amount(VIB_LFO_TO_PITCH, cents)];
-    assert_offset(SINE, 77, 127, &of(100), &of(150));
-    assert_offset(SINE, 77, 0, &of(100), &of(50));
+    let depth = |cents| [amount(VIB_LFO_TO_PITCH, cents)];
+    assert_offset(SINE, 77, 127, &depth(100), &depth(150));
+    assert_offset(SINE, 77, 0, &depth(100), &depth(50));
     // A vibrato shallower than what is taken stops, whichever way it goes.
-    assert_offset(SINE, 77, 0, &of(30), &of(0));
-    assert_offset(SINE, 77, 0, &of(-30), &of(0));
+    assert_offset(SINE, 77, 0, &depth(30), &depth(0));
+    assert_offset(SINE, 77, 0, &depth(-30), &depth(0));
 }
 
 /// The frames of an envelope time of -6000 timecents, 31.25 ms.

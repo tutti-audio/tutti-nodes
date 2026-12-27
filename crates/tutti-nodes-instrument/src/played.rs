@@ -42,9 +42,9 @@ impl<V> Played<V> {
         }
     }
 
-    /// Aims the master gains at `targets`, left and right: a sounding note moves there, a new
+    /// Retargets the master gains to `targets`, left and right: a sounding note moves there, a new
     /// one is there at once.
-    pub(crate) fn aim(&mut self, targets: [f64; 2]) {
+    pub(crate) fn retarget_master(&mut self, targets: [f64; 2]) {
         for (side, target) in self.master.iter_mut().zip(targets) {
             side.retarget(target);
             if !self.heard {

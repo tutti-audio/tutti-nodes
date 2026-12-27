@@ -104,7 +104,7 @@ impl ChannelStrip {
     /// [`InstrumentVoice`](crate::InstrumentVoice) for an example.
     pub fn apply<F: Float>(&mut self, channel: &VoiceChannel<'_>, out: &mut VoiceOutputs<'_, F>) {
         let frames = out.len();
-        self.aim(channel, frames);
+        self.retarget_gains(channel, frames);
         let [left, right, reverb, chorus] = self
             .gains
             .each_mut()
@@ -161,7 +161,7 @@ impl ChannelStrip {
         out: &mut VoiceOutputs<'_, F>,
     ) {
         let frames = out.len();
-        self.aim(channel, frames);
+        self.retarget_gains(channel, frames);
         let [left, right, reverb, chorus] = self
             .gains
             .each_mut()
@@ -197,9 +197,9 @@ impl ChannelStrip {
         }
     }
 
-    /// Aims the gains at what `channel` gives, at once for a note that has given no frame, and
+    /// Retargets the gains to what `channel` gives, at once for a note that has given no frame, and
     /// counts the `frames` about to be written.
-    fn aim(&mut self, channel: &VoiceChannel<'_>, frames: usize) {
+    fn retarget_gains(&mut self, channel: &VoiceChannel<'_>, frames: usize) {
         for (ramp, target) in self.gains.iter_mut().zip(targets(channel)) {
             ramp.retarget(target);
             if self.fresh {
@@ -219,8 +219,7 @@ fn targets(channel: &VoiceChannel<'_>) -> [f64; 4] {
         * key_based_instrument_control::volume_ratio(controls.volume).get();
     let mut position = pan::stereo_position_from_steps(state.pan_steps()).get();
     if let Some(key_pan) = channel.key_pan {
-        // A 7-bit value is the 14-bit one with a zero LSB.
-        let own = pan::stereo_position_from_steps(f64::from(key_pan.get()) * 128.0);
+        let own = pan::stereo_position_from_msb(key_pan);
         position += own.get();
     }
     let (left, right) = pan_gains::<f64>(Pan::clamped(position), PanLaw::Sine);

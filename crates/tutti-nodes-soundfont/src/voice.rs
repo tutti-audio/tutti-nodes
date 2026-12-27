@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_general_midi::effect_send;
 use tutti_general_midi::key_based_instrument_control::{Controls, volume_ratio};
-use tutti_general_midi::pan::stereo_position_from_steps;
+use tutti_general_midi::pan::stereo_position_from_msb;
 use tutti_nodes_instrument::{InstrumentVoice, Modulation, VoiceChannel, VoiceOutputs};
 use tutti_soundfont::{
     Bank, ChannelInputs, Glide, Mix, NoteSources, Outputs, Playhead, RegionId, Strike, Voice,
@@ -11,7 +11,6 @@ use tutti_soundfont::{
 };
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
@@ -26,26 +25,17 @@ use crate::sound::{Named, Offsets};
 /// decibels: a depth that would take away more has a swing of the sample data's 96 dB.
 const DEEPEST: f64 = 48.0;
 
-/// A channel as a voice's generators read it: its state, with a routed Modulation Wheel or
-/// Sound Controller at its default, and the Sound Controllers' offsets beside its NRPN ones.
+/// A channel as a voice's generators read it: its settings as they act, and the Sound
+/// Controllers' offsets beside its NRPN ones.
 #[derive(Clone, Copy, Debug)]
-struct Unrouted<'a> {
+struct WithOffsets<'a> {
     state: &'a ChannelSettings,
-    routed: Option<ControllerNumber>,
     offsets: Offsets,
 }
 
-impl ChannelInputs for Unrouted<'_> {
+impl ChannelInputs for WithOffsets<'_> {
     fn control(&self, controller: SourceController) -> U7 {
-        let number = controller.get().get();
-        match self.routed {
-            // A routed controller does only its routing: the sound reads it at rest
-            // (General MIDI 2 section 4.6.2).
-            Some(routed) if routed.get() == number => {
-                ChannelSettings::DEFAULT.controller(routed).to_u7()
-            }
-            _ => ChannelInputs::control(self.state, controller),
-        }
+        ChannelInputs::control(self.state, controller)
     }
 
     fn channel_pressure(&self) -> U7 {
@@ -61,16 +51,15 @@ impl ChannelInputs for Unrouted<'_> {
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
-        let sound = self.offsets.of(generator);
+        let sound = self.offsets.get(generator);
         ChannelInputs::nrpn_offset(self.state, generator).saturating_add(sound)
     }
 }
 
 /// `channel` as a voice's generators read it, with `offsets`.
-fn unrouted<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> Unrouted<'a> {
-    Unrouted {
+fn with_offsets<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> WithOffsets<'a> {
+    WithOffsets {
         state: channel.controllers,
-        routed: channel.modulation.routed,
         offsets,
     }
 }
@@ -324,7 +313,8 @@ impl SoundFontVoice {
         };
         self.named = Named::by(bank.region(region), self.sources());
         let offsets = self.offsets(channel, bank);
-        self.voice.start(bank, strike, &unrouted(channel, offsets));
+        self.voice
+            .start(bank, strike, &with_offsets(channel, offsets));
         self.voice.set_pressure(self.note.pressure);
         if self.note.damped {
             self.voice.damp();
@@ -354,7 +344,7 @@ impl SoundFontVoice {
                 .region
                 .and_then(|region| bank.region(region).layers().last());
             let depth = last.map_or(0.0, |layer| {
-                let inputs = unrouted(channel, Offsets::default());
+                let inputs = with_offsets(channel, Offsets::default());
                 layer.value(ValueGenerator::VibLfoToPitch, self.sources(), &inputs)
             }) + channel.modulation.routed_lfo_pitch.get();
             let taken = f64::from(-offsets.depth).min(depth.abs());
@@ -371,9 +361,7 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
         value.map(|value| Normalized::clamped(effect_send::level(value.into()).get()))
     };
     let pan = controls.pan.map_or(Bipolar::NEUTRAL, |value| {
-        // A 7-bit value is the 14-bit one with a zero LSB.
-        let position = stereo_position_from_steps(f64::from(value.get()) * 128.0);
-        Bipolar::clamped(position.get())
+        Bipolar::clamped(stereo_position_from_msb(value).get())
     });
     // The LFO swings the level either side of the middle by half of what it takes away, in
     // decibels, and the gain is moved down by as much, so the top of the swing is the note.
@@ -518,7 +506,7 @@ impl InstrumentVoice for SoundFontVoice {
         self.voice.render(
             bank,
             [first, second],
-            &unrouted(channel, offsets),
+            &with_offsets(channel, offsets),
             pitch,
             Mix {
                 vibrato_delay: later,

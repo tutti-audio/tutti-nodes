@@ -4,16 +4,16 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::receiver::{Config, Event, Receiver};
 use tutti_midi1::{MidiChannel, U7};
 use tutti_ump::midi2;
 
-/// The velocity of a key, in the width of the protocol its Note On came in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Strength {
+/// What a key's Note On says beside its number, in the protocol it came in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NoteOn {
     Midi1(U7),
-    Midi2(midi2::Velocity),
+    Midi2(midi2::Velocity, midi2::Attribute),
 }
 
 /// One strike of a key.
@@ -23,7 +23,19 @@ pub(crate) struct Strike {
     pub(crate) id: u64,
     pub(crate) channel: MidiChannel,
     pub(crate) key: NoteNumber,
-    pub(crate) velocity: Strength,
+    pub(crate) on: NoteOn,
+}
+
+impl Strike {
+    /// The strike `semitones` up. A note with an Attribute Pitch 7.9 sounds at that pitch and not
+    /// at its number's (M2-104 section 7.4.15), so both move; `None` if either leaves its range.
+    pub(crate) fn raised(mut self, semitones: u8) -> Option<Self> {
+        self.key = NoteNumber::new(self.key.get().checked_add(semitones)?)?;
+        if let NoteOn::Midi2(_, midi2::Attribute::Pitch7_9(pitch)) = &mut self.on {
+            *pitch = pitch.transposed(i8::try_from(semitones).ok()?)?;
+        }
+        Some(self)
+    }
 }
 
 /// The keys of one Group. Which keys the pedals keep is [`Receiver`]'s rule; the latch is added
@@ -85,19 +97,14 @@ impl Keys {
     }
 
     /// A Note On. Whether it starts a new latched chord.
-    pub(crate) fn note_on(
-        &mut self,
-        channel: MidiChannel,
-        key: NoteNumber,
-        velocity: Strength,
-    ) -> bool {
+    pub(crate) fn note_on(&mut self, channel: MidiChannel, key: NoteNumber, on: NoteOn) -> bool {
         let fresh = self.latching && self.down.is_empty();
         self.strikes += 1;
         let note = Strike {
             id: self.strikes,
             channel,
             key,
-            velocity,
+            on,
         };
         let events = self.receiver.note_on(channel, key, (), note.id).events;
         self.events.clear();
@@ -112,7 +119,7 @@ impl Keys {
             }
             let same = |note: &&mut Strike| note.channel == channel && note.key == key;
             if let Some(note) = self.latched.iter_mut().find(same) {
-                note.velocity = velocity;
+                note.on = on;
             } else {
                 if self.latched.len() >= self.capacity {
                     self.latched.remove(0);
@@ -131,7 +138,7 @@ impl Keys {
         self.take_events();
     }
 
-    /// A pedal, or Reset All Controllers.
+    /// A pedal, Reset All Controllers or All Notes Off.
     pub(crate) fn pedal(&mut self, channel: MidiChannel, controller: ControllerNumber, value: U7) {
         let events = self.receiver.control_change(channel, controller, value);
         self.events.clear();
@@ -139,12 +146,19 @@ impl Keys {
         self.take_events();
     }
 
-    /// Lets every key of `channel` go, the pedals and the latch with it.
-    pub(crate) fn clear_channel(&mut self, channel: MidiChannel) {
-        let events = self.receiver.turn_voices_off(channel);
-        self.events.clear();
-        self.events.extend_from_slice(events);
-        self.take_events();
+    /// A controller that stops the notes of `channel`. A release leaves those a pedal keeps, a cut
+    /// lets all go; the latch empties either way, and the pedals stay where they are.
+    pub(crate) fn stop(&mut self, channel: MidiChannel, stop: Stop) {
+        match stop {
+            // The mode messages release as All Notes Off does. The keys keep their mode.
+            Stop::Release => self.pedal(channel, ControllerNumber::ALL_NOTES_OFF, U7::MIN),
+            // Every strike of the channel ends, so none is left to take from the events.
+            Stop::Cut => {
+                self.receiver
+                    .control_change(channel, ControllerNumber::ALL_SOUND_OFF, U7::MIN);
+                self.down.retain(|note| note.channel != channel);
+            }
+        }
         self.latched.retain(|note| note.channel != channel);
     }
 

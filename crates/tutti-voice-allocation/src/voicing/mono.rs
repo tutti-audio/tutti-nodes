@@ -11,7 +11,9 @@ impl<L: Layout> VoiceAllocator<L> {
         key: NoteNumber,
     ) -> Option<Glide> {
         let from = from?;
-        let steps = self.channel(channel).portamento_time_steps();
+        // As it acts: a routed Portamento Time glides as at its start (General MIDI 2 section
+        // 4.6.2).
+        let steps = self.acting_channel(channel).portamento_time_steps();
         let time = portamento_time::glide_time_between(from, key, steps);
         let from_tune = self.universal().key_tuning(channel, from);
         Some(Glide {
@@ -67,10 +69,12 @@ impl<L: Layout> VoiceAllocator<L> {
     /// Mono and legato: the channel has one note, and a new key takes over the
     /// voices of the note it had, layer by layer (equal tags), sounding or
     /// released (a released tail is cut, as on a monosynth).
+    ///
+    /// `moving_from` is the receiver's note that had the sound, when it moves with no new attack.
     pub(super) fn play_mono<P: Patch + ?Sized>(
         &mut self,
         struck: Struck,
-        takeover: Takeover,
+        moving_from: Option<NoteId>,
         patch: &P,
         levels: Levels<'_>,
     ) {
@@ -79,12 +83,9 @@ impl<L: Layout> VoiceAllocator<L> {
             key,
             data: Started { velocity, .. },
             glide_from,
+            portamento_source,
             ..
         } = struck;
-        let Takeover {
-            moving_from,
-            source,
-        } = takeover;
         let (specs, count) = self.specs(patch, channel, key, velocity);
         let strike = self.strike;
         for &spec in &specs[..count] {
@@ -106,7 +107,7 @@ impl<L: Layout> VoiceAllocator<L> {
                         let n = &self.notes[i];
                         !n.damped
                             && (n.note == from && n.release_number.is_none()
-                                || source == Some(n.key))
+                                || portamento_source == Some(n.key))
                     }) =>
                 {
                     self.move_voice(i, struck);
@@ -128,7 +129,7 @@ impl<L: Layout> VoiceAllocator<L> {
                 let id = n.id;
                 self.push(VoiceCommand::Release {
                     id,
-                    velocity: Velocity::CENTER,
+                    velocity: Velocity::DEFAULT_RELEASE,
                 });
             }
         }
@@ -144,13 +145,9 @@ impl<L: Layout> VoiceAllocator<L> {
     ) {
         self.strike += 1;
         self.strike_note = back.id;
-        let takeover = Takeover {
-            moving_from,
-            source: None,
-        };
-        self.play_mono(back, takeover, patch, levels);
+        self.play_mono(back, moving_from, patch, levels);
         if !self.notes.iter().any(|n| n.note == back.id) {
-            self.end_sound(back.channel, back.id);
+            self.end_sound(back.id);
         }
     }
 }

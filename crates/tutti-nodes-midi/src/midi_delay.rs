@@ -16,7 +16,7 @@ use crate::NOTES;
 use crate::clock::{Clock, IntervalControl, Source, delay_spans};
 use crate::events::each_event;
 use crate::notes::MOST_NOTES;
-use crate::stepped::{releases, write};
+use crate::stepped::{final_call_rate, write};
 
 /// The events of echoes still to come that a [`MidiDelay`] keeps, unless made with another number.
 pub const ECHO_EVENTS: usize = 512;
@@ -236,7 +236,7 @@ impl<F: Float> Node<F> for MidiDelay {
         let input = ports.event_input();
         let factor = tutti_midi_effects::MidiDelay::MAX_OUTPUT_PER_INPUT;
         let output = ports.event_output(RelativeRate::new(kept).with_term(input, factor));
-        ports.set_final_call(releases(effect.max_releases()));
+        ports.set_final_call(final_call_rate(effect.max_releases()));
         let processor = Delay {
             input,
             output,
@@ -316,12 +316,12 @@ impl<F: Float> Processor<F> for Delay {
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         let mut out = io.event_output(self.output);
         self.effect
-            .releases(|packet| out.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(|packet| out.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn release(&mut self, _: EventOutput, events: &mut EventWriter<'_>) {
         self.effect
-            .releases(|packet| events.push_at(Samples::ZERO, packet).is_ok());
+            .for_each_release(|packet| events.push_at(Samples::ZERO, packet).is_ok());
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {

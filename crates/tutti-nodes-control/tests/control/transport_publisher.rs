@@ -744,3 +744,165 @@ fn a_commit_that_panics_gives_the_waiting_commands_back() {
     assert!(!plays_on(&transport, 4_799));
     assert!(plays_on(&transport, 4_800));
 }
+
+/// The graph with the lower latency was never rendered, so the nodes that run are still ahead by
+/// the longer one: the Play they computed stays on its frame.
+#[test]
+fn a_latency_lowered_and_raised_with_no_block_between_takes_nothing_back() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    let at = At::NextBlock;
+    transport.command(play(at), Frame::ZERO).unwrap();
+    transport.advance(Frame::new(4_096));
+    change_latency(&mut transport, 512, 4_096);
+    change_latency(&mut transport, 256, 4_096);
+    change_latency(&mut transport, 4_800, 4_096);
+    assert!(!plays_on(&transport, 9_599));
+    assert!(plays_on(&transport, 9_600));
+}
+
+/// A value given between `prepare` and the first block is new once.
+#[test]
+fn a_transport_given_before_the_first_block_is_new_once() {
+    let mut transport = TransportPublisher::new(stopped());
+    let (mut node, _collector) = synced(&transport.source());
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    assert_eq!(read_new(&mut node, 0), (true, true));
+    assert_eq!(read_new(&mut node, BLOCK), (true, false));
+}
+
+/// A frame counter that panics after the commit leaves nothing behind: the next `advance` gives
+/// the nodes the seek back, and no move is counted that was taken back.
+#[test]
+fn a_frame_counter_that_panics_leaves_no_move_counted() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let seek = Command::Seek {
+        to: Beat::new(8.0),
+        at: At::Frame(Frame::new(4_800)),
+    };
+    transport.command(seek, Frame::ZERO).unwrap();
+    let committed = Cell::new(false);
+    let commit = || {
+        committed.set(true);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || {
+        assert!(!committed.get(), "after the commit");
+        Frame::ZERO
+    };
+    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+        transport.change_latency(Samples::new(600), reachable, commit)
+    }));
+    assert!(caught.is_err());
+    transport.advance(Frame::new(1));
+    assert!(source.current().next_change().is_some(), "given back");
+    let _ = transport.cancel_if(Frame::new(1), |_, _| true);
+    assert_eq!(source.locates().get(), 0);
+}
+
+/// The graph has the new latency once `commit` has returned, whatever the frame counter does
+/// next: commands given later are late enough, also when a lower latency was still to be taken.
+#[test]
+fn a_latency_that_was_committed_counts_when_the_frame_counter_panics() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    change_latency(&mut transport, 512, 0);
+    let committed = Cell::new(false);
+    let commit = || {
+        committed.set(true);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || {
+        assert!(!committed.get(), "after the commit");
+        Frame::ZERO
+    };
+    let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+        transport.change_latency(Samples::new(12_000), reachable, commit)
+    }));
+    assert!(caught.is_err());
+    assert_eq!(transport.latency(), Samples::new(12_000));
+    // A block is rendered: the lower latency from before is not taken any more.
+    transport.advance(Frame::new(BLOCK));
+    assert_eq!(transport.latency(), Samples::new(12_000));
+}
+
+/// The graph with 4800 ran and computed to frame 13312, and the one with 512 did not: the Play on
+/// frame 9600 was computed and stays there.
+#[test]
+fn a_latency_that_ran_counts_for_more_than_a_lower_one_that_did_not() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 9_600, 0);
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    let rendered = Cell::new(8_000);
+    let commit = || {
+        rendered.set(8_512);
+        Ok::<(), Infallible>(())
+    };
+    let reachable = || Frame::new(rendered.get());
+    transport
+        .change_latency(Samples::new(4_800), reachable, commit)
+        .unwrap();
+    change_latency(&mut transport, 512, 8_512);
+    change_latency(&mut transport, 9_600, 8_512);
+    assert!(!plays_on(&transport, 9_599));
+    assert!(plays_on(&transport, 9_600));
+}
+
+/// Each change of what a source answers is notified, once, and nothing else is: a command given,
+/// applied and cancelled, and those kept back and given back over a change of latency.
+#[test]
+fn each_change_of_the_transport_is_notified() {
+    let mut transport = TransportPublisher::new(stopped());
+    let source = transport.source();
+    let (notifiers, tick) = Notifiers::new();
+    let (notifier, listener) = notifiers.notifier();
+    source.add_change_notifier(notifier);
+    let tick = tick.expect("a thread can wait here");
+    let mut ear = Ear { tick, listener };
+    assert!(!ear.was_notified(), "nothing yet");
+
+    // A seek of a stopped song, which only `advance` shows to have been made.
+    let seek = |to, frame| Command::Seek {
+        to: Beat::new(to),
+        at: At::Frame(Frame::new(frame)),
+    };
+    transport.command(seek(8.0, BLOCK), Frame::ZERO).unwrap();
+    assert!(ear.was_notified(), "given");
+    transport.advance(Frame::new(1));
+    assert!(!ear.was_notified(), "nothing is due");
+    let before = source.current();
+    transport.advance(Frame::new(2 * BLOCK));
+    assert_ne!(*source.current(), *before);
+    assert!(ear.was_notified(), "applied");
+    transport.advance(Frame::new(3 * BLOCK));
+    assert!(!ear.was_notified(), "nothing is left to apply");
+
+    let commit = || Ok::<(), Infallible>(());
+    let reachable = || Frame::new(3 * BLOCK);
+    transport
+        .change_latency(Samples::new(600), reachable, commit)
+        .unwrap();
+    assert!(!ear.was_notified(), "a latency with nothing waiting");
+
+    let id = transport
+        .command(seek(4.0, 20_000), Frame::new(3 * BLOCK))
+        .unwrap();
+    assert!(ear.was_notified());
+    let commit = || {
+        assert!(ear.was_notified(), "kept back");
+        assert!(!ear.was_notified(), "once");
+        Ok::<(), Infallible>(())
+    };
+    transport
+        .change_latency(Samples::new(1_200), reachable, commit)
+        .unwrap();
+    assert!(ear.was_notified(), "given back");
+    assert!(!ear.was_notified(), "once");
+
+    let _ = transport.cancel_if(Frame::new(3 * BLOCK), |other, _| other == id);
+    assert!(ear.was_notified(), "cancelled");
+    let _ = transport.cancel_if(Frame::new(3 * BLOCK), |_, _| true);
+    transport.update(Frame::new(3 * BLOCK), |_, _| {});
+    assert!(!ear.was_notified(), "nothing to cancel or update");
+}

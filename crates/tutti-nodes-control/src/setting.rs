@@ -184,7 +184,8 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// Creates a setting that starts at `value` and takes only what `check` accepts.
     ///
     /// `check` is called with the new value and the present one. Use it where some changes cannot
-    /// be made while the node plays, such as another size of table.
+    /// be made while the node plays, such as another size of table. It must not set the setting
+    /// it checks for: the value set meanwhile would have it called again, without end.
     ///
     /// # Examples
     ///
@@ -306,13 +307,14 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         T::clone(&self.cell.current())
     }
 
-    /// Returns the number of the last value a processor has taken, and the first frame it used it
-    /// on.
+    /// Returns the number of the newest value any processor has taken, and the first frame one
+    /// used it on.
     ///
-    /// Your value is in use once the number [has reached](Generation::has_reached) the one
-    /// [`set`](Setting::set) returned, and heard once the frame is. A value that a newer one
-    /// replaced counts as running with the newer one. The number never goes back, also when the
-    /// graph prepares the node again.
+    /// Your value is in use by at least one processor once the number
+    /// [has reached](Generation::has_reached) the one [`set`](Setting::set) returned, and heard
+    /// there once the frame is. Where several nodes read one setting, the others may still be on
+    /// an older value. A value that a newer one replaced counts as running with the newer one.
+    /// The number never goes back, also when the graph prepares the node again.
     ///
     /// # Examples
     ///

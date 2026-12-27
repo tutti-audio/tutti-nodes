@@ -10,7 +10,7 @@ use tutti_tempo::{TempoMap, TempoPoint};
 use tutti_ump::{Group, Message, Ump};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Hz, Losses, Normalized};
 
-use crate::common::{control, midi2, off, on};
+use crate::common::{control, midi2, off, on, on_at_pitch};
 use crate::player::*;
 
 fn steps_of(timing: StepTiming<'_>, end: u64, block: u64) -> Vec<(u64, i64)> {
@@ -527,4 +527,122 @@ fn hold_2_goes_through_and_leaves_the_key_set_alone() {
     assert_eq!(out.first(), Some(&(0, control(69, 127))));
     assert_eq!(ons(&out), [(0, 60)]);
     no_stuck_note(&out);
+}
+
+/// MIDI 1.0, Channel Mode Messages: All Notes Off, and each mode message, which does the same,
+/// leaves a note that the damper keeps until the pedal comes up. The mode of the keys does not
+/// change: both keys struck afterwards are down, and both come up.
+#[test]
+fn a_key_the_damper_keeps_stays_through_all_notes_off_until_the_pedal_is_up() {
+    for number in 123..=127 {
+        let mut arp = arp(ArpSettings::default());
+        let events = [
+            (0, control(64, 127)),
+            (0, on(60)),
+            (10, off(60)),
+            (700, control(number, 0)),
+            (1_500, control(64, 0)),
+            (2_000, on(64)),
+            (2_000, on(67)),
+            (2_500, off(64)),
+            (2_500, off(67)),
+        ];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 4_000);
+        assert_eq!(
+            ons(&out),
+            [
+                (0, 60),
+                (480, 60),
+                (960, 60),
+                (1_440, 60),
+                (2_000, 64),
+                (2_480, 67)
+            ],
+            "{number}"
+        );
+        assert!(out.contains(&(700, control(number, 0))), "{number}");
+    }
+}
+
+/// No pedal keeps a note from All Sound Off, and the latched chord is not a pedal.
+#[test]
+fn all_sound_off_and_the_latch_let_go_of_keys_the_damper_keeps() {
+    for (latch, number) in [(false, 120), (true, 120), (true, 123)] {
+        let mut arp = arp(ArpSettings {
+            latch,
+            ..ArpSettings::default()
+        });
+        let events = [
+            (0, control(64, 127)),
+            (0, on(60)),
+            (10, off(60)),
+            (700, control(number, 0)),
+        ];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 3_000);
+        assert_eq!(ons(&out), [(0, 60), (480, 60)], "{latch} {number}");
+        no_stuck_note(&out);
+    }
+}
+
+/// The Note Ons of `out`, whole, with their frames.
+fn struck(out: &[(u64, Ump)]) -> Vec<(u64, Ump)> {
+    let on = |&(_, p): &(u64, Ump)| note_of(p).is_some_and(|(on, _)| on);
+    out.iter().copied().filter(on).collect()
+}
+
+/// M2-104 section 7.4.15: a note with Attribute Pitch 7.9 sounds at that pitch and not at its
+/// number's, so an octave moves both. An octave at which either leaves its range has no note.
+#[test]
+fn a_strike_keeps_its_attribute_and_an_octave_moves_its_pitch() {
+    let mut arp = arp(pattern(Pattern::Up, 2));
+    let events = [(0, on_at_pitch(60, 61))];
+    let out = render(&mut arp, &Timing::Rate(100.0), &events, 1_440);
+    assert_eq!(
+        struck(&out),
+        [
+            (0, on_at_pitch(60, 61)),
+            (480, on_at_pitch(72, 73)),
+            (960, on_at_pitch(60, 61)),
+        ]
+    );
+
+    for (key, pitch) in [(60, 120), (120, 60)] {
+        let mut arp = self::arp(pattern(Pattern::Up, 2));
+        let events = [(0, on_at_pitch(key, pitch))];
+        let out = render(&mut arp, &Timing::Rate(100.0), &events, 960);
+        assert_eq!(
+            struck(&out),
+            [(0, on_at_pitch(key, pitch)), (480, on_at_pitch(key, pitch))]
+        );
+    }
+
+    let mut repeat = NoteRepeat::new(Group::MIN, 16);
+    let events = [(0, on_at_pitch(60, 61))];
+    let out = render(&mut repeat, &Timing::Rate(100.0), &events, 960);
+    assert_eq!(
+        struck(&out),
+        [(0, on_at_pitch(60, 61)), (480, on_at_pitch(60, 61))]
+    );
+}
+
+/// All Sound Off ends the notes and says nothing of the pedals: the damper that is down keeps a key
+/// struck afterwards.
+#[test]
+fn the_damper_stays_down_through_all_sound_off() {
+    let events = [
+        (0, control(64, 127)),
+        (100, control(120, 0)),
+        (700, on(60)),
+        (710, off(60)),
+        (1_500, control(64, 0)),
+    ];
+    let mut arp = arp(ArpSettings::default());
+    let mut repeat = NoteRepeat::new(Group::MIN, 16);
+    for out in [
+        render(&mut arp, &Timing::Rate(100.0), &events, 3_000),
+        render(&mut repeat, &Timing::Rate(100.0), &events, 3_000),
+    ] {
+        assert_eq!(ons(&out), [(700, 60), (1_180, 60)]);
+        no_stuck_note(&out);
+    }
 }

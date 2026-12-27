@@ -3,8 +3,8 @@
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{first_address, midi2_ump, timed};
-use tutti_ump::Ump;
 use tutti_ump::midi2::ChannelVoice;
+use tutti_ump::{Group, Ump, sysex7};
 
 /// The frames of each block the streams are read in.
 pub(crate) const BLOCK: usize = 64;
@@ -30,4 +30,11 @@ pub(crate) fn assert_stream(stream: &[f64], want: impl Fn(usize) -> f64, bound: 
             "{what}: frame {frame}: got {got}, want {want}"
         );
     }
+}
+
+/// The SysEx7 packets of `bytes` (`F0` to `F7`), all at `frame`.
+pub(crate) fn sysex(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
+    let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
+    let packets = message.packets(Group::MIN);
+    packets.map(|packet| timed(frame, packet)).collect()
 }

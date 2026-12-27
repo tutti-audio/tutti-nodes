@@ -26,6 +26,10 @@ struct LowerLatency {
     latency: Samples,
     /// The first frame that was not rendered or being rendered when the graph was committed.
     after: Frame,
+    /// How far ahead the nodes that run are taken to have computed: what they had before it if
+    /// no frame was rendered while it was committed, as they cannot have taken it, and its own
+    /// latency otherwise.
+    ahead: Samples,
 }
 
 /// Plays, stops and moves through a song, and hands every change to the nodes that follow it.
@@ -205,12 +209,9 @@ impl TransportPublisher {
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
         self.drop_old_latency(reachable);
-        let queued = self.machine.command(command, reachable + self.latency)?;
-        if let Some(transport) = queued.transport {
-            self.published.publish(transport.clone());
-            self.notifiers.notify();
-        }
-        Ok(queued.id)
+        let id = self.machine.command(command, reachable + self.latency)?.id;
+        self.publish_if_changed();
+        Ok(id)
     }
 
     /// Returns whether [`command`](Self::command) would accept `command` now, if the queue has
@@ -281,12 +282,12 @@ impl TransportPublisher {
         predicate: impl FnMut(CommandId, &Command) -> bool,
     ) -> Vec<WaitingCommand> {
         self.drop_old_latency(reachable);
-        let cancelled = self.machine.cancel_if(reachable + self.latency, predicate);
-        if let Some(transport) = cancelled.transport {
-            self.published.publish(transport.clone());
-            self.notifiers.notify();
-        }
-        cancelled.commands
+        let commands = self
+            .machine
+            .cancel_if(reachable + self.latency, predicate)
+            .commands;
+        self.publish_if_changed();
+        commands
     }
 
     /// Returns the latency added to the frame of each command.
@@ -323,6 +324,13 @@ impl TransportPublisher {
     /// effect sooner than that stays where it is, whether or not
     /// [`advance`](Self::advance) has passed it.
     ///
+    /// There is one case in which a command that a node has computed may still be moved later. A
+    /// lower latency is committed while frames are rendered, and the renderer does not take that
+    /// graph. Then, before any further frame, a longer latency is committed, right away or after
+    /// lower ones still. The publisher cannot tell whether the renderer took the graph, and takes
+    /// it that it did. To keep clear of it, render a block between lowering the latency and
+    /// raising it.
+    ///
     /// # Errors
     ///
     /// Returns what `commit` returns. The latency then stays as it was, and so do the commands
@@ -334,6 +342,10 @@ impl TransportPublisher {
     /// If `commit` panics, the commands kept from the nodes are given back to them and the panic
     /// goes on. The graph may or may not have changed by then, so the longer of the two latencies
     /// counts, until a later call here succeeds.
+    ///
+    /// If `reachable` panics after `commit` has returned, the latency of a change that was made
+    /// is counted all the same, but the commands kept from the nodes go back to the frames they
+    /// had, which may now be too early for them.
     ///
     /// # Examples
     ///
@@ -369,50 +381,68 @@ impl TransportPublisher {
     ) -> Result<T, E> {
         let first = reachable();
         self.drop_old_latency(first);
-        // The latency of the graph as it runs. The one that counts may still be longer.
+        // The latency of the graph committed last. The one that counts may still be longer.
         let of_graph = self
             .lower_latency
             .map_or(self.latency, |lower| lower.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
-        // sent, and nothing that waits may start in a frame that graph has passed. The graph that
-        // runs has computed up to its own latency: what one before it computed further ahead,
-        // while a longer latency still counts, is not heard.
-        let held = (latency > of_graph).then(|| self.machine.hold(first + of_graph));
+        // sent, and nothing that waits may start in a frame that graph has passed. The nodes that
+        // run have computed up to their own latency: what an older graph computed further ahead
+        // is not heard.
+        let computed_ahead = self.lower_latency.map_or(self.latency, |lower| lower.ahead);
+        let held = (latency > of_graph).then(|| self.machine.hold(first + computed_ahead));
         if let Some(held) = &held
             && *self.published.current() != *held.transport()
         {
             let mut kept_moves = self.kept_moves.lock();
             *kept_moves = moves(&self.published.current()).get();
             self.published.publish(held.transport().clone());
+            // Unlocked first: who is notified may ask at once.
+            drop(kept_moves);
+            self.notifiers.notify();
         }
         // Caught so that a panic too gives the nodes the commands back; it goes on below.
         let committed = panic::catch_unwind(AssertUnwindSafe(commit));
+        // Counted before `reachable` is asked again, which may panic. A commit that panicked
+        // may or may not have changed the graph: the longer latency is safe for both.
+        let may_have_changed = match &committed {
+            Ok(result) => result.is_ok(),
+            Err(_) => latency > of_graph,
+        };
+        if may_have_changed {
+            self.latency = self.latency.max(latency);
+            self.lower_latency = None;
+        }
         let after = reachable();
-        match &committed {
-            Ok(Ok(_)) => {
-                self.latency = self.latency.max(latency);
-                self.lower_latency =
-                    (latency < self.latency).then_some(LowerLatency { latency, after });
-            }
-            // The graph may or may not have changed: the longer latency is safe for both.
-            Err(_) if latency > of_graph => {
-                self.latency = self.latency.max(latency);
-                self.lower_latency = None;
-            }
-            Ok(Err(_)) | Err(_) => {}
+        if let Ok(Ok(_)) = &committed {
+            let ahead = if after == first {
+                computed_ahead
+            } else {
+                latency
+            };
+            self.lower_latency = (latency < self.latency).then_some(LowerLatency {
+                latency,
+                after,
+                ahead,
+            });
         }
         let released = held.map(|held| held.release(after + self.latency));
         if released.is_some() {
             self.publish_if_changed();
-            *self.kept_moves.lock() = 0;
         }
         committed.unwrap_or_else(|panic| panic::resume_unwind(panic))
     }
 
-    /// Hands the machine's transport to the nodes, if it is not the one they have.
+    /// Hands the machine's transport to the nodes, if it is not the one they have. None of the
+    /// commands kept from them is missing from it.
     fn publish_if_changed(&mut self) {
-        if *self.published.current() != *self.machine.transport() {
+        let is_changed = *self.published.current() != *self.machine.transport();
+        if is_changed {
             self.published.publish(self.machine.transport().clone());
+        }
+        let kept_moves = std::mem::take(&mut *self.kept_moves.lock());
+        // After both: who is notified may ask at once.
+        if is_changed || kept_moves > 0 {
             self.notifiers.notify();
         }
     }
@@ -473,9 +503,9 @@ impl TransportPublisher {
         let Some(last) = rendered.get().checked_sub(1) else {
             return;
         };
-        if let Some(transport) = self.machine.advance(Frame::new(last)) {
-            self.published.publish(transport.clone());
-        }
+        self.machine.advance(Frame::new(last));
+        // Also if a panic in `change_latency` left the nodes without the commands it kept.
+        self.publish_if_changed();
     }
 
     /// Returns the commands that ended in the last [`advance`](Self::advance), in the order they
@@ -495,7 +525,8 @@ impl TransportPublisher {
 
     /// Returns the frame of the next command that waits, or `None` if none waits for a frame.
     ///
-    /// Use it to know when to call [`advance`](Self::advance). See
+    /// Use it to know when to call [`advance`](Self::advance): once that frame has been
+    /// rendered, so with a count past it. `advance(deadline)` itself ends nothing due there. See
     /// [`change_latency`](Self::change_latency) for an example.
     #[must_use]
     pub fn deadline(&self) -> Option<Frame> {

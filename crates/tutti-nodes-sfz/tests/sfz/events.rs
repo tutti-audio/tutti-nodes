@@ -159,6 +159,63 @@ fn a_silent_input_releases_the_keys() {
     assert_eq!(out[16_000], 0.0);
 }
 
+/// The silence lifts the damper and the sostenuto, which is a move of CC 64 and 66 as `on_locc`
+/// hears it. The soft pedal is no part of what holds a note, and stays down.
+#[test]
+fn a_silent_input_lifts_the_damper_and_the_sostenuto_alone() {
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let sensing = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, sensing).into());
+    let text = tone(5, "on_locc64=0 on_hicc64=0")
+        + &tone(3, "on_locc66=0 on_hicc66=0")
+        + &tone(2, "on_locc67=0 on_hicc67=0");
+    let mut rig = Rig::new(&text, config(8));
+    let down = [64, 66, 67].map(|number| control(1, number, 127));
+    let out = rig.play(17_000, &[[sensing].as_slice(), &down].concat());
+    assert_eq!(out[15_800], 0.0);
+    near(out[16_000], level(0.8));
+}
+
+/// A pedal comes up on the channels where it was down and on no other: the damper of channel 1 and
+/// the sostenuto of channel 2 leave channel 1's CC 66 unmoved, so its `stop_locc66` stops nothing.
+#[test]
+fn a_silent_input_moves_each_pedal_on_its_own_channel() {
+    let sensing = system::Message::RealTime(RealTime::ActiveSensing);
+    let sensing = tutti_nodes_contract::midi::timed(0, Message::System(Group::MIN, sensing).into());
+    let text = tone(
+        5,
+        "key=60 lochan=1 hichan=1 ampeg_release=30 stop_locc66=0 stop_hicc66=0",
+    );
+    let mut rig = Rig::new(&text, config(8));
+    let events = [
+        sensing,
+        on_channel_control(0, 64, 127),
+        on_channel_control(1, 66, 127),
+        on(2, 60),
+    ];
+    let out = rig.play(17_000, &events);
+    near(out[15_800], level(0.5));
+    assert!(
+        out[16_000] > level(0.45),
+        "still releasing: {}",
+        out[16_000]
+    );
+}
+
+/// Part of a parameter's sequence on one channel reaches no other message's channels: All Notes
+/// Off after it releases its own channel alone.
+#[test]
+fn a_part_of_a_sequence_is_of_its_own_channel() {
+    let mut rig = Rig::new(&tone(5, "key=60"), config(8));
+    near(
+        rig.play(300, &[on(0, 60), on_channel(0, 1, 60)])[299],
+        2.0 * level(0.5),
+    );
+    // Registered Parameter Number MSB, on the second channel.
+    let select = on_channel_control(1, 101, 0);
+    let off = on_channel_control(0, 123, 0);
+    near(rig.play(300, &[select, off])[299], level(0.5));
+}
+
 /// The curve of CC 7 is that of each channel, and `lochan` chooses by channel.
 #[test]
 fn each_channel_has_its_own_controllers_and_regions() {
@@ -233,7 +290,7 @@ fn a_tempo_opcode_reads_the_transport() {
             Samples::new(1024),
         ));
         let (node, handle) = SfzNode::new(loaded(&text), config(8));
-        let mut rig = Rig::of(node.with_transport(&transport), handle);
+        let mut rig = Rig::from_node(node.with_transport(&transport), handle);
         near(rig.play(300, &[on(0, 60)])[299], wanted);
     }
     // With no transport there is no tempo.
@@ -349,7 +406,7 @@ fn a_transport_of_another_rate_is_counted() {
     };
     let transport = Publisher::new(at(rate));
     let (node, handle) = SfzNode::new(loaded(&tone(5, "key=60 lobpm=100")), config(8));
-    let mut rig = Rig::of(node.with_transport(&transport), handle);
+    let mut rig = Rig::from_node(node.with_transport(&transport), handle);
     near(rig.play(100, &[on(0, 60)])[99], level(0.5));
     transport.publish(at(SampleRate::HZ_44100));
     rig.play(100, &[on(0, 60)]);

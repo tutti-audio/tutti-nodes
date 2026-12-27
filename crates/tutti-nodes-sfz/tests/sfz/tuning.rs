@@ -321,7 +321,7 @@ fn built_with_a_tuning() -> Rig {
     let (mut node, handle) = SfzNode::new(loaded::<f64>(text), config);
     // A first processor, gone before the one that plays.
     drop(prepare_alone::<f64>(&mut node, &RenderConfig::default()).expect("the node prepares"));
-    Rig::of(node, handle)
+    Rig::from_node(node, handle)
 }
 
 #[test]
@@ -383,7 +383,10 @@ fn a_general_midi_system_message_changes_nothing() {
 #[test]
 fn a_fork_keeps_the_tuning() {
     let (node, handle) = built_with_a_tuning().handle.fork();
-    is(cents(&mut Rig::of(node, handle), &[on(0, 60)]), 200.0);
+    is(
+        cents(&mut Rig::from_node(node, handle), &[on(0, 60)]),
+        200.0,
+    );
 }
 
 /// An instrument set later plays at the tuning too.

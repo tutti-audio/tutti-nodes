@@ -164,9 +164,9 @@ impl NoteRepeat {
     ///
     /// The repeat does not change (see [`Relay::for_each_release`](tutti_ump::sender::Relay::for_each_release)).
     ///
-    /// See [`Arpeggiator::releases`](crate::Arpeggiator::releases) for an example.
-    pub fn releases(&self, mut emit: impl FnMut(Ump) -> bool) {
-        self.stepper.releases(&mut emit);
+    /// See [`Arpeggiator::for_each_release`](crate::Arpeggiator::for_each_release) for an example.
+    pub fn for_each_release(&self, mut emit: impl FnMut(Ump) -> bool) {
+        self.stepper.for_each_release(&mut emit);
     }
 
     /// Returns the room an output needs beside one message for each packet read, over a window
@@ -189,7 +189,7 @@ impl NoteRepeat {
         self.stepper.max_output(frames, self.stepper.max_keys())
     }
 
-    /// Returns the most messages [`releases`](Self::releases) gives.
+    /// Returns the most messages [`for_each_release`](Self::for_each_release) gives.
     #[must_use]
     pub fn max_releases(&self) -> usize {
         self.stepper.max_releases()

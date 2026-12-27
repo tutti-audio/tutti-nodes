@@ -10,8 +10,11 @@ use tutti_graph_node::{
 };
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::system::{Common, Message as System, RealTime};
-use tutti_ump::{Address, Group, Message, Ump, sysex7};
+use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::Samples;
+use tutti_universal_sysex::sample_dump::{self, Handshake, HandshakeFlag};
+use tutti_universal_sysex::universal::NonRealTime;
+use tutti_universal_sysex::{Addressed, Recipient, Universal};
 
 /// The frames of a block of the graph.
 pub const RELEASE_BLOCK: usize = 512;
@@ -190,9 +193,18 @@ fn stop() -> Ump {
 
 /// The NAK to all devices with packet number 0.
 fn nak() -> Ump {
-    let bytes = [0x7E, 0x7F, 0x7E, 0x00].map(U7::masked);
-    let payload = sysex7::Payload::from(bytes.as_slice());
-    let mut packets = sysex7::Packets::from_payload(Group::MIN, payload);
+    let nak = Handshake {
+        flag: HandshakeFlag::Nak,
+        packet: U7::MIN,
+    };
+    let message = Addressed {
+        device_id: Recipient::AllCall,
+        message: Universal::NonRealTime(NonRealTime::SampleDump(sample_dump::Message::Handshake(
+            nak,
+        ))),
+    };
+    let payload = message.payload();
+    let mut packets = sysex7::Packets::from_part(Group::MIN, payload.as_slice(), Form::Complete);
     packets.next().expect("four bytes are one packet")
 }
 
