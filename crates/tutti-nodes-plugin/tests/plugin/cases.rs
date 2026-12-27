@@ -148,6 +148,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_plugin_is_loaded_again_after_its_server_ended,
         what_is_asked_after_the_queue_closed_is_answered,
         no_block_is_lost_to_the_work,
+        a_write_waits_for_the_next_block_of_a_node,
         an_offline_render_loses_no_block_to_the_work,
         no_note_hangs_while_values_are_written,
         the_events_of_a_restart_are_played_after_it,
@@ -1694,4 +1695,23 @@ fn a_plugin_that_does_not_answer_holds_up_no_call(app: &App, hosting: Hosting) {
     assert!(waited < Duration::from_secs(5), "{waited:?}");
     // The work still waits for the state: the server's end answers it, so that the queue closes.
     app.kill_server(plugin);
+}
+
+/// While a node has the plugin, its work gives it nothing by itself, however long no block runs:
+/// it would have the plugin when the next one comes.
+fn a_write_waits_for_the_next_block_of_a_node(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    let saved = app.finish(plugin);
+    // A flush, which a VST 3 plugin sees as a block of no frames.
+    assert_eq!(saved.of(Kind::Flush).count(), 0);
+    assert!(saved.of(Kind::Block).all(|block| block.id != 0));
 }
