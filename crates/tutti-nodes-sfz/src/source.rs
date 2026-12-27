@@ -132,7 +132,7 @@ impl<F: Float> VoiceSource for SfzSource<F> {
             .cloned()
     }
 
-    fn name_text(name: &Text) -> Cow<'_, str> {
+    fn name_to_text(name: &Text) -> Cow<'_, str> {
         name.to_string_lossy()
     }
 

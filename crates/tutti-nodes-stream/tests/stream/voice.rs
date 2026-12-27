@@ -18,8 +18,8 @@ use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, Windo
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_nodes_stream::tutti_graph_node;
 use tutti_nodes_stream::{
-    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFilled, VoicePages, VoiceSource, VoiceWork,
-    VoiceWorkHandle,
+    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFillProgress, VoicePages,
+    VoiceReadingHandle, VoiceReadingWork, VoiceSource,
 };
 use tutti_rt_lock::Mutex;
 use tutti_units::{Amplitude, Frame, Samples, Seconds};
@@ -142,7 +142,7 @@ impl VoiceSource for Source {
         (!lock(&self.files).gone.contains(&sample.sample)).then_some(sample.sample)
     }
 
-    fn name_text(name: &u32) -> Cow<'_, str> {
+    fn name_to_text(name: &u32) -> Cow<'_, str> {
         format!("file {name}").into()
     }
 
@@ -231,7 +231,7 @@ impl Rig {
         for _ in 0..256 {
             let filled = self.feeder.fill().expect("pages that live");
             self.pages.install();
-            if matches!(filled, VoiceFilled::Ready { .. }) {
+            if matches!(filled, VoiceFillProgress::Complete { .. }) {
                 return;
             }
         }
@@ -330,7 +330,7 @@ fn no_more_files_are_open_than_asked_and_every_voice_is_read() {
         let filled = rig.feeder.fill().expect("pages that live");
         rig.pages.install();
         assert!(rig.feeder.open_count() <= 2);
-        if matches!(filled, VoiceFilled::Ready { .. }) {
+        if matches!(filled, VoiceFillProgress::Complete { .. }) {
             break;
         }
     }
@@ -363,8 +363,8 @@ impl BackgroundWork for Before {
 
 /// A work over the rig's feeder, with what it runs first and its handle.
 struct Run {
-    work: VoiceWork<Source, Before>,
-    handle: VoiceWorkHandle,
+    work: VoiceReadingWork<Source, Before>,
+    handle: VoiceReadingHandle,
     /// The pages, unless the work before the feeder has them.
     pages: Option<VoicePages<Voice>>,
     steps: Arc<Mutex<u32>>,
@@ -391,8 +391,8 @@ impl Run {
             pages: first_pages,
             steps: Arc::clone(&steps),
         };
-        let handle = VoiceWorkHandle::default();
-        let work = VoiceWork::new(first, feeder, &handle, notifier.clone());
+        let handle = VoiceReadingHandle::default();
+        let work = VoiceReadingWork::new(first, feeder, &handle, notifier.clone());
         Self {
             work,
             handle,
@@ -458,11 +458,11 @@ fn a_failed_file_is_reported_once_by_its_name() {
 #[test]
 fn what_the_pages_send_makes_the_work_due() {
     let mut run = Run::new(Rig::new(1), false);
-    assert!(!run.pages().take_sent());
+    assert!(!run.pages().take_wake_request());
     assert!(matches!(run.due(), Due::After { runs_out: None, .. }));
     run.pages().state(0, Some(voice(0, 45_000)));
-    assert!(run.pages().take_sent());
-    assert!(!run.pages().take_sent(), "once");
+    assert!(run.pages().take_wake_request());
+    assert!(!run.pages().take_wake_request(), "once");
     // It has read nothing yet, so it cannot say how long the pages last.
     assert_eq!(
         run.due(),

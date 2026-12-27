@@ -522,7 +522,7 @@ allocator crate's, and serves the CV nodes and the instrument.
 - The feeder plans from what the node reads (the transport, the value, one gauge of the output frame), so a seek, a
   `set` or a loop needs no message of its own. It plans the clip's own place function, plus 64 frames past each cut for
   the old side of the splice; stopped, as though the transport played. A plan is bounded at 8 192 pieces, a lookahead
-  that is not finite or is below 0 is refused (a long one keeps at most the source's pages), and `Filled::within` says
+  that is not finite or is below 0 is refused (a long one keeps at most the source's pages), and `VoiceFillProgress`'s `within` says
   how far a plan got. The plan is kept while nothing changes, since under a transport loop of a few hundred frames a
   plan costs more than the read of a page.
 - A frame is there only with the 64 after it, so a gap is seen while the old side can still be read, and it is a jump

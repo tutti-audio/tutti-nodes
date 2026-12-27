@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
 use tutti_nodes_instrument::{InstrumentControls, InstrumentReadings, PatchReader, VoiceFeed};
-use tutti_nodes_stream::{VoiceFeeder, VoiceWork, VoiceWorkHandle};
+use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
@@ -42,7 +42,7 @@ impl Patch for NewNotes<'_> {
 #[derive(Clone)]
 pub(crate) struct Source {
     places: PlaceSource<Bank>,
-    stream: VoiceWorkHandle,
+    stream: VoiceReadingHandle,
     /// The work of the processor the last `reader` made, until the node takes it.
     work: Arc<Mutex<Option<Box<dyn BackgroundWork>>>>,
 }
@@ -50,9 +50,9 @@ pub(crate) struct Source {
 impl Source {
     /// The source of a patch whose new notes sound `bank`, what gives it another, and what the
     /// handle shares with the work.
-    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceWorkHandle) {
+    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
         let (places, replacer) = PlaceSource::new(bank);
-        let stream = VoiceWorkHandle::default();
+        let stream = VoiceReadingHandle::default();
         let source = Self {
             places,
             stream: stream.clone(),
@@ -77,9 +77,9 @@ impl Source {
         } else {
             let notifier = cx.notifier();
             let replacer = self.places.work();
-            let work = VoiceWork::new(replacer, feeder, &self.stream, notifier.clone());
+            let work = VoiceReadingWork::new(replacer, feeder, &self.stream, notifier.clone());
             let work: Box<dyn BackgroundWork> = Box::new(work);
-            (Reader::Work(notifier), Some(work))
+            (Reader::BackgroundWork(notifier), Some(work))
         };
         *self.work.lock() = work;
         Ok(BankReader {
@@ -143,14 +143,14 @@ pub struct SoundFontHandle {
     #[controls(skip)]
     places: Replacer<Bank>,
     #[controls(skip)]
-    stream: VoiceWorkHandle,
+    stream: VoiceReadingHandle,
 }
 
 impl SoundFontHandle {
     pub(crate) fn new(
         controls: InstrumentControls,
         places: Replacer<Bank>,
-        stream: VoiceWorkHandle,
+        stream: VoiceReadingHandle,
     ) -> Self {
         let InstrumentControls { level, readings } = controls;
         Self {

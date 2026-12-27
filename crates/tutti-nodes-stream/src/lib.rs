@@ -145,7 +145,9 @@ pub use open::OpenError;
 pub use resampled::ResampledSource;
 pub use sink::ClipSink;
 pub use source::ClipSource;
-pub use voice::{VoiceFeeder, VoiceFilled, VoicePages, VoiceSource, VoiceWork, VoiceWorkHandle};
+pub use voice::{
+    VoiceFeeder, VoiceFillProgress, VoicePages, VoiceReadingHandle, VoiceReadingWork, VoiceSource,
+};
 #[cfg(feature = "vorbis")]
 pub use vorbis::VorbisSource;
 #[cfg(feature = "wav")]
@@ -171,7 +173,7 @@ pub use tutti_dsp_sample;
 /// The decoder of FLAC files, whose errors [`FlacSource`] gives.
 #[cfg(feature = "flac")]
 pub use tutti_flac;
-/// What a node's background work is made of, which [`VoiceWork`] is, re-exported.
+/// What a node's background work is made of, which [`VoiceReadingWork`] is, re-exported.
 pub use tutti_graph_node;
 /// The decoder of MP3 files, whose errors [`Mp3Source`] gives.
 #[cfg(feature = "mp3")]

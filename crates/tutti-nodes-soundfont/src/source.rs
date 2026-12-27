@@ -110,7 +110,7 @@ impl VoiceSource for BankSource {
         self.find(sample.instrument)?.sample_name(sample).cloned()
     }
 
-    fn name_text(name: &Name) -> Cow<'_, str> {
+    fn name_to_text(name: &Name) -> Cow<'_, str> {
         name.as_text().to_string_lossy()
     }
 
