@@ -19,7 +19,7 @@ pub(crate) fn source() -> PluginSource {
 }
 
 /// Runs this thread's event loop until the plugin is loaded, as an app's does.
-pub(crate) fn answer(reply: &Reply<Plugin>) -> Plugin {
+pub(crate) fn answer(mut reply: Reply<Plugin>) -> Plugin {
     let end = NSDate::dateWithTimeIntervalSinceNow(LIMIT.as_secs_f64());
     loop {
         match reply.try_recv() {

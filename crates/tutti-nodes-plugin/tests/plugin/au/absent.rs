@@ -12,7 +12,7 @@ pub(crate) fn source() -> PluginSource {
 }
 
 /// Every plugin here is loaded when the call returns.
-pub(crate) fn answer(reply: &Reply<Plugin>) -> Plugin {
+pub(crate) fn answer(mut reply: Reply<Plugin>) -> Plugin {
     reply.try_recv().expect("it loads")
 }
 

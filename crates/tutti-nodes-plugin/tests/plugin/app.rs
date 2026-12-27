@@ -362,7 +362,7 @@ impl Main {
             } else {
                 self.server.get_or_insert_with(spawn)
             };
-            let mut plugin = server
+            let (mut plugin, _) = server
                 .load(source, &host)
                 .recv_timeout(LIMIT)
                 .expect("it loads");
@@ -410,7 +410,7 @@ impl Main {
                 controls: added,
             })
         } else {
-            let mut plugin = au::answer(&in_process::Plugin::load(source, &host, self.marker));
+            let mut plugin = au::answer(in_process::Plugin::load(source, &host, self.marker));
             let before = plugin.save(StatePurpose::Project).expect("a state");
             plugin
                 .restore(&scripted(&before, case.word), StatePurpose::Project)
