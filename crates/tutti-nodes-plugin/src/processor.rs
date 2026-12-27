@@ -61,10 +61,17 @@ impl ConversionBuffers {
 }
 
 impl<F: Float, P: Hosted<F>, Q: Hosted<f32>> Hosted<F> for PluginProcessor<P, Q> {
-    fn event(&mut self, event: Timed<Event<'_>>) {
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool {
         match self {
             Self::InGraphSamples(processor) => processor.event(event),
             Self::Converted(converted) => converted.processor.event(event),
+        }
+    }
+
+    fn clear_sound(&mut self) {
+        match self {
+            Self::InGraphSamples(processor) => processor.clear_sound(),
+            Self::Converted(converted) => converted.processor.clear_sound(),
         }
     }
 

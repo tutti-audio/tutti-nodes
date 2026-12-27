@@ -7,6 +7,7 @@ use tutti_events::Timed;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{
     Event, Output, ParamChange, ParamModulation, Process, ProcessStatus, ProcessorCounts,
+    PushErrorKind,
     Transport, in_process, server,
 };
 use tutti_units::{Frame, Samples};
@@ -47,9 +48,13 @@ pub enum BlockLost {
 /// It is implemented for [`in_process::Processor`] and [`server::Processor`], and cannot be
 /// implemented outside this crate.
 pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
-    /// Pushes an event for the next block; a refusal is in [`counts`](Self::counts).
+    /// Pushes an event for the next block, and returns `false` where there was no room for it in
+    /// this one. A refusal is in [`counts`](Self::counts).
     #[doc(hidden)]
-    fn event(&mut self, event: Timed<Event<'_>>);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool;
+    /// Ends everything the plugin has sounding, with no note-off.
+    #[doc(hidden)]
+    fn clear_sound(&mut self);
     /// Pushes a value for the next block, and returns whether it was taken.
     #[doc(hidden)]
     fn param(&mut self, change: Timed<ParamChange>) -> bool;
@@ -76,8 +81,15 @@ pub trait Hosted<F: Float>: sealed::Sealed + Send + 'static {
 }
 
 impl<F: Float> Hosted<F> for in_process::Processor<F> {
-    fn event(&mut self, event: Timed<Event<'_>>) {
-        let _ = self.push_event(event);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool {
+        // Any other refusal would be given again.
+        let pushed = self.push_event(event);
+        !pushed.is_err_and(|refused| refused.kind() == PushErrorKind::Full)
+    }
+
+    fn clear_sound(&mut self) {
+        // A reset that fails leaves the plugin as it is.
+        let _ = self.reset();
     }
 
     fn param(&mut self, change: Timed<ParamChange>) -> bool {
@@ -122,8 +134,14 @@ impl<F: Float> Hosted<F> for in_process::Processor<F> {
 }
 
 impl<F: Float> Hosted<F> for server::Processor<F> {
-    fn event(&mut self, event: Timed<Event<'_>>) {
-        let _ = self.push_event(event);
+    fn event(&mut self, event: Timed<Event<'_>>) -> bool {
+        // Any other refusal would be given again.
+        let pushed = self.push_event(event);
+        !pushed.is_err_and(|refused| refused.kind() == PushErrorKind::Full)
+    }
+
+    fn clear_sound(&mut self) {
+        self.reset();
     }
 
     fn param(&mut self, change: Timed<ParamChange>) -> bool {

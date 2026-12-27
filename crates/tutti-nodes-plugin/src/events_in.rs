@@ -1,8 +1,8 @@
 //! The events of the graph on their way to the plugin.
 
-use std::ops::Range;
-
+use std::collections::VecDeque;
 use std::iter::Peekable;
+use std::ops::Range;
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
@@ -11,7 +11,7 @@ use tutti_graph_node::{EventInput, Io, MAX_PORTS_PER_KIND};
 use tutti_midi1::{FrameClock, Instant};
 use tutti_nodes_control::Ports;
 use tutti_plugin::ump::Converter;
-use tutti_plugin::{Accepts, MAX_SYSEX_BYTES};
+use tutti_plugin::{Accepts, Event, MAX_SYSEX_BYTES};
 use tutti_ump::Ump;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::sender::Record;
@@ -81,10 +81,131 @@ impl KeptEvents {
     }
 }
 
+/// The events the plugin had no room for in a call, which it is given first in its next, in
+/// their order: a note-off among them is not lost.
+#[derive(Debug)]
+struct DueEvents {
+    /// It is allocated once.
+    events: VecDeque<Event<'static>>,
+    /// There was no room here for one, or more: everything sounding is to be ended.
+    has_overflowed: bool,
+    /// Refusals the plugin counted as lost of events that waited here instead.
+    deferred: Losses,
+    /// System Exclusive messages that could not wait, without the plugin asked for them.
+    dropped: Losses,
+}
+
+impl DueEvents {
+    fn new() -> Self {
+        Self {
+            events: VecDeque::with_capacity(MAX_KEPT_EVENTS),
+            has_overflowed: false,
+            deferred: Losses::ZERO,
+            dropped: Losses::ZERO,
+        }
+    }
+
+    /// Gives `plugin` `event` at the frame `at`, or keeps it where there is no room, or where
+    /// one before it waits.
+    fn give<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples, event: Event<'_>) {
+        let is_behind = !self.events.is_empty() || self.has_overflowed;
+        if !is_behind && plugin.event(Timed::new(at, event)) {
+            return;
+        }
+        match owned(event) {
+            Some(event) if !self.has_overflowed && self.events.len() < MAX_KEPT_EVENTS => {
+                self.events.push_back(event);
+                if !is_behind {
+                    self.deferred += Losses::refused(1);
+                }
+            }
+            // Its bytes are lent for this call alone.
+            None => {
+                if is_behind {
+                    self.dropped += Losses::refused(1);
+                }
+            }
+            Some(_) => {
+                self.has_overflowed = true;
+                if is_behind {
+                    self.dropped += Losses::refused(1);
+                }
+            }
+        }
+    }
+}
+
+/// `event` with nothing borrowed, or `None` for one that is bytes.
+fn owned(event: Event<'_>) -> Option<Event<'static>> {
+    Some(match event {
+        Event::NoteOn {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        } => Event::NoteOn {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        },
+        Event::NoteOff {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        } => Event::NoteOff {
+            port,
+            channel,
+            key,
+            velocity,
+            id,
+        },
+        Event::NoteChoke {
+            port,
+            channel,
+            key,
+            id,
+        } => Event::NoteChoke {
+            port,
+            channel,
+            key,
+            id,
+        },
+        Event::NoteExpression {
+            port,
+            channel,
+            key,
+            id,
+            expression,
+        } => Event::NoteExpression {
+            port,
+            channel,
+            key,
+            id,
+            expression,
+        },
+        Event::Midi {
+            port,
+            channel,
+            message,
+        } => Event::Midi {
+            port,
+            channel,
+            message,
+        },
+        _ => return None,
+    })
+}
+
 /// The event inputs of the node.
 #[derive(Debug)]
 pub(crate) struct EventsIn {
     ports: Box<[InputPort]>,
+    due: DueEvents,
     /// Makes times of the frames of the node's output, for the input input_readers.
     clock: FrameClock,
 }
@@ -106,7 +227,13 @@ struct InputPort {
 
 impl InputPort {
     /// Pushes `event`, whose time is `now`.
-    fn push<F: Float>(&mut self, plugin: &mut impl Hosted<F>, event: Timed<Ump>, now: Instant) {
+    fn push<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        due: &mut DueEvents,
+        event: Timed<Ump>,
+        now: Instant,
+    ) {
         let group = event.value.group();
         let reader = group.and_then(|group| self.input_readers.get_mut(usize::from(group.get())));
         // A System Reset turns every note off too, and no note-off follows it.
@@ -114,12 +241,12 @@ impl InputPort {
             .and_then(|reader| reader.read(event.value, now))
             .is_some_and(|read| read.timed_out || matches!(read.input, Input::SystemReset));
         if is_over {
-            self.release(plugin, event.offset);
+            self.release(plugin, due, event.offset);
         }
         let (converter, port) = (&mut self.converter, self.port);
         let sent = self.sent_notes.send(event.value, |packet| {
             for given in converter.convert(port, packet) {
-                plugin.event(Timed::new(event.offset, given));
+                due.give(plugin, event.offset, given);
             }
             true
         });
@@ -130,11 +257,16 @@ impl InputPort {
     }
 
     /// Ends every note the plugin holds from this port, and lifts the pedals left down.
-    fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
+    fn release<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        due: &mut DueEvents,
+        at: Samples,
+    ) {
         let (converter, port) = (&mut self.converter, self.port);
         self.sent_notes.release(|packet| {
             for given in converter.convert(port, packet) {
-                plugin.event(Timed::new(at, given));
+                due.give(plugin, at, given);
             }
             true
         });
@@ -171,6 +303,7 @@ impl EventsIn {
         });
         Self {
             ports: inputs.collect(),
+            due: DueEvents::new(),
             clock: FrameClock::new(rate),
         }
     }
@@ -206,7 +339,7 @@ impl EventsIn {
             if let Some(since) = silent_since {
                 let since = since.max(from).min(until);
                 let offset = Samples::new((since.get() - start.get()) as usize);
-                port.release(plugin, place(offset));
+                port.release(plugin, &mut self.due, place(offset));
             }
         }
     }
@@ -251,7 +384,8 @@ impl EventsIn {
             if let Some(event) = waiting[port].next() {
                 let at = place(event.offset);
                 let now = self.clock.instant(until);
-                self.ports[port].push(plugin, Timed::new(at, *event.value), now);
+                let event = Timed::new(at, *event.value);
+                self.ports[port].push(plugin, &mut self.due, event, now);
                 any = true;
             }
         }
@@ -277,9 +411,42 @@ impl EventsIn {
         let now = self.clock.instant(start);
         for &(port, packet) in &kept.events {
             if let Some(port) = self.ports.get_mut(port) {
-                port.push(plugin, Timed::new(Samples::ZERO, packet), now);
+                let event = Timed::new(Samples::ZERO, packet);
+                port.push(plugin, &mut self.due, event, now);
             }
         }
+    }
+
+    /// Gives the plugin what it had no room for before. Call it first in a call of the plugin.
+    pub(crate) fn give_due<F: Float>(&mut self, plugin: &mut impl Hosted<F>) {
+        if self.due.has_overflowed {
+            // A note-off may be among what there was no room for here either.
+            plugin.clear_sound();
+            self.clear();
+            return;
+        }
+        while let Some(&event) = self.due.events.front() {
+            if !plugin.event(Timed::new(Samples::ZERO, event)) {
+                self.due.deferred += Losses::refused(1);
+                break;
+            }
+            self.due.events.pop_front();
+        }
+    }
+
+    /// Whether something waits for room in the plugin.
+    pub(crate) fn has_due(&self) -> bool {
+        !self.due.events.is_empty() || self.due.has_overflowed
+    }
+
+    /// The refusals the plugin counted of events it gets all the same.
+    pub(crate) fn deferred(&self) -> Losses {
+        self.due.deferred
+    }
+
+    /// Takes note that the plugin counts from nothing again.
+    pub(crate) fn forget_deferred(&mut self) {
+        self.due.deferred = Losses::ZERO;
     }
 
     /// Takes over the notes sent through `old`, the inputs of the same plugin before its ports
@@ -289,12 +456,14 @@ impl EventsIn {
             std::mem::swap(&mut port.sent_notes, &mut old.sent_notes);
             std::mem::swap(&mut port.converter, &mut old.converter);
         }
+        std::mem::swap(&mut self.due.events, &mut old.due.events);
+        self.due.has_overflowed = old.due.has_overflowed;
     }
 
     /// Ends every note the plugin holds, at the frame `at` of its call.
     pub(crate) fn release<F: Float>(&mut self, plugin: &mut impl Hosted<F>, at: Samples) {
         for port in &mut self.ports {
-            port.release(plugin, at);
+            port.release(plugin, &mut self.due, at);
         }
     }
 
@@ -304,14 +473,17 @@ impl EventsIn {
             port.sent_notes.release(|_| true);
             port.converter.clear();
         }
+        self.due.events.clear();
+        self.due.has_overflowed = false;
     }
 
     /// The messages that did not fit, or came in pieces.
     pub(crate) fn losses(&self) -> Losses {
         let ports = self.ports.iter();
-        ports
+        let ports: Losses = ports
             .map(|port| port.converter.counts().system_exclusive + port.refused)
-            .sum()
+            .sum();
+        ports + self.due.dropped
     }
 
     /// The messages a plugin has no event for.

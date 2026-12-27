@@ -235,6 +235,7 @@ impl<P> SharedPlugin<P> {
             playing
                 .events_in
                 .take_notes_from(&mut lent.playing.events_in);
+            playing.forget_counted_inputs();
             lent.playing = playing;
         } else {
             lent.playing.forget_after_restart();

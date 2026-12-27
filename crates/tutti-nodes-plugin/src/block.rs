@@ -141,12 +141,15 @@ impl PlayingPlugin {
     }
 }
 
-/// The counts as they were last read.
+/// The counts as they were last read: those of the processor, which begin again with each
+/// activation, apart from those made here.
 #[derive(Debug, Default)]
 pub(crate) struct CountedLosses {
     blocks: Losses,
     input: Losses,
     output: Losses,
+    own_input: Losses,
+    own_output: Losses,
     unsupported: Losses,
 }
 
@@ -156,17 +159,30 @@ impl PlayingPlugin {
     /// the keys down that it was sent: its next block ends them.
     pub(crate) fn forget_after_restart(&mut self) {
         self.events_out.end_notes();
-        self.counted_losses = CountedLosses::default();
+        self.events_in.forget_deferred();
+        let counted = &mut self.counted_losses;
+        counted.blocks = Losses::ZERO;
+        counted.input = Losses::ZERO;
+        counted.output = Losses::ZERO;
+    }
+
+    /// Takes note of what was counted here before, by inputs taken over from another.
+    pub(crate) fn forget_counted_inputs(&mut self) {
+        self.counted_losses.own_input = self.events_in.losses();
+        self.counted_losses.unsupported = self.events_in.unsupported();
     }
 
     fn count<F: Float>(&mut self, plugin: &impl Hosted<F>) {
         let counts = plugin.counts();
-        let input = counts.input_events_lost + counts.input_params_lost + self.events_in.losses();
-        let output = counts.output_lost + self.events_out.losses();
+        let lost_input = counts.input_events_lost + counts.input_params_lost;
+        let input = lost_input.saturating_sub(self.events_in.deferred());
         let (counters, seen) = (&self.counters, &mut self.counted_losses);
         add(&counters.blocks, counts.blocks_lost, &mut seen.blocks);
         add(&counters.input, input, &mut seen.input);
-        add(&counters.output, output, &mut seen.output);
+        add(&counters.input, self.events_in.losses(), &mut seen.own_input);
+        add(&counters.output, counts.output_lost, &mut seen.output);
+        let own_output = self.events_out.losses();
+        add(&counters.output, own_output, &mut seen.own_output);
         let unsupported = self.events_in.unsupported();
         add(&counters.unsupported, unsupported, &mut seen.unsupported);
     }
@@ -245,6 +261,7 @@ impl PlayingPlugin {
         lost: &mut bool,
     ) -> bool {
         let Call { span, transport } = call;
+        self.events_in.give_due(plugin);
         let frames = Samples::new(span.len());
         let first = start + Samples::new(span.start);
         let steady_time = self.steady_time.max(first);
@@ -302,7 +319,9 @@ impl PlayingPlugin {
             // Kept awake while an input may go silent.
             input_silent: !sound && !events && !self.events_in.is_awaiting_input(),
             output_silent: output_silent && !sent,
-            has_notes: self.events_in.has_notes() || self.events_out.has_notes(),
+            has_notes: self.events_in.has_notes()
+                || self.events_in.has_due()
+                || self.events_out.has_notes(),
             playing: transport.playing,
         })
     }
@@ -710,7 +729,8 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
         (shared.cells.has_writes() && !shared.is_restoring.load(Ordering::Acquire))
             || shared.is_node_woken.load(Ordering::Acquire)
             || shared.lent_plugin.try_lock().is_some_and(|mut lent| {
-                lent.last_node != self.node_number
+                lent.playing.events_in.has_due()
+                    || lent.last_node != self.node_number
                     || lent.processor.as_mut().is_some_and(P::has_pending)
             })
     }
