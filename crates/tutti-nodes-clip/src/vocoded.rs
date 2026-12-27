@@ -15,7 +15,7 @@
 //! sounds, and on the frame of the jump they change places. A head reads only its own side of a
 //! jump: it goes on along its line past one, which is the side that fades.
 
-use crate::handle::Prepared;
+use crate::check::Prepared;
 use crate::material::Material;
 use crate::place::{State, next_sound, place, place_from};
 use crate::processor::{AHEAD, Block, Engine, Roll, Side};
@@ -24,7 +24,7 @@ use crate::value::ClipMap;
 use core::ops::Range;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition};
-use tutti_dsp_stft::{FftFloat, PlacedVocoder, TransientDetector, Transients};
+use tutti_dsp_stft::{FftFloat, PlacedVocoder, TransientDetector, Transients, HopOffset};
 use tutti_rt_metrics::CounterWriter;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, Losses, SampleRate, Samples};
@@ -400,7 +400,12 @@ struct Head<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Head<F> {
-    fn new(channels: ChannelCount, settings: &VocoderSettings, rate: SampleRate) -> Self {
+    fn new(
+        channels: ChannelCount,
+        settings: &VocoderSettings,
+        rate: SampleRate,
+        offset: HopOffset,
+    ) -> Self {
         let geometry = settings.geometry(rate);
         let length = geometry.geometry().length().get();
         let hop = geometry.geometry().hop().get();
@@ -412,7 +417,7 @@ impl<F: Float + FftFloat> Head<F> {
         let margin = length + 2 * hop;
         Self {
             channels,
-            vocoder: PlacedVocoder::new(channels, geometry, settings.offset()),
+            vocoder: PlacedVocoder::new(channels, geometry, offset),
             detector: TransientDetector::new(channels, geometry),
             length,
             hop,
@@ -890,6 +895,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         channels: ChannelCount,
         settings: &VocoderSettings,
         rate: SampleRate,
+        offset: HopOffset,
         late: CounterWriter<Losses>,
     ) -> Self {
         let geometry = settings.geometry(rate);
@@ -897,7 +903,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
         let hop = geometry.geometry().hop().get();
         // The frames over the first output composed ahead, `BRIDGE_STEPS` a hop.
         let over = (length + AHEAD - 2) / hop + 1;
-        let head = || Head::new(channels, settings, rate);
+        let head = || Head::new(channels, settings, rate, offset);
         Self {
             channels,
             heads: [head(), head()],
@@ -910,7 +916,7 @@ impl<F: Float + FftFloat> Vocoded<F> {
             hint: 0,
             length,
             hop,
-            offset: settings.offset().frames(Samples::new(hop)).get() as u64,
+            offset: offset.frames(Samples::new(hop)).get() as u64,
             bridge_frames: (over.div_ceil(BRIDGE_STEPS) * hop) as i64,
             bridge: None,
             bridged: vec![PlaybackPosition::default(); AHEAD + 1].into_boxed_slice(),

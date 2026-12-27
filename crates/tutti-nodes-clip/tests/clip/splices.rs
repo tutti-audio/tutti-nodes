@@ -4,6 +4,7 @@
 use crate::rig::*;
 use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
+use crate::drive::{Built, memory_clip};
 use tutti_nodes_clip::{Clip, ClipAudio};
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap};
 use tutti_units::{BeatDuration, Frame, Seconds};
@@ -293,10 +294,7 @@ fn a_removed_clip_fades_over_its_last_block() {
 fn a_fork_does_not_follow_a_later_set() {
     let mut rig = Rig::mono(playing(0, 0.0), ramp_clip(0.0));
     let transport = arc_lend::Publisher::new(playing(0, 1.0));
-    let (mut node, handle): (Clip<f32>, _) = rig
-        .handle
-        .fork(&RenderConfig::default(), &transport)
-        .unwrap();
+    let (mut node, handle): (Clip, _) = rig.handle.fork(&transport).unwrap();
     let mut fork = Rig::over(&mut node, handle, transport);
     let negated = audio(60_000, 1, |n, c| -ramp(n, c) as f32);
     rig.handle
@@ -307,10 +305,6 @@ fn a_fork_does_not_follow_a_later_set() {
     check(rig.mono_out(), 0..200, |n| -ramp(n, 0));
     check(fork.mono_out(), 64..200, |n| ramp(BEAT + n, 0));
     // A handle with no value forks a silent node.
-    let (_, unset) = Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &fork.transport);
-    assert!(
-        unset
-            .fork(&RenderConfig::default(), &fork.transport)
-            .is_ok()
-    );
+    let (_, unset) = memory_clip(ChannelMap::MONO, &fork.transport, Built::Direct);
+    assert!(unset.fork(&fork.transport).is_ok());
 }

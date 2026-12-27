@@ -1,0 +1,397 @@
+//! [`ClipControls`]: what a program does with a clip while it plays.
+
+use core::fmt;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+
+use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_node::{Readiness, Running, WorkError};
+use tutti_nodes_control::{SetError, Setting, TransportSource};
+use tutti_rt_lock::Mutex;
+use tutti_rt_metrics::{
+    Counter, Gauge, SharedCounter, SharedCounterWriter, counter, gauge, shared_counter,
+};
+use tutti_rt_seqlock::Generation;
+use tutti_units::{Beat, Losses, SampleRate, Samples};
+
+use crate::check::{Checked, Stored, check, is_placed_elsewhere, prepared};
+use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
+use crate::error::ClipError;
+use crate::node::Clip;
+use crate::streamed::StreamState;
+use crate::value::ClipAudio;
+
+/// What the clip, its controls and its readiness share.
+pub(crate) struct Controls<F: Float> {
+    /// The rate the clip was made for.
+    pub(crate) session: SampleRate,
+    /// The channels of the clip's output, fixed by its first sound.
+    pub(crate) channels: ChannelMap,
+    pub(crate) transport: TransportSource,
+    pub(crate) values: Setting<Stored<F>>,
+    current: Mutex<Current<F>>,
+    pub(crate) cues: Setting<Box<[Beat]>>,
+    pub(crate) stream: Arc<StreamState>,
+    pub(crate) out_of_range: Counter<Samples>,
+    pub(crate) other_rate: Counter<Samples>,
+    pub(crate) starved: Counter<Samples>,
+    pub(crate) late_primings: Counter<Losses>,
+    pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
+    pub(crate) prepared: Gauge<u64>,
+}
+
+/// The config in force and what its number was counted from.
+struct Current<F: Float> {
+    config: ClipConfig<F>,
+    checked_band: Option<Arc<tutti_dsp_sample::BandLimit<F>>>,
+    number: u64,
+    content: u64,
+    place: u64,
+}
+
+impl<F: ClipFloat> Controls<F> {
+    fn stored(
+        config: &ClipConfig<F>,
+        checked: &Checked<F>,
+        session: SampleRate,
+        (number, content, place): (u64, u64, u64),
+    ) -> Stored<F> {
+        let audio = match &config.sound.kind {
+            SoundKind::Loaded(audio) => Some(ClipAudio::clone(audio)),
+            SoundKind::Streamed(..) => None,
+        };
+        Stored {
+            number,
+            content,
+            place,
+            clip: Some(prepared(config, checked, audio, session)),
+        }
+    }
+
+    pub(crate) fn config(&self) -> ClipConfig<F> {
+        self.current.lock().config.clone()
+    }
+
+    /// Why `new` cannot be played by the node built for `old`.
+    fn check_node(&self, old: &ClipConfig<F>, new: &ClipConfig<F>) -> Result<(), ClipError> {
+        let sound = |config: &ClipConfig<F>| config.sound.clone();
+        let is_other_stream = (old.sound.is_streamed() || new.sound.is_streamed())
+            && sound(old) != sound(new);
+        let is_other_pitch = match (old.pitch, new.pitch) {
+            (ClipPitch::FollowsSpeed(_), ClipPitch::FollowsSpeed(_)) => false,
+            #[cfg(feature = "fft")]
+            (ClipPitch::Kept(a), ClipPitch::Kept(b)) => !a.builds_as(&b),
+            #[cfg(feature = "fft")]
+            _ => true,
+        };
+        let is_wider = new.sound.channels().channels() != self.channels.channels();
+        if is_wider || is_other_stream || is_other_pitch {
+            return Err(ClipError::NeedsNewNode);
+        }
+        Ok(())
+    }
+
+    fn check(&self, current: &Current<F>, config: &ClipConfig<F>) -> Result<Checked<F>, ClipError> {
+        self.check_node(&current.config, config)?;
+        let transport = self.transport.current();
+        check(
+            config,
+            self.session,
+            &transport,
+            current.checked_band.as_ref(),
+        )
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        // A clip that has failed has nothing left to wait for.
+        if self.stream.is_failed() && !self.stream.is_retrying() {
+            return true;
+        }
+        if !self
+            .values
+            .running()
+            .generation
+            .has_reached(self.values.generation())
+        {
+            return false;
+        }
+        self.prepared.get() == self.transport.locates().get().wrapping_add(1)
+    }
+}
+
+/// Checks `config` and makes what the parts of a clip share.
+pub(crate) fn controls<F: ClipFloat>(
+    transport: TransportSource,
+    config: ClipConfig<F>,
+) -> Result<Arc<Controls<F>>, ClipError> {
+    let now = transport.current();
+    let session = now.sample_rate();
+    crate::check::check_sound(&config.sound, session)?;
+    let checked = check(&config, session, &now, None)?;
+    let stored = Controls::stored(&config, &checked, session, (0, 0, 0));
+    let (_, out_of_range) = counter();
+    let (_, other_rate) = counter();
+    let (_, starved) = counter();
+    let (_, late_primings) = counter();
+    let (_, prepared) = gauge(0);
+    Ok(Arc::new(Controls {
+        session,
+        channels: config.sound.channels(),
+        transport,
+        values: Setting::new(stored),
+        current: Mutex::new(Current {
+            config,
+            checked_band: checked.band,
+            number: 0,
+            content: 0,
+            place: 0,
+        }),
+        cues: Setting::new(Box::default()),
+        stream: Arc::default(),
+        out_of_range,
+        other_rate,
+        starved,
+        late_primings,
+        transport_losses: shared_counter(),
+        prepared,
+    }))
+}
+
+/// Answers for a graph whether a clip can start where the song has moved to.
+pub(crate) struct ClipReadiness<F: Float>(pub(crate) Arc<Controls<F>>);
+
+impl<F: ClipFloat> Readiness for ClipReadiness<F> {
+    fn is_ready(&self) -> bool {
+        self.0.is_ready()
+    }
+}
+
+/// What a clip has been short of or has left out, since it was made.
+///
+/// The counts only grow, but for [`places_refused`](Self::places_refused).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClipLosses {
+    /// Frames silent because a streamed sound had not been read yet.
+    pub starved: Samples,
+    /// Frames silent because the tempo gives a segment of the time map a speed the clip does not
+    /// read at, or too few frames.
+    pub out_of_range: Samples,
+    /// Frames silent because the transport counts at another rate than the graph.
+    pub other_rate: Samples,
+    /// Starts of a clip that keeps its pitch that were not prepared in time, so that their first
+    /// attack is soft.
+    pub late_primings: Losses,
+    /// Changes of the transport that came after the clip had rendered their frame.
+    pub transport: Losses,
+    /// How many places playback can jump to (the loop's start, a queued jump and the
+    /// [cues](ClipControls::set_cues)) there is no room to keep loaded, as of the last reading.
+    pub places_refused: usize,
+}
+
+/// The controls of a [`Clip`]: sets what it plays, and tells how it is doing.
+///
+/// Clones are of the same clip, and any of them can be used from any thread but the audio thread.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::AudioBuf;
+/// use tutti_nodes_clip::tutti_timeline::Transport;
+/// use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
+/// use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
+/// use tutti_units::{Beat, Bpm, Gain, SampleRate, Samples};
+///
+/// let transport = TransportPublisher::new(Transport::new(
+///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+///     Default::default(),
+///     SampleRate::HZ_48000,
+///     Samples::new(512),
+/// ));
+/// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
+/// let (clip, controls) = Clip::new(&transport, ClipConfig::new(audio, Beat::ZERO))?;
+///
+/// let generation = controls.set(controls.config().with_gain(Gain::new(0.5)))?;
+/// // The node is in no graph yet, so the change does not run.
+/// assert!(!controls.running().generation.has_reached(generation));
+/// # let _ = clip;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct ClipControls<F: Float = f32> {
+    pub(crate) controls: Arc<Controls<F>>,
+}
+
+impl<F: Float> Clone for ClipControls<F> {
+    fn clone(&self) -> Self {
+        Self {
+            controls: Arc::clone(&self.controls),
+        }
+    }
+}
+
+impl<F: Float> fmt::Debug for ClipControls<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClipControls")
+            .field("session", &self.controls.session)
+            .field("channels", &self.controls.channels)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: ClipFloat> ClipControls<F> {
+    /// Gives the clip another config, which it fades to, and returns its generation.
+    ///
+    /// [`running`](Self::running) reaches the generation once the clip plays it. A streamed clip
+    /// reads what the new config needs at once, also while the song is stopped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SetError::Refused`] with the config and why, and changes nothing. The reason is
+    /// [`ClipError::NeedsNewNode`] for a config that this node cannot play at all: a sound with
+    /// other channels, another streamed sound, another kind of pitch or another vocoder. Make a
+    /// new [`Clip`] for it.
+    pub fn set(
+        &self,
+        config: ClipConfig<F>,
+    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
+        let controls = &*self.controls;
+        let mut current = controls.current.lock();
+        let checked = match controls.check(&current, &config) {
+            Ok(checked) => checked,
+            Err(reason) => {
+                return Err(SetError::Refused {
+                    value: config,
+                    reason,
+                });
+            }
+        };
+        let old = &current.config;
+        let is_other = old.sound != config.sound
+            || old.layout != config.layout
+            || old.pitch != config.pitch;
+        current.content += u64::from(is_other);
+        current.place += u64::from(is_placed_elsewhere(&current.config, &config));
+        current.number += 1;
+        let numbers = (current.number, current.content, current.place);
+        let stored = Controls::stored(&config, &checked, controls.session, numbers);
+        current.checked_band = checked.band;
+        current.config = config;
+        Ok(controls.values.set(stored))
+    }
+
+    /// Returns whether [`set`](Self::set) would take `config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ClipError`] that `set` would refuse it with.
+    pub fn check(&self, config: &ClipConfig<F>) -> Result<(), ClipError> {
+        let controls = &*self.controls;
+        controls
+            .check(&controls.current.lock(), config)
+            .map(|_| ())
+    }
+
+    /// Returns the config set last.
+    #[must_use]
+    pub fn config(&self) -> ClipConfig<F> {
+        self.controls.config()
+    }
+
+    /// Returns the config the clip plays, by its generation, and the first frame it played it.
+    #[must_use]
+    pub fn running(&self) -> Running {
+        self.controls.values.running()
+    }
+
+    /// Sets the beats that playback may jump to at any time, so that a streamed sound is kept
+    /// loaded from each. A loaded sound needs none.
+    ///
+    /// The loop's start and a queued jump are kept without this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClipError::Cues`] for more than the sound's
+    /// [capacity](crate::StreamCapacity::cues) has room for, and [`ClipError::Cue`] for a beat
+    /// that is not finite.
+    pub fn set_cues(&self, cues: &[Beat]) -> Result<(), ClipError> {
+        let sound = self.controls.config().sound;
+        if let SoundKind::Streamed(_, capacity) = &sound.kind
+            && cues.len() > capacity.cues
+        {
+            return Err(ClipError::Cues {
+                cues: cues.len(),
+                most: capacity.cues,
+            });
+        }
+        if let Some(place) = cues.iter().position(|beat| !beat.get().is_finite()) {
+            return Err(ClipError::Cue { place });
+        }
+        self.controls.cues.set(cues.into());
+        Ok(())
+    }
+
+    /// Returns why the clip's source cannot be read, or `None` while it can.
+    ///
+    /// A clip that has failed plays what it had loaded, then silence, and costs the graph no work
+    /// until [`retry`](Self::retry). Its graph reports the same error once, as it happens, among
+    /// the failures of the nodes' work; this is the state now, and also what an offline render
+    /// has.
+    #[must_use]
+    pub fn fault(&self) -> Option<WorkError> {
+        let stream = &self.controls.stream;
+        (!stream.is_retrying()).then(|| stream.fault()).flatten()
+    }
+
+    /// Has a clip that failed open its source again. It does nothing to one that has not.
+    pub fn retry(&self) {
+        self.controls.stream.retry();
+    }
+
+    /// Returns what the clip has been short of.
+    #[must_use]
+    pub fn losses(&self) -> ClipLosses {
+        let controls = &*self.controls;
+        ClipLosses {
+            starved: controls.starved.get(),
+            out_of_range: controls.out_of_range.get(),
+            other_rate: controls.other_rate.get(),
+            late_primings: controls.late_primings.get(),
+            transport: controls.transport_losses.1.get(),
+            places_refused: controls.stream.refused.load(Relaxed),
+        }
+    }
+
+    /// Returns the bytes the clip holds of a streamed sound, as of the last reading.
+    ///
+    /// A loaded sound is the program's, which may share it between clips, and is not counted.
+    #[must_use]
+    pub fn memory_used(&self) -> usize {
+        self.controls.stream.memory.load(Relaxed)
+    }
+
+    /// Returns whether the clip has what a play from where the song is, or is going, starts with.
+    ///
+    /// It is what the clip tells its graph, so a program in a graph asks the graph. A clip that
+    /// has failed is ready, as it will not be more so.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.controls.is_ready()
+    }
+
+    /// Makes a second clip with the config and cues of this one, which follows `transport`, such
+    /// as for an offline render beside the one that plays.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ClipError`] as [`Clip::new`] does, such as for a transport at another rate.
+    pub fn fork(
+        &self,
+        transport: impl Into<TransportSource>,
+    ) -> Result<(Clip<F>, ClipControls<F>), ClipError> {
+        let (clip, controls) = Clip::new(transport, self.config())?;
+        let cues = self.controls.cues.get();
+        controls.controls.cues.set(cues);
+        Ok((clip, controls))
+    }
+}
+

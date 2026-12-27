@@ -274,20 +274,19 @@ impl ClipAudioOf {
 #[cfg(feature = "fft")]
 fn stretched(seed: u64, tones: &tutti_nodes_clip::ClipAudio<f32>) -> (f64, String) {
     use tutti_graph_node::RenderConfig;
-    use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
-    use tutti_nodes_clip::{StretchedClip, StretchedClipValue, VocoderSettings};
+    use crate::drive::{Built, ClipValue, memory_clip};
+    use tutti_nodes_clip::VocoderSettings;
 
     let transport = arc_lend::Publisher::new(stopped(0.0));
-    let (mut node, handle) = StretchedClip::new(
-        &RenderConfig::default(),
+    let (mut node, handle) = memory_clip(
         ChannelMap::MONO,
         &transport,
-        VocoderSettings::new(HopOffset::spread(1)),
+        Built::Kept(VocoderSettings::new()),
     );
     let mut rig: Rig<f32, _> = Rig::over(&mut node, handle, transport);
     let layout = tutti_dsp_sample::SampleLayout::new(tones.frames()).unwrap();
     series(&mut rig, seed, |handle, at| {
-        let value = StretchedClipValue::new(tones.clone(), layout, Beat::new(0.0))
+        let value = ClipValue::new(tones.clone(), layout, Beat::new(0.0))
             .with_map(map(at.offset))
             .with_gain(Gain::new(at.gain));
         handle.set(value).unwrap();

@@ -1,7 +1,7 @@
 //! Where a clip is in its source at each output frame: a pure function of the transport and the
 //! clip, so that what a frame reads does not depend on where blocks are cut.
 
-use crate::handle::Prepared;
+use crate::check::Prepared;
 use crate::processor::Roll;
 use crate::value::ClipMap;
 use tutti_buffers::Float;

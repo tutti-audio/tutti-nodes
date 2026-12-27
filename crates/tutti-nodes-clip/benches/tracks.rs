@@ -13,7 +13,11 @@
 //! with `clips` separates what an idle node costs from what a sounding one does) or `stopped`
 //! (the 1 000 clips on a stopped transport, each skipped after it is asked whether it wakes).
 
+mod feeder;
+
 use arc_lend::Publisher;
+use feeder::{Feeder, fed};
+use std::convert::Infallible;
 use std::hint::black_box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,13 +25,10 @@ use std::time::Instant;
 use tutti_buffers::{
     AudioBuf, BufferError, ChannelCount, ChannelMap, InterleavedMut, MaxBlock, Planes, SignalSpec,
 };
-use tutti_dsp_sample::SampleLayout;
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, RenderConfig};
+use tutti_graph_node::AudioInput;
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use tutti_nodes_clip::{
-    ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StreamedClipHandle,
-};
+use tutti_nodes_clip::{Clip, ClipConfig, ClipSound};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
@@ -79,18 +80,12 @@ impl ClipSource<f32> for Counted {
     }
 }
 
-/// One node of the graph, off the audio thread.
-struct Player {
-    handle: StreamedClipHandle<f32>,
-    feeder: ClipFeeder<f32, Counted>,
-}
-
 struct Session {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
     speaker: Port<AudioInput>,
     transport: Publisher<Transport>,
-    nodes: Vec<Player>,
+    nodes: Vec<Feeder>,
     reads: Arc<Reads>,
 }
 
@@ -140,25 +135,18 @@ impl Session {
     }
 
     /// Adds a clip of `source` that starts `seconds` into the song, and wires it to the output.
-    fn add(&mut self, key: NodeKey, source: &Arc<AudioBuf<f32>>, seconds: f64) -> Player {
-        let source = Counted(
-            MemorySource::new(Arc::clone(source)),
-            Arc::clone(&self.reads),
-        );
-        let frames = ClipSource::frames(&source);
-        let (node, mut handle, feeder) = StreamedClip::<f32>::new(
-            &RenderConfig::default(),
-            ChannelMap::STEREO,
-            &self.transport,
-            source,
-            StreamCapacity::default(),
-        )
-        .expect("a clip");
-        let layout = SampleLayout::new(frames).expect("a layout");
+    fn add(&mut self, key: NodeKey, source: &Arc<AudioBuf<f32>>, seconds: f64) -> Feeder {
+        let (audio, reads) = (Arc::clone(source), Arc::clone(&self.reads));
+        let frames = audio.frames();
+        let sound = ClipSound::streamed(move || {
+            let source = MemorySource::new(Arc::clone(&audio));
+            Ok::<_, Infallible>(Counted(source, Arc::clone(&reads)))
+        })
+        .expect("a source");
         // Two beats a second.
-        let value = ClipValue::streamed(layout, Beat::new(2.0 * seconds))
+        let config = ClipConfig::new(sound, Beat::new(2.0 * seconds))
             .with_length(BeatDuration::new(2.0 * (frames.get() / RATE) as f64));
-        handle.set(value).expect("a value");
+        let (node, feeder) = fed(Clip::new(&self.transport, config).expect("a clip"));
         let declaration = self
             .graph
             .add(key, node)
@@ -168,14 +156,12 @@ impl Session {
         self.graph
             .connect(Wire::audio(Port::new(key, out), self.speaker))
             .expect("a wire");
-        Player { handle, feeder }
+        feeder
     }
 
     /// Fills every feeder until it has nothing to read.
     fn feed(&mut self) {
-        for player in &mut self.nodes {
-            while matches!(player.feeder.fill().expect("a fill"), Filled::Read { .. }) {}
-        }
+        self.nodes.iter_mut().for_each(Feeder::fill);
     }
 
     /// Renders one block and returns how long it took, in nanoseconds.
@@ -188,17 +174,20 @@ impl Session {
         start.elapsed().as_nanos() as u64
     }
 
-    fn buffers(&self) -> usize {
-        self.nodes
+    /// The MiB the clips hold of their sounds.
+    fn held(&self) -> f64 {
+        let bytes: usize = self
+            .nodes
             .iter()
-            .map(|player| player.feeder.buffers())
-            .sum()
+            .map(|feeder| feeder.controls.memory_used())
+            .sum();
+        bytes as f64 / 1_048_576.0
     }
 
     fn missing(&self) -> u64 {
         self.nodes
             .iter()
-            .map(|player| player.handle.readings.missing.get().lost)
+            .map(|feeder| feeder.controls.losses().starved.get() as u64)
             .sum()
     }
 }
@@ -290,9 +279,9 @@ fn main() {
         session.render(64);
     }
     println!(
-        "resident {:.1} MiB more, {} page buffers",
+        "resident {:.1} MiB more, {:.1} MiB of pages",
         resident() - before,
-        session.buffers()
+        session.held()
     );
 
     for frames in [64, 256] {
@@ -306,21 +295,21 @@ fn main() {
             session.reads.frames.load(Ordering::Relaxed),
         );
         let missing = session.missing();
-        let mut most = 0;
+        let mut most = 0.0_f64;
         for block in 0..blocks {
             times.push(session.render(frames));
             if block % every == 0 {
                 let start = Instant::now();
                 session.feed();
                 passes.push(start.elapsed().as_nanos() as u64);
-                most = most.max(session.buffers());
+                most = most.max(session.held());
             }
         }
         let seconds = (blocks * frames) as f64 / RATE as f64;
         println!("block of {frames}: {}", spread(&mut times));
         println!("  a pass of the feeders: {}", spread(&mut passes));
         println!(
-            "  reads: {:.1} a second, {:.2} MiB a second; most buffers {most}; missing {}",
+            "  reads: {:.1} a second, {:.2} MiB a second; most pages {most:.1} MiB; missing {}",
             (session.reads.reads.load(Ordering::Relaxed) - reads) as f64 / seconds,
             (session.reads.frames.load(Ordering::Relaxed) - read) as f64 * 8.0
                 / 1_048_576.0

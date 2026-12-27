@@ -64,6 +64,10 @@ tutti-rt-notify.workspace = true
 # `Generation`: which `set` a node has applied; in the public API.
 tutti-rt-seqlock.workspace = true
 thiserror.workspace = true
+# The source of a streamed sound, taken by the first clip, and the state the controls share.
+tutti-rt-lock.workspace = true
+# A panic of a source is its failure.
+tutti-rt-panic.workspace = true
 # `Arc` under `rc`: a clip's time map is shared.
 serde = { workspace = true, optional = true, features = ["rc"] }
 

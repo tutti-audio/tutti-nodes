@@ -4,7 +4,8 @@ use crate::rig::*;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, I24};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
-use tutti_nodes_clip::{ClipAudio, ClipValue};
+use crate::drive::ClipValue;
+use tutti_nodes_clip::ClipAudio;
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Samples, Seconds};
 
@@ -155,7 +156,10 @@ fn a_reversed_and_a_looped_layout_read_as_the_sample_reader_does() {
 #[test]
 fn both_widths_and_every_format_read_the_samples() {
     let wide = audio(4_000, 1, ramp);
-    let mut rig = Rig::<f64>::mono(playing(0, 0.0), clip(ClipAudio::Float(wide), 0.0));
+    let transport = arc_lend::Publisher::new(playing(0, 0.0));
+    let config = tutti_nodes_clip::ClipConfig::new(wide, tutti_units::Beat::ZERO);
+    let (mut node, controls) = tutti_nodes_clip::Clip::<f64>::new(&transport, config).unwrap();
+    let mut rig = Rig::over(&mut node, controls, transport);
     rig.to(200);
     check(rig.mono_out(), 0..200, |n| ramp(n, 0));
 

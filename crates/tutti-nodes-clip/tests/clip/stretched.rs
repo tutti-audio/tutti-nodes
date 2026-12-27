@@ -8,37 +8,31 @@ use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_window::CosineWindow;
 use tutti_graph_node::RenderConfig;
+use crate::drive::{Built, ClipHandle, ClipValue, Keyed, memory_clip};
 use tutti_nodes_clip::tutti_dsp_stft::{
-    ColaGeometry, HopOffset, HopSize, StftGeometry, Transients, WindowLength,
+    ColaGeometry, HopSize, StftGeometry, Transients, WindowLength,
 };
-use tutti_nodes_clip::{
-    ClipAudio, ClipError, ClipMap, StretchedClip, StretchedClipHandle, StretchedClipValue,
-    VocoderSettings,
-};
+use tutti_nodes_clip::{ClipAudio, ClipError, ClipMap, VocoderSettings};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, StopMode};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples, Seconds};
 
-type Stretched = Rig<f32, StretchedClipHandle<f32>>;
+type Stretched = Rig<f32, ClipHandle>;
 
-fn settings(index: u32) -> VocoderSettings {
-    VocoderSettings::new(HopOffset::spread(index))
+fn settings() -> VocoderSettings {
+    VocoderSettings::new()
 }
 
-fn rig_of(at: Transport, settings: VocoderSettings) -> Stretched {
+/// A rig of a clip that keeps its pitch, whose work falls `offset` into the hop.
+fn rig_of(at: Transport, settings: VocoderSettings, offset: u32) -> Stretched {
     let transport = Publisher::new(at);
-    let (mut node, handle) = StretchedClip::new(
-        &RenderConfig::default(),
-        ChannelMap::MONO,
-        &transport,
-        settings,
-    );
-    Rig::over(&mut node, handle, transport)
+    let (node, handle) = memory_clip(ChannelMap::MONO, &transport, Built::Kept(settings));
+    Rig::over(&mut Keyed::new(node, offset), handle, transport)
 }
 
-fn rig(at: Transport, value: StretchedClipValue<f32>) -> Stretched {
-    let mut rig = rig_of(at, settings(1));
+fn rig(at: Transport, value: ClipValue) -> Stretched {
+    let mut rig = rig_of(at, settings(), 1);
     rig.handle.set(value).unwrap();
     rig
 }
@@ -61,10 +55,10 @@ fn rough(n: usize) -> f64 {
     tone(n) + 0.25 * (f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5)
 }
 
-fn value(at: impl Fn(usize) -> f64, start: f64) -> StretchedClipValue<f32> {
+fn value(at: impl Fn(usize) -> f64, start: f64) -> ClipValue {
     let audio = ClipAudio::Float(audio(FRAMES, 1, |n, _| at(n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    StretchedClipValue::new(audio, layout, Beat::new(start))
+    ClipValue::new(audio, layout, Beat::new(start))
 }
 
 /// Source seconds over clip seconds: a speed.
@@ -182,9 +176,9 @@ fn a_click_lands_where_the_map_puts_it() {
 #[test]
 fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
     let start = 24_000;
-    let lead = settings(0).lead(Samples::new(64)).get();
+    let lead = settings().lead(Samples::new(64)).get();
     let render = |rate: f64, index: u32, given: usize| {
-        let mut rig = rig_of(playing(0, 0.0), settings(index));
+        let mut rig = rig_of(playing(0, 0.0), settings(), index);
         rig.to(given);
         rig.handle
             .set(value(rough, 1.0).with_map(speed(rate)))
@@ -213,7 +207,7 @@ fn a_clip_given_its_lead_primes_in_time_and_one_without_is_bridged() {
 /// speed 4. How long the locate took changes no bit.
 #[test]
 fn after_a_locate_the_first_frame_is_already_right() {
-    let lead = settings(1).lead(Samples::new(64)).get();
+    let lead = settings().lead(Samples::new(64)).get();
     for (beat, rate) in [(0.0, 1.0), (0.5, 1.0), (0.25, 4.0)] {
         let render = |stopped_for: usize| {
             let mut rig = rig(stopped(beat), value(rough, 0.0).with_map(speed(rate)));
@@ -253,7 +247,7 @@ fn after_a_locate_the_first_frame_is_already_right() {
 fn a_locate_before_the_clip_primes_for_its_start() {
     let start = 12_500.0 / BEAT as f64;
     let mut rig = rig(stopped(0.5), value(rough, start));
-    rig.to(settings(1).lead(Samples::new(64)).get());
+    rig.to(settings().lead(Samples::new(64)).get());
     let roll = rig.frame();
     rig.roll_at(0.5);
     rig.to(roll + 6_000);
@@ -413,7 +407,7 @@ fn heard(out: &[f64], at: usize, middle: f64) -> f64 {
 fn swept(rate: f64) -> Stretched {
     let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| sweep(middle(rate), n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0)).with_map(speed(rate));
+    let value = ClipValue::new(audio, layout, Beat::new(0.0)).with_map(speed(rate));
     let mut rig = rig(playing(0, 32.0), value);
     rig.to(20_000);
     rig
@@ -502,7 +496,7 @@ fn keeps_the_tone(out: &[f64], from: usize) {
 fn dragged(map: impl Into<ClipMap>) -> Stretched {
     let audio = ClipAudio::Float(audio(2_000_000, 1, |n, _| slow_tone(n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0)).with_map(map);
+    let value = ClipValue::new(audio, layout, Beat::new(0.0)).with_map(map);
     let mut rig = rig(playing(0, 32.0), value);
     rig.to(20_000);
     rig
@@ -542,7 +536,7 @@ fn a_drag_of_a_fast_clip_keeps_level_and_pitch() {
             let tone = move |n: usize| 0.5 * (n as f64 * std::f64::consts::TAU / period).sin();
             let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| tone(n) as f32));
             let layout = SampleLayout::new(audio.frames()).unwrap();
-            let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
+            let value = ClipValue::new(audio, layout, Beat::new(0.0));
             let mut rig = rig(playing(0, 32.0), value.with_map(speed(rate)));
             rig.to(20_000);
             let mut bpm = 120.0;
@@ -638,7 +632,7 @@ fn to_and_fro(block: usize) -> f64 {
 fn struck_in_a_drag(attacks: Vec<usize>) -> (Stretched, ClipAudio<f32>) {
     let audio = ClipAudio::Float(audio(4_000_000, 1, |n, _| struck(&attacks, n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    let value = StretchedClipValue::new(audio.clone(), layout, Beat::new(0.0)).with_map(speed(2.0));
+    let value = ClipValue::new(audio.clone(), layout, Beat::new(0.0)).with_map(speed(2.0));
     let mut rig = rig(playing(0, 32.0), value);
     rig.to(20_000);
     let late = rig.handle.readings.late_primings.get().lost;
@@ -781,7 +775,7 @@ fn a_clip_moved_inside_a_drag_is_read_from_its_new_place_at_once() {
         drag(&mut rig);
         let on = rig.frame() + 100;
         let layout = SampleLayout::new(audio.frames()).unwrap();
-        let moved = StretchedClipValue::new(audio, layout, Beat::new(start)).with_map(speed(2.0));
+        let moved = ClipValue::new(audio, layout, Beat::new(start)).with_map(speed(2.0));
         rig.handle.set(moved).unwrap();
         rig.block(64);
         for block in 1..4 {
@@ -800,7 +794,7 @@ fn a_clip_moved_inside_a_drag_is_read_from_its_new_place_at_once() {
 /// A speed under a quarter or over four is refused, as is a hop over a quarter of its window.
 #[test]
 fn what_the_vocoder_cannot_follow_is_refused() {
-    let mut rig = rig_of(stopped(0.0), settings(0));
+    let mut rig = rig_of(stopped(0.0), settings(), 0);
     // A source is at the session's rate, so that a unit step is its own pitch.
     let other = ClipAudio::Float(Arc::new(tutti_buffers::AudioBuf::from_mono(
         SampleRate::HZ_44100,
@@ -809,7 +803,7 @@ fn what_the_vocoder_cannot_follow_is_refused() {
     let layout = SampleLayout::new(other.frames()).unwrap();
     assert!(matches!(
         rig.handle
-            .set(StretchedClipValue::new(other, layout, Beat::new(0.0))),
+            .set(ClipValue::new(other, layout, Beat::new(0.0))),
         Err(ClipError::Rate { .. })
     ));
     for (rate, refused) in [(0.2, true), (0.25, false), (4.0, false), (4.5, true)] {
@@ -828,7 +822,7 @@ fn what_the_vocoder_cannot_follow_is_refused() {
             HopSize::new(Samples::new(hop)).unwrap(),
         )
         .with_window(CosineWindow::RECTANGULAR);
-        settings(0).with_geometry(ColaGeometry::try_from(shape).unwrap())
+        settings().with_geometry(ColaGeometry::try_from(shape).unwrap())
     };
     assert!(geometry(1_024, 256).is_ok());
     assert!(matches!(geometry(1_024, 512), Err(ClipError::Hop { .. })));
@@ -840,7 +834,7 @@ fn what_the_vocoder_cannot_follow_is_refused() {
 fn a_new_gain_primes_nothing() {
     let audio = ClipAudio::Float(Arc::clone(&ramps(FRAMES, 1)));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
+    let value = ClipValue::new(audio, layout, Beat::new(0.0));
     let mut rig = rig(playing(0, 0.0), value.clone());
     rig.to(8_000);
     let late = rig.handle.readings.late_primings.get();
@@ -993,7 +987,7 @@ fn a_clip_that_starts_after_a_seek_starts_on_its_first_sample() {
 #[test]
 fn a_bridge_is_joined_without_a_rise() {
     for offset in 0..8 {
-        let mut rig = rig_of(playing(0, 0.0), settings(offset));
+        let mut rig = rig_of(playing(0, 0.0), settings(), offset);
         rig.handle
             .set(value(tone, 0.0).with_map(speed(2.0)))
             .unwrap();
@@ -1775,7 +1769,7 @@ fn a_small_tempo_told_in_a_bridge_leaves_no_step() {
 fn a_transport_published_again_leaves_a_bridge() {
     let audio = ClipAudio::Float(audio(100_000, 1, |n, _| tone(n) as f32));
     let layout = SampleLayout::new(audio.frames()).unwrap();
-    let value = StretchedClipValue::new(audio, layout, Beat::new(0.0));
+    let value = ClipValue::new(audio, layout, Beat::new(0.0));
     for after in [64, 384] {
         let mut rig = rig(stopped(0.0), value.clone());
         rig.to(470);
@@ -1945,30 +1939,13 @@ fn a_check_changes_nothing_until_it_is_set() {
 }
 
 #[test]
-#[should_panic(expected = "checked for a clip with other settings of the vocoder")]
-fn a_value_checked_for_another_vocoder_is_refused() {
-    let geometry = |window: usize| {
-        let window_length = WindowLength::new(Samples::new(window)).unwrap();
-        let hop = HopSize::new(Samples::new(window / 4)).unwrap();
-        let geometry = StftGeometry::new(SampleRate::HZ_48000, window_length, hop);
-        ColaGeometry::try_from(geometry).unwrap()
-    };
-    let larger = settings(1).with_geometry(geometry(2_048)).unwrap();
-    let other = rig_of(stopped(0.0), larger);
-    let checked = other.handle.check(value(tone, 0.0)).unwrap();
-    rig_of(stopped(0.0), settings(1))
-        .handle
-        .set_checked(checked);
-}
-
-#[test]
 fn a_fork_plays_the_value_that_is_set() {
     let mut first = rig(playing(0, 0.0), value(rough, 0.0));
     let transport = Publisher::new(playing(0, 0.0));
-    let config = RenderConfig::default();
-    let fork = first.handle.fork(&config, &transport, settings(1));
-    let (mut node, handle) = fork.unwrap();
-    let mut second = Rig::over(&mut node, handle, transport);
+    let fork = first.handle.fork(&transport);
+    let (node, handle) = fork.unwrap();
+    // Each at the same place in the hop, as two graphs that give them the same keys have them.
+    let mut second = Rig::over(&mut Keyed::new(node, 1), handle, transport);
     for _ in 0..8 {
         first.block(512);
         second.block(512);

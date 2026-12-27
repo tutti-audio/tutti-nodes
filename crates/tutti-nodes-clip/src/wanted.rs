@@ -5,10 +5,10 @@
 //! clip opens and where its map goes on to another segment. Between two cuts the position moves on
 //! a line, so one place of the clip states the interval the whole piece reads.
 
-use crate::handle::Prepared;
+use crate::check::Prepared;
 use crate::place::{State, next_cut, path_rate, place};
 use crate::processor::AHEAD;
-use crate::value::Streamed;
+use crate::check::Sound;
 use core::ops::Range;
 use tutti_buffers::Float;
 use tutti_dsp_sample::PlaybackPosition;
@@ -25,7 +25,7 @@ const PIECES: usize = 8192;
 /// where they are cut into more than [`PIECES`] pieces.
 pub(crate) fn wanted<F: Float>(
     transport: &Transport,
-    clip: &Prepared<F, Streamed>,
+    clip: &Prepared<F, Sound<F>>,
     frames: Range<u64>,
     spans: &mut Vec<Range<Samples>>,
 ) -> u64 {
@@ -65,7 +65,7 @@ pub(crate) fn wanted<F: Float>(
 /// The frames read by a piece of `frames` output frames that starts at `state`, and by the run on
 /// from its last.
 fn piece<F: Float>(
-    clip: &Prepared<F, Streamed>,
+    clip: &Prepared<F, Sound<F>>,
     state: &State,
     frames: u64,
     spans: &mut Vec<Range<Samples>>,

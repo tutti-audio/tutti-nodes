@@ -5,7 +5,7 @@ use crate::rig::*;
 use arc_lend::Publisher;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
-use tutti_nodes_clip::{Clip, ClipValue};
+use crate::drive::{Built, ClipValue, memory_clip};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, Machine, Roll};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
@@ -17,7 +17,7 @@ struct Session {
 }
 
 impl Session {
-    fn new(machine: Machine, values: Vec<ClipValue<f32>>) -> Self {
+    fn new(machine: Machine, values: Vec<ClipValue>) -> Self {
         let clips = values
             .into_iter()
             .map(|value| Rig::mono(machine.transport().clone(), value))
@@ -114,8 +114,8 @@ fn a_set_while_stopped_prepares_again() {
 fn a_node_that_cannot_play_is_not_prepared() {
     let config = RenderConfig::default();
     let transport = Publisher::new(stopped(0.0));
-    let (mut node, mut handle) =
-        Clip::<f32>::new(&config, tutti_buffers::ChannelMap::MONO, &transport);
+    let (mut node, handle) =
+        memory_clip(tutti_buffers::ChannelMap::MONO, &transport, Built::Direct);
     handle.set(ramp_clip(0.0)).unwrap();
     let mut first = Rig::over(&mut node, handle, transport);
     first.block(64);

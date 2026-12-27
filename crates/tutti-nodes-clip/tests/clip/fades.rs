@@ -3,7 +3,8 @@
 
 use crate::rig::*;
 use tutti_nodes_clip::tutti_dsp_interpolation::{Exponent, Law};
-use tutti_nodes_clip::{CLIP_FADE, ClipAudio, ClipError, ClipFade, ClipValue};
+use crate::drive::ClipValue;
+use tutti_nodes_clip::{CLIP_FADE, ClipAudio, ClipError, ClipFade};
 use tutti_units::{BeatDuration, Gain, Seconds};
 
 fn fade(seconds: f64, law: Law) -> ClipFade {
@@ -21,7 +22,7 @@ fn squared() -> Law {
 
 /// Half a beat of the ramp at gain 0.5, with a linear fade-in of 9 600 frames and a squared
 /// fade-out of 4 800: each frame's factor, by its frame from the clip's first.
-fn shaped() -> (ClipValue<f32>, impl Fn(usize) -> f64) {
+fn shaped() -> (ClipValue, impl Fn(usize) -> f64) {
     let value = ramp_clip(0.0)
         .with_length(BeatDuration::new(0.5))
         .with_gain(Gain::new(0.5))

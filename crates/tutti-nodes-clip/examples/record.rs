@@ -18,17 +18,15 @@
 //! `cargo run -p tutti-nodes-clip --example record`
 
 use std::error::Error;
-use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, Interleaved, MaxBlock, Planes, PlanesMut};
-use tutti_dsp_sample::SampleLayout;
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, RenderConfig};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher};
+use tutti_graph_node::AudioInput;
+use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
 use tutti_nodes_inlet::{Inlet, InletWriter};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, LoopRegion, StopMode, Transport};
-use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
 pub(crate) const BLOCK: usize = 512;
 /// What the app states for its device: the frames from an output frame to the arrival of what was
@@ -129,7 +127,7 @@ pub(crate) struct Played {
     /// The output of the playback, from the frame the song's beat 0 was played on.
     pub(crate) out: Vec<[f32; 2]>,
     /// The frames the tap refused.
-    pub(crate) lost: Losses,
+    pub(crate) lost: Samples,
 }
 
 /// Records from [`IN`] to [`OUT`] over a loop, with a tap of `ring` frames drained every
@@ -172,11 +170,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
         at: At::NextBlock,
     })?;
     for (key, (start, audio)) in (2..).zip(recorder.passes(&transport)?) {
-        let (node, mut handle) =
-            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::STEREO, &app.transport);
-        let layout = SampleLayout::new(audio.frames())?;
-        let audio = ClipAudio::Float(Arc::new(audio));
-        handle.set(ClipValue::new(audio, layout, start))?;
+        let (node, _controls) = Clip::new(&app.transport, ClipConfig::new(audio, start))?;
         let key = NodeKey::new(key);
         let declared = app.graph.add(key, node).map_err(|e| e.to_string())?;
         let [out] = declared.audio_outputs().indices()?;
@@ -251,11 +245,12 @@ impl App {
         Ok((app, reader))
     }
 
-    /// Sends a command and applies it on the frame of the next block.
+    /// Sends a command for the frame of the next block, and applies it now, so that the app can
+    /// ask the transport what will play.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
         let now = Frame::new(self.now);
         self.transport.command(command, now)?;
-        self.transport.advance(now);
+        self.transport.advance(now + Samples::new(1));
         Ok(())
     }
 
@@ -290,7 +285,7 @@ pub(crate) fn main() -> Result<(), Box<dyn Error>> {
     println!(
         "{in_place} of {} frames came out where they were played; the tap lost {}",
         played.to - played.from,
-        played.lost.lost,
+        played.lost.get(),
     );
     Ok(())
 }

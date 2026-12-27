@@ -1,9 +1,9 @@
 //! [`VocoderSettings`]: how a stretched clip's vocoder is built.
 
 use crate::error::ClipError;
-use crate::handle::Reach;
+use crate::check::{Reach, Reading};
 use crate::processor::AHEAD;
-use tutti_dsp_stft::{ColaGeometry, HopOffset, HopSize, StftGeometry, WindowLength};
+use tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, Transients, WindowLength};
 use tutti_units::{SampleRate, Samples};
 
 /// The default window and hop, in frames.
@@ -13,6 +13,9 @@ const HOP: usize = 256;
 /// The fastest a stretched clip reads, in whole source frames an output frame.
 pub(crate) const FASTEST: usize = 4;
 
+/// The speeds a vocoder reads at, in source frames a frame.
+const SPEEDS: (f64, f64) = (0.25, 4.0);
+
 /// The source frames the detector reads in a priming at a speed of `speed`: what the frames over
 /// the first output composed ahead reach, a margin past them, and a window and three hops more.
 pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
@@ -20,84 +23,61 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
     speed * (AHEAD + window / 2 + margin + window) + window + 3 * hop
 }
 
-/// How a stretched clip's *phase vocoder* is built: its window, hop and offset.
+/// How the vocoder of a clip that keeps its pitch ([`ClipPitch::Kept`](crate::ClipPitch::Kept))
+/// is built, and what it looks for.
 ///
-/// A phase vocoder changes the speed of a sound without its pitch, by working on short, overlapping
-/// pieces of it. A piece is a *window*, and the *hop* is how far apart pieces start.
+/// The default is a window of 1024 frames at a hop of 256, and transients are kept.
 ///
 /// # Examples
 ///
-/// The default window of 1024 frames takes about 4000 frames to prepare:
-///
 /// ```
-/// use tutti_dsp_stft::HopOffset;
-/// use tutti_nodes_clip::VocoderSettings;
-/// use tutti_units::Samples;
+/// use tutti_nodes_clip::{ClipPitch, Transients, VocoderSettings};
 ///
-/// let settings = VocoderSettings::new(HopOffset::spread(0));
-/// let lead = settings.lead(Samples::new(512)).get();
-/// assert!((3_000..6_000).contains(&lead));
+/// let pitch = ClipPitch::Kept(VocoderSettings::new().with_transients(Transients::Off));
+/// # let _ = pitch;
 /// ```
-///
-/// # The offset
-///
-/// The vocoder does its work a window at a time, one each hop. [`HopOffset`] says where in the hop
-/// that falls, so it is required: clips that share one all work in the same block. Number the clips
-/// of your program and give each [`HopOffset::spread`] of its number.
-///
-/// With 32 stereo streamed clips at speed 1 and 64-frame blocks (1.33 ms) on one thread, the
-/// 99th-percentile block took 1.6 ms with one offset for all, over the block, and 0.54 ms with the
-/// offsets spread (`cargo bench -p tutti-nodes-clip --features fft --bench stretched`, on a loaded
-/// 32-core machine).
-///
-/// # Lead
-///
-/// Before the first frame it sounds, a stretched clip *primes*: it reads ahead for *transients*
-/// (the sharp attacks of drums and plucked notes) and runs the windows that lie over that first
-/// frame, a step at a time. [`lead`](Self::lead) is how long that takes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "SavedSettings"))]
 pub struct VocoderSettings {
-    offset: HopOffset,
     geometry: Option<ColaGeometry>,
+    transients: Transients,
+}
+
+/// What is read back of the settings, before the hop is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(default)]
+#[derive(Default)]
+struct SavedSettings {
+    geometry: Option<ColaGeometry>,
+    transients: Transients,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SavedSettings> for VocoderSettings {
+    type Error = ClipError;
+
+    fn try_from(saved: SavedSettings) -> Result<Self, ClipError> {
+        let settings = Self::new().with_transients(saved.transients);
+        saved
+            .geometry
+            .map_or(Ok(settings), |geometry| settings.with_geometry(geometry))
+    }
 }
 
 impl VocoderSettings {
-    /// Creates settings with a window of 1024 frames and a hop of 256.
-    ///
-    /// See the [type's example](VocoderSettings#examples).
+    /// Creates the default settings.
     #[must_use]
-    pub fn new(offset: HopOffset) -> Self {
-        Self {
-            offset,
-            geometry: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Uses the window and hop of `geometry` in place of the default.
+    /// Sets the window and the hop.
     ///
     /// # Errors
     ///
-    /// Returns [`ClipError::Hop`] for a hop over a quarter of the window: a speed of four would
-    /// then step more than a window at a time.
-    ///
-    /// # Examples
-    ///
-    /// A window of 2048 frames with a hop of 512:
-    ///
-    /// ```
-    /// use tutti_dsp_stft::{ColaGeometry, HopOffset, HopSize, StftGeometry, WindowLength};
-    /// use tutti_nodes_clip::VocoderSettings;
-    /// use tutti_units::{SampleRate, Samples};
-    ///
-    /// let window = WindowLength::new(Samples::new(2048)).ok_or("a window")?;
-    /// let hop = HopSize::new(Samples::new(512)).ok_or("a hop")?;
-    /// let geometry = ColaGeometry::try_from(StftGeometry::new(SampleRate::HZ_48000, window, hop))?;
-    /// let default = VocoderSettings::new(HopOffset::spread(0));
-    /// let larger = default.with_geometry(geometry)?;
-    /// // A larger window takes longer to prepare.
-    /// assert!(larger.lead(Samples::new(512)) > default.lead(Samples::new(512)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
+    /// Returns [`ClipError::Hop`] for a hop over a quarter of the window.
     pub fn with_geometry(mut self, geometry: ColaGeometry) -> Result<Self, ClipError> {
         let shape = geometry.geometry();
         let (window, hop) = (shape.length().get(), shape.hop().get());
@@ -111,13 +91,38 @@ impl VocoderSettings {
         Ok(self)
     }
 
-    /// Returns where in its hop the vocoder works.
+    /// Sets whether the attacks of the sound are found and kept sharp.
     #[must_use]
-    pub fn offset(&self) -> HopOffset {
-        self.offset
+    pub fn with_transients(mut self, transients: Transients) -> Self {
+        self.transients = transients;
+        self
     }
 
-    /// The window and hop, in frames.
+    /// Returns whether the attacks of the sound are found and kept sharp.
+    #[must_use]
+    pub fn transients(&self) -> Transients {
+        self.transients
+    }
+
+    /// Returns what was given to [`with_geometry`](Self::with_geometry).
+    #[must_use]
+    pub fn geometry_set(&self) -> Option<ColaGeometry> {
+        self.geometry
+    }
+
+    /// How a clip reads with these settings.
+    pub(crate) fn reading(&self) -> Reading {
+        Reading {
+            speeds: SPEEDS,
+            reach: Some(self.reach(self.transients == Transients::Preserve)),
+        }
+    }
+
+    /// Returns the same settings if both build the same vocoder.
+    pub(crate) fn builds_as(&self, other: &Self) -> bool {
+        self.geometry == other.geometry
+    }
+
     fn shape(&self) -> (usize, usize) {
         self.geometry.map_or((WINDOW, HOP), |geometry| {
             let shape = geometry.geometry();

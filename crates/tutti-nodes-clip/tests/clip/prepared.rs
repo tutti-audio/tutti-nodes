@@ -7,7 +7,8 @@ use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipValue, StreamCapacity};
+use crate::drive::ClipValue;
+use tutti_nodes_clip::StreamCapacity;
 use tutti_timeline::{At, Command, Locates, Machine};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -149,7 +150,7 @@ fn a_set_while_stopped_prepares_a_streamed_clip_again() {
 }
 
 /// Rolling, a seek to where nothing is loaded is not prepared until the pages have arrived, and
-/// a clip with no value, or that sounds nowhere near, is prepared with no page.
+/// a clip that sounds nowhere near is prepared with no page.
 #[test]
 fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
     let (mut streamed, mut machine) = at_the_head(short_sighted());
@@ -174,8 +175,10 @@ fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
     let transport = stopped(0.0);
     let mut empty = streaming_with(ChannelMap::MONO, source, short_sighted(), transport);
     let mut out = Rendering::over(&mut empty.node);
+    load(&mut empty.feeder);
     out.block(64);
-    assert!(empty.handle.prepared().is_some(), "no value");
+    assert!(empty.handle.prepared().is_some(), "nowhere near");
+    assert_eq!(empty.feeder.buffers(), 0);
     let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
     empty
         .handle

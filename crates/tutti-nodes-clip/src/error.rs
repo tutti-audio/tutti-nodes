@@ -5,13 +5,13 @@ use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
 use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
 
-/// Why a clip was refused, by [`ClipHandle::set`](crate::ClipHandle::set) or
-/// [`check`](crate::ClipHandle::check), a [fork](crate::ClipHandle::fork), a streamed clip's
-/// constructor or `prepare`. A refused value changes nothing.
+/// Why a clip was refused, by [`Clip::new`](crate::Clip::new),
+/// [`ClipControls::set`](crate::ClipControls::set) or `prepare`. A refused config changes
+/// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClipError {
-    /// The audio has another width than the node's port, which is fixed at `prepare`.
+    /// A [`Player`](crate::Player) was given audio of another width than its port.
     #[error("audio of {audio:?} cannot play on a port of {port:?}")]
     Width {
         /// The audio's width.
@@ -19,7 +19,8 @@ pub enum ClipError {
         /// The port's.
         port: ChannelCount,
     },
-    /// The audio is not at the session's rate. Convert it first.
+    /// The sound is loaded and is not at the session's rate, so convert it first. Or it is
+    /// streamed and its rate cannot be converted to the session's.
     #[error("audio at {audio:?} cannot play in a session at {session:?}")]
     Rate {
         /// The audio's rate.
@@ -37,8 +38,9 @@ pub enum ClipError {
     },
     /// The layout itself is not possible, for example because the audio is empty or too long.
     ///
-    /// [`set`](crate::ClipHandle::set) does not return this. It is for a program that makes the
-    /// [`SampleLayout`](tutti_dsp_sample::SampleLayout) as a part of setting the clip.
+    /// [`set`](crate::ClipControls::set) does not return this for a layout of its config. It is
+    /// for a program that makes the [`SampleLayout`](tutti_dsp_sample::SampleLayout) as a part of
+    /// setting the clip.
     #[error("the layout is not possible: {0}")]
     InvalidLayout(#[from] LayoutError),
     /// The layout is of a sample of another length than the audio.
@@ -104,14 +106,6 @@ pub enum ClipError {
         /// The lookahead given.
         lookahead: Seconds,
     },
-    /// A fork was given a source of another length than the clip's.
-    #[error("a source of {frames:?} frames is not the one of {expected:?} the clip plays")]
-    OtherSource {
-        /// The frames of the source given.
-        frames: Samples,
-        /// The frames of the clip's source.
-        expected: Samples,
-    },
     /// A streamed clip's margin is not finite and zero or longer.
     #[error("a streamed clip cannot keep {margin:?} of a target loaded")]
     Margin {
@@ -155,6 +149,10 @@ pub enum ClipError {
         /// The rate of the configuration the node was built with.
         built: SampleRate,
     },
+    /// The node cannot play this at all, and a new one can: see
+    /// [`set`](crate::ClipControls::set).
+    #[error("the config needs a new clip")]
+    NeedsNewNode,
     /// `prepare` was called while the processor of an earlier `prepare` is alive.
     #[error("a clip has one processor at a time, and one is still alive")]
     InUse,

@@ -8,7 +8,7 @@ use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{
     Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_clip::Clip;
+use crate::drive::{Built, memory_clip};
 use tutti_units::{Latency, Samples};
 
 const BLOCK: usize = 512;
@@ -52,8 +52,7 @@ const CLIP: NodeKey = NodeKey::new(1);
 impl Playing {
     fn new() -> Self {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) =
-            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
+        let (node, handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
         handle.set(ramp_clip(0.0)).unwrap();
         Self::over(node)
     }
@@ -170,9 +169,8 @@ fn a_stopped_clip_idles_and_wakes_for_a_play() {
 #[cfg(feature = "fft")]
 mod stretched {
     use super::*;
-    use tutti_nodes_clip::StretchedClip;
-    use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
-    use tutti_nodes_clip::{StretchedClipValue, VocoderSettings};
+    use crate::drive::{ClipHandle, ClipValue};
+    use tutti_nodes_clip::VocoderSettings;
     use tutti_nodes_spectral::{HopSize, PitchShifter, WindowLength};
     use tutti_timeline::{At, Command, Machine};
     use tutti_units::{Beat, Frame};
@@ -195,20 +193,17 @@ mod stretched {
     /// A graph with a stretched clip of `signal` from [`START`], at speed 1.
     fn stretched(
         signal: fn(usize) -> f64,
-    ) -> (Playing, tutti_nodes_clip::StretchedClipHandle<f32>) {
+    ) -> (Playing, ClipHandle) {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) = StretchedClip::<f32>::new(
-            &RenderConfig::default(),
+        let (node, handle) = memory_clip(
             ChannelMap::MONO,
             &transport,
-            VocoderSettings::new(HopOffset::spread(1)),
+            Built::Kept(VocoderSettings::new()),
         );
         let value = clip(
             tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| signal(n) as f32)),
             0.25,
         );
-        let layout = tutti_dsp_sample::SampleLayout::new(value.audio().frames()).unwrap();
-        let value = StretchedClipValue::new(value.audio().clone(), layout, value.start());
         handle.set(value).unwrap();
         (Playing::over(node), handle)
     }
@@ -280,16 +275,15 @@ mod stretched {
     #[test]
     fn a_silent_stretched_clip_primes_for_a_queued_seek() {
         let transport = Publisher::new(playing(0, 0.0));
-        let (node, mut handle) = StretchedClip::<f32>::new(
-            &RenderConfig::default(),
+        let (node, handle) = memory_clip(
             ChannelMap::MONO,
             &transport,
-            VocoderSettings::new(HopOffset::spread(1)),
+            Built::Kept(VocoderSettings::new()),
         );
         let audio = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
         let layout = tutti_dsp_sample::SampleLayout::new(audio.frames()).unwrap();
         handle
-            .set(StretchedClipValue::new(audio, layout, Beat::new(10.0)))
+            .set(ClipValue::new(audio, layout, Beat::new(10.0)))
             .unwrap();
         let mut graph = Playing::over(node);
         graph.render(4);

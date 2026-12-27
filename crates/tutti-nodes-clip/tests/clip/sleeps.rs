@@ -7,7 +7,8 @@ use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipAudio, ClipMap, ClipValue};
+use crate::drive::{ClipValue, Lost};
+use tutti_nodes_clip::{ClipAudio, ClipMap};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Losses, Samples, Seconds};
 
@@ -15,7 +16,7 @@ use tutti_units::{Beat, BeatDuration, Frame, Losses, Samples, Seconds};
 /// output's bits and how many blocks skipped the node.
 fn render(
     transport: Transport,
-    value: ClipValue<f32>,
+    value: ClipValue,
     block: usize,
     to: usize,
     sleeps: bool,
@@ -38,7 +39,7 @@ fn render(
 #[track_caller]
 fn same(
     transport: fn() -> Transport,
-    value: fn() -> ClipValue<f32>,
+    value: fn() -> ClipValue,
     block: usize,
     to: usize,
 ) -> (Vec<u64>, f64) {
@@ -180,7 +181,7 @@ fn a_sleeping_streamed_clip_is_woken_in_time_for_its_pages() {
     }
     // A second of blocks of 512 is 93.
     assert!(skipped > 80, "{skipped} blocks skipped");
-    assert_eq!(session.handle.readings.missing.get(), Losses::ZERO);
+    assert_eq!(session.handle.readings.missing.get(), Lost { lost: 0 });
     for n in [0, 100, 20_000] {
         assert_eq!(f64::from(out.out[0][start + n]), ramp(n, 0), "frame {n}");
     }

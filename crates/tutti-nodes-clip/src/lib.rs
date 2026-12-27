@@ -129,44 +129,36 @@ compile_error!(
      graph is in the tutti-dsp crates."
 );
 
+mod check;
+mod config;
+mod controls;
 mod error;
-mod handle;
 mod level;
 mod material;
 mod node;
 mod place;
 mod player;
 mod processor;
+mod reopening;
 #[cfg(feature = "fft")]
 mod settings;
 mod streamed;
-#[cfg(feature = "fft")]
-mod stretched;
 mod value;
 #[cfg(feature = "fft")]
 mod vocoded;
 mod wanted;
+mod work;
 
+pub use config::{ClipConfig, ClipFloat, ClipPitch, ClipSound};
+pub use controls::{ClipControls, ClipLosses};
 pub use error::ClipError;
-pub use handle::{
-    CheckedClipValue, ClipHandle, ClipReadings, StreamedClipHandle, StreamedClipReadings,
-};
 pub use level::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
 #[cfg(feature = "fft")]
 pub use settings::VocoderSettings;
-pub use streamed::{
-    ClipFeeder, Cover, Filled, Pin, StreamCapacity, StreamedClip, StreamedParts, Target,
-};
-#[cfg(feature = "fft")]
-pub use stretched::{
-    CheckedStretchedClipValue, StretchedClip, StretchedClipHandle, StretchedClipReadings,
-    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle,
-    StretchedStreamedClipReadings, StretchedStreamedParts,
-};
-pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
-pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
+pub use streamed::StreamCapacity;
+pub use value::{ClipAudio, ClipInterpolation, ClipMap};
 
 /// The frames a clip goes on sounding for after what it plays ends.
 ///
@@ -204,11 +196,11 @@ pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The transport a clip reads, to read only.
-pub use tutti_nodes_control::PublishedTransport;
 /// Plays, stops and moves through the song the synced nodes follow.
 pub use tutti_nodes_control::TransportPublisher;
-/// The source a streamed clip reads, and what its feeder answers.
+/// What a clip follows: the program's transport, or a plugin host's.
+pub use tutti_nodes_control::{HostTransportWriter, SetError, TransportSource};
+/// The sources a streamed sound is read from.
 pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
@@ -218,7 +210,7 @@ pub use tutti_rt_metrics;
 pub use tutti_rt_notify;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.
 pub use tutti_rt_seqlock;
-/// Which [`set`](ClipHandle::set) a clip has applied.
+/// Which [`set`](ClipControls::set) a clip plays.
 pub use tutti_rt_seqlock::Generation;
 /// The playback state a clip follows, and its time maps.
 pub use tutti_timeline;

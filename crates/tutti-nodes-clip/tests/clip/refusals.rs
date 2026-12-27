@@ -1,13 +1,15 @@
 //! What `set` and `prepare` refuse, by name, and what a tempo change or a transport of another
 //! rate leaves silent and counted.
 
+use crate::drive::Lost;
 use crate::rig::*;
 use arc_lend::Publisher;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{PrepareError, RenderConfig, RenderMode};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipError, ClipValue};
+use crate::drive::{Built, ClipValue, memory_clip};
+use tutti_nodes_clip::{ClipAudio, ClipError};
 use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate, Samples, Seconds};
 
@@ -52,13 +54,8 @@ fn set_refuses_by_name_and_changes_nothing() {
     let session = RATE;
 
     let stereo = clip(ClipAudio::Float(ramps(100, 2)), 0.0);
-    assert_eq!(
-        rig.handle.set(stereo),
-        Err(ClipError::Width {
-            audio: ChannelCount::STEREO,
-            port: ChannelCount::MONO,
-        })
-    );
+    // A sound of another width needs a node of its own.
+    assert_eq!(rig.handle.set(stereo), Err(ClipError::NeedsNewNode));
     let other = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0f32; 100]);
     assert_eq!(
         rig.handle.set(clip(ClipAudio::Float(other.into()), 0.0)),
@@ -167,8 +164,7 @@ fn refusal(error: &PrepareError) -> ClipError {
 #[test]
 fn prepare_refuses_another_rate_and_a_second_processor() {
     let transport = Publisher::new(stopped(0.0));
-    let (mut node, _handle) =
-        Clip::<f32>::new(&RenderConfig::default(), ChannelMap::MONO, &transport);
+    let (mut node, _handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
     let error = NodeRig::prepare(&mut node, config_at(SampleRate::HZ_44100)).err();
     assert_eq!(
         refusal(&error.unwrap()),
@@ -198,7 +194,7 @@ fn a_tempo_change_that_shortens_a_segment_silences_it_and_counts_it() {
     check(rig.mono_out(), 58..400, |n| {
         mix(0.0, (speed * n as f64 + 1.0) / 65_536.0, n - 58)
     });
-    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::lost(58));
+    assert_eq!(rig.handle.readings.out_of_range.get(), Lost { lost: 58 });
 }
 
 /// A segment that reads 60 000 source frames a frame at 120 BPM reads 100 000 at 200 BPM, past
@@ -208,10 +204,10 @@ fn a_tempo_change_that_takes_a_speed_out_of_range_silences_it_and_counts_it() {
     let value = ramp_clip(0.0).with_map(beats(&[(0.0, 30_000.0)]));
     let mut rig = Rig::mono(playing(0, 0.0), value);
     rig.to(100);
-    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::ZERO);
+    assert_eq!(rig.handle.readings.out_of_range.get(), Lost { lost: 0 });
     rig.command(tempo(200.0));
     rig.to(300);
-    assert_eq!(rig.handle.readings.out_of_range.get(), Losses::lost(200));
+    assert_eq!(rig.handle.readings.out_of_range.get(), Lost { lost: 200 });
     check(rig.mono_out(), 164..300, |_| 0.0);
 }
 
@@ -230,7 +226,7 @@ fn a_transport_of_another_rate_gives_counted_silence() {
     rig.publish(other);
     rig.to(400);
     check(rig.mono_out(), 100..400, |_| 0.0);
-    assert_eq!(rig.handle.readings.other_rate.get(), Losses::lost(300));
+    assert_eq!(rig.handle.readings.other_rate.get(), Lost { lost: 300 });
 }
 
 #[test]

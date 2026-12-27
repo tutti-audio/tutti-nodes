@@ -1,18 +1,17 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
-use crate::handle::{Prepared, Stored};
-use crate::material::{Material, drain_then_borrow};
+use crate::check::{Prepared, Stored};
+use crate::material::{Drain, Material, drain_then_borrow};
 use crate::place::{State, next_sound, place};
 use crate::value::ClipMap;
-use arc_lend::Reader;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, Splice};
 use tutti_graph_node::{AudioOutput, Io, Processor};
+use tutti_nodes_control::{Published, SyncedTransport};
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
-use tutti_rt_seqlock::Generation;
 use tutti_timeline::{Locates, Transport};
-use tutti_units::{Frame, Losses, SampleRate, Samples};
+use tutti_units::{Frame, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
 /// of a jump the node did not see coming is these frames.
@@ -689,60 +688,64 @@ pub(crate) fn prepares_for(transport: &Transport, frame: Frame) -> &Transport {
 
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: Material<F>, E: Engine<F, M> = Direct> {
+    pub(crate) values: Published<Stored<F, M::Audio>>,
+    pub(crate) transport: SyncedTransport,
+    pub(crate) node: Playing<F, M, E>,
+}
+
+/// What plays the value along the transport.
+pub(crate) struct Playing<F: Float, M: Material<F>, E: Engine<F, M>> {
     pub(crate) engine: E,
     pub(crate) output: AudioOutput,
-    pub(crate) rate: SampleRate,
-    pub(crate) transport: Reader<Transport>,
-    pub(crate) transport_seen: u64,
-    pub(crate) values: Reader<Stored<F, M::Audio>>,
     pub(crate) material: M,
-    pub(crate) value_seen: u64,
     /// The `content` of the value composed from last.
     pub(crate) content: u64,
     /// The `place` of that value.
     pub(crate) place: u64,
     pub(crate) voice: Voice<F>,
-    pub(crate) applied: GaugeWriter<Generation>,
-    pub(crate) out_of_range: CounterWriter<Losses>,
-    pub(crate) other_rate: CounterWriter<Losses>,
-    /// One past the locate count prepared for, or 0: see [`ClipHandle::prepared`].
-    ///
-    /// [`ClipHandle::prepared`]: crate::ClipHandle::prepared
+    pub(crate) out_of_range: CounterWriter<Samples>,
+    pub(crate) other_rate: CounterWriter<Samples>,
+    /// One past the locate count prepared for, or 0.
     pub(crate) prepared: GaugeWriter<u64>,
     /// What the last report of idle wakes for.
     pub(crate) sleep: Sleep,
 }
 
-impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F, M, E> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+impl<F: Float, M: Material<F>, E: Engine<F, M>> Drain for Playing<F, M, E> {
+    fn drain(&mut self) {
+        self.material.drain();
+    }
+}
+
+impl<F: Float, M: Material<F>, E: Engine<F, M>> Playing<F, M, E> {
+    /// A block under `transport`, `None` for one at another rate than the graph's. `moved` says
+    /// that the transport is another than in the block before, and `set` that the value is.
+    fn process(
+        &mut self,
+        io: &mut Io<'_, '_, F>,
+        value: &Stored<F, M::Audio>,
+        transport: Option<&Transport>,
+        (moved, set): (bool, bool),
+    ) {
         let from = io.output_frame();
         let follows = io.output_follows_on();
         let frames = io.block_frames();
-        let (transport, value) = drain_then_borrow(&mut self.material, || {
-            (self.transport.lend(), self.values.lend())
-        });
-        let published = transport.seq() != self.transport_seen || value.seq() != self.value_seen;
-        (self.transport_seen, self.value_seen) = (transport.seq(), value.seq());
         let next = from + frames;
-        let stopped = transport.at(next).roll_frame().is_none();
         let mut out = io.audio_output(self.output);
-        if transport.sample_rate() != self.rate {
+        let Some(transport) = transport else {
             for c in 0..out.channels().count() {
                 out.plane_mut(c).fill(F::ZERO);
             }
-            if !stopped {
-                self.other_rate.add(Losses::lost(frames.get() as u64));
-            }
+            self.other_rate.add(frames);
             self.voice.clear();
             self.engine.clear();
             self.prepared.set(0);
-            self.applied.set(value.generation);
-            if stopped && transport.at(next).next_change().is_none() {
-                self.sleep = Sleep::UNTIL_NEWS;
-                io.report_idle();
-            }
+            self.sleep = Sleep::UNTIL_NEWS;
+            io.report_idle();
             return;
-        }
+        };
+        let published = moved || set;
+        let stopped = transport.at(next).roll_frame().is_none();
         let clip = value.clip.as_ref();
         let replaced = value.content != self.content;
         self.content = value.content;
@@ -757,7 +760,7 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
             self.voice.check(
                 &mut self.material,
                 &mut self.engine,
-                &transport,
+                transport,
                 clip,
                 from,
                 replaced,
@@ -766,23 +769,23 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
         let silenced = self.voice.block(
             &mut self.material,
             &mut self.engine,
-            &transport,
+            transport,
             clip,
             from,
             &mut out,
         );
         if silenced.refused > 0 {
-            self.out_of_range.add(Losses::lost(silenced.refused as u64));
+            self.out_of_range.add(Samples::new(silenced.refused));
         }
         if silenced.missed > 0 {
             self.material.missed(silenced.missed);
         }
-        // The count goes out before the generation that `prepared` reads first.
+        // The count goes out before the generation that a reader of readiness looks at first.
         let starved = self.voice.starved();
         let primed = self.engine.advance(
             &mut self.material,
             Block {
-                transport: &transport,
+                transport,
                 clip,
                 from,
                 frames,
@@ -794,18 +797,17 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
             && (clip.is_none()
                 || self
                     .material
-                    .ready(&transport, value.generation, stopped, starved));
-        let count = prepares_for(&transport, next).locates().get();
+                    .ready(transport, value.number, stopped, starved));
+        let count = prepares_for(transport, next).locates().get();
         self.prepared
             .set(if ready { count.wrapping_add(1) } else { 0 });
-        self.applied.set(value.generation);
         self.material.emitted(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sound` says. A clip that is not prepared yet goes on
         // looking for its pages.
         if ready && self.voice.quiet >= AHEAD {
             let lead = self.material.lead();
-            let sleep = Sleep::after(&transport, clip, lead, from, frames);
+            let sleep = Sleep::after(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
                 self.sleep = sleep;
                 self.voice.clear();
@@ -813,13 +815,34 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
             }
         }
     }
+}
+
+impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F, M, E> {
+    fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        let from = io.output_frame();
+        let block = from..from + io.block_frames();
+        let Self {
+            values,
+            transport,
+            node,
+        } = self;
+        node.material.load(from);
+        drain_then_borrow(node, |node| {
+            values.read_new(from, |value, set| {
+                transport.read_new(block, |transport, moved| {
+                    node.process(io, value, transport, (moved, set));
+                });
+            });
+        });
+    }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        let mut out = io.audio_output(self.output);
+        let mut out = io.audio_output(self.node.output);
+        let voice = &self.node.voice;
         let frames = out.frames().get();
-        let faded = frames.min(self.voice.ready_len);
+        let faded = frames.min(voice.ready_len);
         for c in 0..out.channels().count() {
-            let ready = &self.voice.ready[c * AHEAD..];
+            let ready = &voice.ready[c * AHEAD..];
             let plane = out.plane_mut(c);
             for (k, sample) in plane.iter_mut().enumerate() {
                 *sample = if k < faded {
@@ -833,9 +856,9 @@ impl<F: Float, M: Material<F>, E: Engine<F, M>> Processor<F> for ClipProcessor<F
     }
 
     fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
-        self.sleep.is_over(output_frame, block_frames)
-            || self.transport.lend().seq() != self.transport_seen
-            || self.values.lend().seq() != self.value_seen
-            || self.material.arrived()
+        self.node.sleep.is_over(output_frame, block_frames)
+            || self.transport.wakes(output_frame, block_frames)
+            || self.values.written()
+            || self.node.material.arrived()
     }
 }

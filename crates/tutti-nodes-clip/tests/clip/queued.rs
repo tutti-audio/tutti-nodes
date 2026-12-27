@@ -6,7 +6,8 @@ use crate::starved::whole;
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipAudio, ClipValue};
+use crate::drive::ClipValue;
+use tutti_nodes_clip::ClipAudio;
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, LoopRegion, Machine, StopMode};
 use tutti_units::{Beat, Bpm, Frame};
@@ -174,7 +175,7 @@ fn a_block_takes_a_full_queue() {
     let machine = queued(crowd());
     let last = 100 + 10 * (Machine::CAPACITY - 1);
     let beat = ((Machine::CAPACITY - 1) % 7) * 12_000;
-    let value: ClipValue<f32> = clip(ClipAudio::Float(ramps(LONG, 1)), 0.0);
+    let value: ClipValue = clip(ClipAudio::Float(ramps(LONG, 1)), 0.0);
     let mut rig = Rig::mono(machine.transport().clone(), value);
     rig.uncut_to(512, 512);
     rig.uncut_to(1_024, 512);

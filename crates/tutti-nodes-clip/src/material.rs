@@ -3,11 +3,12 @@
 //! Both are read by the same [`read_along`](SampleReader::read_along) through the same processor,
 //! so a clip over pages with every page in renders what a clip over memory renders.
 
-use crate::handle::Prepared;
+use crate::check::{Prepared, Sound};
 use crate::place::{State, path_rate};
+use crate::config::ClipFloat;
 use crate::processor::AHEAD;
-use crate::streamed::Needed;
-use crate::value::ClipAudio;
+use crate::streamed::{Needed, StreamState};
+use crate::work::ClipWork;
 use arc_lend::Reader;
 use core::ops::Range;
 use tutti_buffers::{Float, PlanesMut};
@@ -15,12 +16,11 @@ use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReade
 use tutti_nodes_stream::Pages;
 use tutti_nodes_stream::tutti_dsp_paging::Slots;
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
+use std::sync::Arc;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_notify::Notifier;
-use tutti_rt_seqlock::Generation;
-use tutti_rt_slot::SlotReceiver;
 use tutti_timeline::Transport;
-use tutti_units::{Frame, Losses, ReadPosition, Samples};
+use tutti_units::{Frame, ReadPosition, Samples};
 
 /// Something that frames arrive in from another thread.
 pub(crate) trait Drain {
@@ -35,10 +35,10 @@ pub(crate) trait Drain {
 /// borrowed values still need for an older reading.
 pub(crate) fn drain_then_borrow<D: Drain + ?Sized, T>(
     arrivals: &mut D,
-    borrow: impl FnOnce() -> T,
+    borrow: impl FnOnce(&mut D) -> T,
 ) -> T {
     arrivals.drain();
-    borrow()
+    borrow(arrivals)
 }
 
 /// Where a processor reads a clip's frames from.
@@ -50,6 +50,10 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     /// are not all there to read.
     fn mark(&mut self, _clip: &Prepared<F, Self::Audio>, _states: &mut [State]) {}
 
+    /// Reads what the block at the output frame `from` needs, for a node that reads for itself,
+    /// as in an offline render.
+    fn load(&mut self, _from: Frame) {}
+
     /// Says that `frames` frames of a block were silent for want of pages.
     fn missed(&mut self, _frames: usize) {}
 
@@ -59,7 +63,7 @@ pub(crate) trait Material<F: Float>: Drain + Send + 'static {
     fn ready(
         &mut self,
         _transport: &Transport,
-        _value: Generation,
+        _value: u64,
         _stopped: bool,
         _starved: bool,
     ) -> bool {
@@ -105,7 +109,7 @@ impl Drain for Memory {
 }
 
 impl<F: Float + SamplePoint<F>> Material<F> for Memory {
-    type Audio = ClipAudio<F>;
+    type Audio = Sound<F>;
 
     fn arrived(&mut self) -> bool {
         false
@@ -113,59 +117,66 @@ impl<F: Float + SamplePoint<F>> Material<F> for Memory {
 
     fn read_along(
         &mut self,
-        audio: &ClipAudio<F>,
+        audio: &Sound<F>,
         reader: &SampleReader,
         interpolation: Interpolation<'_, F>,
         positions: &[PlaybackPosition],
         out: &mut PlanesMut<'_, F>,
         missing: &mut [bool],
     ) -> bool {
-        audio
-            .read_along(reader, interpolation, positions, out, missing)
-            .is_ok()
+        audio.as_ref().is_some_and(|audio| {
+            audio
+                .read_along(reader, interpolation, positions, out, missing)
+                .is_ok()
+        })
     }
 }
 
-/// The pages of a source, which the node lends for as long as the processor lives.
-pub(crate) struct Paged<F: Float> {
-    pub(crate) pages: SlotReceiver<Pages<F>>,
-    /// One past the output frame the node is at, or 0 before its first block: what the feeder
+/// The pages of a source.
+pub(crate) struct Paged<F: ClipFloat> {
+    pub(crate) pages: Pages<F>,
+    /// One past the output frame the node is at, or 0 before its first block: what the work
     /// plans from while the transport rolls.
     pub(crate) at: GaugeWriter<u64>,
     /// The frames of a page.
     pub(crate) page: usize,
-    /// The output frames the feeder plans ahead of [`at`](Self::at): a node that sleeps is
+    /// The output frames the work plans ahead of [`at`](Self::at): a node that sleeps is
     /// called again this long before its clip may sound, so that its pages are asked for in
     /// time.
     pub(crate) window: u64,
-    pub(crate) missing: CounterWriter<Losses>,
-    /// Who to tell of missing frames.
-    pub(crate) notify: Reader<Option<Notifier>>,
-    /// What the feeder says a stopped transport needs loaded.
+    pub(crate) missing: CounterWriter<Samples>,
+    /// Who to tell of missing frames: the node's work.
+    pub(crate) notify: Option<Notifier>,
+    pub(crate) state: Arc<StreamState>,
+    /// The work itself, for a node that reads for itself.
+    pub(crate) work: Option<Box<ClipWork<F>>>,
+    /// What the work says a stopped transport needs loaded.
     pub(crate) needed: Reader<Option<Needed>>,
 }
 
-impl<F: Float> Paged<F> {
-    fn pages(&mut self) -> Option<&mut Pages<F>> {
-        // The node sends the pages once, before the processor exists, and takes none back.
-        self.pages.receive(|_| {}, |_, _| {})
-    }
-}
-
-impl<F: Float> Drain for Paged<F> {
-    fn drain(&mut self) {
-        if let Some(pages) = self.pages() {
-            pages.drain();
+impl<F: ClipFloat> Paged<F> {
+    fn wake(&self) {
+        if let Some(notifier) = &self.notify
+            && !self.state.is_failed()
+        {
+            notifier.notify();
         }
     }
+
 }
 
-impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
-    type Audio = crate::Streamed;
+impl<F: ClipFloat> Drain for Paged<F> {
+    fn drain(&mut self) {
+        self.pages.drain();
+    }
+}
 
-    fn mark(&mut self, clip: &Prepared<F, crate::Streamed>, states: &mut [State]) {
+impl<F: ClipFloat> Material<F> for Paged<F> {
+    type Audio = Sound<F>;
+
+    fn mark(&mut self, clip: &Prepared<F, Sound<F>>, states: &mut [State]) {
         let page = self.page;
-        let pages = self.pages();
+        let pages = &self.pages;
         let there = |from: i128, to: i128, step: f64| {
             // The windows of a vocoder read about the path, not on it alone.
             let about = clip.reach.map_or(0, |reach| {
@@ -176,12 +187,10 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
             let spans = clip
                 .run_on
                 .touched(path, clip.interpolation(), path_rate(step));
-            pages.as_ref().is_some_and(|pages| {
-                spans
-                    .as_slice()
-                    .iter()
-                    .all(|span| present(pages.slots(), page, span))
-            })
+            spans
+                .as_slice()
+                .iter()
+                .all(|span| present(pages.slots(), page, span))
         };
         // In one go first, which is all a clip with its pages in asks for.
         let whole = states
@@ -205,7 +214,7 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
     }
 
     #[cfg(feature = "fft")]
-    fn has(&mut self, clip: &Prepared<F, crate::Streamed>, first: i128, rate: f64) -> bool {
+    fn has(&mut self, clip: &Prepared<F, Sound<F>>, first: i128, rate: f64) -> bool {
         let Some(reach) = clip.reach else {
             return true;
         };
@@ -214,34 +223,32 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
         let step = path_rate(rate * ReadPosition::COUNTS_PER_FRAME);
         let spans = clip.run_on.touched(path, clip.interpolation(), step);
         let page = self.page;
-        self.pages().is_some_and(|pages| {
-            spans
-                .as_slice()
-                .iter()
-                .all(|span| present(pages.slots(), page, span))
-        })
+        spans
+            .as_slice()
+            .iter()
+            .all(|span| present(self.pages.slots(), page, span))
     }
 
     fn ready(
         &mut self,
         transport: &Transport,
-        value: Generation,
+        value: u64,
         stopped: bool,
         starved: bool,
     ) -> bool {
         if !stopped {
             return !starved;
         }
-        let page = self.page;
-        // The pages are looked at before the list is borrowed: each is its own field.
-        let Some(pages) = self.pages.receive(|_| {}, |_, _| {}) else {
-            return false;
-        };
+        let (page, pages) = (self.page, &self.pages);
         let needed = self.needed.lend();
         needed
             .as_ref()
             // The list of this transport and this value, not of ones before them.
-            .filter(|needed| std::ptr::eq(&*needed.transport, transport) && needed.value == value)
+            .filter(|needed| {
+                needed.value == value
+                    && (std::ptr::eq(&*needed.transport, transport)
+                        || *needed.transport == *transport)
+            })
             .is_some_and(|needed| {
                 needed
                     .spans
@@ -250,11 +257,16 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
             })
     }
 
-    fn missed(&mut self, frames: usize) {
-        self.missing.add(Losses::lost(frames as u64));
-        if let Some(notifier) = self.notify.lend().as_ref() {
-            notifier.notify();
+    fn load(&mut self, from: Frame) {
+        if let Some(mut work) = self.work.take() {
+            work.read_all(from, || self.drain());
+            self.work = Some(work);
         }
+    }
+
+    fn missed(&mut self, frames: usize) {
+        self.missing.add(Samples::new(frames));
+        self.wake();
     }
 
     fn emitted(&mut self, next: Frame) {
@@ -262,23 +274,21 @@ impl<F: Float + SamplePoint<F>> Material<F> for Paged<F> {
     }
 
     fn arrived(&mut self) -> bool {
-        self.pages().is_some_and(|pages| pages.has_swaps())
+        self.pages.has_swaps()
     }
 
     fn read_along(
         &mut self,
-        _: &crate::Streamed,
+        _: &Sound<F>,
         reader: &SampleReader,
         interpolation: Interpolation<'_, F>,
         positions: &[PlaybackPosition],
         out: &mut PlanesMut<'_, F>,
         missing: &mut [bool],
     ) -> bool {
-        self.pages().is_some_and(|pages| {
-            reader
-                .read_along(pages.slots(), interpolation, positions, out, missing)
-                .is_ok()
-        })
+        reader
+            .read_along(self.pages.slots(), interpolation, positions, out, missing)
+            .is_ok()
     }
 }
 

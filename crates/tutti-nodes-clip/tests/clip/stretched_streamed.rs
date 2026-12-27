@@ -9,21 +9,19 @@ use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_clip::tutti_dsp_stft::{
-    ColaGeometry, HopOffset, HopSize, StftGeometry, WindowLength,
+use crate::drive::{
+    Built, ClipFeeder, ClipHandle, ClipValue, StreamedClipHandle, memory_clip, streamed_clip,
 };
+use tutti_nodes_clip::tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, WindowLength};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    ClipAudio, ClipError, ClipFeeder, StreamCapacity, StretchedClip, StretchedClipHandle,
-    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
-};
+use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity, VocoderSettings};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, SampleRate, Samples, Seconds};
 
 const FRAMES: usize = 120_000;
 
 fn settings() -> VocoderSettings {
-    VocoderSettings::new(HopOffset::spread(1))
+    VocoderSettings::new()
 }
 
 /// A tone under noise, every frame and channel its own.
@@ -60,8 +58,8 @@ fn tight() -> StreamCapacity {
 }
 
 struct Streaming {
-    rig: Rig<f32, StretchedStreamedClipHandle<f32>>,
-    feeder: ClipFeeder<f32, MemorySource<f32>>,
+    rig: Rig<f32, StreamedClipHandle>,
+    feeder: ClipFeeder,
 }
 
 impl Streaming {
@@ -71,16 +69,15 @@ impl Streaming {
 
     fn over(audio: Arc<AudioBuf<f32>>, at: Transport, rate: f64, start: f64) -> Self {
         let transport = Publisher::new(at);
-        let (mut node, mut handle, feeder) = StretchedStreamedClip::new(
-            &RenderConfig::default(),
+        let (mut node, handle, feeder) = streamed_clip(
             ChannelMap::STEREO,
             &transport,
             MemorySource::new(audio),
-            settings(),
             tight(),
+            Built::Kept(settings()),
         )
         .unwrap();
-        let value = StretchedClipValue::streamed(layout(), Beat::new(start)).with_map(speed(rate));
+        let value = ClipValue::streamed(layout(), Beat::new(start)).with_map(speed(rate));
         handle.set(value).unwrap();
         Self {
             rig: Rig::over(&mut node, handle, transport),
@@ -97,15 +94,11 @@ impl Streaming {
     }
 }
 
-fn memory(at: Transport, rate: f64, start: f64) -> Rig<f32, StretchedClipHandle<f32>> {
+fn memory(at: Transport, rate: f64, start: f64) -> Rig<f32, ClipHandle> {
     let transport = Publisher::new(at);
-    let (mut node, mut handle) = StretchedClip::new(
-        &RenderConfig::default(),
-        ChannelMap::STEREO,
-        &transport,
-        settings(),
-    );
-    let value = StretchedClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start))
+    let (mut node, handle) =
+        memory_clip(ChannelMap::STEREO, &transport, Built::Kept(settings()));
+    let value = ClipValue::new(ClipAudio::Float(take()), layout(), Beat::new(start))
         .with_map(speed(rate));
     handle.set(value).unwrap();
     Rig::over(&mut node, handle, transport)
@@ -241,7 +234,7 @@ fn a_bridge_whose_pages_come_late_takes_over_further_on() {
 fn a_streamed_value_is_checked_first_and_set_later() {
     let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.25);
     let applied = streamed.rig.handle.applied();
-    let value = |rate| StretchedClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
+    let value = |rate| ClipValue::streamed(layout(), Beat::ZERO).with_map(speed(rate));
     let checked = streamed.rig.handle.check(value(2.0)).unwrap();
     streamed.to(512);
     let before = streamed.rig.handle.applied();
@@ -257,11 +250,7 @@ fn a_streamed_value_is_checked_first_and_set_later() {
 fn a_streamed_fork_plays_the_value_that_is_set() {
     let mut first = Streaming::new(playing(0, 0.0), 2.0, 0.0);
     let transport = Publisher::new(playing(0, 0.0));
-    let source = MemorySource::new(take());
-    let fork = first
-        .rig
-        .handle
-        .fork(&RenderConfig::default(), &transport, source, settings());
+    let fork = first.rig.handle.fork(&transport);
     let (mut node, handle, feeder) = fork.unwrap();
     let rig = Rig::over(&mut node, handle, transport);
     let mut second = Streaming { rig, feeder };
@@ -270,24 +259,3 @@ fn a_streamed_fork_plays_the_value_that_is_set() {
     same(&first.rig.out, &second.rig.out);
 }
 
-#[test]
-#[should_panic(expected = "checked for a clip with other settings of the vocoder")]
-fn a_streamed_value_checked_for_another_vocoder_is_refused() {
-    let window = WindowLength::new(Samples::new(2_048)).unwrap();
-    let hop = HopSize::new(Samples::new(512)).unwrap();
-    let geometry = StftGeometry::new(SampleRate::HZ_48000, window, hop);
-    let geometry = ColaGeometry::try_from(geometry).unwrap();
-    let (_node, other, _feeder) = StretchedStreamedClip::<f32>::new(
-        &RenderConfig::default(),
-        ChannelMap::STEREO,
-        Publisher::new(playing(0, 0.0)),
-        MemorySource::new(take()),
-        settings().with_geometry(geometry).unwrap(),
-        tight(),
-    )
-    .unwrap();
-    let value = StretchedClipValue::streamed(layout(), Beat::ZERO);
-    let checked = other.check(value).unwrap();
-    let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.0);
-    streamed.rig.handle.set_checked(checked);
-}

@@ -47,7 +47,7 @@ fn what_is_borrowed_is_no_older_than_what_the_drained_swaps_saw() {
         };
 
         let mut arrivals = Arrivals { ring, installed: 0 };
-        let borrowed = drain_then_borrow(&mut arrivals, || published.load(Ordering::Acquire));
+        let borrowed = drain_then_borrow(&mut arrivals, |_| published.load(Ordering::Acquire));
         assert!(
             borrowed >= arrivals.installed,
             "a swap planned from publication {} is installed under publication {borrowed}",
