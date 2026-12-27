@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
 use tutti_midi_receiver::ChannelSettings;
+use tutti_plugin::PluginId;
 use tutti_plugin::{Activation, Capacity, Layout, ProcessMode, Setup, State};
+use tutti_plugin_types::{PortConfig, PortConfigId, Reply};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{SampleRate, Semitones};
 
@@ -16,6 +18,7 @@ use crate::hosting::{Hosting, InServer};
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node::{NodeError, PluginNode, PluginNodeConfig};
 use crate::params::{ParamCells, PluginControls, WriteRoute};
+use crate::port_choice::PortChoice;
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// What a plugin is loaded with: what stays as it is for every node it has.
@@ -53,6 +56,12 @@ pub struct HostedConfig {
     /// The state the plugin is loaded with, as [`HostedPlugin::save`] gave it. It gets it before
     /// it is activated, so its latency and ports are those of the state from the start.
     pub state: Option<State>,
+    /// The port configuration to select before the plugin is activated, one of
+    /// [`HostedPlugin::port_configs`] as your project saved it. `None` leaves the plugin's.
+    pub port_config: Option<PortConfigId>,
+    /// The audio ports to activate the plugin with, as your project saved them. `None` is the
+    /// plugin's default ([`Layout::default_for`]).
+    pub layout: Option<Layout>,
 }
 
 impl HostedConfig {
@@ -71,6 +80,8 @@ impl HostedConfig {
             groups: GroupsSpanned::MIN,
             bend_range: ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
             state: None,
+            port_config: None,
+            layout: None,
         }
     }
 
@@ -100,6 +111,27 @@ impl HostedConfig {
     pub fn with_state(mut self, state: State) -> Self {
         self.state = Some(state);
         self
+    }
+
+    /// Selects the port configuration `id` before the plugin is activated.
+    #[must_use]
+    pub fn with_port_config(mut self, id: PortConfigId) -> Self {
+        self.port_config = Some(id);
+        self
+    }
+
+    /// Activates the plugin with the audio ports of `layout`.
+    #[must_use]
+    pub fn with_layout(mut self, layout: Layout) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    pub(crate) fn port_choice(&self) -> PortChoice {
+        PortChoice {
+            config: self.port_config,
+            layout: self.layout.clone(),
+        }
     }
 
     pub(crate) fn setup(&self, layout: Layout) -> Setup {
@@ -174,6 +206,32 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
         self.shared.description.lock().activation.clone()
     }
 
+    /// Returns which plugin this is.
+    #[must_use]
+    pub fn plugin_id(&self) -> PluginId {
+        self.shared.plugin_id.clone()
+    }
+
+    /// Returns the plugin's name, to show to your user.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.shared.name
+    }
+
+    /// Returns the plugin's port configurations: whole sets of audio ports to choose from, as it
+    /// had them when it was last activated. Only CLAP plugins have them.
+    /// [`select_port_config`](Self::select_port_config) chooses one.
+    pub fn port_configs(&self) -> Reply<Vec<PortConfig>> {
+        let configs = self.shared.description.lock().port_configs.offered.clone();
+        Reply::ready(Ok(configs))
+    }
+
+    /// Returns the port configuration the plugin is in, if it says.
+    pub fn current_port_config(&self) -> Reply<Option<PortConfigId>> {
+        let current = self.shared.description.lock().port_configs.current;
+        Reply::ready(Ok(current))
+    }
+
     /// Returns the counts of what was lost.
     #[must_use]
     pub fn losses(&self) -> PluginLosses {
@@ -210,6 +268,7 @@ pub(crate) fn shared_plugin<P>(
     processor: P,
     config: &HostedConfig,
     description: ActivatedPlugin,
+    (plugin_id, name): (PluginId, String),
     cells: Arc<ParamCells>,
     (counters, losses): (LossCounters, PluginLosses),
 ) -> Arc<SharedPlugin<P>> {
@@ -224,8 +283,9 @@ pub(crate) fn shared_plugin<P>(
         playing,
         cells,
         description,
-        counters,
-        losses,
+        config.port_choice(),
+        (plugin_id, name),
+        (counters, losses),
     ))
 }
 

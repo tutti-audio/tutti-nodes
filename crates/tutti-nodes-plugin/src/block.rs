@@ -96,6 +96,7 @@ impl PlayingPlugin {
             activation,
             accepts,
             setup,
+            ..
         } = description;
         // The handles of a node's event ports are their places among those of their kind, which
         // every node of one activation declares alike.

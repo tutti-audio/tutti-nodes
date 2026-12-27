@@ -183,6 +183,7 @@ mod node;
 mod param;
 mod params;
 mod plugin;
+mod port_choice;
 mod rest;
 mod shared_plugin;
 mod song;

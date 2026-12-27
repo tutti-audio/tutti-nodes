@@ -4,7 +4,7 @@ use arc_lend::Publisher;
 use std::time::Duration;
 
 use libtest_mimic::Trial;
-use tutti_buffers::Float;
+use tutti_buffers::{ChannelMap, Float};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
@@ -17,7 +17,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
-use tutti_nodes_plugin::tutti_plugin::{Format, Notice, ProcessMode};
+use tutti_nodes_plugin::tutti_plugin::{Direction, Format, Notice, ProcessMode};
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_plugin::{NodeError, PluginEvent};
@@ -64,6 +64,8 @@ const ASK_RESTART: f64 = 1.0 / 255.0;
 const ASK_LATENCY: f64 = 2.0 / 255.0;
 /// CLAP: the plugin calls `request_process`.
 const ASK_PROCESS: f64 = 14.0 / 255.0;
+/// CLAP: the plugin has port configurations.
+const OFFER_PORT_CONFIGS: f64 = 103.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
@@ -100,6 +102,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         another_configuration_is_refused,
         a_plugin_at_rest_is_woken,
         a_plugin_at_rest_that_asks_for_a_block_gets_one,
+        a_selected_port_configuration_asks_for_a_new_node,
+        a_layout_switches_a_port_and_is_kept,
         messages_without_an_event_are_counted,
         messages_of_other_groups_are_counted,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
@@ -166,6 +170,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         groups: GroupsSpanned::MIN,
         out_events: 2048,
         state: None,
+        script_value: 0.0,
     }
 }
 
@@ -886,6 +891,94 @@ fn a_plugin_at_rest_that_asks_for_a_block_gets_one(app: &App, hosting: Hosting) 
     });
     player.play(&[]);
     assert!(!player.rig.is_skipped(), "it is called");
+}
+
+/// Waits for the change of ports that asks for a new node.
+fn new_ports(app: &App, plugin: usize) {
+    let event = app.wait_for(plugin, |event| {
+        matches!(event, PluginEvent::NeedsNewNode { .. })
+    });
+    let PluginEvent::NeedsNewNode { has_new_ports, .. } = event else {
+        unreachable!("it was asked for");
+    };
+    assert!(has_new_ports);
+}
+
+/// A new node of `plugin`, driven.
+fn play_new_node(app: &App, plugin: usize, case: &Case) -> Vec<f64> {
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    Player::new(&mut node).play(&[])
+}
+
+/// CLAP's `audio-ports-config`; VST 3 has no such list.
+fn a_selected_port_configuration_asks_for_a_new_node(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.script_value = OFFER_PORT_CONFIGS;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let configs = app.port_configs(plugin);
+    if hosting.format != Format::Clap {
+        assert!(configs.is_empty());
+        return;
+    }
+    let before = app.activation(plugin);
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    let two_outputs = configs.iter().find(|config| config.audio_outputs == 2);
+    let two_outputs = two_outputs.expect("a configuration with a second output");
+    app.select_port_config(plugin, two_outputs.id)
+        .expect("it is selected");
+    new_ports(app, plugin);
+    assert_eq!(app.activation(plugin).layout().outputs().len(), 2);
+    assert_eq!(player.play(&[]), [0.0; BLOCK], "the old node is silent");
+    assert_eq!(play_new_node(app, plugin, &case), [-6.0; BLOCK]);
+
+    // A layout of the ports it had does not fit these: refused, and it stays as it is.
+    let refused = app.set_layout(plugin, before.layout().clone());
+    assert!(refused.is_err());
+    assert_eq!(app.activation(plugin).layout().outputs().len(), 2);
+    assert_eq!(play_new_node(app, plugin, &case), [-6.0; BLOCK]);
+}
+
+fn a_layout_switches_a_port_and_is_kept(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let made = app.make::<f32>(&case);
+    let Made {
+        mut node,
+        plugin,
+        audio_inputs,
+        ..
+    } = made;
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    let layout = app.activation(plugin).layout().clone();
+    // The aux input is on by default in the CLAP plugin, and off in the VST 3 one.
+    let was_on = layout.inputs()[1].is_some();
+    let (channels, ports) = if was_on {
+        (None, audio_inputs - 1)
+    } else {
+        (Some(ChannelMap::MONO), audio_inputs + 1)
+    };
+    let layout = layout
+        .with(Direction::Input, 1, channels)
+        .expect("an aux input");
+    app.set_layout(plugin, layout.clone())
+        .expect("the port is switched");
+    new_ports(app, plugin);
+    assert_eq!(player.play(&[]), [0.0; BLOCK], "the old node is silent");
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    assert_eq!(
+        player.rig.declaration().audio_inputs().iter().count(),
+        ports
+    );
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+
+    app.script(plugin, word::LEVEL, ASK_RESTART);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Restarted));
+    assert_eq!(app.activation(plugin).layout(), &layout);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
 }
 
 fn messages_without_an_event_are_counted(app: &App, hosting: Hosting) {

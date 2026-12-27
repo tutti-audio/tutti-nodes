@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use arc_lend::Publisher;
 use tutti_graph_node::{Continuity, RunningReader, RunningWriter, running_gauge};
 use tutti_plugin::Format;
+use tutti_plugin::PluginId;
 use tutti_plugin::server::tutti_rt_notify::Notifier;
 use tutti_plugin_types::{Accepts, Activation, Setup};
 use tutti_rt_lock::Mutex;
@@ -21,6 +22,7 @@ use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::params::ParamCells;
 use crate::plugin::HostedConfig;
+use crate::port_choice::{PortChoice, PortConfigs};
 
 /// What a node borrows for a block.
 #[derive(Debug)]
@@ -43,12 +45,18 @@ pub(crate) struct ActivatedPlugin {
     pub(crate) activation: Activation,
     pub(crate) accepts: Accepts,
     pub(crate) setup: Setup,
+    pub(crate) port_configs: PortConfigs,
 }
 
 pub(crate) struct SharedPlugin<P> {
     pub(crate) lent: Mutex<LentPlugin<P>>,
     pub(crate) cells: Arc<ParamCells>,
     pub(crate) description: Mutex<ActivatedPlugin>,
+    /// What the app asked of the ports.
+    pub(crate) port_choice: Mutex<PortChoice>,
+    /// Which plugin it is, and its name.
+    pub(crate) plugin_id: PluginId,
+    pub(crate) name: String,
     /// Counts up when the plugin comes back with other ports or latency: a node made before is
     /// silent from then on.
     pub(crate) shape_count: AtomicU32,
@@ -89,8 +97,9 @@ impl<P> SharedPlugin<P> {
         playing: PlayingPlugin,
         cells: Arc<ParamCells>,
         description: ActivatedPlugin,
-        counters: LossCounters,
-        losses: PluginLosses,
+        port_choice: PortChoice,
+        (plugin_id, name): (PluginId, String),
+        (counters, losses): (LossCounters, PluginLosses),
     ) -> Self {
         let (running_writer, running) = running_gauge();
         let tail = Publisher::new(description.activation.tail());
@@ -105,6 +114,9 @@ impl<P> SharedPlugin<P> {
             }),
             cells,
             description: Mutex::new(description),
+            port_choice: Mutex::new(port_choice),
+            plugin_id,
+            name,
             shape_count: AtomicU32::new(0),
             tail_publisher: Mutex::new(tail),
             continuity: Continuity::new(),
@@ -195,6 +207,8 @@ impl<P> SharedPlugin<P> {
         let mut lent = self.lent.lock();
         if is_new_shape {
             self.shape_count.fetch_add(1, Ordering::AcqRel);
+            // No node made before plays it any more.
+            self.right_holder.store(0, Ordering::Release);
             let (groups, range) = (config.groups, config.bend_range);
             let counters = self.counters.clone();
             lent.playing = PlayingPlugin::new(&description, groups, range, counters);

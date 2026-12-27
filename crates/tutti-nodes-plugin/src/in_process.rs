@@ -13,7 +13,11 @@ use tutti_plugin::{
     Error, ErrorKind, Host, Layout, MainThreadMarker, NoteName, PluginSource, PresetLocation,
     ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
-use tutti_plugin_types::{ParamInfo, Reply};
+use tutti_plugin_types::rgb::RGBA8;
+use tutti_plugin_types::{
+    AutomationState, ControlMapping, ControlPage, MenuAction, MenuItem, ParamInfo, PortConfigId,
+    Reply,
+};
 use tutti_units::{Losses, Normalized};
 
 use crate::events::{MAX_EVENTS, NewerWrites, PluginEvent};
@@ -22,6 +26,7 @@ use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{HostedConfig, HostedPlugin, shared_plugin, write_route};
+use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// What is kept of a plugin in your process, on its main thread.
@@ -72,29 +77,72 @@ fn set_pending_values(controller: &mut Controller, state: Option<&State>) {
     }
 }
 
-/// The plugin, activated as `config` says.
-fn activate_plugin<F: Float>(
-    mut plugin: Plugin,
-    config: &HostedConfig,
-) -> Result<(Controller, Processor<F>, Setup), Error> {
-    let ports = plugin.ports()?;
-    let setup = config.setup(Layout::default_for(&ports));
-    let (controller, processor) = plugin
-        .activate::<F>(setup.clone())
-        .map_err(|failed| failed.into_parts().1)?;
-    Ok((controller, processor, setup))
+/// A plugin that was just activated.
+struct Activated<F: Float> {
+    controller: Controller,
+    processor: Processor<F>,
+    setup: Setup,
+    port_configs: PortConfigs,
 }
 
-fn describe<F: Float>(
-    controller: &Controller,
-    processor: &Processor<F>,
-    setup: Setup,
-) -> ActivatedPlugin {
+/// Activates `plugin` with the ports of `choice`. On an error returns the plugin too.
+fn activate_with_ports<F: Float>(
+    mut plugin: Plugin,
+    config: &HostedConfig,
+    choice: &PortChoice,
+) -> Result<Activated<F>, (Plugin, Error)> {
+    if let Some(id) = choice.config
+        && plugin.current_port_config().unwrap_or_default() != Some(id)
+        && let Err(error) = plugin.select_port_config(id)
+    {
+        return Err((plugin, error));
+    }
+    let port_configs = PortConfigs {
+        // A plugin that cannot say has none to choose from.
+        offered: plugin.port_configs().unwrap_or_default(),
+        current: plugin.current_port_config().unwrap_or_default(),
+    };
+    let ports = match plugin.ports() {
+        Ok(ports) => ports,
+        Err(error) => return Err((plugin, error)),
+    };
+    let layout = choice.layout.clone();
+    let setup = config.setup(layout.unwrap_or_else(|| Layout::default_for(&ports)));
+    match plugin.activate::<F>(setup.clone()) {
+        Ok((controller, processor)) => Ok(Activated {
+            controller,
+            processor,
+            setup,
+            port_configs,
+        }),
+        Err(failed) => Err(failed.into_parts()),
+    }
+}
+
+/// Activates with `wanted`, and if that fails with `fallback`. Returns what it was activated
+/// with, and why not with `wanted`.
+fn activate_or_fall_back<F: Float>(
+    plugin: Plugin,
+    config: &HostedConfig,
+    wanted: &PortChoice,
+    fallback: &PortChoice,
+) -> Result<(Activated<F>, Option<Error>), Error> {
+    match activate_with_ports(plugin, config, wanted) {
+        Ok(activated) => Ok((activated, None)),
+        Err((plugin, error)) => match activate_with_ports(plugin, config, fallback) {
+            Ok(activated) => Ok((activated, Some(error))),
+            Err(_) => Err(error),
+        },
+    }
+}
+
+fn describe<F: Float>(activated: &Activated<F>) -> ActivatedPlugin {
     ActivatedPlugin {
-        format: controller.plugin_id().format(),
-        activation: controller.activation().clone(),
-        accepts: processor.accepts().clone(),
-        setup,
+        format: activated.controller.plugin_id().format(),
+        activation: activated.controller.activation().clone(),
+        accepts: activated.processor.accepts().clone(),
+        setup: activated.setup.clone(),
+        port_configs: activated.port_configs.clone(),
     }
 }
 
@@ -128,11 +176,20 @@ fn build_hosted<F: Float>(
         plugin.restore(state, StatePurpose::Project)?;
     }
     let infos = plugin.params()?;
-    let (mut controller, processor, setup) = activate_plugin::<F>(plugin, &config)?;
-    set_pending_values(&mut controller, state.as_ref());
-    let cells = Arc::new(parameter_cells(&mut controller, &processor, &infos));
-    let description = describe(&controller, &processor, setup);
-    let shared = shared_plugin(processor, &config, description, cells, PluginLosses::new());
+    let identity = (plugin.plugin_id(), plugin.name().to_owned());
+    let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice());
+    let mut activated = activated.map_err(|(_, error)| error)?;
+    set_pending_values(&mut activated.controller, state.as_ref());
+    let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
+    let cells = Arc::new(cells);
+    let description = describe(&activated);
+    let Activated {
+        controller,
+        processor,
+        ..
+    } = activated;
+    let losses = PluginLosses::new();
+    let shared = shared_plugin(processor, &config, description, identity, cells, losses);
     let sent_stamp_before = shared.cells.write_reader.lock().sent_stamp;
     let local = LocalPlugin {
         controller: Some(controller),
@@ -221,14 +278,19 @@ impl LocalPlugin {
         }
     }
 
-    /// Deactivates the plugin and activates it again, as it asked.
-    fn restart<F: Float>(&mut self, shared: &SharedPlugin<Processor<F>>, config: &HostedConfig) {
+    /// Deactivates the plugin and activates it again, for `change`.
+    fn restart<F: Float>(
+        &mut self,
+        shared: &SharedPlugin<Processor<F>>,
+        config: &HostedConfig,
+        change: PortChange,
+    ) -> Result<(), Error> {
         let Some(controller) = self.controller.take() else {
-            return;
+            return Err(gone_error("restart"));
         };
         let Some(processor) = shared.lent.lock().processor.take() else {
             self.controller = Some(controller);
-            return;
+            return Err(gone_error("restart"));
         };
         let deactivated = match controller.deactivate(processor) {
             Ok(deactivated) => deactivated,
@@ -236,34 +298,37 @@ impl LocalPlugin {
                 let ((controller, processor), error) = failed.into_parts();
                 self.controller = Some(controller);
                 shared.lent.lock().processor = Some(processor);
-                self.push(shared, PluginEvent::Failed(error));
-                return;
+                return Err(error);
             }
         };
-        let pending = deactivated.pending;
-        match activate_plugin::<F>(deactivated.plugin, config) {
-            Ok((mut controller, processor, setup)) => {
-                for (id, value) in pending {
-                    let _ = controller.set(id, value);
-                }
-                let description = describe(&controller, &processor, setup);
-                self.controller = Some(controller);
-                self.install(shared, config, processor, description);
-                self.read_values_into_cells(shared);
-            }
-            Err(error) => self.push(shared, PluginEvent::Failed(error)),
+        let before = shared.port_choice.lock().clone();
+        let current = shared.description.lock().port_configs.current;
+        let wanted = change.wanted(&before);
+        let fallback = change.fallback(&before, current);
+        let (mut activated, refused) =
+            activate_or_fall_back::<F>(deactivated.plugin, config, &wanted, &fallback)?;
+        for (id, value) in deactivated.pending {
+            // One the plugin no longer has is left out.
+            let _ = activated.controller.set(id, value);
         }
+        if refused.is_none() {
+            *shared.port_choice.lock() = change.choice_after(before);
+        }
+        self.install(shared, config, activated);
+        self.read_values_into_cells(shared);
+        refused.map_or(Ok(()), Err)
     }
 
-    /// Gives the nodes the processor of a new activation.
+    /// Gives the nodes the processor of a new activation, and keeps its controller.
     fn install<F: Float>(
         &mut self,
         shared: &SharedPlugin<Processor<F>>,
         config: &HostedConfig,
-        processor: Processor<F>,
-        description: ActivatedPlugin,
+        activated: Activated<F>,
     ) {
-        let event = shared.install_processor(processor, config, description);
+        let description = describe(&activated);
+        self.controller = Some(activated.controller);
+        let event = shared.install_processor(activated.processor, config, description);
         self.push(shared, event);
     }
 }
@@ -334,7 +399,12 @@ impl<F: Float> HostedPlugin<F, InProcess> {
                 local.push(&shared, event);
             }
             match action {
-                NoticeAction::Restart => local.restart(&shared, &self.config),
+                NoticeAction::Restart => {
+                    let restarted = local.restart(&shared, &self.config, PortChange::Unchanged);
+                    if let Err(error) = restarted {
+                        local.push(&shared, PluginEvent::Failed(error));
+                    }
+                }
                 NoticeAction::ReadValues => local.read_values_into_cells(&shared),
                 NoticeAction::Nothing => {}
             }
@@ -413,9 +483,11 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             let state = state.recv()?;
             let mut plugin = loaded?;
             plugin.restore(&state, StatePurpose::Project)?;
-            let (mut controller, processor, setup) = activate_plugin::<F>(plugin, &config)?;
-            set_pending_values(&mut controller, Some(&state));
-            let description = describe(&controller, &processor, setup);
+            let choice = shared.port_choice.lock().clone();
+            let default = PortChoice::default();
+            let (mut activated, _) =
+                activate_or_fall_back::<F>(plugin, &config, &choice, &default)?;
+            set_pending_values(&mut activated.controller, Some(&state));
             let mut local = local.borrow_mut();
             if shared.is_closed.load(Ordering::Acquire) {
                 return Err(gone_error("reload"));
@@ -424,14 +496,13 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
                 drop(old.close(processor));
             }
-            local.controller = Some(controller);
             {
                 let mut reader = shared.cells.write_reader.lock();
                 for index in 0..shared.cells.len() {
                     reader.writes.resend(index);
                 }
             }
-            local.install(&shared, &config, processor, description);
+            local.install(&shared, &config, activated);
             Ok(())
         })
     }
@@ -446,6 +517,11 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let original = self.controls();
         let mut config = self.config.clone().with_state(state);
         config.mode = ProcessMode::Offline;
+        {
+            let description = self.shared.description.lock();
+            config.port_config = description.port_configs.current;
+            config.layout = Some(description.activation.layout().clone());
+        }
         let cloning = Self::load_in_process(
             self.hosting_data.source.clone(),
             &self.hosting_data.host,
@@ -462,6 +538,92 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
             Ok(clone)
         })
+    }
+
+    fn change_ports(&self, change: PortChange) -> Reply<()> {
+        let mut local = self.hosting_data.local.borrow_mut();
+        Reply::ready(local.restart(&self.shared, &self.config, change))
+    }
+
+    /// Selects one of the plugin's [port configurations](Self::port_configs). The plugin is
+    /// deactivated and activated again, with the default channels of the new ports.
+    ///
+    /// Its nodes are silent meanwhile. If the ports are then others, the nodes stay silent and
+    /// [`PluginEvent::NeedsNewNode`] says so: make a new node and wire it.
+    ///
+    /// On an error the plugin is active as before.
+    pub fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
+        self.change_ports(PortChange::Select(id))
+    }
+
+    /// Changes which audio ports are on and their channels, such as to switch a sidechain on.
+    /// Make `layout` from the one in [`activation`](Self::activation). The plugin is deactivated
+    /// and activated again, and the layout is kept from then on.
+    ///
+    /// Its nodes are silent meanwhile. If the ports are then others, the nodes stay silent and
+    /// [`PluginEvent::NeedsNewNode`] says so: make a new node and wire it.
+    ///
+    /// On an error the plugin is active as before.
+    pub fn set_layout(&self, layout: Layout) -> Reply<()> {
+        self.change_ports(PortChange::Layout(layout))
+    }
+
+    /// Returns, for each parameter, whether a value can be written to it, and why not.
+    #[must_use]
+    pub fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
+        let mut local = self.hosting_data.local.borrow_mut();
+        local
+            .controller
+            .as_mut()
+            .map_or_else(Vec::new, Controller::check_writable)
+    }
+
+    /// Returns the parameter that bypasses the plugin, if it has one.
+    #[must_use]
+    pub fn bypass_param(&self) -> Option<ParamId> {
+        let local = self.hosting_data.local.borrow();
+        local.controller.as_ref().and_then(Controller::bypass_param)
+    }
+
+    /// Returns the value in the plugin's own unit that `value` stands for.
+    pub fn to_plain(&self, id: ParamId, value: Normalized) -> Reply<f64> {
+        self.ask_controller("to_plain", |c| c.to_plain(id, value))
+    }
+
+    /// Returns what value `plain`, in the plugin's own unit, stands for.
+    pub fn to_normalized(&self, id: ParamId, plain: f64) -> Reply<Normalized> {
+        self.ask_controller("to_normalized", |c| c.to_normalized(id, plain))
+    }
+
+    /// Returns the pages of controls the plugin suggests for a hardware controller.
+    pub fn control_pages(&self) -> Reply<Vec<ControlPage>> {
+        self.ask_controller("control_pages", Controller::control_pages)
+    }
+
+    /// Returns the entries the plugin adds to a context menu, for `param` or for no parameter.
+    pub fn menu_items(&self, param: Option<ParamId>) -> Reply<Vec<MenuItem>> {
+        self.ask_controller("menu_items", |c| c.menu_items(param))
+    }
+
+    /// Tells the plugin your user chose one of its menu entries.
+    pub fn run_menu_item(&self, action: MenuAction) -> Reply<()> {
+        self.ask_controller("run_menu_item", |c| c.run_menu_item(action))
+    }
+
+    /// Tells the plugin's editor how a parameter is automated, to show it on its control.
+    pub fn show_automation(
+        &self,
+        id: ParamId,
+        state: AutomationState,
+        color: Option<RGBA8>,
+    ) -> Reply<()> {
+        self.ask_controller("show_automation", |c| c.show_automation(id, state, color))
+    }
+
+    /// Tells the plugin's editor which hardware control a parameter is mapped to, or that it is
+    /// mapped to none.
+    pub fn show_mapping(&self, id: ParamId, mapping: Option<&ControlMapping>) -> Reply<()> {
+        self.ask_controller("show_mapping", |c| c.show_mapping(id, mapping))
     }
 
     /// Returns the plugin's editor, its window, or `None` if it has none, or while it reloads.

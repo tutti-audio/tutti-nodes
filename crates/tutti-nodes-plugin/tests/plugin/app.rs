@@ -18,8 +18,8 @@ use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server};
 use tutti_nodes_plugin::tutti_plugin::{
-    Activation, Capacity, ChildProgram, Format, Host, MainThreadMarker, PluginSource, ProcessMode,
-    State, StatePurpose, in_process,
+    Activation, Capacity, ChildProgram, Error, Format, Host, Layout, MainThreadMarker,
+    PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
@@ -148,6 +148,8 @@ pub(crate) struct Case {
     pub(crate) out_events: u32,
     /// The state to load the plugin with, in place of one with the script.
     pub(crate) state: Option<State>,
+    /// The value of the test plugin's `Script` parameter in the state it is loaded with.
+    pub(crate) script_value: f64,
 }
 
 impl Case {
@@ -311,6 +313,25 @@ impl App {
         });
     }
 
+    pub(crate) fn activation(&self, plugin: usize) -> Activation {
+        self.on_main(move |main| main.plugin(plugin).activation())
+    }
+
+    pub(crate) fn port_configs(&self, plugin: usize) -> Vec<PortConfig> {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).port_configs();
+            reply.recv().expect("the configurations")
+        })
+    }
+
+    pub(crate) fn select_port_config(&self, plugin: usize, id: PortConfigId) -> Result<(), Error> {
+        self.on_main(move |main| main.plugin(plugin).select_port_config(id).recv())
+    }
+
+    pub(crate) fn set_layout(&self, plugin: usize, layout: Layout) -> Result<(), Error> {
+        self.on_main(move |main| main.plugin(plugin).set_layout(layout).recv())
+    }
+
     /// Restores the plugin's state with the script `word`, and with `ask` as the value of its
     /// `Script` parameter, which makes it tell its host something.
     pub(crate) fn script(&self, plugin: usize, word: u32, ask: f64) {
@@ -355,6 +376,9 @@ trait Loaded {
     fn try_next_event(&mut self) -> Option<PluginEvent>;
     fn save(&self) -> Reply<State>;
     fn restore(&self, state: &State) -> Reply<NewerWrites>;
+    fn port_configs(&self) -> Reply<Vec<PortConfig>>;
+    fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
+    fn set_layout(&self, layout: Layout) -> Reply<()>;
 }
 
 type AnyBox = Box<dyn Any + Send>;
@@ -400,6 +424,18 @@ macro_rules! loaded {
         fn restore(&self, state: &State) -> Reply<NewerWrites> {
             self.0.restore(state)
         }
+
+        fn port_configs(&self) -> Reply<Vec<PortConfig>> {
+            self.0.port_configs()
+        }
+
+        fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
+            self.0.select_port_config(id)
+        }
+
+        fn set_layout(&self, layout: Layout) -> Reply<()> {
+            self.0.set_layout(layout)
+        }
     };
 }
 
@@ -421,11 +457,6 @@ impl<F: Float> Loaded for InServerPlugin<F> {
 
 fn saved(state: &State) -> Saved {
     transcript::parse(&au::transcript(&state.component)).expect("the test plugin's state")
-}
-
-/// The test plugin's state with the script `word`, from the state it has.
-fn scripted(before: &State, word: u32) -> State {
-    with_script(before, word, saved(before).values)
 }
 
 fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> State {
@@ -478,7 +509,12 @@ impl Main {
         let format = case.hosting.format;
         let state = match &case.state {
             Some(state) => state.clone(),
-            None => scripted(&self.fresh_state(format), case.word),
+            None => {
+                let before = self.fresh_state(format);
+                let mut values = saved(&before).values;
+                values[4] = case.script_value;
+                with_script(&before, case.word, values)
+            }
         };
         let source = self.source(format);
         let host = Host::new("tutti-nodes-plugin", "1");
