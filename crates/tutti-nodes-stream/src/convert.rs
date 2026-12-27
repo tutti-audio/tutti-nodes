@@ -125,13 +125,13 @@ struct Pulled<S, K> {
 }
 
 /// The blocks a conversion between two different rates uses, in frames.
-struct Blocks {
-    input: usize,
-    output: usize,
+pub(crate) struct Blocks {
+    pub(crate) input: usize,
+    pub(crate) output: usize,
 }
 
 /// The greatest common divisor.
-const fn gcd(mut a: usize, mut b: usize) -> usize {
+pub(crate) const fn gcd(mut a: usize, mut b: usize) -> usize {
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -139,7 +139,7 @@ const fn gcd(mut a: usize, mut b: usize) -> usize {
 }
 
 /// A rate as the whole number of hertz the resampler takes.
-fn hertz(rate: SampleRate) -> Option<usize> {
+pub(crate) fn hertz(rate: SampleRate) -> Option<usize> {
     let hz = rate.get();
     // A rate is positive, so a whole one in range is at least 1.
     (hz.fract() == 0.0 && hz <= f64::from(u32::MAX)).then_some(hz as usize)
@@ -147,7 +147,7 @@ fn hertz(rate: SampleRate) -> Option<usize> {
 
 /// The blocks for a ratio `up / down` in lowest terms: an even multiple of each, so the
 /// resampler's delay, half a block, is a whole number of frames on both sides.
-fn blocks(up: usize, down: usize) -> Option<Blocks> {
+pub(crate) fn blocks(up: usize, down: usize) -> Option<Blocks> {
     let times = BLOCK_AT_LOWER_RATE
         .div_ceil(up.min(down))
         .next_multiple_of(2);

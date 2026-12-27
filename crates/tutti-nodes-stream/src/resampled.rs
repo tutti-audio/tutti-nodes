@@ -1,0 +1,284 @@
+use std::fmt;
+
+use rubato::{Fft, FixedSync, Resampler};
+use tutti_buffers::{ChannelCount, Float, Interleaved, InterleavedMut, SignalSpec};
+use tutti_units::{Frame, SampleRate, Samples};
+
+use crate::convert::{Blocks, blocks, gcd, hertz};
+use crate::{ClipSource, ConversionError};
+
+/// A [`ClipSource`] read at another sample rate than its own, such as a file at 44.1 kHz in a
+/// session at 48 kHz.
+///
+/// It is a source like any other: its [`spec`](ClipSource::spec) has the new rate, its frames are
+/// counted at that rate, and it can be seeked to any of them. A read after a seek gives the same
+/// samples, bit for bit, as reading there from the start. To convert a whole file once instead, use
+/// [`Conversion`](crate::Conversion), which gives the same audio.
+///
+/// A frame `n` of it is at the same time as frame `n` times the old rate over the new one of the
+/// source, so it adds no delay.
+///
+/// The clip node of `tutti-nodes-clip` wraps a streamed source in this by itself.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::{AudioBuf, ChannelCount, InterleavedMut};
+/// use tutti_nodes_stream::{ClipSource, MemorySource, Resampled};
+/// use tutti_units::{Frame, SampleRate, Samples};
+///
+/// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_44100, &[0.0; 44_100]);
+/// let mut source = Resampled::new(MemorySource::new(audio), SampleRate::HZ_48000)?;
+/// assert_eq!(source.spec().sample_rate, SampleRate::HZ_48000);
+/// assert_eq!(source.frames(), Samples::new(48_000));
+///
+/// source.seek(Frame::new(47_000))?;
+/// let mut block = vec![0.0; 2_000];
+/// let read = source.read(InterleavedMut::new(&mut block, ChannelCount::MONO)?)?;
+/// assert_eq!(read, Samples::new(1_000));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct Resampled<F: Float + rubato::Sample, S> {
+    source: S,
+    rate: SampleRate,
+    position: Frame,
+    /// `None` if the source has the rate already.
+    converter: Option<Converter<F>>,
+}
+
+struct Converter<F: Float + rubato::Sample> {
+    resampler: Fft<F>,
+    channels: ChannelCount,
+    up: usize,
+    down: usize,
+    input: Box<[F]>,
+    output: Box<[F]>,
+    /// The frames of one block of the source, and of the converted audio.
+    block: Blocks,
+    delay: usize,
+    /// The block that `output` holds.
+    cached: Option<usize>,
+    /// The block that the resampler's state leads into.
+    next: Option<usize>,
+    /// The frames there are, where the source ended before the length it states.
+    ended: Option<usize>,
+}
+
+impl<F: Float + rubato::Sample, S: ClipSource<F>> Resampled<F, S> {
+    /// Creates a source that reads `source` at `rate`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConversionError::NoChannels`] for a source without channels,
+    /// [`ConversionError::Rates`] for two rates there is no conversion between, as they must be
+    /// whole numbers of hertz in a ratio of moderate size, and [`ConversionError::TooLong`] if the
+    /// converted audio is longer than a frame count holds.
+    pub fn new(source: S, rate: SampleRate) -> Result<Self, ConversionError> {
+        let spec = source.spec();
+        let channels = spec.channels.channels();
+        if channels.count() == 0 {
+            return Err(ConversionError::NoChannels);
+        }
+        let refused = || ConversionError::Rates {
+            source_rate: spec.sample_rate,
+            sink_rate: rate,
+        };
+        let converter = if spec.sample_rate == rate {
+            None
+        } else {
+            let (Some(from), Some(to)) = (hertz(spec.sample_rate), hertz(rate)) else {
+                return Err(refused());
+            };
+            let common = gcd(from, to);
+            let (up, down) = (to / common, from / common);
+            let block = blocks(up, down).ok_or_else(refused)?;
+            let resampler = Fft::<F>::new_custom(
+                from,
+                to,
+                block.input,
+                1,
+                channels.count(),
+                rubato::WindowFunction::BlackmanHarris2,
+                FixedSync::Both,
+            )
+            .map_err(|_| refused())?;
+            let length = (source.frames().get() as u128 * up as u128).div_ceil(down as u128);
+            if usize::try_from(length).is_err() {
+                return Err(ConversionError::TooLong);
+            }
+            Some(Converter {
+                delay: resampler.output_delay(),
+                resampler,
+                channels,
+                up,
+                down,
+                input: vec![F::default(); block.input * channels.count()].into(),
+                output: vec![F::default(); block.output * channels.count()].into(),
+                block,
+                cached: None,
+                next: None,
+                ended: None,
+            })
+        };
+        Ok(Self {
+            source,
+            rate,
+            position: Frame::ZERO,
+            converter,
+        })
+    }
+
+    /// Returns the source that is read.
+    #[must_use]
+    pub fn get_ref(&self) -> &S {
+        &self.source
+    }
+
+    /// Returns the source, at whatever position the last read left it.
+    #[must_use]
+    pub fn into_inner(self) -> S {
+        self.source
+    }
+}
+
+impl<F: Float + rubato::Sample> Converter<F> {
+    /// The frames that `source_frames` frames of the source become.
+    fn converted(&self, source_frames: usize) -> usize {
+        let frames = (source_frames as u128 * self.up as u128).div_ceil(self.down as u128);
+        usize::try_from(frames).unwrap_or(usize::MAX)
+    }
+
+    /// Puts block `index` of the source through the resampler into `output`.
+    fn process<S: ClipSource<F>>(&mut self, source: &mut S, index: usize) -> Result<(), S::Error> {
+        let width = self.channels.count();
+        let length = source.frames().get();
+        let start = index.saturating_mul(self.block.input);
+        let want = self.block.input.min(length.saturating_sub(start));
+        if want > 0 && source.position() != Frame::new(start as u64) {
+            source.seek(Frame::new(start as u64))?;
+        }
+        let mut got = 0;
+        while got < want {
+            let room =
+                InterleavedMut::new(&mut self.input[got * width..want * width], self.channels)
+                    .expect("the block is whole frames of the source's width");
+            let read = source.read(room)?.get().min(want - got);
+            if read == 0 {
+                self.ended = Some(self.converted(start + got));
+                break;
+            }
+            got += read;
+        }
+        self.input[got * width..].fill(F::default());
+        let input = Interleaved::new(&self.input, self.channels)
+            .expect("the block is whole frames of the source's width");
+        let mut output = InterleavedMut::new(&mut self.output, self.channels)
+            .expect("the block is whole frames of the source's width");
+        self.resampler
+            .process_into_buffer(&input, &mut output, None)
+            .expect("the buffers are one block of the resampler");
+        Ok(())
+    }
+
+    /// Makes `output` hold block `index` of what comes out of the resampler.
+    fn load<S: ClipSource<F>>(&mut self, source: &mut S, index: usize) -> Result<(), S::Error> {
+        if self.cached == Some(index) {
+            return Ok(());
+        }
+        self.cached = None;
+        // A block sounds into the next one, so after a jump the one before goes through first.
+        if self.next.take() != Some(index) {
+            self.resampler.reset();
+            if index > 0 {
+                self.process(source, index - 1)?;
+            }
+        }
+        self.process(source, index)?;
+        self.cached = Some(index);
+        self.next = Some(index + 1);
+        Ok(())
+    }
+}
+
+impl<F: Float + rubato::Sample, S: ClipSource<F>> ClipSource<F> for Resampled<F, S> {
+    type Error = S::Error;
+
+    fn spec(&self) -> SignalSpec {
+        SignalSpec {
+            sample_rate: self.rate,
+            ..self.source.spec()
+        }
+    }
+
+    fn frames(&self) -> Samples {
+        match &self.converter {
+            Some(converter) => Samples::new(converter.converted(self.source.frames().get())),
+            None => self.source.frames(),
+        }
+    }
+
+    fn position(&self) -> Frame {
+        match self.converter {
+            Some(_) => self.position,
+            None => self.source.position(),
+        }
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), S::Error> {
+        let Some(converter) = &mut self.converter else {
+            return self.source.seek(frame);
+        };
+        // The source is moved by the read that needs it. A source that ended early is tried again.
+        converter.ended = None;
+        self.position = frame;
+        Ok(())
+    }
+
+    fn read(&mut self, mut out: InterleavedMut<'_, F>) -> Result<Samples, S::Error> {
+        let length = self.frames().get();
+        let channels = self.source.spec().channels.channels();
+        let Some(converter) = &mut self.converter else {
+            return self.source.read(out);
+        };
+        if out.channels() != channels {
+            // The source says what is wrong with such a view, in its own error.
+            return self.source.read(out);
+        }
+        let width = channels.count();
+        let start = usize::try_from(self.position.get()).map_or(length, |at| at.min(length));
+        let wanted = out.frames().get().min(length - start);
+        let mut done = 0;
+        while done < wanted {
+            let at = start + done + converter.delay;
+            let index = at / converter.block.output;
+            converter.load(&mut self.source, index)?;
+            let available = converter.ended.unwrap_or(length);
+            let offset = at % converter.block.output;
+            let take = (converter.block.output - offset)
+                .min(wanted - done)
+                .min(available.saturating_sub(start + done));
+            if take == 0 {
+                break;
+            }
+            let from = &converter.output[offset * width..(offset + take) * width];
+            for (frame, samples) in out.iter_mut().skip(done).zip(from.chunks_exact(width)) {
+                for (channel, &sample) in samples.iter().enumerate() {
+                    frame[channel] = sample;
+                }
+            }
+            done += take;
+        }
+        self.position = Frame::new((start + done) as u64);
+        Ok(Samples::new(done))
+    }
+}
+
+impl<F: Float + rubato::Sample, S: fmt::Debug> fmt::Debug for Resampled<F, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Resampled")
+            .field("source", &self.source)
+            .field("rate", &self.rate)
+            .field("position", &self.position)
+            .finish_non_exhaustive()
+    }
+}

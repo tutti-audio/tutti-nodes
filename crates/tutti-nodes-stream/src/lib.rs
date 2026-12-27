@@ -118,6 +118,7 @@ mod mp3;
 mod open;
 #[cfg(any(feature = "aiff", feature = "flac", feature = "wav"))]
 mod pcm;
+mod resampled;
 mod sink;
 mod source;
 mod voice;
@@ -139,6 +140,7 @@ pub use memory::MemorySource;
 #[cfg(feature = "mp3")]
 pub use mp3::Mp3Source;
 pub use open::OpenError;
+pub use resampled::Resampled;
 pub use sink::ClipSink;
 pub use source::ClipSource;
 pub use voice::{VoiceFeeder, VoiceFilled, VoicePages, VoiceSource};
