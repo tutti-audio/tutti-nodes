@@ -66,7 +66,8 @@
 //! For harsher, vintage sounds:
 //!
 //! - [`SyncedOscillator`]: *hard sync*, one oscillator restarting another.
-//! - [`MinBlepOscillator`] and [`MinBlepSynced`]: saw and square smoothed with a table you build.
+//! - [`Oscillator::with_min_blep`] and [`SyncedOscillator::with_min_blep`]: saw and square smoothed
+//!   with a table you build.
 //!
 //! For sounds without a fixed pitch:
 //!
@@ -124,7 +125,7 @@
 //! # Crate features
 //!
 //! - `min-blep-design` (off by default): `design_min_blep_table`, which builds the table of a
-//!   [`MinBlepOscillator`].
+//!   [`Oscillator::with_min_blep`].
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`ChaosSystem`] and the settings
 //!   of the crates below.
 //!
@@ -141,7 +142,6 @@ compile_error!(
 mod chaos;
 #[cfg(feature = "min-blep-design")]
 mod design;
-mod minblep;
 mod noise;
 mod oscillator;
 mod pulse;
@@ -152,12 +152,11 @@ mod wavetable;
 pub use chaos::{Chaos, ChaosCoefficients, ChaosControls, ChaosReadings, ChaosSystem};
 #[cfg(feature = "min-blep-design")]
 pub use design::{MinBlepDesignError, design_min_blep_table};
-pub use minblep::MinBlepOscillator;
 pub use noise::{Noise, NoiseControls};
 pub use oscillator::{Oscillator, OscillatorControls};
 pub use pulse::{PulseControls, PulseOscillator};
 pub use source::MAX_AMPLITUDE;
-pub use synced::{MinBlepSynced, SyncedControls, SyncedOscillator};
+pub use synced::{SyncedControls, SyncedOscillator};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The chaotic systems and the ranges of their coefficients, re-exported.

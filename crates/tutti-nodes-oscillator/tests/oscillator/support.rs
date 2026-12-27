@@ -6,9 +6,9 @@ use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING, min_blep_step};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, Coefficient, HenonA, HenonB, LogisticRate, MinBlepOscillator, MinBlepTable,
-    MinBlepWave, Noise, NoiseColour, Oscillator, OscillatorControls, OscillatorWave, StepSize,
-    Wavetable, WavetableOscillator,
+    Chaos, ChaosSystem, Coefficient, HenonA, HenonB, LogisticRate, MinBlepTable, MinBlepWave,
+    Noise, NoiseColour, Oscillator, OscillatorControls, OscillatorWave, StepSize, Wavetable,
+    WavetableOscillator,
 };
 use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -198,7 +198,7 @@ pub(crate) fn source<F: Float>(
             } else {
                 MinBlepWave::Square
             };
-            let (node, controls) = MinBlepOscillator::<F>::new(wave, table(), hz, amplitude);
+            let (node, controls) = Oscillator::<F>::with_min_blep(wave, table(), hz, amplitude);
             build!(node, controls.amplitude, pitched, 1)
         }
         2 => {
