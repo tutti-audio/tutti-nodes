@@ -21,7 +21,7 @@ use tutti_rt_slot::{SlotReceiver, slot};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{Frame, Normalized, Semitones};
 
-use crate::block::PluginBlock;
+use crate::block::{NodeBlock, PlayingPlugin, PluginBlock, Seen};
 use crate::controls::{PluginControls, PluginCounters, PluginReadings};
 use crate::events_in::EventsIn;
 use crate::events_out::EventsOut;
@@ -468,26 +468,30 @@ impl<F: Float, P: Hosted<F>> Node<F> for PluginNode<P> {
         let has_event_output = !event_outputs.is_empty();
         let block = PluginBlock {
             plugin: processor,
-            limit: self.limit,
-            audio_inputs: audio_inputs.into(),
-            audio_outputs: audio_outputs.into(),
-            params,
-            events_in,
-            events_out: EventsOut::new(event_outputs.into(), capacity),
-            output: Output::new(capacity),
-            transport,
-            told,
-            recording,
-            notices: Published::new(&self.notices, cx),
-            steady_time: tutti_units::Frame::ZERO,
-            rest: Rest::new(
-                self.format,
-                has_audio_input,
-                has_event_output,
-                self.activation.tail(),
-            ),
-            counters: self.counters.clone(),
-            seen: crate::block::Seen::default(),
+            node: NodeBlock {
+                limit: self.limit,
+                audio_inputs: audio_inputs.into(),
+                audio_outputs: audio_outputs.into(),
+                params,
+                transport,
+                recording,
+            },
+            playing: PlayingPlugin {
+                events_in,
+                events_out: EventsOut::new(event_outputs.into(), capacity),
+                output: Output::new(capacity),
+                told,
+                steady_time: Frame::ZERO,
+                rest: Rest::new(
+                    self.format,
+                    has_audio_input,
+                    has_event_output,
+                    self.activation.tail(),
+                ),
+                counters: self.counters.clone(),
+                seen: Seen::default(),
+            },
+            tail: Published::new(&self.notices, cx),
         };
         Ok(ports.finish(block))
     }

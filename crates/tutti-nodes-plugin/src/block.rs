@@ -28,19 +28,32 @@ use crate::song::transport_at;
 #[derive(Debug)]
 pub(crate) struct PluginBlock<P> {
     pub(crate) plugin: SlotReceiver<P>,
+    pub(crate) node: NodeBlock,
+    pub(crate) playing: PlayingPlugin,
+    pub(crate) tail: Published<Tail>,
+}
+
+/// What a block takes of its node: its ports, and what it reads through them.
+#[derive(Debug)]
+pub(crate) struct NodeBlock {
     pub(crate) limit: Duration,
     pub(crate) audio_inputs: Box<[AudioInput]>,
     pub(crate) audio_outputs: Box<[AudioOutput]>,
     pub(crate) params: Vec<ParamControl>,
+    pub(crate) transport: SyncedTransport,
+    /// Whether the host records.
+    pub(crate) recording: Choice<bool>,
+}
+
+/// What a block takes of its plugin, but for the processor: what goes on from one block to the
+/// next, whichever node runs it.
+#[derive(Debug)]
+pub(crate) struct PlayingPlugin {
     pub(crate) events_in: EventsIn,
     pub(crate) events_out: EventsOut,
     pub(crate) output: Output,
-    pub(crate) transport: SyncedTransport,
     /// What the plugin was last told of the transport.
     pub(crate) told: PluginTransport,
-    /// Whether the host records.
-    pub(crate) recording: Choice<bool>,
-    pub(crate) notices: Published<Tail>,
     /// Where the next block starts at the earliest. The graph's own frame goes back when its
     /// latency falls, and a plugin's steady time never does.
     pub(crate) steady_time: Frame,
@@ -58,14 +71,8 @@ pub(crate) struct Seen {
     unsupported: Losses,
 }
 
-impl<P> PluginBlock<P> {
-    fn count<F: Float>(&mut self)
-    where
-        P: Hosted<F>,
-    {
-        let Some(plugin) = self.plugin.get_mut() else {
-            return;
-        };
+impl PlayingPlugin {
+    fn count<F: Float>(&mut self, plugin: &impl Hosted<F>) {
         let counts = plugin.counts();
         let input = counts.input_events_lost + counts.input_params_lost + self.events_in.losses();
         let output = counts.output_lost + self.events_out.losses();
@@ -97,11 +104,16 @@ struct Call {
     transport: PluginTransport,
 }
 
-impl<P> PluginBlock<P> {
-    /// Cuts the block of `frames` frames at `start` where the transport changes.
-    fn calls(&mut self, start: Frame, frames: Samples) -> ArrayVec<Call, MAX_CALLS> {
+impl NodeBlock {
+    /// Cuts the block of `frames` frames at `start` where the transport changes. `told` is what the
+    /// plugin was last told of the transport.
+    fn calls(
+        &mut self,
+        told: &mut PluginTransport,
+        start: Frame,
+        frames: Samples,
+    ) -> ArrayVec<Call, MAX_CALLS> {
         let recording = self.recording.value();
-        let told = &mut self.told;
         self.transport
             .read(start..start + frames, |song| match song {
                 Some(song) => {
@@ -129,44 +141,43 @@ impl<P> PluginBlock<P> {
                 }
             })
     }
+}
 
+impl PlayingPlugin {
     /// Calls the plugin for one stretch of the block at `start`, and returns whether it may rest
     /// after it. `sound` says that there is sound at an audio input. A call that gave no block sets
     /// `lost`.
+    #[expect(clippy::too_many_arguments, reason = "the parts of one call")]
     fn call<F: Float>(
         &mut self,
+        node: &mut NodeBlock,
+        plugin: &mut impl Hosted<F>,
         io: &mut Io<'_, '_, F>,
         start: Frame,
         call: Call,
         sound: bool,
         deadline: &mut Option<Instant>,
         lost: &mut bool,
-    ) -> bool
-    where
-        P: Hosted<F>,
-    {
+    ) -> bool {
         let Call { span, transport } = call;
         let frames = Samples::new(span.len());
         let first = start + Samples::new(span.start);
         let steady_time = self.steady_time.max(first);
         self.steady_time = steady_time + frames;
-        let Some(plugin) = self.plugin.get_mut() else {
-            return false;
-        };
         let place = |at: Samples| Samples::new(at.get() - span.start);
         let events = self.events_in.push(plugin, io, &span, place);
 
         let (inputs, mut outputs) = io.audio();
         for cell in Grid::new(GRID).cells(first, frames) {
             let at = cell.range.start;
-            for param in &mut self.params {
+            for param in &mut node.params {
                 if cell.on_grid || param.is_unsent() {
                     param.push(plugin, &inputs, span.start + at, Samples::new(at));
                 }
             }
         }
         // The control inputs come after the plugin's own.
-        let plugin_inputs = inputs.iter().take(self.audio_inputs.len());
+        let plugin_inputs = inputs.iter().take(node.audio_inputs.len());
         let audio_in: ArrayVec<Planes<'_, F>, MAX_PORTS_PER_KIND> = plugin_inputs
             .map(|(_, planes)| planes.slice(span.clone()))
             .collect();
@@ -180,7 +191,7 @@ impl<P> PluginBlock<P> {
             frames,
             steady_time,
             transport,
-            limit: self.limit,
+            limit: node.limit,
             deadline,
         };
         let ran = plugin.run(block, &audio_in, &mut audio_out, &mut self.output);
@@ -194,7 +205,7 @@ impl<P> PluginBlock<P> {
         *lost = ran.is_err();
         if ran == Err(BlockLost::Refused) {
             self.events_in.clear();
-            self.params.iter_mut().for_each(ParamControl::forget);
+            node.params.iter_mut().for_each(ParamControl::forget);
             self.events_out.end_notes();
         }
         let sent = self
@@ -209,22 +220,55 @@ impl<P> PluginBlock<P> {
             playing: transport.playing,
         })
     }
-}
 
-impl<P> PluginBlock<P> {
     /// Leaves the frames `span` of the block silent, in place of a call of a plugin that gave
     /// nothing for the one before. Their events go to the plugin at the start of the next block,
     /// and what a control input does by then.
-    fn put_off<F: Float>(&mut self, io: &mut Io<'_, '_, F>, span: &Range<usize>)
-    where
-        P: Hosted<F>,
-    {
-        if let Some(plugin) = self.plugin.get_mut() {
-            self.events_in.push(plugin, io, span, |_| Samples::ZERO);
-        }
+    fn put_off<F: Float>(
+        &mut self,
+        plugin: &mut impl Hosted<F>,
+        io: &mut Io<'_, '_, F>,
+        span: &Range<usize>,
+    ) {
+        self.events_in.push(plugin, io, span, |_| Samples::ZERO);
         let (_, mut outputs) = io.audio();
         for (_, mut planes) in outputs.iter_mut() {
             planes.slice_mut(span.clone()).silence();
+        }
+    }
+
+    /// Runs one block of `plugin` for `node`: the calls of the plugin that `calls` cuts it into,
+    /// what goes out, and whether it may rest.
+    fn process<F: Float>(
+        &mut self,
+        node: &mut NodeBlock,
+        plugin: &mut impl Hosted<F>,
+        calls: ArrayVec<Call, MAX_CALLS>,
+        io: &mut Io<'_, '_, F>,
+    ) {
+        let start = io.output_frame();
+        let silent = |&port: &AudioInput| io.audio_input_is_silent(port);
+        let sound = !node.audio_inputs.iter().all(silent);
+        node.params.iter_mut().for_each(ParamControl::begin_block);
+        let mut deadline = None;
+        let (mut idle, mut lost) = (false, false);
+        for call in calls {
+            if lost {
+                // It has something to do: what was put off.
+                self.put_off(plugin, io, &call.span);
+            } else {
+                let deadline = &mut deadline;
+                idle = self.call(node, plugin, io, start, call, sound, deadline, &mut lost);
+            }
+        }
+        for &port in &node.audio_outputs {
+            if is_silent(&io.audio_output(port)) {
+                io.silence_audio_output(port);
+            }
+        }
+        self.count(plugin);
+        if idle {
+            io.report_idle();
         }
     }
 }
@@ -238,53 +282,37 @@ fn is_silent<F: Float>(planes: &PlanesMut<'_, F>) -> bool {
 
 impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
+        // The transport and the tail are read every block, with the processor here or not.
         let start = io.output_frame();
-        let calls = self.calls(start, io.block_frames());
-        self.rest.set_tail(self.notices.read(start, |&tail| tail));
-        let silent = |&port: &AudioInput| io.audio_input_is_silent(port);
-        let sound = !self.audio_inputs.iter().all(silent);
-        if self.plugin.receive(|_| {}, |_, _| {}).is_none() {
-            for &port in &self.audio_outputs {
+        let calls = self
+            .node
+            .calls(&mut self.playing.told, start, io.block_frames());
+        self.playing
+            .rest
+            .set_tail(self.tail.read(start, |&tail| tail));
+        let Some(plugin) = self.plugin.receive(|_| {}, |_, _| {}) else {
+            for &port in &self.node.audio_outputs {
                 io.silence_audio_output(port);
             }
             return;
-        }
-        self.params.iter_mut().for_each(ParamControl::begin_block);
-        let mut deadline = None;
-        let (mut idle, mut lost) = (false, false);
-        for call in calls {
-            if lost {
-                // It has something to do: what was put off.
-                self.put_off(io, &call.span);
-            } else {
-                idle = self.call(io, start, call, sound, &mut deadline, &mut lost);
-            }
-        }
-        for &port in &self.audio_outputs {
-            if is_silent(&io.audio_output(port)) {
-                io.silence_audio_output(port);
-            }
-        }
-        self.count();
-        if idle {
-            io.report_idle();
-        }
+        };
+        self.playing.process(&mut self.node, plugin, calls, io);
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
-        for &port in &self.audio_outputs {
+        for &port in &self.node.audio_outputs {
             io.silence_audio_output(port);
         }
-        self.events_out.release_all(io);
+        self.playing.events_out.release_all(io);
     }
 
     fn release(&mut self, port: EventOutput, events: &mut EventWriter<'_>) {
-        self.events_out.release(port, events);
+        self.playing.events_out.release(port, events);
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        self.transport.wakes(first, frames)
-            || self.notices.written()
+        self.node.transport.wakes(first, frames)
+            || self.tail.written()
             || self.plugin.get_mut().is_some_and(P::has_pending)
     }
 }
