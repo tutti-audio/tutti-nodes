@@ -280,7 +280,15 @@ fn moved(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
     if !moved && !changes.reset.contains(channel) {
         return None;
     }
-    kept(signal, voice.channel(channel)).or_else(|| match signal {
+    acting(signal, voice, channel)
+}
+
+/// The value `signal` has in `channel` as its settings act, `None` for a signal that is not a
+/// channel's setting or is the pitch bend ([`bends`]).
+fn acting(signal: Signal, voice: &Voice, channel: MidiChannel) -> Option<f64> {
+    // A controller that Controller Destination Setting routes reads its start (General MIDI 2
+    // section 4.6.2).
+    kept(signal, &voice.acting_channel(channel)).or_else(|| match signal {
         Signal::Controller(number) => Some(fraction(voice.acting_controller(channel, number))),
         _ => None,
     })
@@ -292,7 +300,7 @@ struct Output {
     signal: Signal,
     port: AudioOutput,
     value: f64,
-    /// The channel a [`Signal::PitchBend`] is of: the last that moved it.
+    /// The channel the value is of: the last that moved it.
     channel: MidiChannel,
     /// Whether it is zero in every frame of the block so far.
     zero: bool,
@@ -309,10 +317,20 @@ impl Output {
                         self.channel = channel;
                     }
                 } else if let Some(value) = moved(self.signal, voice, channel) {
+                    self.channel = channel;
                     self.value = value;
                 }
             }
-            Heard::Universal => {}
+            // Routing a controller, or the routing leaving it, moves what it acts at.
+            Heard::Universal => {
+                let routes = voice.changes().general_midi.universal.routes;
+                if matches!(self.signal, Signal::Controller(_))
+                    && routes.contains(self.channel)
+                    && let Some(value) = acting(self.signal, voice, self.channel)
+                {
+                    self.value = value;
+                }
+            }
             Heard::SystemMessage | Heard::PowerUp => {
                 self.channel = start;
                 self.value = initial(self.signal, voice.channel(start));

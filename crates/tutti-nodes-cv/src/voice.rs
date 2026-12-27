@@ -551,6 +551,11 @@ impl<N: Notes> Voice<N> {
         self.allocator.channel(channel)
     }
 
+    /// `channel`'s settings as they act: a routed controller reads its start.
+    pub(crate) fn acting_channel(&self, channel: MidiChannel) -> ChannelSettings {
+        self.allocator.acting_channel(channel)
+    }
+
     /// The value `controller` of `channel` acts at.
     pub(crate) fn acting_controller(
         &self,

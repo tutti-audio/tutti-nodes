@@ -201,3 +201,21 @@ fn a_routed_sound_controller_leaves_what_it_had_moved() {
     events.extend(routed(74, &[(AMPLITUDE, 0x40)]));
     assert_eq!(play(events), middle);
 }
+
+/// General MIDI 2 section 4.6.2: a routed controller reads at the channel's start value, which
+/// for volume is 100 and for the reverb send 40.
+#[test]
+fn a_routed_controller_reads_at_the_channels_start_value() {
+    let bank = one(vec![zone((0, 127), HALF, &[])]);
+    let play = |events: Vec<Timed<Ump>>| {
+        let events = events.into_iter().chain([on(0, 60, 127)]);
+        streams(node(bank.clone()), events, BLOCKS)
+    };
+    let plain = play(Vec::new());
+    for (number, moved) in [(7, 40), (91, 127)] {
+        assert_ne!(play(vec![control(0, number, moved)]), plain, "CC {number}");
+        let mut events = vec![control(0, number, moved)];
+        events.extend(routed(number, &[(AMPLITUDE, 0x40)]));
+        assert_eq!(play(events), plain, "CC {number} routed");
+    }
+}

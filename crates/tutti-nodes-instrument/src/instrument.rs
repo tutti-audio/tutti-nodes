@@ -476,7 +476,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         });
         store_tuning(&mut table, self.tuning);
         let allocator = table.allocator();
-        let heard_as = every_channel(|channel| *allocator.channel(channel));
+        let heard_as = every_channel(|channel| allocator.acting_channel(channel));
         let sounding = every_channel(|channel| Modulation::from_channel(allocator, channel));
         let span = block.max(CUT_FADE.get());
         let patch = self.patch.reader(cx, self.rules.polyphony)?;
@@ -532,7 +532,8 @@ struct Core<F, V: InstrumentVoice> {
     tuning: Option<KeyTable>,
     /// One voice's planes: its block, or the frames of one note fading out.
     note: [Vec<F>; PLANES],
-    /// Each channel's state when it was last read for its notes, which a fade renders with.
+    /// Each channel's settings as they acted when it was last read, which its notes and fades
+    /// render with.
     heard_as: [ChannelSettings; CHANNELS],
     /// What each channel does to its notes, as of the last message.
     sounding: [Modulation; CHANNELS],
@@ -563,13 +564,13 @@ struct Core<F, V: InstrumentVoice> {
 
 impl<F: Float, V: InstrumentVoice> Core<F, V> {
     /// Retargets each note to the Master Volume and Balance, and the control outputs to what the
-    /// effects have, and keeps what each key is now for a fade to render with.
+    /// effects have, and reads what its notes render with from each channel a message changed.
     fn retarget(&mut self) {
         let allocator = self.table.allocator();
         self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         for channel in MidiChannel::all() {
             if core::mem::take(&mut self.stale[channel.index()]) {
-                self.heard_as[channel.index()] = *allocator.channel(channel);
+                self.heard_as[channel.index()] = allocator.acting_channel(channel);
             }
         }
         self.table.retain(|played, allocator| {
@@ -748,6 +749,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             controls,
             missing,
             sounding,
+            heard_as,
             ..
         } = self;
         for (control, &value) in controls.iter_mut().zip(setting.iter()) {
@@ -761,7 +763,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             played.heard |= frames > 0;
             let channel = VoiceChannel::new(
                 sounding[played.channel.index()],
-                allocator.channel(played.channel),
+                &heard_as[played.channel.index()],
                 allocator,
                 played.channel,
                 played.key,

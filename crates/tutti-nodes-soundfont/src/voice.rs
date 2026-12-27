@@ -11,7 +11,6 @@ use tutti_soundfont::{
 };
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{U7, U14};
 use tutti_ump::midi2::{ControlValue, Velocity};
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Semitones};
@@ -26,26 +25,17 @@ use crate::sound::{Named, Offsets};
 /// decibels: a depth that would take away more has a swing of the sample data's 96 dB.
 const DEEPEST: f64 = 48.0;
 
-/// A channel as a voice's generators read it: its state, with a routed Modulation Wheel or
-/// Sound Controller at its default, and the Sound Controllers' offsets beside its NRPN ones.
+/// A channel as a voice's generators read it: its settings as they act, and the Sound
+/// Controllers' offsets beside its NRPN ones.
 #[derive(Clone, Copy, Debug)]
-struct Unrouted<'a> {
+struct WithOffsets<'a> {
     state: &'a ChannelSettings,
-    routed: Option<ControllerNumber>,
     offsets: Offsets,
 }
 
-impl ChannelInputs for Unrouted<'_> {
+impl ChannelInputs for WithOffsets<'_> {
     fn control(&self, controller: SourceController) -> U7 {
-        let number = controller.get().get();
-        match self.routed {
-            // A routed controller does only its routing: the sound reads it at rest
-            // (General MIDI 2 section 4.6.2).
-            Some(routed) if routed.get() == number => {
-                ChannelSettings::DEFAULT.controller(routed).to_u7()
-            }
-            _ => ChannelInputs::control(self.state, controller),
-        }
+        ChannelInputs::control(self.state, controller)
     }
 
     fn channel_pressure(&self) -> U7 {
@@ -67,10 +57,9 @@ impl ChannelInputs for Unrouted<'_> {
 }
 
 /// `channel` as a voice's generators read it, with `offsets`.
-fn unrouted<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> Unrouted<'a> {
-    Unrouted {
+fn with_offsets<'a>(channel: &VoiceChannel<'a>, offsets: Offsets) -> WithOffsets<'a> {
+    WithOffsets {
         state: channel.controllers,
-        routed: channel.modulation.routed,
         offsets,
     }
 }
@@ -324,7 +313,8 @@ impl SoundFontVoice {
         };
         self.named = Named::by(bank.region(region), self.sources());
         let offsets = self.offsets(channel, bank);
-        self.voice.start(bank, strike, &unrouted(channel, offsets));
+        self.voice
+            .start(bank, strike, &with_offsets(channel, offsets));
         self.voice.set_pressure(self.note.pressure);
         if self.note.damped {
             self.voice.damp();
@@ -354,7 +344,7 @@ impl SoundFontVoice {
                 .region
                 .and_then(|region| bank.region(region).layers().last());
             let depth = last.map_or(0.0, |layer| {
-                let inputs = unrouted(channel, Offsets::default());
+                let inputs = with_offsets(channel, Offsets::default());
                 layer.value(ValueGenerator::VibLfoToPitch, self.sources(), &inputs)
             }) + channel.modulation.routed_lfo_pitch.get();
             let taken = f64::from(-offsets.depth).min(depth.abs());
@@ -518,7 +508,7 @@ impl InstrumentVoice for SoundFontVoice {
         self.voice.render(
             bank,
             [first, second],
-            &unrouted(channel, offsets),
+            &with_offsets(channel, offsets),
             pitch,
             Mix {
                 vibrato_delay: later,

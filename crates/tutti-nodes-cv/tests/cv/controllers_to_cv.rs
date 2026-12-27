@@ -1,7 +1,7 @@
 //! The signals of `ControllersToCv`, against figures: fractions of full scale, the channel's
 //! bend range and the defaults of General MIDI and RP-015.
 
-use crate::support::{BLOCK, assert_stream, sent};
+use crate::support::{BLOCK, assert_stream, sent, sysex};
 use tutti_events::Timed;
 use tutti_nodes_contract::Instance;
 use tutti_nodes_contract::midi::{
@@ -363,4 +363,41 @@ fn a_signal_no_message_moves_is_refused() {
         ])
         .is_ok()
     );
+}
+
+/// General MIDI 2 section 4.6.2: a routed Control Change does only what the message says, so a
+/// controller moved before it was routed reads at its start value, and stays there when the routing
+/// moves to another.
+#[test]
+fn a_routed_controller_reads_at_its_start_value() {
+    let midi1_cc = |frame, number, value| {
+        let message = channel_voice::Message::ControlChange {
+            controller: ControllerNumber::new(number).unwrap(),
+            value: U7::new(value).unwrap(),
+        };
+        timed(frame, midi1_ump(first_address(), message))
+    };
+    // Controller Destination Setting (CA-022): `number` to an Amplitude Control of 40H.
+    let route = |frame, number| {
+        sysex(
+            frame,
+            &[0xF0, 0x7F, 0x7F, 0x09, 0x03, 0x00, number, 2, 0x40, 0xF7],
+        )
+    };
+    let mut events = vec![
+        midi1_cc(10, 7, 40),
+        midi1_cc(15, 39, 64),
+        midi1_cc(20, 10, 127),
+    ];
+    events.extend(route(40, 7));
+    events.extend(route(70, 10));
+    let streams = play([controller_signal(7), controller_signal(10)], events, 2);
+    let start = fraction_of_14_bits(100, 0);
+    // M2-115: a value below the centre is shifted. With its LSB (CC 39) it is the 14-bit pair.
+    let alone = full_scale_fraction(40 << 25);
+    let pair = fraction_of_14_bits(40, 64);
+    let volume = [(10, alone), (15, pair), (40, start)];
+    assert_stream(&streams[0], |n| stepped(&volume, start, n), 1e-12, "CC 7");
+    let pan = [(20, 1.0), (70, 0.0)];
+    assert_stream(&streams[1], |n| stepped(&pan, 0.0, n), 1e-12, "CC 10");
 }

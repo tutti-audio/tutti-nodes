@@ -238,3 +238,17 @@ fn a_destination_moves_a_sounding_note_over_the_ramp() {
     };
     assert_stream(&got, want, 1e-6, "ramp");
 }
+
+/// General MIDI 2 section 4.6.2: a routed Control Change does only what the message says, so a
+/// volume moved, with its LSB (CC 39), before it was routed acts at its start value again.
+#[test]
+fn a_volume_routed_elsewhere_acts_at_its_start_value() {
+    let blocks = 32;
+    let plain = a4(Vec::new(), blocks);
+    let moved = vec![control(0, 7, 40), control(0, 39, 127)];
+    assert!(peak(&a4(moved.clone(), blocks)) < 0.5 * peak(&plain));
+    let mut events = moved;
+    // An Amplitude Control of 40H changes nothing.
+    events.extend(control_to(7, &[(AMPLITUDE, 0x40)]));
+    assert_stream(&a4(events, blocks), |n| plain[n], 0.0, "CC 7 routed");
+}
