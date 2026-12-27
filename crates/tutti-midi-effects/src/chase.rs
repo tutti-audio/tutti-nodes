@@ -161,21 +161,7 @@ pub(crate) fn waits_for_tunings(packet: Ump) -> bool {
 
 impl Told {
     fn sent(&mut self, packet: Ump) {
-        match packet.decode() {
-            Ok(Message::Midi1ChannelVoice(address, voice)) => {
-                if let Some(voice) = self.record.translate(address.channel, voice) {
-                    self.record.record_sent(address.channel, voice);
-                }
-            }
-            Ok(Message::Midi2ChannelVoice(address, voice)) => {
-                self.record.record_sent(address.channel, voice);
-            }
-            _ => {
-                if let Some(universal::Received::Message(heard)) = self.reader.push(packet) {
-                    self.record.record_sent_universal(&heard);
-                }
-            }
-        }
+        self.record.record_sent_ump(&mut self.reader, packet);
     }
 }
 
