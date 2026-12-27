@@ -315,13 +315,12 @@ fn loops_render_as_loaded(how: Looping, loops: usize, seed: u64) {
         }
         assert!(expected.iter().any(|x| *x != 0.0), "{how:?}: silent");
     }
-    if !wrong.is_empty() {
-        eprintln!(
-            "{how:?}: {} of {loops} loops (start, length, frames wrong, counted): {:?}",
-            wrong.len(),
-            &wrong[..wrong.len().min(6)]
-        );
-    }
+    assert!(
+        wrong.is_empty(),
+        "{how:?}: {} of {loops} loops (start, length, frames wrong, counted): {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(6)]
+    );
 }
 
 #[cfg(feature = "fft")]
