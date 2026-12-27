@@ -106,6 +106,9 @@
 //! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
 //! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].
 //! - To export while it plays, use [`HostedPlugin::try_clone_offline`].
+//! - To choose its audio ports, such as to switch a sidechain on, use
+//!   [`HostedPlugin::select_port_config`] or [`HostedPlugin::set_layout`].
+//! - To bring back a plugin whose server ended, use [`HostedPlugin::reload`].
 //! - To see what was lost, read [`PluginLosses`].
 //!
 //! # When the plugin changes
@@ -114,6 +117,11 @@
 //! activated again. That is done by itself. The node plays on where the latency and the ports
 //! are as they were. Where they are not, it is silent and [`PluginEvent::NeedsNewNode`] says so:
 //! replace it with a new one from [`HostedPlugin::node`].
+//!
+//! # Not here yet
+//!
+//! ARA, with which a plugin such as a pitch editor reads and edits your project's audio, is not
+//! there: a plugin in this crate is given its audio block after block, and nothing else.
 //!
 //! # Playing the song
 //!
