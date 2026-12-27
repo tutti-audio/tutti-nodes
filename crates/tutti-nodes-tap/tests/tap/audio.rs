@@ -77,7 +77,11 @@ fn frames_written_equal_frames_read<F: Float>() {
             seen.iter().all(|(span, _)| span.gap == Samples::ZERO),
             "block {block}: no gap"
         );
-        assert_eq!(reader.losses(), Samples::ZERO, "block {block}: nothing lost");
+        assert_eq!(
+            reader.losses(),
+            Samples::ZERO,
+            "block {block}: nothing lost"
+        );
     }
 }
 
