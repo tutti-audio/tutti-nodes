@@ -41,7 +41,7 @@ pub(crate) struct Budget {
 impl Budget {
     /// What one call may read, `steps` and [`PASSED`] events passed over, and write,
     /// [`PACKETS`].
-    pub(crate) const fn of_a_call(steps: usize) -> Self {
+    pub(crate) const fn for_call(steps: usize) -> Self {
         Self {
             steps,
             passes: PASSED,

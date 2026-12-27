@@ -171,6 +171,11 @@ impl ClipPlayer {
     ///
     /// A step is one message of a checkpoint or one event of the clip since that is not a note's.
     /// One that completes a System Exclusive message counts 64.
+    ///
+    /// The work of one call for its chases is bounded by counts, whatever the machine: these
+    /// 4 096 steps and the rest of the event that reaches them, at most 65 536 events of other
+    /// Groups passed over, and 4 096 packets written and the rest of the message that reaches
+    /// them.
     pub const CHASE_STEPS: usize = 4096;
 
     /// Returns a player that keeps at most `notes` notes sounding. It plays the events of every
@@ -178,6 +183,7 @@ impl ClipPlayer {
     ///
     /// Its chases are read by a receiver with room for one bank of 128 tuning programs
     /// ([`with_tuning`](Self::with_tuning)).
+    ///
     /// # Examples
     ///
     /// ```
@@ -371,7 +377,7 @@ impl ClipPlayer {
         mut emit: impl FnMut(Frame, Ump) -> bool,
     ) {
         let (start, end) = (span.start, span.end);
-        self.budget = Budget::of_a_call(Self::CHASE_STEPS);
+        self.budget = Budget::for_call(Self::CHASE_STEPS);
         self.sender.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
             self.playing = false;
