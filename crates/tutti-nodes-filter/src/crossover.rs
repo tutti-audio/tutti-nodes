@@ -82,6 +82,9 @@ impl core::error::Error for SplitCountError {}
 /// | audio inputs 1 to `n` | the control input of each split, lowest first, mono: octaves |
 /// | audio outputs 0 to `n` | the bands, lowest first, each with the signal's channels |
 ///
+/// A graph's `connect_audio` from this node wires output 0, the lowest band, alone. Wire the others
+/// with `connect`.
+///
 /// # Latency, tail and idle
 ///
 /// There is no latency. With its inputs silent it rests once every band has rung out, to 120 dB

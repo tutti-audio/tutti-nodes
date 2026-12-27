@@ -18,7 +18,19 @@ semver_check = true
 git_release_enable = true
 git_tag_name = "{{ package }}-v{{ version }}"
 git_release_name = "{{ package }}-v{{ version }}"
-# The contract crate is never published.
+# The crates that are never published, left out of the release PR and the tags too.
+[[package]]
+name = "tutti-nodes-bench"
+release = false
+
 [[package]]
 name = "tutti-nodes-contract"
+release = false
+
+[[package]]
+name = "tutti-nodes-test-plugin"
+release = false
+
+[[package]]
+name = "xtask"
 release = false

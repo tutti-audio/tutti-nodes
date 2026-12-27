@@ -3,7 +3,7 @@
 use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_dsp_sample::SamplePoint;
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::{AudioSink, Node, RenderConfig};
 #[cfg(feature = "fft")]
 use tutti_nodes_contract::impulse_on_output_is_centred_on_latency;
 use tutti_nodes_contract::{
@@ -182,6 +182,17 @@ fn one_width<F: Width>(spec: &Spec, make: fn() -> Instance<F>) -> Ports {
         declared.latency().get().get(),
         spec.latency,
         "{}: the declared latency is not the stated one",
+        spec.label,
+    );
+    // A node's main input is its first signal, and a node of controls alone has none, so that no
+    // graph wires a signal into a control unasked.
+    let first = declared.audio_inputs().iter().next();
+    assert_eq!(
+        declared.main_audio_input(),
+        first
+            .filter(|_| spec.signals > 0)
+            .map(|(port, _)| AudioSink::Input(port)),
+        "{}: the main audio input",
         spec.label,
     );
     let ports = Ports {

@@ -8,8 +8,10 @@ use std::sync::Arc;
 use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::tutti_rt_notify::Notifiers;
 use tutti_graph_node::{
-    Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig,
+    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
+    OutputFrame, RenderConfig, WorkContext, WorkError,
 };
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzHandle, SfzNode};
@@ -113,6 +115,8 @@ pub(crate) struct Rig {
     pub(crate) offset: Option<fn(usize) -> f64>,
     frame: u64,
     pub(crate) handle: SfzHandle<f64>,
+    /// The node's work, which [`serve`](Rig::serve) runs as a graph would.
+    work: Option<Box<dyn BackgroundWork>>,
 }
 
 impl Rig {
@@ -143,6 +147,7 @@ impl Rig {
             offset: None,
             frame: 0,
             handle,
+            work: node.take_work(),
         }
     }
 
@@ -222,6 +227,13 @@ impl Rig {
         out
     }
 
+    /// Runs the node's work until it has nothing to do at once.
+    pub(crate) fn serve(&mut self) {
+        let work = self.work.as_mut().expect("a node rendered live has a work");
+        let failures = serve(work.as_mut());
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
     /// Has the rig skip the node where the graph would.
     pub(crate) fn honour_idle(&mut self) {
         self.rig.honour_idle(true);
@@ -239,6 +251,23 @@ impl Rig {
     pub(crate) fn play(&mut self, frames: usize, events: &[Timed<Ump>]) -> Vec<f64> {
         self.play_in(256, frames, events)
     }
+}
+
+/// Steps `work` for as long as it asks to be at once, and returns what failed.
+pub(crate) fn serve(work: &mut dyn BackgroundWork) -> Vec<WorkError> {
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, _listener) = notifiers.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    let mut failures = Vec::new();
+    for _ in 0..1_000 {
+        if !matches!(work.due(&mut cx), Due::Now { .. }) {
+            return failures;
+        }
+        if let Err(error) = work.step(&mut cx) {
+            failures.push(error);
+        }
+    }
+    panic!("the work did not come to rest");
 }
 
 #[track_caller]

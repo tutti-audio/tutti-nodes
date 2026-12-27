@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 ```toml
 [dependencies]
 tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A second of clicks at 120 beats per minute:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_metronome::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_metronome::tutti_timeline::{Playback, Transport};
 use tutti_nodes_metronome::tutti_units::{Beat, Bpm, Frame, SampleRate};
@@ -47,9 +47,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (metronome, _controls) = Metronome::<f32>::new(&transport);
     let key = NodeKey::new(1);
-    let [out] = graph.add(key, metronome)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+    graph.add(key, metronome)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: play one second.

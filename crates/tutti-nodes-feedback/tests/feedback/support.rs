@@ -8,7 +8,7 @@ use tutti_graph_node::{
 };
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// The sample rate and mode of every test: the rate is not read.
 pub(crate) fn config(max_block: usize) -> RenderConfig {
@@ -48,13 +48,13 @@ pub(crate) struct Rigs<F: Wide> {
     pub(crate) input: AudioInput,
     pub(crate) output: AudioOutput,
     pub(crate) channels: usize,
-    pub(crate) losses: SharedCounter<Losses>,
+    pub(crate) losses: SharedCounter<Samples>,
 }
 
 impl<F: Wide> Rigs<F> {
     /// A pair over `map` of `delay` frames, both halves prepared for blocks of `max_block`.
     pub(crate) fn new(map: ChannelMap, delay: usize, max_block: usize) -> Self {
-        let (mut send, mut back) = feedback::<F>(map, Samples::new(delay));
+        let (mut send, mut back) = feedback::<F>(map, Samples::new(delay)).expect("a delay");
         Self::from_halves(&mut send, &mut back, max_block)
     }
 

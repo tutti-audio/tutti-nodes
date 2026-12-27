@@ -49,6 +49,9 @@ pub enum Cause<S, K> {
     /// The sink refused a write.
     #[error("the sink failed")]
     Sink(#[source] K),
+    /// The sink had no room for the whole conversion. Nothing was read.
+    #[error("there is not enough memory for the converted audio")]
+    OutOfMemory(#[source] std::collections::TryReserveError),
     /// A step was asked of a conversion that had failed before.
     #[error("the conversion had already failed")]
     AlreadyFailed,

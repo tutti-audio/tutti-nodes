@@ -118,7 +118,7 @@ fn a_following_inlet_prepares_again_with_a_new_block_size() {
         readings.fill(),
         before
     );
-    assert_eq!(readings.losses(), tutti_units::Losses::ZERO);
+    assert_eq!(readings.losses(), tutti_units::Samples::ZERO);
     // A rate that no longer matches is still refused on the second prepare.
     drop(again);
     assert!(matches!(

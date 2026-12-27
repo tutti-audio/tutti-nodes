@@ -5,7 +5,7 @@ use core::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tutti_buffers::{AtomicSample, AtomicSamples, Float};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
-use tutti_units::Losses;
+use tutti_units::Samples;
 
 /// The delay of a loop is shorter than the longest block its graph computes.
 ///
@@ -22,8 +22,9 @@ use tutti_units::Losses;
 /// use tutti_nodes_feedback::feedback;
 /// use tutti_units::Samples;
 ///
-/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(1));
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(1))?;
 /// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_err());
+/// # Ok::<(), tutti_nodes_feedback::DelayTooLong>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DelayShorterThanBlock {
@@ -45,6 +46,44 @@ impl fmt::Display for DelayShorterThanBlock {
 
 impl core::error::Error for DelayShorterThanBlock {}
 
+/// The longest delay a loop can have: about 87 seconds at 48 kHz, 21 at 192 kHz.
+pub const MAX_DELAY: Samples = Samples::new(1 << 22);
+
+/// The delay of a loop is longer than [`MAX_DELAY`].
+///
+/// [`feedback`](crate::feedback) fails with this, so that a wrong number is not an allocation of
+/// all the memory there is.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_buffers::ChannelMap;
+/// use tutti_nodes_feedback::{MAX_DELAY, feedback};
+/// use tutti_units::Samples;
+///
+/// let refused = feedback::<f32>(ChannelMap::MONO, Samples::new(usize::MAX)).unwrap_err();
+/// assert_eq!(refused.delay, Samples::new(usize::MAX));
+/// assert!(feedback::<f32>(ChannelMap::MONO, MAX_DELAY).is_ok());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DelayTooLong {
+    /// The delay asked for.
+    pub delay: Samples,
+}
+
+impl fmt::Display for DelayTooLong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a feedback delay of {} frames is longer than the longest, {} frames",
+            self.delay.get(),
+            MAX_DELAY.get()
+        )
+    }
+}
+
+impl core::error::Error for DelayTooLong {}
+
 /// An end of a loop was prepared again while the processor from before is still alive.
 ///
 /// # Examples
@@ -56,12 +95,12 @@ impl core::error::Error for DelayShorterThanBlock {}
 /// use tutti_nodes_feedback::feedback;
 /// use tutti_units::Samples;
 ///
-/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512));
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512))?;
 /// let first = NodeRig::prepare(&mut send, RenderConfig::default())?;
 /// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_err());
 /// drop(first);
 /// assert!(NodeRig::prepare(&mut send, RenderConfig::default()).is_ok());
-/// # Ok::<(), tutti_graph_node::PrepareError>(())
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub struct PreviousProcessorAlive;
@@ -92,7 +131,7 @@ pub(crate) struct Ring<F: Float + AtomicSample> {
     sent: AtomicU64,
     /// Frames the return has been called for, published at the end of each block.
     returned: AtomicU64,
-    lost: SharedCounterWriter<Losses>,
+    lost: SharedCounterWriter<Samples>,
     /// Whether the processor of each half's last `prepare` is alive: send, return.
     alive: [AtomicBool; 2],
 }
@@ -135,7 +174,7 @@ impl<F: Float + AtomicSample> Ring<F> {
         self.delay
     }
 
-    pub(crate) fn losses(&self) -> SharedCounter<Losses> {
+    pub(crate) fn losses(&self) -> SharedCounter<Samples> {
         self.lost.reader().clone()
     }
 
@@ -186,7 +225,7 @@ impl<F: Float + AtomicSample> Ring<F> {
         .load(Ordering::Acquire);
         let in_step = other == position || other == position + frames as u64;
         if !in_step {
-            self.lost.add(Losses::lost(frames as u64));
+            self.lost.add(Samples::new(frames));
         }
         in_step
     }

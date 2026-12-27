@@ -42,10 +42,10 @@ pub use tutti_dsp_oscillator::{Unison, UnisonCopies};
 
 /// The frames between two reads of the filter's envelope, the pitch and the modulation, counted
 /// from the note's start.
-const GRID: usize = 16;
+const CONTROL_FRAMES: usize = 16;
 
 /// The key that key tracking leaves the cutoff at, middle C.
-const TRACKED_FROM: f64 = 60.0;
+const KEY_TRACK_CENTRE: f64 = 60.0;
 
 /// The highest cutoff a cell is read as: beyond any filter's range, and small enough that its
 /// ramp stays finite.
@@ -358,7 +358,7 @@ impl NoteRamps {
     }
 
     /// Takes the targets as they are, for a note that has given no frame.
-    fn jump(&mut self) {
+    fn snap_to_targets(&mut self) {
         self.pressure.jump_to_target();
         self.timbre.jump_to_target();
         self.volume.jump_to_target();
@@ -407,7 +407,7 @@ struct Point<C> {
 
 /// The straight line from `from` to `to` at `frame` of a grid.
 fn between(from: f64, to: f64, frame: usize) -> f64 {
-    from + (to - from) * (frame as f64 / GRID as f64)
+    from + (to - from) * (frame as f64 / CONTROL_FRAMES as f64)
 }
 
 /// A synthesizer voice: two oscillators and noise, shaped by a filter and two envelopes.
@@ -542,7 +542,7 @@ pub struct SubtractiveVoice<F: VoiceFilter> {
     /// The filter's shape on its way from the first to the second, and how far it is, from 0
     /// to 1.
     shapes: (F::Shape, F::Shape),
-    reshaped: Ramp<f64>,
+    reshape_progress: Ramp<f64>,
     vibrato: Vibrato,
     times: Times,
     channel: ChannelRamps,
@@ -649,7 +649,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             read,
             cells: CellRamps::new(&read, Samples::new(0)),
             shapes: (read.shape, read.shape),
-            reshaped: Ramp::new(1.0),
+            reshape_progress: Ramp::new(1.0),
             vibrato: Vibrato::new(rate),
             times: Times::default(),
             channel: ChannelRamps::new(Samples::new(0)),
@@ -799,12 +799,12 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
     }
 
     /// Takes the cells as they are, with nothing on its way, for a note that starts.
-    fn take_cells(&mut self) {
+    fn snap_to_cells(&mut self) {
         self.read = self.controls.read(&self.read);
         let steps = self.ramp_frames();
         self.cells = CellRamps::new(&self.read, steps);
         self.shapes = (self.read.shape, self.read.shape);
-        self.reshaped = Ramp::new(1.0);
+        self.reshape_progress = Ramp::new(1.0);
         self.channel = ChannelRamps::new(steps);
         self.times = Times::default();
         self.oscillators = [self.read.wave_1, self.read.wave_2]
@@ -823,7 +823,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let times = Times::from(sound);
         self.vibrato.set_base(Hz::new(read.lfo_rate), self.rate);
         if self.fresh {
-            self.note.jump();
+            self.note.snap_to_targets();
         }
         if read != self.read || times != self.times {
             self.read = read;
@@ -867,7 +867,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                 }
                 return;
             }
-            let frames = (GRID - self.since).min(left.len() - done);
+            let frames = (CONTROL_FRAMES - self.since).min(left.len() - done);
             let span = done..done + frames;
             let right = right.as_deref_mut().map(|right| &mut right[span.clone()]);
             self.render_chunk(bend, &mut left[span], right);
@@ -899,12 +899,13 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let timbre = self.note.timbre.block(frames);
         let volume = self.note.volume.block(frames);
         let velocity_amount = self.cells.velocity_amount.block(frames);
-        if self.since == 0 && !self.reshaped.is_moving() && self.shapes.1 != self.read.shape {
+        if self.since == 0 && !self.reshape_progress.is_moving() && self.shapes.1 != self.read.shape
+        {
             self.shapes = (self.shapes.1, self.read.shape);
-            self.reshaped = Ramp::new(0.0).with_steps(self.ramp_frames());
-            self.reshaped.retarget(1.0);
+            self.reshape_progress = Ramp::new(0.0).with_steps(self.ramp_frames());
+            self.reshape_progress.retarget(1.0);
         }
-        let reshaped = self.reshaped.block(frames);
+        let reshape_progress = self.reshape_progress.block(frames);
         let vibrato = self.channel.vibrato.block(frames);
         let brightness = self.channel.brightness.block(frames);
         let swell = self.channel.swell.block(frames);
@@ -915,8 +916,8 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         if self.since == 0 {
             let pitch = self.pitch.pitch() + bend + glide.value_at(0);
             let wave = self.vibrato.lfo.value().get();
-            let shaken = self.vibrato.shake.value().get() * vibrato.value_at(0) / 100.0;
-            let cents = key_track.value_at(0) * (pitch - TRACKED_FROM) * 100.0
+            let shaken = self.vibrato.pitch_lfo.value().get() * vibrato.value_at(0) / 100.0;
+            let cents = key_track.value_at(0) * (pitch - KEY_TRACK_CENTRE) * 100.0
                 + envelope_amount.value_at(0) * self.contour.level().get()
                 + velocity_amount.value_at(0) * (self.velocity - 1.0)
                 + brightness.value_at(0)
@@ -930,11 +931,11 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
                     .design(hz, resonance, emphasis, shape, self.rate)
             };
             let mut filter = design(self.shapes.1);
-            let along = reshaped.value_at(0);
+            let along = reshape_progress.value_at(0);
             if along < 1.0 {
-                const PARTS: u32 = 1 << 16;
-                let part = (along * f64::from(PARTS)) as u32;
-                filter = design(self.shapes.0).lerp(&filter, part, PARTS);
+                const LERP_STEPS: u32 = 1 << 16;
+                let part = (along * f64::from(LERP_STEPS)) as u32;
+                filter = design(self.shapes.0).lerp(&filter, part, LERP_STEPS);
             }
             let first = self.points.is_none();
             self.copies.follow(
@@ -975,7 +976,7 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         let since = self.since;
         let length = left.len();
         let stereo = right.is_some();
-        let mut raw = [[0.0_f32; GRID]; 2];
+        let mut raw = [[0.0_f32; CONTROL_FRAMES]; 2];
         {
             let [raw_left, raw_right] = &mut raw;
             for oscillator in &mut self.oscillators {
@@ -996,7 +997,8 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
             let filter = if from.filter == to.filter {
                 to.filter
             } else {
-                from.filter.lerp(&to.filter, at as u32, GRID as u32)
+                from.filter
+                    .lerp(&to.filter, at as u32, CONTROL_FRAMES as u32)
             };
             let mut noise = self.noise.tick() * noise_level.value_at(frame);
             if stereo {
@@ -1023,8 +1025,8 @@ impl<F: VoiceFilter> SubtractiveVoice<F> {
         }
         self.contour.advance(frames);
         self.vibrato.lfo.advance(frames);
-        self.vibrato.shake.advance(frames);
-        self.since = (self.since + length) % GRID;
+        self.vibrato.pitch_lfo.advance(frames);
+        self.since = (self.since + length) % CONTROL_FRAMES;
     }
 }
 
@@ -1043,7 +1045,7 @@ impl<F: VoiceFilter> NoteVoice for SubtractiveVoice<F> {
         self.pitch.note(note.pitch(), note.glide, self.rate);
         self.velocity = tutti_units::Velocity::round_from(note.velocity).get();
         self.gain = velocity_gain(note.velocity);
-        self.take_cells();
+        self.snap_to_cells();
         let wave = match self.controls.lfo_wave.load() {
             LfoShape::Sine => LfoWave::Sine,
             LfoShape::Triangle => LfoWave::Triangle,
@@ -1129,7 +1131,7 @@ impl<F: VoiceFilter> InstrumentVoice for SubtractiveVoice<F> {
     fn prepare(&mut self, rate: SampleRate) {
         self.rate = rate;
         self.vibrato = Vibrato::new(rate);
-        self.take_cells();
+        self.snap_to_cells();
         self.note = NoteRamps::new(self.ramp_frames());
         self.notes = 0;
         self.amplitude = NoteEnvelope::new(self.read.amplitude.design(self.times, rate));

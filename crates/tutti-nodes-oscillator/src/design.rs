@@ -19,7 +19,8 @@ pub enum MinBlepDesignError {
     Table(#[from] MinBlepError),
 }
 
-/// Builds the table a [`MinBlepOscillator`](crate::MinBlepOscillator) smooths its jumps with.
+/// Builds the table that [`Oscillator::with_min_blep`](crate::Oscillator::with_min_blep) smooths
+/// its jumps with.
 ///
 /// `oversampling` is the number of table entries to each sample. `crossings` sets the length: the
 /// table spans `2 * crossings + 1` samples, and a longer one is more exact. The constants

@@ -13,7 +13,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
-use tutti_units::{Losses, SampleRate, SampleSpan, Samples};
+use tutti_units::{SampleRate, SampleSpan, Samples};
 
 /// The length of the sinc the resampler interpolates with, in taps.
 const SINC_LEN: usize = 64;
@@ -49,7 +49,7 @@ pub const OUTPUT_DELAY: Samples = Samples::new(SINC_LEN / 2 - 1);
 pub struct FollowReadings {
     ratio: Gauge<ClockRatio>,
     fill: Gauge<u64>,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
     lead: Gauge<u64>,
     positions: InletPositions,
 }
@@ -86,7 +86,7 @@ impl FollowReadings {
     /// It counts from the block that ran out until the inlet plays again, only grows, and is not
     /// reset by reading it. It is the same count as [`InletWriter::losses`].
     #[must_use]
-    pub fn losses(&self) -> Losses {
+    pub fn losses(&self) -> Samples {
         self.losses.get()
     }
 
@@ -163,7 +163,7 @@ impl FollowReadings {
 /// }
 ///
 /// assert_eq!(readings.ratio(), ClockRatio::UNITY);
-/// assert_eq!(readings.losses().lost, 0);
+/// assert_eq!(readings.losses(), Samples::ZERO);
 /// assert!((rig.audio_output(out).plane(0)[0] - 0.5).abs() < 0.001);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -200,7 +200,7 @@ impl FollowReadings {
 /// }
 ///
 /// assert!((ppm - 500.0).abs() < 50.0, "{ppm}");
-/// assert_eq!(readings.losses().lost, 0);
+/// assert_eq!(readings.losses(), Samples::ZERO);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -257,7 +257,7 @@ pub struct FollowingInlet<F: Float + rubato::Sample> {
     target: Samples,
     bandwidth: LoopBandwidth,
     consumer: Home<RingEnd<F>>,
-    losses: Counter<Losses>,
+    losses: Counter<Samples>,
     ratio: Gauge<ClockRatio>,
     fill: Gauge<u64>,
     lead: Gauge<u64>,
@@ -276,7 +276,7 @@ impl<F: Float + rubato::Sample> FollowingInlet<F> {
         target: Samples,
     ) -> (Self, InletWriter<F>, FollowReadings) {
         // The processor's writers are reopened from these readings each time the node is prepared.
-        let (_, losses_reading) = counter::<Losses>();
+        let (_, losses_reading) = counter::<Samples>();
         let (_, ratio_reading) = gauge(ClockRatio::UNITY);
         let (_, fill_reading) = gauge(0_u64);
         let (_, lead_reading) = gauge((target + OUTPUT_DELAY).get() as u64);
@@ -473,7 +473,7 @@ struct FollowProcessor<F: Float + rubato::Sample> {
     /// The input a block reads: what the ring gave, then silence for what it lacked.
     scratch: PlanesBuf<F>,
     width: usize,
-    losses: CounterWriter<Losses>,
+    losses: CounterWriter<Samples>,
     ratio: GaugeWriter<ClockRatio>,
     fill: GaugeWriter<u64>,
     out: AudioOutput,
@@ -533,7 +533,7 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
             let Some(kept) = self.start(in_ring) else {
                 self.fill.set(in_ring as u64);
                 if lost {
-                    self.losses.add(Losses::lost(frames.get() as u64));
+                    self.losses.add(Samples::new(frames.get()));
                 }
                 Self::silence(io, self.out);
                 return;
@@ -569,7 +569,7 @@ impl<F: Float + rubato::Sample> Processor<F> for FollowProcessor<F> {
             input.plane_mut(channel)[ready..need].fill(F::SILENCE);
         }
         if ready < need {
-            self.losses.add(Losses::lost((need - ready) as u64));
+            self.losses.add(Samples::new(need - ready));
         }
         let mut out = io.audio_output(self.out);
         if self

@@ -2,7 +2,6 @@
 
 use crate::error::ClipError;
 use crate::value::ClipAudio;
-use arc_lend::{Publisher, Reader};
 use core::fmt;
 use core::ops::Range;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
@@ -13,19 +12,19 @@ use tutti_dsp_sample::{
 use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, FixedRate, Io, Node, PrepareContext, PrepareError,
-    Processor, RenderConfig,
+    Processor, RenderConfig, Running,
 };
-use tutti_nodes_control::{Control, Ports};
+use tutti_nodes_control::{Control, Ports, Published, Setting};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 
 /// The most frames read in one piece, and the length of an old side.
-const PIECE: usize = FADE_LENGTH.get();
+const RENDER_PIECE_FRAMES: usize = FADE_LENGTH.get();
 
 /// A trigger or release input at or above this is high.
-const HIGH: f64 = 0.5;
+const TRIGGER_THRESHOLD: f64 = 0.5;
 
 /// What a [`Player`] plays: audio, and the layout it is read by.
 ///
@@ -70,18 +69,13 @@ impl<F: Float> PlayerValue<F> {
 }
 
 /// A [`PlayerValue`] as the node reads it.
-struct Loaded<F: Float> {
+struct LoadedSound<F: Float> {
     audio: ClipAudio<F>,
     /// A reader at the start of the region, which a trigger copies.
     start: SampleReader,
     /// A reader of the whole file in the direction of play: what the old side of an end is read
     /// by, so that an end of the region inside the file fades.
-    whole: SampleReader,
-}
-
-struct Stored<F: Float> {
-    generation: Generation,
-    loaded: Option<Loaded<F>>,
+    whole_reader: SampleReader,
 }
 
 /// A preview player: audio in memory, started by a signal and not by the song.
@@ -163,8 +157,7 @@ pub struct Player<F: Float> {
     rate: SampleRate,
     channels: ChannelMap,
     speed: Param<PlaybackRate>,
-    values: Publisher<Stored<F>>,
-    applied: Gauge<Generation>,
+    values: Setting<Option<LoadedSound<F>>>,
     playing: Gauge<bool>,
 }
 
@@ -185,12 +178,8 @@ impl<F: Float> Player<F> {
     #[must_use]
     pub fn new(config: &RenderConfig, channels: ChannelMap) -> (Self, PlayerHandle<F>) {
         let speed = Param::new(PlaybackRate::NEUTRAL);
-        let values = Publisher::new(Stored {
-            generation: Generation::new(0),
-            loaded: None,
-        });
-        // Each processor reopens the writers.
-        let (_, applied) = gauge(Generation::new(0));
+        let values = Setting::new(None);
+        // Each processor reopens the writer.
         let (_, playing) = gauge(false);
         let rate = config.sample_rate();
         let node = Self {
@@ -198,7 +187,6 @@ impl<F: Float> Player<F> {
             channels,
             speed: speed.clone(),
             values: values.clone(),
-            applied: applied.clone(),
             playing: playing.clone(),
         };
         let handle = PlayerHandle {
@@ -206,8 +194,6 @@ impl<F: Float> Player<F> {
             channels,
             rate,
             speed,
-            issued: Generation::new(0),
-            applied,
             playing,
         };
         (node, handle)
@@ -218,16 +204,12 @@ impl<F: Float> Player<F> {
 #[derive(Controls)]
 pub struct PlayerHandle<F: Float> {
     #[controls(skip)]
-    values: Publisher<Stored<F>>,
+    values: Setting<Option<LoadedSound<F>>>,
     #[controls(skip)]
     channels: ChannelMap,
     #[controls(skip)]
     rate: SampleRate,
     speed: Param<PlaybackRate>,
-    #[controls(skip)]
-    issued: Generation,
-    #[controls(skip)]
-    applied: Gauge<Generation>,
     #[controls(skip)]
     playing: Gauge<bool>,
 }
@@ -237,7 +219,7 @@ impl<F: Float> fmt::Debug for PlayerHandle<F> {
         f.debug_struct("PlayerHandle")
             .field("channels", &self.channels)
             .field("rate", &self.rate)
-            .field("issued", &self.issued)
+            .field("generation", &self.values.generation())
             .finish_non_exhaustive()
     }
 }
@@ -245,8 +227,8 @@ impl<F: Float> fmt::Debug for PlayerHandle<F> {
 impl<F: Float> PlayerHandle<F> {
     /// Sets the value the next trigger plays, and returns its [`Generation`].
     ///
-    /// What sounds is stopped. [`applied`](Self::applied) reaches the returned number once the node
-    /// has the value. It allocates, and frees the values the node no longer reads.
+    /// What sounds is stopped. [`running`](Self::running) reaches the returned number once the node
+    /// plays by the value. It allocates, and frees the values the node no longer reads.
     ///
     /// # Errors
     ///
@@ -299,16 +281,11 @@ impl<F: Float> PlayerHandle<F> {
         let whole = SampleLayout::new(layout.frames())
             .and_then(|whole| whole.with_direction(layout.direction()))
             .map_err(|_| misfit)?;
-        self.issued = Generation::new(self.issued.get().wrapping_add(1));
-        self.values.publish(Stored {
-            generation: self.issued,
-            loaded: Some(Loaded {
-                audio,
-                start: SampleReader::new(layout),
-                whole: SampleReader::new(whole),
-            }),
-        });
-        Ok(self.issued)
+        Ok(self.values.set(Some(LoadedSound {
+            audio,
+            start: SampleReader::new(layout),
+            whole_reader: SampleReader::new(whole),
+        })))
     }
 
     /// Returns the speed: 1 is the recording's own, 2 twice as fast and an octave higher.
@@ -319,13 +296,13 @@ impl<F: Float> PlayerHandle<F> {
         &self.speed
     }
 
-    /// Returns the generation of the value the node has.
+    /// Returns the value the node plays by, by its generation, and the first frame it did.
     ///
-    /// The value of a [`set`](Self::set) is applied once this
+    /// The value of a [`set`](Self::set) is running once the generation
     /// [has reached](Generation::has_reached) what `set` returned.
     #[must_use]
-    pub fn applied(&self) -> Generation {
-        self.applied.get()
+    pub fn running(&self) -> Running {
+        self.values.running()
     }
 
     /// Returns `true` if a sound is playing, as of the end of the node's last block.
@@ -336,9 +313,9 @@ impl<F: Float> PlayerHandle<F> {
     /// - It is `true` from the block with a trigger in it. A retrigger leaves it `true`.
     /// - It is `false` from the block in which the sound ends, at the end of its region or of the
     ///   loop it was released from. The 64-frame fade that follows is not a sound playing.
-    /// - A [`set`](Self::set) stops what sounds. So once [`applied`](Self::applied) has reached its
+    /// - A [`set`](Self::set) stops what sounds. So once [`running`](Self::running) has reached its
     ///   generation, this is `false` until a trigger starts the new value. Before that it speaks of
-    ///   the value before. Read `applied` first: the node writes this before it.
+    ///   the value before. Read `running` first: the node writes this before it.
     ///
     /// A sound that starts and ends within one block is never seen.
     #[must_use]
@@ -359,8 +336,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
                 built: self.rate,
             }));
         }
-        let writers = (self.applied.reopen(), self.playing.reopen());
-        let (Some(applied), Some(mut playing)) = writers else {
+        let Some(mut playing) = self.playing.reopen() else {
             return Err(PrepareError::failed(ClipError::InUse));
         };
         playing.set(false);
@@ -375,18 +351,16 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
         );
         let output = ports.audio_output(self.channels);
         ports.set_final_call(FixedRate::ZERO);
-        let mut values = cx.reader(&self.values);
-        let value_seen = values.lend().seq();
+        let values = self.values.reader(cx);
         let channels = self.channels.channels();
-        let buffer = || vec![F::ZERO; channels.count() * PIECE].into_boxed_slice();
+        let buffer = || vec![F::ZERO; channels.count() * RENDER_PIECE_FRAMES].into_boxed_slice();
         let processor = PlayerProcessor {
             trigger,
             release,
             speed,
             output,
             values,
-            value_seen,
-            sound: Sound {
+            sound: PlayingVoice {
                 channels,
                 reader: None,
                 splice: Splice::new(channels),
@@ -399,7 +373,6 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
             },
             trigger_high: false,
             release_high: false,
-            applied,
             playing,
         };
         Ok(ports.finish(processor))
@@ -408,7 +381,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
 
 /// What a player is playing, and the buffers it reads into. Every buffer is planar, at the
 /// stride of the frames it is used at.
-struct Sound<F: Float> {
+struct PlayingVoice<F: Float> {
     channels: ChannelCount,
     /// `None` while nothing plays.
     reader: Option<SampleReader>,
@@ -452,8 +425,9 @@ fn read<F: Float + SamplePoint<F>>(
     done.map_or(0, |read| read.frames.get())
 }
 
-impl<F: Float + SamplePoint<F>> Sound<F> {
-    /// Writes to `into` the [`PIECE`] frames `reader` goes on to give at the last speed.
+impl<F: Float + SamplePoint<F>> PlayingVoice<F> {
+    /// Writes to `into` the [`RENDER_PIECE_FRAMES`] frames `reader` goes on to give at the last
+    /// speed.
     fn run_on(
         audio: &ClipAudio<F>,
         mut reader: SampleReader,
@@ -462,20 +436,27 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         channels: ChannelCount,
         into: &mut [F],
     ) {
-        read(audio, &mut reader, rate, &[offset; PIECE], channels, into);
+        read(
+            audio,
+            &mut reader,
+            rate,
+            &[offset; RENDER_PIECE_FRAMES],
+            channels,
+            into,
+        );
     }
 
-    /// Hands `self.side`, [`PIECE`] frames, to the splice as an old side.
+    /// Hands `self.side_buffer`, [`RENDER_PIECE_FRAMES`] frames, to the splice as an old side.
     fn join(&mut self, entry: Entry) {
         // The buffer is of the splice's width and of its length, which it refuses nothing of.
         if let Ok(old) = Planes::new(&self.side, self.channels) {
             let _ = self.splice.jump(old, entry);
         }
-        self.tail = PIECE;
+        self.tail = RENDER_PIECE_FRAMES;
     }
 
     /// Starts again from the start of `loaded`, on the next frame.
-    fn trigger(&mut self, loaded: &Loaded<F>) {
+    fn trigger(&mut self, loaded: &LoadedSound<F>) {
         match self.reader.take() {
             Some(reader) => Self::run_on(
                 &loaded.audio,
@@ -498,7 +479,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         self.reader = Some(start);
     }
 
-    /// Passes `self.side`, `len` frames, through the splice into `out` from frame `at`.
+    /// Passes `self.side_buffer`, `len` frames, through the splice into `out` from frame `at`.
     fn compose(&mut self, len: usize, at: usize, out: &mut PlanesMut<'_, F>) {
         let width = self.channels.count();
         let side = Planes::new(&self.side[..width * len], self.channels);
@@ -514,11 +495,11 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
     }
 
     /// Drops the reader: the old side reads on through the file from where it stopped.
-    fn finish(&mut self, loaded: &Loaded<F>) {
+    fn finish(&mut self, loaded: &LoadedSound<F>) {
         let Some(reader) = self.reader.take() else {
             return;
         };
-        let mut whole = loaded.whole.clone();
+        let mut whole = loaded.whole_reader.clone();
         whole.locate(reader.position());
         Self::run_on(
             &loaded.audio,
@@ -534,7 +515,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
     /// Writes the frames `span` of `out`, no event among them.
     fn render(
         &mut self,
-        loaded: Option<&Loaded<F>>,
+        loaded: Option<&LoadedSound<F>>,
         offsets: &[F],
         span: Range<usize>,
         out: &mut PlanesMut<'_, F>,
@@ -542,7 +523,7 @@ impl<F: Float + SamplePoint<F>> Sound<F> {
         let width = self.channels.count();
         let mut at = span.start;
         while at < span.end {
-            let len = PIECE.min(span.end - at);
+            let len = RENDER_PIECE_FRAMES.min(span.end - at);
             let side = &mut self.side[..width * len];
             let Some((loaded, reader)) = loaded.zip(self.reader.as_mut()) else {
                 side.fill(F::ZERO);
@@ -587,12 +568,10 @@ struct PlayerProcessor<F: Float> {
     release: AudioInput,
     speed: Control<PlaybackRate>,
     output: AudioOutput,
-    values: Reader<Stored<F>>,
-    value_seen: u64,
-    sound: Sound<F>,
+    values: Published<Option<LoadedSound<F>>>,
+    sound: PlayingVoice<F>,
     trigger_high: bool,
     release_high: bool,
-    applied: GaugeWriter<Generation>,
     playing: GaugeWriter<bool>,
 }
 
@@ -601,75 +580,75 @@ fn rose<F: Float>(high: &mut bool, level: F) -> bool {
     let level: f64 = level.into();
     let was = *high;
     if !level.is_nan() {
-        *high = level >= HIGH;
+        *high = level >= TRIGGER_THRESHOLD;
     }
     *high && !was
 }
 
 impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let value = self.values.lend();
-        if value.seq() != self.value_seen {
-            self.value_seen = value.seq();
-            // What sounds is of the value before: its frames ahead fade out.
-            if self.sound.reader.take().is_some() {
-                self.sound.side.copy_from_slice(&self.sound.ahead);
-                self.sound.join(Entry::Faded);
+        let first = io.output_frame();
+        self.values.read_new(first, |loaded, is_new| {
+            if is_new {
+                // What sounds is of the value before: its frames ahead fade out.
+                if self.sound.reader.take().is_some() {
+                    self.sound.side.copy_from_slice(&self.sound.ahead);
+                    self.sound.join(Entry::Faded);
+                }
             }
-        }
-        let loaded = value.loaded.as_ref();
-        let generation = value.generation;
-        let (inputs, mut outputs) = io.audio();
-        let mut out = outputs.get_mut(self.output);
-        let frames = out.frames().get();
-        let trigger = inputs.get(self.trigger).plane(0);
-        let release = inputs.get(self.release).plane(0);
-        let offsets = self.speed.modulation(&inputs, 0..frames).frames;
-        let sound = &mut self.sound;
-        sound.rate = ReadRate::clamped(self.speed.value());
-        let mut done = 0;
-        for at in 0..frames {
-            let start = rose(&mut self.trigger_high, trigger[at]);
-            let let_go = rose(&mut self.release_high, release[at]);
-            if !(start || let_go) {
-                continue;
+            let loaded = loaded.as_ref();
+            let (inputs, mut outputs) = io.audio();
+            let mut out = outputs.get_mut(self.output);
+            let frames = out.frames().get();
+            let trigger = inputs.get(self.trigger).plane(0);
+            let release = inputs.get(self.release).plane(0);
+            let offsets = self.speed.modulation(&inputs, 0..frames).frames;
+            let sound = &mut self.sound;
+            sound.rate = ReadRate::clamped(self.speed.value());
+            let mut done = 0;
+            for at in 0..frames {
+                let start = rose(&mut self.trigger_high, trigger[at]);
+                let let_go = rose(&mut self.release_high, release[at]);
+                if !(start || let_go) {
+                    continue;
+                }
+                sound.render(loaded, offsets, done..at, &mut out);
+                done = at;
+                if let Some(loaded) = loaded.filter(|_| start) {
+                    sound.trigger(loaded);
+                }
+                if let Some(reader) = sound.reader.as_mut().filter(|_| let_go) {
+                    reader.release();
+                }
             }
-            sound.render(loaded, offsets, done..at, &mut out);
-            done = at;
-            if let Some(loaded) = loaded.filter(|_| start) {
-                sound.trigger(loaded);
+            sound.render(loaded, offsets, done..frames, &mut out);
+            if let Some((loaded, reader)) = loaded.zip(sound.reader.as_ref()) {
+                PlayingVoice::run_on(
+                    &loaded.audio,
+                    reader.clone(),
+                    sound.rate,
+                    sound.offset,
+                    sound.channels,
+                    &mut sound.ahead,
+                );
             }
-            if let Some(reader) = sound.reader.as_mut().filter(|_| let_go) {
-                reader.release();
+            // Before the value is noted as running, which `read_new` does on return, so that a
+            // reader which sees the generation sees this block's.
+            self.playing.set(sound.reader.is_some());
+            let silent = inputs.is_silent(self.trigger) && inputs.is_silent(self.release);
+            // Nothing sounds, no tail is left and the inputs are silent: nothing changes until an
+            // input, the speed or the value does.
+            if sound.reader.is_none() && sound.tail == 0 && silent {
+                io.report_idle();
             }
-        }
-        sound.render(loaded, offsets, done..frames, &mut out);
-        if let Some((loaded, reader)) = loaded.zip(sound.reader.as_ref()) {
-            Sound::run_on(
-                &loaded.audio,
-                reader.clone(),
-                sound.rate,
-                sound.offset,
-                sound.channels,
-                &mut sound.ahead,
-            );
-        }
-        // Before `applied`, so that a reader which sees the generation sees this block's.
-        self.playing.set(sound.reader.is_some());
-        self.applied.set(generation);
-        let silent = inputs.is_silent(self.trigger) && inputs.is_silent(self.release);
-        // Nothing sounds, no tail is left and the inputs are silent: nothing changes until an
-        // input, the speed or the value does.
-        if sound.reader.is_none() && sound.tail == 0 && silent {
-            io.report_idle();
-        }
+        });
     }
 
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         self.playing.set(false);
         let mut out = io.audio_output(self.output);
         let frames = out.frames().get();
-        let faded = frames.min(PIECE);
+        let faded = frames.min(RENDER_PIECE_FRAMES);
         let width = self.sound.channels.count();
         for c in 0..width {
             out.plane_mut(c).fill(F::ZERO);
@@ -677,7 +656,7 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
         for c in 0..width {
             let side = &mut self.sound.side[c * faded..(c + 1) * faded];
             if self.sound.reader.is_some() {
-                side.copy_from_slice(&self.sound.ahead[c * PIECE..][..faded]);
+                side.copy_from_slice(&self.sound.ahead[c * RENDER_PIECE_FRAMES..][..faded]);
             } else {
                 side.fill(F::ZERO);
             }
@@ -691,6 +670,6 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
     }
 
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.values.lend().seq() != self.value_seen
+        self.values.written()
     }
 }

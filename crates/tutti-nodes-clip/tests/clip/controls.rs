@@ -1,0 +1,881 @@
+//! A clip as an app has it: in a graph, its reading served by the graph's queue, its transport
+//! moved by commands.
+
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
+use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
+use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire, WorkQueue};
+use tutti_graph_node::{
+    AudioInput, BackgroundWork, Continuity, Declaration, Due, Io, Node, PrepareContext,
+    PrepareError, Processor, Readiness, RenderMode, WorkContext, WorkError,
+};
+use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::{
+    Clip, ClipConfig, ClipControls, ClipError, ClipPitch, ClipSound, HostTransportWriter,
+    TransportPublisher,
+};
+use tutti_tempo::TempoMap;
+use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
+use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
+
+const BLOCK: usize = 512;
+/// The frames of a beat at 120 BPM.
+const BEAT: usize = 24_000;
+/// The frames of the sound.
+const LONG: usize = 480_000;
+
+/// Frame `n` of the sound.
+fn ramp(n: usize) -> f32 {
+    (n % 65_521 + 1) as f32 / 65_536.0
+}
+
+fn audio() -> Arc<AudioBuf<f32>> {
+    let samples: Vec<f32> = (0..LONG).map(ramp).collect();
+    Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &samples))
+}
+
+/// What is done to and seen of the sources of one sound.
+#[derive(Default)]
+struct Switch {
+    broken: AtomicBool,
+    /// Whether a read gives half of what is asked for, though the sound goes on.
+    short: AtomicBool,
+    opened: AtomicUsize,
+    /// How long a read takes, in milliseconds.
+    slow: AtomicUsize,
+}
+
+struct Switched(MemorySource, Arc<Switch>);
+
+#[derive(Debug)]
+struct Broken;
+
+impl std::fmt::Display for Broken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the disk is gone")
+    }
+}
+
+impl std::error::Error for Broken {}
+
+impl ClipSource<f32> for Switched {
+    type Error = Broken;
+
+    fn spec(&self) -> SignalSpec {
+        ClipSource::<f32>::spec(&self.0)
+    }
+
+    fn frames(&self) -> Samples {
+        ClipSource::<f32>::frames(&self.0)
+    }
+
+    fn position(&self) -> Frame {
+        ClipSource::<f32>::position(&self.0)
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), Broken> {
+        ClipSource::<f32>::seek(&mut self.0, frame).map_err(|_| Broken)
+    }
+
+    fn read(&mut self, mut out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
+        if self.1.broken.load(SeqCst) {
+            return Err(Broken);
+        }
+        let slow = self.1.slow.load(SeqCst);
+        if slow > 0 {
+            std::thread::sleep(Duration::from_millis(slow as u64));
+        }
+        if self.1.short.load(SeqCst) {
+            let channels = out.channels();
+            let half = out.frames().get() / 2;
+            let mut part = vec![0.0; half * channels.count()];
+            let view = InterleavedMut::new(&mut part, channels).map_err(|_| Broken)?;
+            let read = self.0.read(view).map_err(|_| Broken)?;
+            for (frame, &sample) in out.iter_mut().zip(&part).take(read.get()) {
+                frame[0] = sample;
+            }
+            return Ok(read);
+        }
+        self.0.read(out).map_err(|_| Broken)
+    }
+}
+
+/// A streamed sound of the ramp, and its switch.
+fn streamed() -> (ClipSound, Arc<Switch>) {
+    streamed_from(audio())
+}
+
+/// A streamed sound of `audio`, and its switch.
+fn streamed_from(audio: Arc<AudioBuf<f32>>) -> (ClipSound, Arc<Switch>) {
+    let switch = Arc::new(Switch::default());
+    let kept = Arc::clone(&switch);
+    let sound = ClipSound::streamed(move || {
+        kept.opened.fetch_add(1, SeqCst);
+        let source = MemorySource::new(Arc::clone(&audio));
+        Ok::<_, io::Error>(Switched(source, Arc::clone(&kept)))
+    })
+    .unwrap()
+    .with_name("take.wav");
+    (sound, switch)
+}
+
+fn transport() -> Transport {
+    Transport::new(
+        TempoMap::constant(Bpm::new(120.0).unwrap()),
+        Default::default(),
+        SampleRate::HZ_48000,
+        Samples::new(BLOCK),
+    )
+}
+
+/// A graph, the queue of its works and what it has put out.
+struct App {
+    graph: Graph<f32>,
+    renderer: Renderer<f32>,
+    work: WorkQueue,
+    speaker: Port<AudioInput>,
+    /// What the queue reported.
+    reports: Vec<(Option<NodeKey>, String)>,
+    out: Vec<f32>,
+    keys: u64,
+}
+
+impl App {
+    fn new(mode: RenderMode) -> Self {
+        let parts = Graph::<f32>::builder()
+            .max_block(MaxBlock::new(Samples::new(BLOCK)).unwrap())
+            .mode(mode)
+            .workers(0)
+            .build()
+            .unwrap();
+        let mut graph = parts.graph;
+        let speaker = graph
+            .add_output(NodeKey::new(u64::MAX), ChannelMap::MONO)
+            .unwrap();
+        Self {
+            graph,
+            renderer: parts.renderer,
+            work: parts.work_queue,
+            speaker,
+            reports: Vec::new(),
+            out: Vec::new(),
+            keys: 0,
+        }
+    }
+
+    fn add(&mut self, node: impl Node<f32> + 'static) -> NodeKey {
+        self.keys += 1;
+        let key = NodeKey::new(self.keys);
+        let declaration = self
+            .graph
+            .add(key, node)
+            .map_err(|error| error.to_string())
+            .unwrap();
+        let [out] = declaration.audio_outputs().indices().unwrap();
+        self.graph
+            .connect(Wire::audio(Port::new(key, out), self.speaker))
+            .unwrap();
+        self.graph.commit().unwrap();
+        // The renderer takes each commit before the next.
+        self.block();
+        key
+    }
+
+    /// Runs the works until none is due for a while. The queue puts off a work that was notified
+    /// right after a step, so a short wait is waited.
+    fn serve(&mut self) {
+        let reports = &mut self.reports;
+        for _ in 0..4 {
+            let wait = self.work.run_for(Duration::from_secs(1), |key, error| {
+                reports.push((key, format!("{}: {error}", error.name().unwrap_or(""))));
+            });
+            if wait > Duration::from_millis(11) {
+                return;
+            }
+            std::thread::sleep(wait);
+        }
+    }
+
+    fn block(&mut self) {
+        let out = &mut self.out;
+        self.renderer.render(Samples::new(BLOCK), |_, _, planes| {
+            out.extend_from_slice(planes.plane(0));
+        });
+    }
+
+    /// Serves and renders `blocks` blocks.
+    fn run(&mut self, blocks: usize) {
+        for _ in 0..blocks {
+            self.serve();
+            self.block();
+        }
+    }
+
+    fn now(&self) -> Frame {
+        Frame::new(self.out.len() as u64)
+    }
+
+    /// Sends `command` for the next block.
+    fn send(&mut self, transport: &mut TransportPublisher, command: Command) {
+        transport.command(command, self.now()).unwrap();
+    }
+
+    /// The last block, against the sound's frames from `source` on.
+    #[track_caller]
+    fn last_block_is(&self, source: usize) {
+        let block = &self.out[self.out.len() - BLOCK..];
+        let expected: Vec<f32> = (source..source + BLOCK).map(ramp).collect();
+        assert_eq!(block, expected, "from source frame {source}");
+    }
+}
+
+fn play() -> Command {
+    Command::Play { at: At::NextBlock }
+}
+
+fn seek(beat: f64, at: At) -> Command {
+    Command::Seek {
+        to: Beat::new(beat),
+        at,
+    }
+}
+
+/// A streamed clip of the ramp from beat 0, in an app, with the transport stopped.
+fn app() -> (App, TransportPublisher, ClipControls, Arc<Switch>) {
+    let mut app = App::new(RenderMode::Realtime);
+    let transport = TransportPublisher::new(transport());
+    let (sound, switch) = streamed();
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    (app, transport, controls, switch)
+}
+
+/// A seek that waits makes a clip not ready as soon as it is given, though nothing has rendered
+/// and what plays now is loaded.
+#[test]
+fn a_seek_that_waits_is_not_ready_until_its_place_is_read() {
+    for (name, at, more) in [
+        ("next block", At::NextBlock, None),
+        ("far ahead", At::Frame(Frame::new(9_600_000)), None),
+        (
+            "two waiting",
+            At::Frame(Frame::new(96_000)),
+            Some(At::Frame(Frame::new(192_000))),
+        ),
+    ] {
+        let (mut app, mut transport, controls, _) = app();
+        app.run(2);
+        assert!(controls.is_ready(), "{name}: stopped at the start");
+        app.send(&mut transport, play());
+        app.run(2);
+        assert!(controls.is_ready(), "{name}: playing");
+        app.send(&mut transport, seek(8.0, at));
+        assert!(!controls.is_ready(), "{name}: given, nothing rendered");
+        if let Some(at) = more {
+            app.send(&mut transport, seek(12.0, at));
+            assert!(!controls.is_ready(), "{name}: the second");
+        }
+    }
+}
+
+/// Stopped, a clip is ready for a seek once it has read the new place, and plays from there.
+#[test]
+fn stopped_a_seek_is_read_at_once() {
+    let (mut app, mut transport, controls, _) = app();
+    app.run(2);
+    assert!(controls.is_ready());
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    assert!(!controls.is_ready(), "given");
+    app.block();
+    transport.advance(app.now());
+    assert!(!controls.is_ready(), "rendered, not read");
+    // The queue is run at once: the seek woke the work, which would else wait for seconds.
+    app.run(2);
+    assert!(controls.is_ready(), "read");
+    app.send(&mut transport, play());
+    // The first block fades in.
+    app.run(2);
+    app.last_block_is(8 * BEAT + BLOCK);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
+}
+
+/// A seek taken back before its frame leaves the clip ready where it is, once it has rendered.
+#[test]
+fn a_seek_that_is_cancelled_leaves_the_clip_ready() {
+    let (mut app, mut transport, controls, _) = app();
+    let started = app.out.len();
+    app.send(&mut transport, play());
+    app.run(4);
+    let at = At::Frame(Frame::new(96_000));
+    app.send(&mut transport, seek(8.0, at));
+    assert!(!controls.is_ready(), "given");
+    let cancelled = transport.cancel_if(app.now(), |_, _| true);
+    assert_eq!(cancelled.len(), 1);
+    app.run(2);
+    assert!(controls.is_ready(), "taken back");
+    app.last_block_is(app.out.len() - BLOCK - started);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
+}
+
+/// Under a plug-in host nothing is told ahead: a jump is heard of in its block, the clip is silent
+/// until it has read the new place, and a stopped jump is read at once.
+#[test]
+fn it_follows_a_hosts_transport() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(BLOCK));
+    let (sound, _) = streamed();
+    let (clip, controls) = Clip::new(&host, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+
+    let mut block = |app: &mut App, playing: bool, beat: f64| {
+        host.update(
+            app.now(),
+            HostPosition {
+                playing,
+                beat: Some(Beat::new(beat)),
+                tempo: Bpm::new(120.0),
+                ..HostPosition::default()
+            },
+        );
+        // The block first: what the host says is heard of when its block comes.
+        app.block();
+        app.serve();
+    };
+    let a_block = BLOCK as f64 / BEAT as f64;
+
+    app.serve();
+    block(&mut app, false, 0.0);
+    block(&mut app, false, 0.0);
+    assert!(controls.is_ready(), "stopped at the start");
+    for n in 0..4 {
+        block(&mut app, true, n as f64 * a_block);
+    }
+    app.last_block_is(3 * BLOCK);
+    assert!(controls.is_ready(), "playing");
+
+    // A jump while it plays: what is not read yet is silent and counted.
+    block(&mut app, true, 8.0);
+    // What played fades out over 64 frames, and nothing of the new place is there.
+    let jumped = &app.out[app.out.len() - BLOCK..];
+    assert!(
+        jumped[64..].iter().all(|x| *x == 0.0),
+        "{:?}",
+        &jumped[64..80]
+    );
+    for n in 1..4 {
+        block(&mut app, true, 8.0 + n as f64 * a_block);
+    }
+    app.last_block_is(8 * BEAT + 3 * BLOCK);
+    assert!(controls.is_ready(), "after the jump");
+    let not_loaded = controls.losses().not_loaded;
+    assert!(
+        not_loaded.get() > 0 && not_loaded.get() <= 2 * BLOCK,
+        "{not_loaded:?}"
+    );
+
+    // Stopped and moved: ready once read, and a play from there loses nothing.
+    block(&mut app, false, 4.0);
+    block(&mut app, false, 4.0);
+    assert!(controls.is_ready(), "stopped on beat 4");
+    block(&mut app, true, 4.0);
+    block(&mut app, true, 4.0 + a_block);
+    app.last_block_is(4 * BEAT + BLOCK);
+    assert_eq!(controls.losses().not_loaded, not_loaded);
+}
+
+/// A value set while stopped is read at once, and what it changes is heard from the first block.
+#[test]
+fn stopped_a_value_that_is_set_is_read_at_once() {
+    let (mut app, mut transport, controls, _) = app();
+    app.run(2);
+    let layout = tutti_nodes_clip::tutti_dsp_sample::SampleLayout::new(Samples::new(LONG))
+        .unwrap()
+        .with_region(Samples::new(100_000)..Samples::new(LONG))
+        .unwrap();
+    controls.set(controls.config().with_layout(layout)).unwrap();
+    assert!(!controls.is_ready(), "set");
+    app.run(2);
+    assert!(controls.is_ready(), "read");
+    app.send(&mut transport, play());
+    app.run(2);
+    app.last_block_is(100_000 + BLOCK);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
+}
+
+/// A clip whose source fails says why, is reported once under its key, and is ready, since there
+/// is nothing to wait for. A retry opens the source again.
+#[test]
+fn a_source_that_fails_is_reported_once_and_retried() {
+    let (mut app, mut transport, controls, switch) = app();
+    switch.broken.store(true, SeqCst);
+    app.run(4);
+    let fault = controls.fault().expect("a fault");
+    assert!(fault.to_string().contains("the disk is gone"), "{fault}");
+    assert_eq!(fault.name(), Some("take.wav"));
+    assert_eq!(app.reports.len(), 1, "{:?}", app.reports);
+    assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
+    assert!(
+        app.reports[0].1.starts_with("take.wav: "),
+        "{:?}",
+        app.reports
+    );
+    assert!(controls.is_ready(), "nothing to wait for");
+
+    // Still broken: it fails again, and says so again.
+    controls.retry();
+    assert!(controls.fault().is_none(), "until it fails again");
+    app.run(2);
+    assert!(controls.fault().is_some());
+    assert_eq!(app.reports.len(), 2);
+
+    switch.broken.store(false, SeqCst);
+    let opened = switch.opened.load(SeqCst);
+    controls.retry();
+    app.run(2);
+    assert!(controls.fault().is_none());
+    assert_eq!(switch.opened.load(SeqCst), opened + 1);
+    app.send(&mut transport, play());
+    app.run(2);
+    app.last_block_is(BLOCK);
+}
+
+/// A node that counts how often its work is asked.
+struct Counted {
+    clip: Clip,
+    asked: Arc<AtomicUsize>,
+}
+
+struct CountedWork(Box<dyn BackgroundWork>, Arc<AtomicUsize>);
+
+impl BackgroundWork for CountedWork {
+    fn due(&mut self, cx: &mut WorkContext<'_>) -> Due {
+        self.1.fetch_add(1, SeqCst);
+        self.0.due(cx)
+    }
+
+    fn step(&mut self, cx: &mut WorkContext<'_>) -> Result<(), WorkError> {
+        self.0.step(cx)
+    }
+}
+
+impl Node<f32> for Counted {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        self.clip.prepare(cx)
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        let work = Node::<f32>::take_work(&mut self.clip)?;
+        Some(Box::new(CountedWork(work, Arc::clone(&self.asked))))
+    }
+
+    fn readiness(&self) -> Option<Box<dyn Readiness>> {
+        Node::<f32>::readiness(&self.clip)
+    }
+}
+
+/// A failed clip with nothing loaded costs nothing: its node is not called, so it counts no more
+/// frames, and no block of it wakes its work.
+#[test]
+fn a_failed_clip_is_not_woken_by_its_blocks() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(transport());
+    let (sound, switch) = streamed();
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    app.add(Counted {
+        clip,
+        asked: Arc::clone(&asked),
+    });
+    switch.broken.store(true, SeqCst);
+    app.run(2);
+    app.send(&mut transport, play());
+    app.run(2);
+    assert!(controls.fault().is_some());
+    let before = asked.load(SeqCst);
+    let not_loaded = controls.losses().not_loaded;
+    app.run(100);
+    assert_eq!(
+        controls.losses().not_loaded,
+        not_loaded,
+        "the node was called"
+    );
+    let asks = asked.load(SeqCst) - before;
+    assert!(asks <= 2, "asked {asks} times over 100 blocks");
+}
+
+/// A clip in an offline graph reads for itself: no queue is served, and nothing is missing.
+#[test]
+fn offline_it_reads_for_itself() {
+    let mut app = App::new(RenderMode::Offline);
+    let mut transport = TransportPublisher::new(transport());
+    let (sound, _) = streamed();
+    let (mut clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    assert!(Node::<f32>::take_work(&mut clip).is_none());
+    app.add(clip);
+    let started = app.out.len();
+    app.send(&mut transport, play());
+    for _ in 0..400 {
+        app.block();
+    }
+    let expected: Vec<f32> = (0..400 * BLOCK).map(ramp).collect();
+    assert_eq!(app.out[started..], expected);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
+}
+
+/// A config that would build another node is refused: another width, a loaded sound in place of a
+/// streamed one, or another way with the pitch.
+#[test]
+fn set_refuses_what_needs_a_new_node() {
+    let (_app, _transport, controls, _) = app();
+    let config = controls.config();
+    let loaded = ClipConfig::new(audio(), Beat::ZERO);
+    assert_eq!(controls.check(&loaded), Err(ClipError::NeedsNewNode));
+    let refused = controls.set(loaded).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            tutti_nodes_clip::SetError::Refused {
+                reason: ClipError::NeedsNewNode,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    #[cfg(feature = "fft")]
+    assert_eq!(
+        controls.check(
+            &config
+                .clone()
+                .with_pitch(ClipPitch::Kept(Default::default()))
+        ),
+        Err(ClipError::NeedsNewNode)
+    );
+    let _ = (ClipPitch::default(), config);
+}
+
+/// One source that reads more slowly than playback does not starve a clip beside it, with two
+/// threads at the queue.
+#[test]
+fn beside_a_slow_source_a_clip_loses_nothing() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(transport());
+    let (sound, _) = streamed();
+    let (clip, healthy) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    let (sound, switch) = streamed();
+    // Longer than the 85 ms of a page.
+    switch.slow.store(200, SeqCst);
+    let (clip, slow) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+
+    let threads: Vec<_> = (0..2)
+        .map(|_| {
+            let work = app.work.clone();
+            std::thread::spawn(move || work.run(|_, error| panic!("{error}")))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    while !healthy.is_ready() {
+        app.block();
+        assert!(started.elapsed() < Duration::from_secs(30), "never ready");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.send(&mut transport, play());
+    let block = Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
+    let start = std::time::Instant::now();
+    for n in 0..300 {
+        app.block();
+        std::thread::sleep(
+            (start + block * (n + 1)).saturating_duration_since(std::time::Instant::now()),
+        );
+    }
+    assert_eq!(healthy.losses().not_loaded, Samples::ZERO);
+    assert!(slow.losses().not_loaded.get() > 0, "the slow one kept up");
+
+    app.work.close();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+/// Removing a clip from the graph closes its source, though its controls are still held.
+#[test]
+fn a_removed_clip_closes_its_source() {
+    let (mut app, _transport, _controls, switch) = app();
+    app.run(2);
+    let with_a_source = Arc::strong_count(&switch);
+    app.graph.remove(NodeKey::new(1)).unwrap();
+    app.graph.commit().unwrap();
+    app.run(8);
+    app.graph.reclaim();
+    app.run(1);
+    assert_eq!(Arc::strong_count(&switch), with_a_source - 1);
+}
+
+/// A clip taken out of its graph holds nothing of its sound, and reads ready, as the graph has
+/// nothing to wait for from it, wherever the song moves.
+#[test]
+fn a_removed_clip_holds_nothing_and_reads_ready() {
+    for mode in [RenderMode::Realtime, RenderMode::Offline] {
+        let mut app = App::new(mode);
+        let mut transport = TransportPublisher::new(transport());
+        let (sound, _) = streamed();
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let key = app.add(clip);
+        app.run(2);
+        assert!(controls.memory_used() > 0, "{mode:?}");
+        app.graph.remove(key).unwrap();
+        app.graph.commit().unwrap();
+        app.run(8);
+        app.graph.reclaim();
+        app.run(1);
+        app.send(&mut transport, seek(8.0, At::NextBlock));
+        assert_eq!(controls.memory_used(), 0, "{mode:?}");
+        assert!(controls.is_ready(), "{mode:?}");
+    }
+}
+
+/// A clip that has failed is not ready for a config it has been given and does not play yet: it
+/// is ready once it runs it.
+#[test]
+fn a_failed_clip_is_not_ready_before_it_runs_what_was_set() {
+    let (mut app, mut transport, controls, switch) = app();
+    switch.broken.store(true, SeqCst);
+    app.send(&mut transport, play());
+    app.run(4);
+    assert!(controls.fault().is_some());
+    assert!(controls.is_ready(), "nothing to wait for");
+    let gain = tutti_units::Gain::new(0.5);
+    let generation = controls.set(controls.config().with_gain(gain)).unwrap();
+    assert!(!controls.running().generation.has_reached(generation));
+    assert!(!controls.is_ready(), "set, not run");
+    app.run(2);
+    assert!(controls.running().generation.has_reached(generation));
+    assert!(controls.is_ready(), "run");
+}
+
+/// A node that declares a continuity, so that the graph takes a replacement of it for the same
+/// node.
+struct Carried {
+    clip: Clip,
+    continuity: Continuity,
+}
+
+impl Node<f32> for Carried {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let (mut declaration, processor) = self.clip.prepare(cx)?;
+        declaration.set_continuity(self.continuity);
+        Ok((declaration, processor))
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        Node::<f32>::take_work(&mut self.clip)
+    }
+
+    fn readiness(&self) -> Option<Box<dyn Readiness>> {
+        Node::<f32>::readiness(&self.clip)
+    }
+}
+
+/// A streamed clip replaced under its key by another of the same continuity, while the song
+/// plays: the new one reads and plays from where the song is, and the old one lets its sound go.
+#[test]
+fn a_streamed_clip_is_replaced_under_a_continuity() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(transport());
+    let continuity = Continuity::new();
+    let carried = |transport: &TransportPublisher, config: ClipConfig| {
+        let (clip, controls) = Clip::new(transport, config).unwrap();
+        (Carried { clip, continuity }, controls)
+    };
+    let (sound, first) = streamed();
+    let (node, old) = carried(&transport, ClipConfig::new(sound, Beat::ZERO));
+    let key = app.add(node);
+    app.run(2);
+    app.send(&mut transport, play());
+    let started = app.out.len();
+    app.run(4);
+    let held = Arc::strong_count(&first);
+
+    let (sound, _) = streamed();
+    let layout = tutti_nodes_clip::tutti_dsp_sample::SampleLayout::new(Samples::new(LONG))
+        .unwrap()
+        .with_region(Samples::new(100_000)..Samples::new(LONG))
+        .unwrap();
+    let config = ClipConfig::new(sound, Beat::ZERO).with_layout(layout);
+    let (node, new) = carried(&transport, config);
+    app.graph.remove(key).unwrap();
+    let declaration = app
+        .graph
+        .add(key, node)
+        .map_err(|error| error.to_string())
+        .unwrap();
+    let [out] = declaration.audio_outputs().indices().unwrap();
+    app.graph
+        .connect(Wire::audio(Port::new(key, out), app.speaker))
+        .unwrap();
+    app.graph.commit().unwrap();
+    assert!(!app.graph.is_ready(), "the new one has read nothing");
+    app.run(8);
+    app.graph.reclaim();
+    app.run(2);
+    assert!(app.graph.is_ready());
+    app.last_block_is(100_000 + app.out.len() - BLOCK - started);
+    assert!(Arc::strong_count(&first) < held, "the old source is open");
+    assert_eq!(old.memory_used(), 0);
+    assert!(new.memory_used() > 0);
+    assert!(app.reports.is_empty(), "{:?}", app.reports);
+}
+
+/// A seek that the transport holds back while a commit changes the graph's latency is read once it
+/// is given back, and heard whole from the frame it then takes effect on.
+#[test]
+fn a_seek_held_back_during_a_commit_is_read_and_heard_whole() {
+    let (mut app, mut transport, controls, _) = app();
+    app.run(2);
+    app.send(&mut transport, play());
+    app.run(4);
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    let now = app.now();
+    let latency = 600;
+    let committed = transport.change_latency(
+        Samples::new(latency),
+        || now,
+        || {
+            // The work runs while the seek is held back, as threads at the queue would.
+            app.serve();
+            let late = Late(Latency::new(Samples::new(latency)).unwrap());
+            app.graph
+                .add(NodeKey::new(2), late)
+                .map(|added| added.audio_outputs().indices().unwrap())
+                .map_err(|error| error.to_string())
+                .and_then(|[out]: [_; 1]| {
+                    let from = Port::new(NodeKey::new(2), out);
+                    app.graph
+                        .connect(Wire::audio(from, app.speaker))
+                        .map_err(|error| error.to_string())
+                })?;
+            app.graph
+                .commit()
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        },
+    );
+    committed.unwrap();
+    assert!(!controls.is_ready(), "given back, not read");
+    let seek_at = now.get() as usize + latency;
+    app.run(6);
+    assert!(controls.is_ready());
+    // Past the fade, the song from the place sought, on the frames the seek took.
+    let from = seek_at + 64;
+    let expected: Vec<f32> = (from..app.out.len())
+        .map(|n| ramp(8 * BEAT + n - seek_at))
+        .collect();
+    assert_eq!(app.out[from..], expected);
+    assert_eq!(controls.losses().not_loaded, Samples::ZERO);
+}
+
+/// A silent source that declares a latency.
+struct Late(Latency);
+
+struct Silent(tutti_graph_node::AudioOutput);
+
+impl Node<f32> for Late {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(ChannelMap::MONO);
+        declaration.set_latency(self.0);
+        Ok((declaration, Box::new(Silent(out))))
+    }
+}
+
+impl Processor<f32> for Silent {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        io.audio_output(self.0).plane_mut(0).fill(0.0);
+    }
+}
+
+/// A source reads all it is asked for but at its end, so one that reads short has ended early:
+/// its clip fails and says so, at the graph's rate and through a conversion.
+#[test]
+fn a_source_that_reads_short_has_ended_early() {
+    for rate in [SampleRate::HZ_48000, SampleRate::HZ_44100] {
+        let mut app = App::new(RenderMode::Realtime);
+        let transport = TransportPublisher::new(transport());
+        let samples = vec![0.25; 100_000];
+        let (sound, switch) = streamed_from(Arc::new(AudioBuf::from_mono(rate, &samples)));
+        switch.short.store(true, SeqCst);
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(4);
+        let fault = controls.fault().expect("a fault").to_string();
+        assert!(
+            fault.contains("before the length it states"),
+            "{rate:?}: {fault}"
+        );
+        assert_eq!(app.reports.len(), 1, "{rate:?}: {:?}", app.reports);
+        assert!(controls.is_ready(), "{rate:?}: nothing to wait for");
+    }
+}
+
+/// Stopped, a clip is ready soon after the song has moved, as a program has it: threads at the
+/// queue, the graph rendering, and the publisher told how far. Nothing else wakes the work, which
+/// would else look again only after seconds.
+#[test]
+fn stopped_a_clip_is_ready_soon_after_the_song_moves() {
+    let (mut app, mut transport, controls, _) = app();
+    let work = app.work.clone();
+    let thread = std::thread::spawn(move || work.run(|_, error| panic!("{error}")));
+    let block = |app: &mut App, transport: &mut TransportPublisher| {
+        app.block();
+        transport.advance(app.now());
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let ready_soon =
+        |app: &mut App, transport: &mut TransportPublisher, controls: &ClipControls, what| {
+            // The work reads what was just given before the block that passes its frame, as it
+            // does beside an audio callback.
+            std::thread::sleep(Duration::from_millis(50));
+            let started = std::time::Instant::now();
+            // Some blocks first: the song has moved once the frame of the command is rendered.
+            for _ in 0..4 {
+                block(app, transport);
+            }
+            while !controls.is_ready() {
+                block(app, transport);
+                let waited = started.elapsed();
+                assert!(waited < Duration::from_millis(900), "{what}: not ready");
+            }
+        };
+    ready_soon(&mut app, &mut transport, &controls, "at the start");
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    ready_soon(&mut app, &mut transport, &controls, "a stopped seek");
+    app.send(&mut transport, play());
+    for _ in 0..4 {
+        block(&mut app, &mut transport);
+    }
+    app.send(
+        &mut transport,
+        Command::Stop {
+            at: At::NextBlock,
+            mode: StopMode::Pause,
+        },
+    );
+    ready_soon(&mut app, &mut transport, &controls, "a pause");
+    app.send(&mut transport, seek(2.0, At::NextBlock));
+    ready_soon(&mut app, &mut transport, &controls, "a seek after a pause");
+
+    app.work.close();
+    thread.join().unwrap();
+}

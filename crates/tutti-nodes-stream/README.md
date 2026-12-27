@@ -30,7 +30,7 @@ use std::num::NonZeroUsize;
 use tutti_nodes_stream::tutti_buffers::AudioBuf;
 use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_nodes_stream::tutti_units::{SampleRate, Samples};
-use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+use tutti_nodes_stream::{Feeder, FillProgress, MemorySource, LoadRequest};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Frame `n` of this recording has the value `n`. In a program it is a file.
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Loading side: ask for the frames about to be played. Each call reads one page at most.
     let soon = [Samples::new(0)..Samples::new(8192)];
-    while feeder.fill(&mut Wanted::new(&soon), &mut [])? == Filled::More {}
+    while feeder.fill(&mut LoadRequest::new(&soon), &mut [])? == FillProgress::PageSent {}
 
     // Audio side: take in what has arrived, then read channel 0.
     pages.drain();

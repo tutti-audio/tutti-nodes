@@ -10,7 +10,7 @@
 //! opened while the tone plays:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_filter::tutti_units::{Amplitude, Hz, Q};
 //! use tutti_nodes_filter::{Response, Svf};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -23,14 +23,13 @@
 //!     Svf::new(ChannelMap::MONO, Response::LowPass, Hz::new(1_000.0), Q::BUTTERWORTH);
 //!
 //! let (tone_key, filter_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(filter_key, filter)?;
-//! let [signal, _cutoff, _resonance] = ports.audio_inputs().indices()?;
-//! let [out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(filter_key, filter)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(filter_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(filter_key, out), speaker))?;
+//! graph.connect_audio(tone_key, filter_key)?;
+//! graph.connect_audio(filter_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 10 ms, and note the loudest sample.

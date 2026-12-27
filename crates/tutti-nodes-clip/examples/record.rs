@@ -18,17 +18,14 @@
 //! `cargo run -p tutti-nodes-clip --example record`
 
 use std::error::Error;
-use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, Interleaved, MaxBlock, Planes, PlanesMut};
-use tutti_dsp_sample::SampleLayout;
-use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, RenderConfig};
-use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher};
+use tutti_graph::{Graph, NodeKey, Renderer};
+use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
 use tutti_nodes_inlet::{Inlet, InletWriter};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, LoopRegion, StopMode, Transport};
-use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
 pub(crate) const BLOCK: usize = 512;
 /// What the app states for its device: the frames from an output frame to the arrival of what was
@@ -129,7 +126,7 @@ pub(crate) struct Played {
     /// The output of the playback, from the frame the song's beat 0 was played on.
     pub(crate) out: Vec<[f32; 2]>,
     /// The frames the tap refused.
-    pub(crate) lost: Losses,
+    pub(crate) lost: Samples,
 }
 
 /// Records from [`IN`] to [`OUT`] over a loop, with a tap of `ring` frames drained every
@@ -144,8 +141,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
     app.send(Command::Play { at: At::NextBlock })?;
 
     // The punches, asked of the transport that will be recorded over.
-    // The play waits for the next block, so take the song as it is on that frame.
-    let transport = app.transport.transport().at(Frame::new(app.now)).clone();
+    let transport = app.transport.transport().clone();
     let from = transport
         .next_frame_at(IN, Frame::new(app.now))
         .ok_or("no punch in")?;
@@ -173,16 +169,10 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
         at: At::NextBlock,
     })?;
     for (key, (start, audio)) in (2..).zip(recorder.passes(&transport)?) {
-        let (node, mut handle) =
-            Clip::<f32>::new(&RenderConfig::default(), ChannelMap::STEREO, &app.transport);
-        let layout = SampleLayout::new(audio.frames())?;
-        let audio = ClipAudio::Float(Arc::new(audio));
-        handle.set(ClipValue::new(audio, layout, start))?;
+        let (node, _controls) = Clip::new(&app.transport, ClipConfig::new(audio, start))?;
         let key = NodeKey::new(key);
-        let declared = app.graph.add(key, node).map_err(|e| e.to_string())?;
-        let [out] = declared.audio_outputs().indices()?;
-        app.graph
-            .connect(Wire::audio(Port::new(key, out), app.speaker))?;
+        app.graph.add(key, node).map_err(|e| e.to_string())?;
+        app.graph.connect_audio(key, app.speaker)?;
     }
     app.graph.commit()?;
     app.render()?;
@@ -204,7 +194,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
 struct App {
     graph: Graph<f32>,
     renderer: Renderer<f32>,
-    speaker: Port<AudioInput>,
+    speaker: NodeKey,
     /// Stands for the device's input: the app pushes what arrives, block by block.
     input: InletWriter<f32>,
     transport: TransportPublisher,
@@ -220,7 +210,8 @@ impl App {
             .max_block(MaxBlock::new(Samples::new(BLOCK)).ok_or("a block")?)
             .build()?;
         let mut graph = parts.graph;
-        let speaker = graph.add_output(NodeKey::new(u64::MAX), ChannelMap::STEREO)?;
+        let speaker = NodeKey::new(u64::MAX);
+        graph.add_output(speaker, ChannelMap::STEREO)?;
         let (inlet, input) = Inlet::new(
             ChannelMap::STEREO,
             Samples::new(BLOCK),
@@ -228,11 +219,9 @@ impl App {
         );
         let (tap, reader) = AudioTap::new(ChannelMap::STEREO, ring);
         let (source, sink) = (NodeKey::new(0), NodeKey::new(1));
-        let declared = graph.add(source, inlet).map_err(|e| e.to_string())?;
-        let [from] = declared.audio_outputs().indices()?;
-        let declared = graph.add(sink, tap).map_err(|e| e.to_string())?;
-        let [to] = declared.audio_inputs().indices()?;
-        graph.connect(Wire::audio(Port::new(source, from), Port::new(sink, to)))?;
+        graph.add(source, inlet).map_err(|e| e.to_string())?;
+        graph.add(sink, tap).map_err(|e| e.to_string())?;
+        graph.connect_audio(source, sink)?;
         graph.commit()?;
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
@@ -252,11 +241,12 @@ impl App {
         Ok((app, reader))
     }
 
-    /// Sends a command that applies on the frame of the next block.
+    /// Sends a command for the frame of the next block, and applies it now, so that the app can
+    /// ask the transport what will play.
     fn send(&mut self, command: Command) -> Result<(), Box<dyn Error>> {
         let now = Frame::new(self.now);
         self.transport.command(command, now)?;
-        self.transport.advance(now);
+        self.transport.advance(now + Samples::new(1));
         Ok(())
     }
 
@@ -291,7 +281,7 @@ pub(crate) fn main() -> Result<(), Box<dyn Error>> {
     println!(
         "{in_place} of {} frames came out where they were played; the tap lost {}",
         played.to - played.from,
-        played.lost.lost,
+        played.lost.get(),
     );
     Ok(())
 }

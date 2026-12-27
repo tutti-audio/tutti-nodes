@@ -7,6 +7,7 @@ mod convert;
 mod failure;
 mod feeder;
 mod memory;
+mod resampled;
 mod steps;
 mod support;
 mod voice;

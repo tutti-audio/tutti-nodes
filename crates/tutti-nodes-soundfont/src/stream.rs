@@ -1,25 +1,21 @@
-//! The node's and the handle's sides of the streaming of banks: what a voice states of where
-//! it reads, and the pages a processor's voices read.
+//! The processor's side of the streaming of banks: what a voice states of where it reads, the
+//! pages its voices read.
 
 use core::num::NonZeroUsize;
-use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use tutti_graph_node::{PrepareContext, PrepareError, RenderMode};
-use tutti_nodes_control::Handoff;
+use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_nodes_instrument::{InstrumentVoice, VoiceFeed};
-use tutti_nodes_stream::{VoiceFilled, VoicePages};
-use tutti_rt_lock::Mutex;
-use tutti_rt_slot::SlotReceiver;
-use tutti_soundfont::{Bank, Playhead, ReaderState, Window};
+use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
+use tutti_soundfont::{Playhead, ReaderState, Window};
 use tutti_units::{Amplitude, SampleRate};
 
-use crate::feeder::{Banks, SoundFontFeeder};
+use crate::source::BankSource;
 use crate::voice::SoundFontVoice;
 
 /// The frames an offline render gives its voices between two readings of the files: under the
 /// shortest head.
-const PIECE: NonZeroUsize = NonZeroUsize::new(64).unwrap();
+const OFFLINE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
 /// What one sample of a sounding voice states at the end of a block, all zeros for none.
 #[repr(C)]
@@ -50,117 +46,22 @@ impl Reading {
     }
 }
 
-/// The node's side of its feeder.
-pub(crate) struct NodeStream {
-    /// The banks the voices may read.
-    banks: Arc<Banks>,
-    /// The pages of the app's feeder, which a live processor is lent.
-    pages: Mutex<Handoff<VoicePages<Reading>>>,
-}
-
-/// The handle's side.
-#[derive(Debug)]
-pub(crate) struct HandleStream {
-    /// The banks the voices may read.
-    banks: Arc<Banks>,
-    /// Until it is taken.
-    pub(crate) feeder: Option<SoundFontFeeder>,
-}
-
 /// The feeder's voices for an instrument of `polyphony`: two a voice, for a linked pair.
-fn feeds(polyphony: NonZeroUsize) -> usize {
+pub(crate) fn feeder_voices(polyphony: NonZeroUsize) -> usize {
     polyphony.get().saturating_mul(2)
 }
 
-/// The two sides, for a node of `polyphony` voices that plays `first`.
-pub(crate) fn sides(first: &Arc<Bank>, polyphony: NonZeroUsize) -> (NodeStream, HandleStream) {
-    let banks = Banks::new(Arc::clone(first));
-    let (feeder, pages) = SoundFontFeeder::pair(&banks, feeds(polyphony));
-    (
-        NodeStream {
-            banks: Arc::clone(&banks),
-            pages: Mutex::new(Handoff::new(pages)),
-        },
-        HandleStream {
-            banks,
-            feeder: Some(feeder),
-        },
-    )
-}
-
-impl HandleStream {
-    /// The voices may read `bank` too.
-    pub(crate) fn add(&self, bank: &Arc<Bank>) {
-        self.banks.change(|list| {
-            // A bank that is whole has nothing to read.
-            if bank.stream_settings().is_some()
-                && !list.iter().any(|other| Arc::ptr_eq(other, bank))
-            {
-                list.push(Arc::clone(bank));
-            }
-        });
-    }
-
-    /// The voices read none of `gone`.
-    pub(crate) fn remove(&self, gone: &[Arc<Bank>]) {
-        if !gone.is_empty() {
-            self.banks
-                .change(|list| list.retain(|bank| !gone.iter().any(|g| Arc::ptr_eq(g, bank))));
-        }
-    }
-}
-
-impl NodeStream {
-    /// What feeds a processor of `polyphony` voices: offline, a feeder it runs itself.
-    pub(crate) fn feed(
-        &self,
-        cx: &PrepareContext<'_>,
-        polyphony: NonZeroUsize,
-    ) -> Result<Feed, PrepareError> {
-        let paging = if cx.config().mode() == RenderMode::Offline {
-            let (feeder, pages) = SoundFontFeeder::pair(&self.banks, feeds(polyphony));
-            Paging::Offline {
-                feeder: Box::new(feeder),
-                pages: Box::new(pages),
-            }
-        } else {
-            let mut handoff = self.pages.lock();
-            let lent = handoff.lend(|_| {});
-            let lent = lent.map_err(|e| PrepareError::Failed(Box::new(e)))?;
-            Paging::Live(Box::new(lent))
-        };
-        Ok(Feed {
-            paging,
-            seen: vec![false; polyphony.get()].into(),
-        })
-    }
-}
-
-/// Where a processor's pages are.
-enum Paging {
-    /// The app runs the feeder, and the pages are lent to the processor.
-    Live(Box<SlotReceiver<VoicePages<Reading>>>),
-    /// An offline render runs a feeder of its own, before each piece it renders.
-    Offline {
-        feeder: Box<SoundFontFeeder>,
-        pages: Box<VoicePages<Reading>>,
-    },
-}
-
-impl Paging {
-    /// The pages, which a live processor has from its first call on.
-    fn pages(&mut self) -> Option<&mut VoicePages<Reading>> {
-        match self {
-            // The node sends them once, before the processor exists, and takes none back.
-            Self::Live(slot) => slot.receive(|_| {}, |_, _| {}),
-            Self::Offline { pages, .. } => Some(pages),
-        }
-    }
+/// Where a processor's pages are read.
+pub(crate) enum Reader {
+    /// By the node's work, which this wakes.
+    BackgroundWork(Notifier),
+    /// By the processor itself, in an offline render, before each piece it renders.
+    Offline(Box<VoiceFeeder<BankSource>>),
 }
 
 /// States what each of the two samples of `voice` reads: where it has given a frame of a paged
 /// sample, where it is.
-fn state(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
+fn state_playheads(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
     let heads = voice.playheads();
     for (part, head) in heads.into_iter().enumerate() {
         let reading = head.map(|head| Reading::new(head, voice.sounding(), voice.output_rate()));
@@ -169,95 +70,104 @@ fn state(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
 }
 
 /// The processor's side of the pages.
-pub(crate) struct Feed {
-    paging: Paging,
-    /// Which voices the last report named.
-    seen: Box<[bool]>,
+pub(crate) struct Paging {
+    pages: Box<VoicePages<Reading>>,
+    reader: Reader,
+    /// Whether the report being made has named each voice.
+    reported: Box<[bool]>,
 }
 
-impl Feed {
+impl Paging {
+    pub(crate) fn new(pages: VoicePages<Reading>, reader: Reader, polyphony: NonZeroUsize) -> Self {
+        Self {
+            pages: Box::new(pages),
+            reader,
+            reported: vec![false; polyphony.get()].into(),
+        }
+    }
+
+    /// Wakes the work where the block sent it something.
+    pub(crate) fn wake_reader(&mut self) {
+        if let Reader::BackgroundWork(notifier) = &self.reader
+            && self.pages.take_wake_request()
+        {
+            notifier.notify();
+        }
+    }
+
     /// Starts the report of a block's sounding voices.
-    pub(crate) fn begin(&mut self) {
-        self.seen.fill(false);
+    pub(crate) fn start_report(&mut self) {
+        self.reported.fill(false);
     }
 
     /// States what the sounding `voice` reads.
-    pub(crate) fn sounds(&mut self, voice: &SoundFontVoice) {
-        if let Some(seen) = self.seen.get_mut(voice.fed_as()) {
-            *seen = true;
+    pub(crate) fn report_voice(&mut self, voice: &SoundFontVoice) {
+        if let Some(reported) = self.reported.get_mut(voice.fed_as()) {
+            *reported = true;
         }
-        if let Some(pages) = self.paging.pages() {
-            state(pages, voice);
-        }
+        state_playheads(&mut self.pages, voice);
     }
 
-    /// States that the voices [`sounds`](Self::sounds) did not name read nothing.
-    pub(crate) fn end(&mut self) {
-        let Some(pages) = self.paging.pages() else {
-            return;
-        };
-        for (number, &seen) in self.seen.iter().enumerate() {
-            if !seen {
-                pages.state(2 * number, None);
-                pages.state(2 * number + 1, None);
+    /// States that the voices [`report_voice`](Self::report_voice) did not name read nothing.
+    pub(crate) fn finish_report(&mut self) {
+        for (number, &reported) in self.reported.iter().enumerate() {
+            if !reported {
+                self.pages.state(2 * number, None);
+                self.pages.state(2 * number + 1, None);
             }
         }
     }
 
     /// Whether pages have arrived that the node has not put in its windows.
     pub(crate) fn has_swaps(&mut self) -> bool {
-        self.paging.pages().is_some_and(|pages| pages.has_swaps())
+        self.pages.has_swaps()
     }
 }
 
-impl VoiceFeed<SoundFontVoice> for Feed {
-    fn piece(&self) -> Option<NonZeroUsize> {
+impl VoiceFeed<SoundFontVoice> for Paging {
+    fn max_frames(&self) -> Option<NonZeroUsize> {
         // A note starts inside a span, so an offline render reads between pieces whatever
         // sounds now.
-        matches!(self.paging, Paging::Offline { .. }).then_some(PIECE)
+        matches!(self.reader, Reader::Offline(_)).then_some(OFFLINE_FRAMES)
     }
 
-    fn before(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
-        match &mut self.paging {
-            Paging::Offline { feeder, pages } => {
-                for voice in voices {
-                    if voice.is_at_rest() {
-                        pages.state(2 * voice.fed_as(), None);
-                        pages.state(2 * voice.fed_as() + 1, None);
-                    } else {
-                        state(pages, voice);
-                    }
-                }
-                // Each step sends a page, or waits for the answers installed after it.
-                let steps = pages.voices().saturating_mul(2 * Window::SLOTS);
-                for _ in 0..steps {
-                    let filled = feeder.fill();
-                    pages.install();
-                    if matches!(filled, Ok(VoiceFilled::Ready { .. }) | Err(_)) {
-                        break;
-                    }
-                }
+    fn before_render(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
+        let pages = &mut self.pages;
+        let Reader::Offline(feeder) = &mut self.reader else {
+            pages.install();
+            return;
+        };
+        for voice in voices {
+            if voice.is_at_rest() {
+                pages.state(2 * voice.fed_as(), None);
+                pages.state(2 * voice.fed_as() + 1, None);
+            } else {
+                state_playheads(pages, voice);
             }
-            live => {
-                if let Some(pages) = live.pages() {
-                    pages.install();
-                }
+        }
+        // Each step sends a page, or waits for the answers installed after it.
+        let steps = pages.voices().saturating_mul(2 * Window::SLOTS);
+        for _ in 0..steps {
+            let filled = feeder.fill();
+            pages.install();
+            if matches!(filled, Ok(VoiceFillProgress::Complete { .. }) | Err(_)) {
+                break;
             }
         }
     }
 
-    fn around(&mut self, voice: &mut SoundFontVoice, render: &mut dyn FnMut(&mut SoundFontVoice)) {
-        let Some(pages) = self.paging.pages() else {
-            render(voice);
-            return;
-        };
+    fn render_voice(
+        &mut self,
+        voice: &mut SoundFontVoice,
+        render: &mut dyn FnMut(&mut SoundFontVoice),
+    ) {
         let first = 2 * voice.fed_as();
         for (part, window) in voice.windows().iter_mut().enumerate() {
-            pages.swap_window(first + part, window);
+            self.pages.swap_window(first + part, window);
         }
         render(voice);
         for (part, window) in voice.windows().iter_mut().enumerate() {
-            pages.swap_window(first + part, window);
+            self.pages.swap_window(first + part, window);
         }
     }
 }

@@ -9,7 +9,7 @@ use tutti_nodes_contract::{
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     sound_between_silences, writes_every_output_sample,
 };
-use tutti_nodes_convolution::{Convolver, ConvolverControls, Head, MatrixConvolver};
+use tutti_nodes_convolution::{Convolver, ConvolverControls, Head};
 
 const SHAPE: Shape = Shape {
     signals: 1,
@@ -33,7 +33,8 @@ fn true_stereo(head: Head) -> Instance<f64> {
     let h = taps();
     let response = matrix(2, 2, &[&h, &h, &h, &h], cut(16, head));
     let (node, _) =
-        MatrixConvolver::new(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0)).unwrap();
+        Convolver::from_matrix(ChannelMap::STEREO, ChannelMap::STEREO, response, swap(0, 0))
+            .unwrap();
     Instance::new(node)
 }
 

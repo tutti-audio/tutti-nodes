@@ -8,7 +8,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Losses;
+use tutti_units::Samples;
 
 /// The way out of a feedback loop: plays what the [`FeedbackSend`](crate::FeedbackSend) got a fixed
 /// time earlier.
@@ -39,7 +39,7 @@ use tutti_units::Losses;
 /// use tutti_nodes_feedback::feedback;
 /// use tutti_units::{Frame, Samples};
 ///
-/// let (_send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512));
+/// let (_send, mut back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512))?;
 /// let mut rig = NodeRig::prepare(&mut back, RenderConfig::default())?;
 /// let [output] = rig.declaration().audio_outputs().indices()?;
 /// let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
@@ -61,7 +61,7 @@ impl<F: Float + AtomicSample> FeedbackReturn<F> {
     /// It is the same count as [`FeedbackSend::losses`](crate::FeedbackSend::losses), which has an
     /// example.
     #[must_use]
-    pub fn losses(&self) -> SharedCounter<Losses> {
+    pub fn losses(&self) -> SharedCounter<Samples> {
         self.ring.losses()
     }
 }

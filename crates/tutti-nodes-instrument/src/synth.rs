@@ -285,7 +285,7 @@ impl SynthVoice {
     }
 
     /// Takes the cells as they are, with nothing on its way.
-    fn take_cells(&mut self) {
+    fn snap_to_cells(&mut self) {
         self.read = self.controls.read();
         // `as` saturates, and a rate is positive.
         let steps = Samples::new((GAIN_RAMP.get() * self.rate.get()).round() as usize);
@@ -340,7 +340,7 @@ impl NoteVoice for SynthVoice {
         self.gain = velocity_gain(note.velocity);
         self.oscillator.restart();
         self.vibrato.restart();
-        self.take_cells();
+        self.snap_to_cells();
         self.state = SvfState::default();
         self.envelope
             .start(self.read.stages.design(self.times, self.rate));
@@ -384,7 +384,7 @@ impl InstrumentVoice for SynthVoice {
         self.rate = rate;
         self.vibrato = Vibrato::new(rate);
         self.state = SvfState::default();
-        self.take_cells();
+        self.snap_to_cells();
         self.envelope = NoteEnvelope::new(self.read.stages.design(self.times, rate));
         self.strip = ChannelStrip::new(rate);
     }
@@ -450,8 +450,8 @@ impl SynthVoice {
             }
             let mut pitched = 0.0;
             if shaken {
-                pitched = self.vibrato.shake.value().get();
-                self.vibrato.shake.advance(Samples::new(1));
+                pitched = self.vibrato.pitch_lfo.value().get();
+                self.vibrato.pitch_lfo.advance(Samples::new(1));
             }
             let at = if gliding || shaken {
                 let glide = if gliding { glide.value_at(frame) } else { 0.0 };
@@ -480,7 +480,7 @@ impl SynthVoice {
             self.vibrato.lfo.advance(Samples::new(sounded));
         }
         if !shaken {
-            self.vibrato.shake.advance(Samples::new(sounded));
+            self.vibrato.pitch_lfo.advance(Samples::new(sounded));
         }
     }
 }

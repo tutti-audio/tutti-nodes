@@ -5,15 +5,16 @@ use std::sync::Arc;
 
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
-use tutti_graph_node::{PrepareContext, PrepareError};
+use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError};
+use tutti_nodes_control::Replacer;
 use tutti_nodes_instrument::InstrumentPatch;
 use tutti_soundfont::{Bank, PresetBank, PresetId};
 use tutti_ump::midi1::U7;
 use tutti_voice_allocation::{Strike, VoiceSpec};
 
-use crate::banks::{BankReader, BankReplacer, Source};
-use crate::stream::{HandleStream, sides};
+use crate::banks::{BankReader, Source};
 use crate::voice::SoundFontVoice;
+use tutti_nodes_stream::VoiceReadingHandle;
 
 /// Returns the preset of `bank` that a channel of `role` plays at `program`, or `None` for silence.
 ///
@@ -144,15 +145,10 @@ impl core::fmt::Debug for SoundFontPatch {
 }
 
 impl SoundFontPatch {
-    /// The patch of `bank` for a node of `polyphony` voices, what gives it another, and the
-    /// handle's side of its streaming.
-    pub(crate) fn new(
-        bank: Arc<Bank>,
-        polyphony: NonZeroUsize,
-    ) -> (Self, BankReplacer, HandleStream) {
-        let (node, handle) = sides(&bank, polyphony);
-        let (banks, places) = Source::new(bank, node);
-        (Self { banks }, places, handle)
+    /// The patch of `bank`, what gives it another, and what the handle shares with the work.
+    pub(crate) fn new(bank: Arc<Bank>) -> (Self, Replacer<Bank>, VoiceReadingHandle) {
+        let (banks, places, stream) = Source::new(bank);
+        (Self { banks }, places, stream)
     }
 }
 
@@ -165,6 +161,10 @@ impl InstrumentPatch<SoundFontVoice> for SoundFontPatch {
         polyphony: NonZeroUsize,
     ) -> Result<BankReader, PrepareError> {
         self.banks.reader(cx, polyphony)
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        self.banks.take_work()
     }
 }
 

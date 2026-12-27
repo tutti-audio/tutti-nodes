@@ -140,11 +140,11 @@ impl<F: Float> EventTap<F> {
     /// let (notifiers, _tick) = Notifiers::new();
     /// let (notifier, _listener) = notifiers.notifier();
     /// let (tap, _reader) = EventTap::<f32>::new(256);
-    /// let tap = tap.with_notify(notifier);
+    /// let tap = tap.with_notifier(notifier);
     /// // Add `tap` to the graph, then wait on `_listener.notified()` and read.
     /// ```
     #[must_use]
-    pub fn with_notify(mut self, notifier: Notifier) -> Self {
+    pub fn with_notifier(mut self, notifier: Notifier) -> Self {
         self.notifier = Some(notifier);
         self
     }

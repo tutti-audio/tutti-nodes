@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A low-pass filter dulls a high tone, and is then opened while it plays:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_filter::tutti_units::{Amplitude, Hz, Q};
 use tutti_nodes_filter::{Response, Svf};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -39,14 +39,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Svf::new(ChannelMap::MONO, Response::LowPass, Hz::new(1_000.0), Q::BUTTERWORTH);
 
     let (tone_key, filter_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let ports = graph.add(filter_key, filter)?;
-    let [signal, _cutoff, _resonance] = ports.audio_inputs().indices()?;
-    let [out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.add(tone_key, tone)?;
+    graph.add(filter_key, filter)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
 
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(filter_key, signal)))?;
-    graph.connect(Wire::audio(Port::new(filter_key, out), speaker))?;
+    graph.connect_audio(tone_key, filter_key)?;
+    graph.connect_audio(filter_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: play 10 ms, and note the loudest sample.

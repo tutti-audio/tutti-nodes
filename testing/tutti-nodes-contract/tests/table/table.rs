@@ -27,15 +27,13 @@ use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
+use tutti_graph_node::{
+    BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, WorkContext,
+};
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipValue, Filled, Player, PlayerValue, StreamCapacity, StreamedClip,
-};
+use tutti_nodes_clip::{Clip, ClipAudio, ClipConfig, ClipSound, Player, PlayerValue};
 #[cfg(feature = "fft")]
-use tutti_nodes_clip::{
-    StretchedClip, StretchedClipValue, StretchedStreamedClip, VocoderSettings,
-    tutti_dsp_stft::HopOffset,
-};
+use tutti_nodes_clip::{ClipPitch, VocoderSettings};
 use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
@@ -43,7 +41,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::song::Song;
 use tutti_nodes_convolution::{
-    Convolver, Head, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
+    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
 };
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
@@ -78,9 +76,8 @@ use tutti_nodes_modulation::{
 };
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepTable, MinBlepWave,
-    Noise, NoiseColour, Oscillator, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable,
-    WavetableOscillator,
+    Chaos, ChaosSystem, LogisticRate, MinBlepTable, MinBlepWave, Noise, NoiseColour, Oscillator,
+    OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
 };
 use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, Vowel};
 #[cfg(feature = "fft")]
@@ -104,6 +101,7 @@ use tutti_nodes_synthesis::{
     OperatorFrequency, OperatorSpec, Partial, Partials, PulseCount, Vosim,
 };
 use tutti_nodes_tap::{AudioTap, EventTap};
+use tutti_rt_notify::Notifiers;
 use tutti_sfz_file::{Limits, NoIncludes};
 use tutti_soundfont::BankLoader;
 use tutti_ump::{Group, Ump, sysex7};
@@ -176,7 +174,7 @@ fn convolution() {
         make: convolver(Head::Latent, 9),
     }
     row! {
-        node: MatrixConvolver<F>,
+        node: Convolver<F, MatrixImpulseResponse<F>>,
         spec: onset("matrix convolver", 1, 0),
         make: {
             // Left to left and right to right.
@@ -189,7 +187,7 @@ fn convolution() {
                 Partitioning::default(),
             )
             .expect("a response");
-            MatrixConvolver::new(STEREO, STEREO, response, Swap::default())
+            Convolver::from_matrix(STEREO, STEREO, response, Swap::default())
                 .expect("a convolver")
                 .0
         },
@@ -757,101 +755,28 @@ fn modulation() {
     row! {
         node: Clip<F>,
         spec: no_impulse("clip", 0, 0, "a generator"),
-        make: {
-            let transport = Publisher::new(Song::Lines.transport());
-            let (node, mut handle) =
-                Clip::<F>::new(&tutti_graph_node::RenderConfig::default(), STEREO, &transport);
-            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
-            let take = Arc::new(AudioBuf::from_planes(
-                SampleRate::HZ_48000,
-                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
-            ));
-            let layout = SampleLayout::new(take.frames()).expect("a layout");
-            let value = ClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.01));
-            handle.set(value).expect("a clip");
-            node
-        },
+        make: clip_node(ClipSound::from(ClipAudio::Float(clip_take::<F>())), |config| config),
     }
     #[cfg(feature = "fft")]
     row! {
-        node: StretchedClip<F>,
-        spec: no_impulse("stretched clip", 0, 0, "a generator"),
-        make: {
-            let transport = Publisher::new(Song::Lines.transport());
-            let settings = VocoderSettings::new(HopOffset::spread(1));
-            let (node, mut handle) = StretchedClip::<F>::new(
-                &tutti_graph_node::RenderConfig::default(),
-                STEREO,
-                &transport,
-                settings,
-            );
-            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
-            let take = Arc::new(AudioBuf::from_planes(
-                SampleRate::HZ_48000,
-                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
-            ));
-            let layout = SampleLayout::new(take.frames()).expect("a layout");
-            let value =
-                StretchedClipValue::new(ClipAudio::Float(take), layout, Beat::new(0.01));
-            handle.set(value).expect("a clip");
-            node
-        },
+        node: Clip<F>,
+        spec: no_impulse("clip, pitch kept", 0, 0, "a generator"),
+        make: clip_node(ClipSound::from(ClipAudio::Float(clip_take::<F>())), |config| {
+            config.with_pitch(ClipPitch::Kept(VocoderSettings::new()))
+        }),
     }
     row! {
-        node: StreamedClip<F>,
+        node: Loaded<F>,
         spec: no_impulse("streamed clip", 0, 0, "a generator"),
-        make: {
-            let transport = Publisher::new(Song::Lines.transport());
-            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
-            let take = Arc::new(AudioBuf::from_planes(
-                SampleRate::HZ_48000,
-                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
-            ));
-            let layout = SampleLayout::new(take.frames()).expect("a layout");
-            let (node, mut handle, mut feeder) = StreamedClip::<F>::new(
-                &tutti_graph_node::RenderConfig::default(),
-                STEREO,
-                &transport,
-                MemorySource::new(take),
-                StreamCapacity::default(),
-            )
-            .expect("a streamed clip");
-            let value = ClipValue::streamed(layout, Beat::new(0.01));
-            handle.set(value).expect("a clip");
-            // Its pages, loaded whole: the take is shorter than one.
-            assert!(matches!(feeder.fill(), Ok(Filled::Read { .. })));
-            assert!(matches!(feeder.fill(), Ok(Filled::Ready { .. })));
-            node
-        },
+        make: Loaded::new(clip_node(streamed_take::<F>(), |config| config)),
     }
     #[cfg(feature = "fft")]
     row! {
-        node: StretchedStreamedClip<F>,
-        spec: no_impulse("stretched streamed clip", 0, 0, "a generator"),
-        make: {
-            let transport = Publisher::new(Song::Lines.transport());
-            let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
-            let take = Arc::new(AudioBuf::from_planes(
-                SampleRate::HZ_48000,
-                Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
-            ));
-            let layout = SampleLayout::new(take.frames()).expect("a layout");
-            let (node, mut handle, mut feeder) = StretchedStreamedClip::<F>::new(
-                &tutti_graph_node::RenderConfig::default(),
-                STEREO,
-                &transport,
-                MemorySource::new(take),
-                VocoderSettings::new(HopOffset::spread(1)),
-                StreamCapacity::default(),
-            )
-            .expect("a streamed clip");
-            let value = StretchedClipValue::streamed(layout, Beat::new(0.01));
-            handle.set(value).expect("a clip");
-            // Its pages, loaded whole: the take is shorter than one.
-            assert!(matches!(feeder.fill(), Ok(Filled::Read { .. })));
-            assert!(matches!(feeder.fill(), Ok(Filled::Ready { .. })));
-            node
-        },
+        node: Loaded<F>,
+        spec: no_impulse("streamed clip, pitch kept", 0, 0, "a generator"),
+        make: Loaded::new(clip_node(streamed_take::<F>(), |config| {
+            config.with_pitch(ClipPitch::Kept(VocoderSettings::new()))
+        })),
     }
     row! {
         node: Player<F>,
@@ -872,6 +797,67 @@ fn modulation() {
     }
 }
 
+/// Two thousand stereo frames of 0.25.
+fn clip_take<F: crate::row::Width>() -> Arc<AudioBuf<F>> {
+    let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
+    Arc::new(AudioBuf::from_planes(
+        SampleRate::HZ_48000,
+        Planes::new(&samples, ChannelCount::STEREO).expect("planes"),
+    ))
+}
+
+/// The take read from a source, which is shorter than one page.
+fn streamed_take<F: crate::row::Width>() -> ClipSound<F> {
+    let take = clip_take::<F>();
+    ClipSound::streamed(move || {
+        Ok::<_, std::convert::Infallible>(MemorySource::new(Arc::clone(&take)))
+    })
+    .expect("a source")
+}
+
+fn clip_node<F: crate::row::Width>(
+    sound: ClipSound<F>,
+    set_up: fn(ClipConfig<F>) -> ClipConfig<F>,
+) -> Clip<F> {
+    let transport = Publisher::new(Song::Lines.transport());
+    let config = ClipConfig::new(sound, Beat::new(0.01));
+    Clip::new(&transport, set_up(config)).expect("a clip").0
+}
+
+/// A streamed clip that has read its pages by the time it is prepared: an entry has no graph to
+/// run its work.
+struct Loaded<F: crate::row::Width> {
+    clip: Clip<F>,
+    work: Option<Box<dyn BackgroundWork>>,
+}
+
+impl<F: crate::row::Width> Loaded<F> {
+    fn new(clip: Clip<F>) -> Self {
+        Self { clip, work: None }
+    }
+}
+
+impl<F: crate::row::Width> Node<F> for Loaded<F> {
+    fn prepare(
+        &mut self,
+        cx: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
+        let prepared = self.clip.prepare(cx)?;
+        let mut work = Node::<F>::take_work(&mut self.clip).expect("a streamed clip has work");
+        let (notifiers, _) = Notifiers::new();
+        let notifier = notifiers.notifier().0;
+        let mut at = WorkContext::new(Frame::ZERO, &notifier);
+        loop {
+            work.step(&mut at).expect("a step");
+            if !matches!(work.due(&mut at), Due::Now { .. }) {
+                break;
+            }
+        }
+        self.work = Some(work);
+        Ok(prepared)
+    }
+}
+
 #[test]
 fn oscillators() {
     row! {
@@ -886,19 +872,19 @@ fn oscillators() {
         },
     }
     row! {
-        node: MinBlepOscillator<F>,
+        node: Oscillator<F>,
         spec: no_impulse("minblep oscillator", 0, 0, "a generator"),
         make: {
             let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
-            MinBlepOscillator::new(MinBlepWave::Saw, table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude")).0
+            Oscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude")).0
         },
     }
     row! {
-        node: MinBlepSynced<F>,
+        node: SyncedOscillator<F>,
         spec: no_impulse("minblep synced oscillator", 0, 0, "a generator"),
         make: {
             let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
-            MinBlepSynced::new(MinBlepWave::Saw, table, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude")).0
+            SyncedOscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude")).0
         },
     }
     row! {
@@ -1072,7 +1058,7 @@ fn inlets_and_the_feedback_return() {
     row! {
         node: FeedbackReturn<F>,
         spec: no_impulse("feedback return", 0, 0, "it has no input"),
-        make: feedback(STEREO, Samples::new(8_192)).1,
+        make: feedback(STEREO, Samples::new(8_192)).expect("a delay").1,
     }
 }
 
@@ -1096,7 +1082,7 @@ fn taps_and_the_feedback_send() {
         node: FeedbackSend<F>,
         // Its readings are what the return of its pair plays, and the losses of the two.
         spec: no_impulse("feedback send", 1, 0, "a sink").within(EPSILON).read_over(2_400, 768),
-        make: feedback(STEREO, Samples::new(8_192)).0,
+        make: feedback(STEREO, Samples::new(8_192)).expect("a delay").0,
         sink: feedback_send,
     }
 }

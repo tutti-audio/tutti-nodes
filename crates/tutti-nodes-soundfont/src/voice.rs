@@ -19,11 +19,11 @@ use tutti_voice_allocation::{
 };
 
 use crate::banks::BankTable;
-use crate::sound::{Named, Offsets};
+use crate::sound::{MappedControllers, Offsets};
 
 /// The most the LFO amplitude depth takes a note down either side of the middle of its swing, in
 /// decibels: a depth that would take away more has a swing of the sample data's 96 dB.
-const DEEPEST: f64 = 48.0;
+const MOST_LFO_ATTENUATION: f64 = 48.0;
 
 /// A channel as a voice's generators read it: its settings as they act, and the Sound
 /// Controllers' offsets beside its NRPN ones.
@@ -201,7 +201,7 @@ pub struct SoundFontVoice {
     note: Note,
     region: Option<RegionId>,
     /// The Sound Controllers the region's modulators read, known once the note has started.
-    named: Named,
+    mapped: MappedControllers,
     /// The glide of a note that has been given no span yet: the voice starts with the channel
     /// the first span brings, which the note logic does not have.
     waiting: Option<Option<Glide>>,
@@ -252,7 +252,7 @@ impl SoundFontVoice {
                 damped: false,
             },
             region: None,
-            named: Named::default(),
+            mapped: MappedControllers::default(),
             waiting: None,
             number: 0,
             lost: Samples::ZERO,
@@ -311,7 +311,7 @@ impl SoundFontVoice {
             offset: self.note.offset(),
             glide,
         };
-        self.named = Named::by(bank.region(region), self.sources());
+        self.mapped = MappedControllers::read_by(bank.region(region), self.sources());
         let offsets = self.offsets(channel, bank);
         self.voice
             .start(bank, strike, &with_offsets(channel, offsets));
@@ -336,7 +336,7 @@ impl SoundFontVoice {
 
     /// What the Sound Controllers of `channel` add to the region's generators.
     fn offsets(&self, channel: &VoiceChannel<'_>, bank: &Bank) -> Offsets {
-        let mut offsets = Offsets::new(channel.modulation.sound, self.named);
+        let mut offsets = Offsets::new(channel.modulation.sound, self.mapped);
         if offsets.depth < 0 {
             // A depth that is taken down goes towards none, whichever way the bank's vibrato
             // goes, and not past it.
@@ -366,7 +366,7 @@ fn mix(controls: Controls, modulation: &Modulation) -> Mix {
     // The LFO swings the level either side of the middle by half of what it takes away, in
     // decibels, and the gain is moved down by as much, so the top of the swing is the note.
     let left = 1.0 - modulation.lfo_amplitude.get();
-    let half = (-10.0 * left.log10()).min(DEEPEST);
+    let half = (-10.0 * left.log10()).min(MOST_LFO_ATTENUATION);
     let gain = volume_ratio(controls.volume).get()
         * modulation.amplitude.get()
         * Db::new(-half).to_amplitude().get();
@@ -498,9 +498,9 @@ impl InstrumentVoice for SoundFontVoice {
         };
         self.start_waiting(channel, bank);
         let offsets = self.offsets(channel, bank);
-        let later = Offsets::later(channel.modulation.sound, self.named);
+        let added_delay = Offsets::added_vibrato_delay(channel.modulation.sound, self.mapped);
         // `as` saturates, and neither factor is negative.
-        let later = Samples::new((later.get() * self.rate.get()).round() as usize);
+        let added_delay = Samples::new((added_delay.get() * self.rate.get()).round() as usize);
         let pitch = Cents::new(100.0 * channel.modulation.bend.get());
         let [first, second] = &self.windows.0;
         self.voice.render(
@@ -509,7 +509,7 @@ impl InstrumentVoice for SoundFontVoice {
             &with_offsets(channel, offsets),
             pitch,
             Mix {
-                vibrato_delay: later,
+                vibrato_delay: added_delay,
                 ..mix(channel.key_controls, &channel.modulation)
             },
             Outputs {

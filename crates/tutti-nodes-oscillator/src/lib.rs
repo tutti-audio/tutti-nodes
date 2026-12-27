@@ -21,11 +21,10 @@
 //!
 //! // Add the tone and a speaker, each under a key you choose.
 //! let tone_key = NodeKey::new(1);
-//! let ports = graph.add(tone_key, tone)?;
-//! let [pitch, _volume] = ports.audio_inputs().indices()?;
-//! let [tone_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), speaker))?;
+//! let [pitch, _volume] = graph.add(tone_key, tone)?.audio_inputs().indices()?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(tone_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play one second, and count the cycles of the wave.
@@ -47,6 +46,7 @@
 //! let [slow_out] = graph.add(slow_key, slow)?.audio_outputs().indices()?;
 //!
 //! // On the pitch input, +1 is an octave up and -1 an octave down.
+//! // A control input is never the main input, so this wire names its two ports.
 //! graph.connect(Wire::audio(Port::new(slow_key, slow_out), Port::new(tone_key, pitch)))?;
 //! graph.commit()?;
 //!
@@ -66,7 +66,8 @@
 //! For harsher, vintage sounds:
 //!
 //! - [`SyncedOscillator`]: *hard sync*, one oscillator restarting another.
-//! - [`MinBlepOscillator`] and [`MinBlepSynced`]: saw and square smoothed with a table you build.
+//! - [`Oscillator::with_min_blep`] and [`SyncedOscillator::with_min_blep`]: saw and square smoothed
+//!   with a table you build.
 //!
 //! For sounds without a fixed pitch:
 //!
@@ -124,7 +125,7 @@
 //! # Crate features
 //!
 //! - `min-blep-design` (off by default): `design_min_blep_table`, which builds the table of a
-//!   [`MinBlepOscillator`].
+//!   [`Oscillator::with_min_blep`].
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`ChaosSystem`] and the settings
 //!   of the crates below.
 //!
@@ -141,7 +142,6 @@ compile_error!(
 mod chaos;
 #[cfg(feature = "min-blep-design")]
 mod design;
-mod minblep;
 mod noise;
 mod oscillator;
 mod pulse;
@@ -152,12 +152,11 @@ mod wavetable;
 pub use chaos::{Chaos, ChaosCoefficients, ChaosControls, ChaosReadings, ChaosSystem};
 #[cfg(feature = "min-blep-design")]
 pub use design::{MinBlepDesignError, design_min_blep_table};
-pub use minblep::MinBlepOscillator;
 pub use noise::{Noise, NoiseControls};
 pub use oscillator::{Oscillator, OscillatorControls};
 pub use pulse::{PulseControls, PulseOscillator};
 pub use source::MAX_AMPLITUDE;
-pub use synced::{MinBlepSynced, SyncedControls, SyncedOscillator};
+pub use synced::{SyncedControls, SyncedOscillator};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
 /// The chaotic systems and the ranges of their coefficients, re-exported.
@@ -193,6 +192,18 @@ pub use tutti_rt_metrics;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.
 pub use tutti_units;
 pub use wavetable::{WavetableControls, WavetableOscillator};
+
+/// A wave and how its jumps and corners are rounded.
+#[derive(Debug)]
+pub(crate) enum SmoothedWave {
+    /// By a short polynomial at each jump and corner.
+    Polynomial(tutti_dsp_oscillator::OscillatorWave),
+    /// By a stored step at each jump.
+    Table(
+        tutti_dsp_oscillator::MinBlepWave,
+        std::sync::Arc<tutti_dsp_oscillator::MinBlepTable>,
+    ),
+}
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

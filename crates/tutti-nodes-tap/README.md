@@ -9,6 +9,7 @@ Record what an audio graph plays, or read the notes it sends, from outside the a
 - Take MIDI events out of the graph, to send or to save.
 - Every sample and event is stamped with the moment it is played.
 - A reader that falls behind loses data, and can tell how much. The audio never waits.
+- `read_from` writes silence where sound was lost, so what follows stays at its output frame.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
 
@@ -18,7 +19,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -26,7 +27,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 Record a tenth of a second of a 440 Hz tone into memory:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_tap::tutti_buffers::PlanesBuf;
 use tutti_nodes_tap::tutti_units::{Amplitude, Hz};
@@ -42,14 +43,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tap, mut reader) = AudioTap::new(ChannelMap::MONO, Samples::new(48_000));
 
     let (tone_key, tap_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let [tap_in] = graph.add(tap_key, tap)?.audio_inputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.add(tone_key, tone)?;
+    graph.add(tap_key, tap)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
 
     // Whatever feeds the speaker also feeds the tap.
-    let tone_out = Port::new(tone_key, tone_out);
-    graph.connect(Wire::audio(tone_out, speaker))?;
-    graph.connect(Wire::audio(tone_out, Port::new(tap_key, tap_in)))?;
+    graph.connect_audio(tone_key, speaker)?;
+    graph.connect_audio(tone_key, tap_key)?;
     graph.commit()?;
 
     let mut played = Vec::new();
@@ -69,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A tenth of a second, sample for sample what the speaker got.
     assert_eq!(recording.len(), 4_800);
     assert_eq!(recording, played);
-    assert_eq!(reader.losses().lost, 0);
+    assert_eq!(reader.losses().get(), 0);
     Ok(())
 }
 ```

@@ -10,7 +10,7 @@
 //! Samples written by a producer come out of the graph, one for one:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, SampleRate, Samples};
 //! use tutti_nodes_inlet::Inlet;
 //! use tutti_nodes_inlet::tutti_buffers::Interleaved;
 //!
@@ -21,9 +21,10 @@
 //! let (inlet, mut writer) =
 //!     Inlet::<f32>::new(ChannelMap::MONO, Samples::new(4096), SampleRate::HZ_48000);
 //! let inlet_key = NodeKey::new(1);
-//! let [inlet_out] = graph.add(inlet_key, inlet)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(inlet_key, inlet_out), speaker))?;
+//! graph.add(inlet_key, inlet)?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(inlet_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // The producer's side: write some sound. This never waits.
@@ -33,7 +34,7 @@
 //! let mut played = Vec::new();
 //! renderer.render(Samples::new(4), |_, _, planes| played.extend_from_slice(planes.plane(0)));
 //! assert_eq!(played, [0.25, 0.5, -0.5, 0.0]);
-//! assert_eq!(writer.losses().lost, 1);
+//! assert_eq!(writer.losses(), Samples::new(1));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -57,7 +58,7 @@
 //! producer's thread. A call to `push` writes everything or nothing and returns at once. When the
 //! queue is full it hands the samples back, so you can try again later.
 //!
-//! When an audio inlet runs out, it plays silence and counts the missing samples as *losses*.
+//! When an audio inlet runs out, it plays silence and counts the missing frames, which `losses` returns.
 //!
 //! Both audio inlets write for the sample rate of the graph. They do not convert between rates,
 //! such as 44 100 Hz to 48 000 Hz.

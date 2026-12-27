@@ -13,7 +13,7 @@
 //! while the tone plays:
 //!
 //! ```
-//! use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{Graph, NodeKey, Samples};
 //! use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
 //! use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
 //! use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
@@ -33,13 +33,12 @@
 //!     Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
 //!
 //! let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(conv_key, convolver)?;
-//! let [signal] = ports.audio_inputs().indices()?;
-//! let [conv_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(conv_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(conv_key, conv_out), speaker))?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(conv_key, convolver)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(tone_key, conv_key)?;
+//! graph.connect_audio(conv_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread.
@@ -62,8 +61,8 @@
 //!
 //! # Which node?
 //!
-//! - [`Convolver`]: each channel keeps to itself. For cabinets, filters and equalizers.
-//! - [`MatrixConvolver`]: every input reaches every output. For true stereo, or headphones.
+//! - [`Convolver::new`]: each channel keeps to itself. For cabinets, filters and equalizers.
+//! - [`Convolver::from_matrix`]: every input reaches every output. For true stereo, or headphones.
 //! - For a room with a pre-delay and wet and dry levels, use `ConvolutionReverb` in
 //!   `tutti-nodes-reverb`.
 //!
@@ -124,7 +123,7 @@ mod node;
 mod response;
 mod swap;
 
-pub use node::{Convolver, ConvolverControls, MatrixConvolver};
+pub use node::{Convolver, ConvolverControls};
 pub use response::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Response, ResponseError,
 };

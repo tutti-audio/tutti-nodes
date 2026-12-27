@@ -19,7 +19,7 @@ std-only = true
 workspace = true
 
 [features]
-# `StretchedClip`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
+# `ClipPitch::Kept`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
 fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
 # `Serialize` and `Deserialize` of what a project saves of a clip.
 serde = [
@@ -64,14 +64,16 @@ tutti-rt-notify.workspace = true
 # `Generation`: which `set` a node has applied; in the public API.
 tutti-rt-seqlock.workspace = true
 thiserror.workspace = true
+# The source of a streamed sound, taken by the first clip, and the state the controls share.
+tutti-rt-lock.workspace = true
+# A panic of a source is its failure.
+tutti-rt-panic.workspace = true
 # `Arc` under `rc`: a clip's time map is shared.
 serde = { workspace = true, optional = true, features = ["rc"] }
 
 [dev-dependencies]
 # The `serde` feature's tests.
 serde_json.workspace = true
-# The graph the removal and latency tests render.
-tutti-graph.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The input and the recorder of the recording example.
 tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
@@ -88,6 +90,10 @@ assert_no_alloc.workspace = true
 # The cost of a block of many clips.
 criterion.workspace = true
 
+# The graph the tests render. The loom models do without it: it does not build under `cfg(loom)`.
+[target.'cfg(not(loom))'.dev-dependencies]
+tutti-graph.workspace = true
+
 [[test]]
 name = "clip"
 path = "tests/clip/main.rs"
@@ -95,6 +101,17 @@ path = "tests/clip/main.rs"
 [[bench]]
 name = "clips"
 harness = false
+
+# The CPU time and memory of idle, playing and failed clips.
+[[bench]]
+name = "costs"
+harness = false
+
+# A block of each kind of clip.
+[[bench]]
+name = "kinds"
+harness = false
+required-features = ["fft"]
 
 # One node a clip against one reader a track.
 [[bench]]
@@ -111,6 +128,11 @@ required-features = ["fft"]
 # a graph of every clip.
 [[example]]
 name = "many_clips"
+test = true
+
+# Playing, moving and failing clips, silent.
+[[example]]
+name = "play"
 test = true
 
 [package.metadata.docs.rs]

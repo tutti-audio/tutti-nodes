@@ -9,7 +9,7 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzNode};
 use tutti_sfz_file::{Limits, NoIncludes, SourceNumber};
 use tutti_ump::Ump;
-use tutti_units::{Amplitude, Normalized};
+use tutti_units::{Amplitude, Frame, Normalized};
 
 use crate::support::*;
 
@@ -22,6 +22,16 @@ fn tone(tenths: u8, key: u8, more: &str) -> String {
 
 fn rig(text: &str) -> Rig {
     Rig::new(text, config(8))
+}
+
+/// Runs the node's work and a block, which lets the graph free what the work let go of, and
+/// checks that `gone` is then the caller's alone.
+#[track_caller]
+fn assert_released(rig: &mut Rig, gone: &Arc<LoadedSfz<f64>>) {
+    rig.serve();
+    rig.play(1, &[]);
+    rig.serve();
+    assert_eq!(Arc::strong_count(gone), 1);
 }
 
 /// Sets `text` in the node of `rig`.
@@ -50,12 +60,11 @@ fn a_sounding_note_keeps_its_file_and_a_new_note_takes_the_new_one() {
     assert!(Arc::ptr_eq(rig.handle.loaded(), &second));
     near(after(&mut rig, &[]), level(0.5));
     near(after(&mut rig, &[on(0, 62)]), level(0.5) + level(0.3));
-    assert!(rig.handle.collect().is_empty(), "a voice sounds it");
+    rig.serve();
+    assert!(Arc::strong_count(&first) > 1, "a voice sounds it");
 
     near(after(&mut rig, &[off(0, 60)]), level(0.3));
-    let back = rig.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &first));
-    assert!(rig.handle.collect().is_empty(), "once");
+    assert_released(&mut rig, &first);
 }
 
 /// The key of the file before lets its release sample sound, and the new file's, whose note it
@@ -119,8 +128,7 @@ fn a_third_file_cuts_the_voices_of_the_first() {
     // Half way through the 64 frames of the fade, and past them.
     near(out[32], 0.5 * level(0.5) + level(0.3));
     near(out[64], level(0.3));
-    let back = rig.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &first));
+    assert_released(&mut rig, &first);
 }
 
 /// A file no voice sounds does not take the place of the one before.
@@ -130,7 +138,7 @@ fn a_file_without_voices_does_not_cut_the_one_before() {
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 62, ""));
     after(&mut rig, &[]);
-    rig.handle.collect();
+    rig.serve();
     load(&mut rig, &tone(1, 64, ""));
     near(after(&mut rig, &[on(0, 64)]), level(0.5) + level(0.1));
 }
@@ -142,13 +150,36 @@ fn a_file_set_before_the_node_has_run_waits() {
     let second = load(&mut rig, &tone(2, 60, ""));
     let third = loaded::<f64>(&tone(1, 60, ""));
     let set = rig.handle.set(Arc::clone(&third));
-    let back = rig.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &second));
+    // The third took the second's place while it waited, and nothing else keeps it.
+    assert_eq!(Arc::strong_count(&second), 1);
     near(after(&mut rig, &[]), 0.0);
-    assert!(!rig.handle.applied().has_reached(set));
-    rig.handle.collect();
+    assert!(!rig.handle.running().generation.has_reached(set));
+    rig.serve();
     near(after(&mut rig, &[on(0, 60)]), level(0.1));
-    assert!(rig.handle.applied().has_reached(set));
+    assert!(rig.handle.running().generation.has_reached(set));
+}
+
+/// A file is running once a block ran on it, not when the node is prepared to.
+#[test]
+fn a_file_set_before_prepare_runs_with_the_first_block() {
+    let (mut node, mut handle) = SfzNode::new(loaded::<f64>(&tone(1, 60, "")), config(8));
+    let set = handle.set(loaded::<f64>(&tone(3, 60, "")));
+    let mut rig = Rig::over(&mut node, handle);
+    assert!(!rig.handle.running().generation.has_reached(set));
+
+    rig.jump_to(1_000);
+    near(after(&mut rig, &[on(0, 60)]), level(0.3));
+    let running = rig.handle.running();
+    assert!(running.generation.has_reached(set));
+    assert_eq!(running.since, Frame::new(1_000));
+
+    // Prepared again, the same file is running since the same frame.
+    let Rig { handle, rig, .. } = rig;
+    drop(rig);
+    let mut rig = Rig::over(&mut node, handle);
+    rig.jump_to(5_000);
+    rig.play(300, &[]);
+    assert_eq!(rig.handle.running(), running);
 }
 
 /// A controller a message has set keeps its value; one no message has set takes the new file's,
@@ -237,8 +268,7 @@ fn a_reset_ends_the_file_before() {
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &tone(3, 60, ""));
     near(after(&mut rig, &[system_reset(0)]), 0.0);
-    let back = rig.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &first));
+    assert_released(&mut rig, &first);
     near(after(&mut rig, &[on(0, 60)]), level(0.3));
 }
 
@@ -251,8 +281,7 @@ fn a_load_wakes_an_idle_node() {
     after(&mut rig, &[]);
     load(&mut rig, &tone(3, 60, ""));
     after(&mut rig, &[]);
-    let back = rig.handle.collect();
-    assert!(back.len() == 1 && Arc::ptr_eq(&back[0], &first));
+    assert_released(&mut rig, &first);
 }
 
 #[test]
@@ -369,7 +398,7 @@ fn a_change_of_file_puts_no_step_in_the_output() {
                     rig.handle.set(Arc::clone(file));
                     loads += 1;
                 }
-                1 => drop(rig.handle.collect()),
+                1 => rig.serve(),
                 2 => rig.jump_to(series.below(1_000_000)),
                 _ => {}
             }

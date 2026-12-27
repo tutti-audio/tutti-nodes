@@ -13,7 +13,7 @@
 //! `EventInlet`, a node of the crate `tutti-nodes-inlet`:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_inlet::EventInlet;
 //! use tutti_nodes_instrument::tutti_ump::midi1::channel_voice::{self, NoteNumber};
 //! use tutti_nodes_instrument::tutti_ump::midi1::{MidiChannel, U7};
@@ -31,16 +31,14 @@
 //! let (instrument, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
 //!
 //! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [midi_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
-//! let ports = graph.add(instrument_key, instrument)?;
-//! let [midi_in] = ports.event_inputs().indices()?;
-//! // The first output is the notes. The other seven feed a reverb and a chorus.
-//! let [notes, ..] = ports.audio_outputs().indices::<8>()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::STEREO)?;
+//! graph.add(inlet_key, inlet)?;
+//! graph.add(instrument_key, instrument)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::STEREO)?;
 //!
-//! let from = Port::new(inlet_key, midi_out);
-//! graph.connect(Wire::event(from, Port::new(instrument_key, midi_in)))?;
-//! graph.connect(Wire::audio(Port::new(instrument_key, notes), speaker))?;
+//! graph.connect_events(inlet_key, instrument_key)?;
+//! // The first output is the notes, so it is the one wired. The other seven feed a reverb and a chorus.
+//! graph.connect_audio(instrument_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // Press A4 (key 69) at the first frame. A *frame* is one time step of audio.

@@ -444,7 +444,7 @@ impl App {
                 .workers(0)
                 .build()
                 .expect("a graph");
-            let queue = parts.work;
+            let queue = parts.work_queue;
             let other = Work {
                 queue: queue.clone(),
                 _graph: tutti_nodes_plugin::tutti_graph::Graph::<f32>::builder()
@@ -945,7 +945,7 @@ impl Work {
             .workers(0)
             .build()
             .expect("a graph");
-        let queue = parts.work;
+        let queue = parts.work_queue;
         let served = queue.clone();
         let thread = thread::spawn(move || served.run(|_, error| panic!("{error}")));
         Self {

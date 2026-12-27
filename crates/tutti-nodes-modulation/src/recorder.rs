@@ -5,7 +5,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
 use tutti_dsp_interpolation::{Breakpoint, Law};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Frame, Samples};
 
 /// The frames one read of the tap's ring takes at the most.
 const CHUNK: usize = 512;
@@ -96,11 +96,11 @@ impl<F: Float> AutomationRecorder<F> {
     ///
     /// ```
     /// use tutti_nodes_modulation::AutomationRecorder;
-    /// use tutti_units::{Losses, Samples};
+    /// use tutti_units::Samples;
     ///
     /// // Room for a second at 48 kHz, a point every 10 ms.
     /// let (_tap, recorder) = AutomationRecorder::<f32>::new(Samples::new(48_000), Samples::new(480));
-    /// assert_eq!(recorder.losses(), Losses::ZERO);
+    /// assert_eq!(recorder.losses(), Samples::ZERO);
     /// ```
     #[must_use]
     pub fn new(capacity: Samples, every: Samples) -> (AudioTap<F>, Self) {
@@ -115,7 +115,7 @@ impl<F: Float> AutomationRecorder<F> {
 
     /// Returns how many frames were lost because the buffer was full. They give no point.
     #[must_use]
-    pub fn losses(&self) -> Losses {
+    pub fn losses(&self) -> Samples {
         self.reader.losses()
     }
 

@@ -7,13 +7,13 @@ use tutti_buffers::ChannelMap;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Source, assert_near};
-use tutti_nodes_oscillator::{MinBlepOscillator, MinBlepTable, MinBlepWave};
+use tutti_nodes_oscillator::{MinBlepTable, MinBlepWave, Oscillator};
 use tutti_units::{Amplitude, Hz};
 
 const RATE: f64 = 48_000.0;
 
-fn node(wave: MinBlepWave, hz: f64, amplitude: f64) -> MinBlepOscillator<f64> {
-    MinBlepOscillator::new(
+fn node(wave: MinBlepWave, hz: f64, amplitude: f64) -> Oscillator<f64> {
+    Oscillator::with_min_blep(
         wave,
         table(),
         Hz::new(hz),
@@ -112,7 +112,7 @@ fn a_table_that_is_the_ideal_step_leaves_the_aliases_of_the_naive_saw() {
     // The table [0, 1] is the jump itself, so the wave is the naive saw, whose aliases the figures
     // above are measured against.
     let ideal = Arc::new(MinBlepTable::new(&[0.0, 1.0], 1.try_into().unwrap()).unwrap());
-    let (oscillator_node, _) = MinBlepOscillator::<f64>::new(
+    let (oscillator_node, _) = Oscillator::<f64>::with_min_blep(
         MinBlepWave::Saw,
         ideal,
         Hz::new(HIGH_NOTE),

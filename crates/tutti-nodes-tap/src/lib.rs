@@ -10,7 +10,7 @@
 //! beside it gets the same signal:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_tap::tutti_buffers::PlanesBuf;
 //! use tutti_nodes_tap::tutti_units::{Amplitude, Hz};
@@ -25,14 +25,14 @@
 //! let (tap, mut reader) = AudioTap::new(ChannelMap::MONO, Samples::new(48_000));
 //!
 //! let (tone_key, tap_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let [tap_in] = graph.add(tap_key, tap)?.audio_inputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(tap_key, tap)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // Whatever feeds the speaker also feeds the tap.
-//! let tone_out = Port::new(tone_key, tone_out);
-//! graph.connect(Wire::audio(tone_out, speaker))?;
-//! graph.connect(Wire::audio(tone_out, Port::new(tap_key, tap_in)))?;
+//! graph.connect_audio(tone_key, speaker)?;
+//! graph.connect_audio(tone_key, tap_key)?;
 //! graph.commit()?;
 //!
 //! let mut played = Vec::new();
@@ -52,7 +52,7 @@
 //! // A tenth of a second, sample for sample what the speaker got.
 //! assert_eq!(recording.len(), 4_800);
 //! assert_eq!(recording, played);
-//! assert_eq!(reader.losses().lost, 0);
+//! assert_eq!(reader.losses().get(), 0);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -77,7 +77,14 @@
 //! Everything read is stamped with its *output frame*, the position of the sample in what the graph
 //! plays. A recording therefore lines up with what was heard.
 //!
-//! A tap never rests, so a recording has no holes in its silences.
+//! [`AudioTapReader::pull`] gives the frames as they were recorded, a span at a time. For a
+//! recording that keeps its place, such as a file beside other tracks,
+//! [`AudioTapReader::read_from`] gives the sound from one output frame on, with silence where the
+//! tap has none. [`AudioTapReader::first_frame`] says which frame the oldest sound waiting is, to
+//! start from. It only looks: who waits for sound to begin must still read, or the queue fills and
+//! the newest sound is lost.
+//!
+//! A tap never rests, so silence is recorded too.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!
@@ -100,7 +107,7 @@ mod audio;
 mod event;
 mod pull;
 
-pub use audio::{AudioTap, AudioTapReader, MARKS, Span};
+pub use audio::{AudioTap, AudioTapReader, MARKS, Span, TapRead};
 pub use event::{EventTap, EventTapReader, TapEvent};
 pub use pull::Pull;
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

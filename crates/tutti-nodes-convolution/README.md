@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-convolution = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A tone goes through a tiny response that halves it, which is then replaced:
 
 ```rust
-use tutti_graph::{Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{Graph, NodeKey, Samples};
 use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
 use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
 use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
@@ -46,13 +46,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
 
     let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let ports = graph.add(conv_key, convolver)?;
-    let [signal] = ports.audio_inputs().indices()?;
-    let [conv_out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(conv_key, signal)))?;
-    graph.connect(Wire::audio(Port::new(conv_key, conv_out), speaker))?;
+    graph.add(tone_key, tone)?;
+    graph.add(conv_key, convolver)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(tone_key, conv_key)?;
+    graph.connect_audio(conv_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread.

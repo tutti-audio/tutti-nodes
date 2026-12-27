@@ -10,7 +10,7 @@
 //! *index*: at 0 you hear a plain sine, and turning it up makes the tone brighter.
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_synthesis::tutti_units::{Hz, ModulationIndex};
 //! use tutti_nodes_synthesis::{Algorithm, Fm, FmPatch, OperatorCount};
 //!
@@ -23,9 +23,10 @@
 //!
 //! // Add the voice and a speaker, each under a key you choose, and wire them.
 //! let voice_key = NodeKey::new(1);
-//! let [voice_out] = graph.add(voice_key, voice)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(voice_key, voice_out), speaker))?;
+//! graph.add(voice_key, voice)?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(voice_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 100 ms, and add up how far the wave moves.

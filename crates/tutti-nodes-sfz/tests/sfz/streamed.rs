@@ -2,22 +2,28 @@
 //! instrument loaded whole. The samples are generated, and no test waits on a clock: it runs the
 //! feeder and renders by turns.
 
+use std::future::Future;
 use std::io::Cursor;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Waker};
 
+use arc_lend::Collector;
 use assert_no_alloc::assert_no_alloc;
 #[cfg(any(feature = "decode-flac", feature = "decode-vorbis"))]
 use tutti_buffers::AudioBuf;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers};
 use tutti_graph_node::{
-    Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig, RenderMode,
+    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
+    OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_sfz::{
-    Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzFeeder, SfzHandle,
-    SfzNode, StreamSettings, VoiceFilled,
+    Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzHandle, SfzNode,
+    StreamSettings,
 };
 use tutti_rt_lock::Mutex;
 use tutti_sfz::SampleSource;
@@ -25,7 +31,7 @@ use tutti_sfz_file::{Limits, NoIncludes, Text};
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate, Samples, Seconds};
 
-use crate::support::{LENGTH, level, off, on, wav};
+use crate::support::{LENGTH, level, off, on, serve, wav};
 
 /// The frames of output a voice has in memory at the default lead and a rate of one.
 const LEAD: usize = 4_800;
@@ -129,7 +135,7 @@ fn render(mode: RenderMode) -> RenderConfig {
     RenderConfig::new(SampleRate::HZ_48000, block, mode)
 }
 
-/// A node with its feeder, if it has one to run, rendering in blocks.
+/// A node with its work, if it has one to run, rendering in blocks.
 struct Played<F: Float> {
     rig: NodeRig<F>,
     events: EventInput,
@@ -137,7 +143,9 @@ struct Played<F: Float> {
     level: AudioInput,
     outputs: Vec<AudioOutput>,
     handle: SfzHandle<F>,
-    feeder: Option<SfzFeeder>,
+    work: Option<Box<dyn BackgroundWork>>,
+    /// What failed in the work.
+    failures: Vec<WorkError>,
     offline: bool,
     frame: usize,
 }
@@ -145,6 +153,10 @@ struct Played<F: Float> {
 impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
     fn over(node: &mut SfzNode<F>, handle: SfzHandle<F>, mode: RenderMode) -> Self {
         let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
+        Self::on(rig, handle, mode)
+    }
+
+    fn on(rig: NodeRig<F>, handle: SfzHandle<F>, mode: RenderMode) -> Self {
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
         let [level] = declaration.audio_inputs().indices().expect("one input");
@@ -159,7 +171,8 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
             level,
             outputs,
             handle,
-            feeder: None,
+            work: None,
+            failures: Vec::new(),
             offline: mode == RenderMode::Offline,
             frame: 0,
         }
@@ -170,26 +183,21 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
         Self::over(&mut node, handle, RenderMode::Realtime)
     }
 
-    /// With the node's feeder, which each block is then fed by.
+    /// With the node's work, which is then run before each block.
     fn fed(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> Self {
-        let mut played = Self::new(loaded, config);
-        played.feeder = played.handle.feeder();
-        assert!(played.feeder.is_some());
-        assert!(played.handle.feeder().is_none());
+        let (mut node, handle) = SfzNode::new(loaded, config);
+        let mut played = Self::over(&mut node, handle, RenderMode::Realtime);
+        played.work = node.take_work();
+        assert!(played.work.is_some());
+        assert!(node.take_work().is_none(), "once for each prepare");
         played
     }
 
-    /// Runs the feeder until it has nothing to read without the node.
+    /// Runs the work until it has nothing to do without the node.
     fn feed(&mut self) {
-        let Some(feeder) = &mut self.feeder else {
-            return;
-        };
-        for _ in 0..1_000 {
-            if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
-                return;
-            }
+        if let Some(work) = &mut self.work {
+            self.failures.extend(serve(work.as_mut()));
         }
-        panic!("the feeder did not stop reading");
     }
 
     /// The left channel of each output over the next `length` frames, one block, given those of
@@ -237,7 +245,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
             .collect()
     }
 
-    /// The first output over the next `frames` frames in blocks of `block`, the feeder run
+    /// The first output over the next `frames` frames in blocks of `block`, the work run
     /// before each.
     fn play(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Vec<f64> {
         let mut out = Vec::with_capacity(frames);
@@ -250,11 +258,11 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
         out
     }
 
-    /// As [`play`](Self::play), with the feeder left alone.
+    /// As [`play`](Self::play), with the work left alone.
     fn play_unfed(&mut self, block: usize, frames: usize, events: &[Timed<Ump>]) -> Vec<f64> {
-        let feeder = self.feeder.take();
+        let work = self.work.take();
         let out = self.play(block, frames, events);
-        self.feeder = feeder;
+        self.work = work;
         out
     }
 
@@ -443,7 +451,8 @@ fn an_old_note_outlives_a_set() {
     let second = region("sample=short16.wav");
     let disk = Disk::default();
     let events = [on(0, 67), on(3 * LEAD as u64, 60)];
-    let mut live = Played::<f64>::fed(streamed(&first, &disk), SfzConfig::default());
+    let old = streamed(&first, &disk);
+    let mut live = Played::<f64>::fed(Arc::clone(&old), SfzConfig::default());
     let mut reference = Played::<f64>::new(whole(&first), SfzConfig::default());
     live.play(256, 2 * LEAD, &events);
     reference.play(256, 2 * LEAD, &events);
@@ -464,11 +473,11 @@ fn an_old_note_outlives_a_set() {
         &reference.play(256, 3 * LEAD, &over),
         "the old note's end",
     );
-    // The file is given back once its last voice has ended, and the feeder lets go of it too.
-    let gone = live.handle.collect();
-    assert_eq!(gone.len(), 1);
+    // The file is let go once its last voice has ended, its recordings with it.
     live.feed();
-    assert_eq!(Arc::strong_count(&gone[0]), 1);
+    live.block(1, &[]);
+    live.feed();
+    assert_eq!(Arc::strong_count(&old), 1);
     assert_eq!(live.missing(), 0);
 }
 
@@ -498,6 +507,37 @@ fn an_offline_render_is_never_late() {
     reference.handle.set(whole(&other));
     rendered(&mut offline, &mut reference, "offline, set again");
     assert_eq!(offline.missing(), 0);
+}
+
+/// A processor dropped while a voice sounds an instrument that another has replaced: the work
+/// lets the old one go before it is done, and has no page buffer left.
+#[test]
+fn a_dropped_processor_leaves_the_work_nothing() {
+    let old = streamed(&region("sample=noise.wav"), &Disk::default());
+    let disk = Disk::default();
+    let mut live = Played::<f64>::fed(Arc::clone(&old), SfzConfig::default());
+    live.play(256, 2 * LEAD, &[on(0, 67)]);
+    live.handle
+        .set(streamed(&region("sample=short16.wav"), &disk));
+    live.play(256, 512, &[]);
+    assert!(Arc::strong_count(&old) > 1, "a voice sounds it");
+    assert!(live.handle.page_bytes() > 0);
+
+    let mut work = live.work.take().expect("a work");
+    let handle = live.handle;
+    drop(live.rig);
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, _listener) = notifiers.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    for _ in 0..4 {
+        if work.due(&mut cx) == Due::Done {
+            break;
+        }
+        work.step(&mut cx).expect("nothing fails");
+    }
+    assert_eq!(work.due(&mut cx), Due::Done);
+    assert_eq!(Arc::strong_count(&old), 1);
+    assert_eq!(handle.page_bytes(), 0);
 }
 
 /// Three files on an output each: one that no longer opens and one rewritten shorter are named
@@ -534,26 +574,35 @@ fn a_bad_file_silences_only_its_own_voices() {
         assert_eq!(bad.last(), Some(&0.0));
     }
     assert!(live.missing() > 0);
-    let feeder = live.feeder.as_ref().expect("a feeder");
-    let mut faults: Vec<_> = feeder
-        .faults()
-        .map(|(path, fault)| {
-            let changed = matches!(fault, Fault::Source(OpenSampleError::Changed));
-            let source = matches!(fault, Fault::Source(OpenSampleError::Source(_)));
-            (path.as_bytes().to_vec(), changed, source)
+    // Each failure once, with the recording's path and how it failed.
+    let mut faults: Vec<_> = live
+        .failures
+        .iter()
+        .map(|error| {
+            let fault = error.get_ref().downcast_ref::<Fault<OpenSampleError>>();
+            let changed = matches!(fault, Some(Fault::Source(OpenSampleError::Changed)));
+            let source = matches!(fault, Some(Fault::Source(OpenSampleError::Source(_))));
+            (error.name().expect("a path").to_owned(), changed, source)
         })
         .collect();
     faults.sort();
     assert_eq!(
         faults,
         [
-            (b"c5.wav".to_vec(), true, false),
-            (b"ramp.wav".to_vec(), false, true)
+            ("c5.wav".to_owned(), true, false),
+            ("ramp.wav".to_owned(), false, true)
         ]
     );
+
+    // Asked to, the work opens them again, and each fails and is named once more.
+    live.failures.clear();
+    live.handle.retry();
+    live.feed();
+    live.play(256, 512, &events);
+    assert_eq!(live.failures.len(), 2, "{:?}", live.failures);
 }
 
-/// A node that has nothing to sound still takes the feeder's swaps, so the pages of an ended
+/// A node that has nothing to sound still takes the work's swaps, so the pages of an ended
 /// note come back.
 #[test]
 fn an_idle_node_gives_its_pages_back() {
@@ -563,10 +612,9 @@ fn an_idle_node_gives_its_pages_back() {
     let mut live = Played::<f64>::fed(streamed(&text, &disk), SfzConfig::default());
     live.rig.honour_idle(true);
     live.play(256, 2 * LEAD, &events);
-    let bytes = |live: &Played<f64>| live.feeder.as_ref().map_or(0, SfzFeeder::page_bytes);
-    assert!(bytes(&live) > 0);
+    assert!(live.handle.page_bytes() > 0);
     live.play(256, 4 * LEAD, &events);
-    assert_eq!(bytes(&live), 0);
+    assert_eq!(live.handle.page_bytes(), 0);
 }
 
 /// A lead too long to count keeps all of a sample, and the feeder reads nothing.
@@ -587,32 +635,36 @@ fn a_lead_too_long_to_count_reads_nothing() {
         &reference.play(256, 2 * LEAD, &events),
         "kept whole",
     );
-    let feeder = live.feeder.as_mut().expect("a feeder");
-    assert!(matches!(feeder.fill(), Ok(VoiceFilled::Ready { .. })));
-    assert_eq!(feeder.page_bytes(), 0);
+    live.feed();
+    assert_eq!(live.handle.page_bytes(), 0);
 }
 
-/// The feeder on a thread of its own while the node renders: whatever each finds of the other,
+/// The work on a thread of its own while the node renders: whatever each finds of the other,
 /// the output is a constant sample's and never steps by more than a slide does, and what is late
 /// is counted.
 #[test]
-fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
+fn a_work_on_its_own_thread_never_makes_the_node_click() {
     let text = region(
         "sample=c5.wav loop_mode=loop_continuous loop_start=1000 loop_end=90000 ampeg_attack=0.01",
     );
     let disk = Disk::default();
     let events = [on(0, 60), on(1_000, 64), on(2_000, 67), on(3_000, 72)];
     let mut live = Played::<f64>::fed(streamed(&text, &disk), SfzConfig::default());
-    let mut feeder = live.feeder.take().expect("a feeder");
+    let mut work = live.work.take().expect("a work");
     let done = AtomicBool::new(false);
     let out = std::thread::scope(|scope| {
         scope.spawn(|| {
+            let (notifiers, _tick) = Notifiers::new();
+            let (notifier, _listener) = notifiers.notifier();
+            let mut cx = WorkContext::new(Frame::ZERO, &notifier);
             // Bounded, so that a render that fails does not leave it running.
             for _ in 0..100_000_000_u64 {
                 if done.load(Ordering::Acquire) {
                     break;
                 }
-                if !matches!(feeder.fill(), Ok(VoiceFilled::Read { .. })) {
+                if matches!(work.due(&mut cx), Due::Now { .. }) {
+                    work.step(&mut cx).expect("files that read");
+                } else {
                     std::thread::yield_now();
                 }
             }
@@ -630,4 +682,63 @@ fn a_feeder_on_its_own_thread_never_makes_the_node_click() {
     );
     assert!(out.iter().all(|&y| y >= 0.0));
     assert!(out.iter().any(|&y| y > 0.0));
+}
+
+/// Whether `listener`'s notifier has raised since this last said so.
+fn woken(listener: &mut Listener) -> bool {
+    let mut cx = Context::from_waker(Waker::noop());
+    pin!(listener.notified()).poll(&mut cx).is_ready()
+}
+
+/// The node wakes its work when a note starts to read and when its handle asks for a retry, and
+/// the work then says it is due at once, within the lead. With all read it waits to be woken,
+/// and once the processor is gone it is done.
+#[test]
+fn the_work_is_due_when_it_is_woken() {
+    let text = region("sample=noise.wav");
+    let disk = Disk::default();
+    let (notifiers, _tick) = Notifiers::new();
+    let set = notifiers.handle();
+    let (mut node, handle) = SfzNode::new(streamed::<f64>(&text, &disk), SfzConfig::default());
+    let config = render(RenderMode::Realtime);
+    let mut collector = Collector::new();
+    let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&set);
+    let (declaration, processor) = node.prepare(&mut cx).expect("the node prepares");
+    let (_, mut listener) = cx.into_notifier().expect("the node asks for its notifier");
+    let rig = NodeRig::new(declaration, processor, config).expect("a rig");
+    let mut live = Played::on(rig, handle, RenderMode::Realtime);
+    let mut work = node.take_work().expect("a work");
+
+    let (notifier, _other) = set.notifier();
+    let mut cx = WorkContext::new(Frame::ZERO, &notifier);
+    serve(work.as_mut());
+    woken(&mut listener);
+    live.block(256, &[]);
+    assert!(!woken(&mut listener), "a silent block sends nothing");
+
+    live.block(256, &[on(256, 60)]);
+    assert!(woken(&mut listener), "a note starts to read");
+    // Before its first step it cannot say how long the pages last, so it is the most urgent.
+    let at_once = |seconds| Due::Now {
+        time_left: Seconds::new(seconds),
+    };
+    assert_eq!(work.due(&mut cx), at_once(0.0));
+    serve(work.as_mut());
+    assert!(matches!(
+        work.due(&mut cx),
+        Due::After {
+            time_left: None,
+            ..
+        }
+    ));
+
+    woken(&mut listener);
+    live.handle.retry();
+    assert!(woken(&mut listener), "a retry");
+    // All is read, so the pages last the lead.
+    assert_eq!(work.due(&mut cx), at_once(0.1));
+
+    drop(live);
+    work.step(&mut cx).expect("nothing fails");
+    assert_eq!(work.due(&mut cx), Due::Done);
 }

@@ -20,11 +20,11 @@ const VIBRATO_DELAY_RANGE: Seconds = Seconds::new(2.0);
 pub(crate) struct Vibrato {
     pub(crate) lfo: Lfo,
     /// The pitch's LFO: `lfo`, after the vibrato's delay.
-    pub(crate) shake: Lfo,
+    pub(crate) pitch_lfo: Lfo,
     /// The LFOs' rate before Vibrato Rate.
     base: Hz,
     /// The LFOs' rate over `base`, in octaves.
-    quickened: Bipolar,
+    vibrato_rate_control: Bipolar,
 }
 
 impl Vibrato {
@@ -38,9 +38,9 @@ impl Vibrato {
         let lfo = Lfo::new(wave, base, rate);
         Self {
             lfo,
-            shake: lfo,
+            pitch_lfo: lfo,
             base,
-            quickened: Bipolar::default(),
+            vibrato_rate_control: Bipolar::default(),
         }
     }
 
@@ -53,27 +53,27 @@ impl Vibrato {
     }
 
     fn retarget(&mut self, rate: SampleRate) {
-        let hz = Hz::new(self.base.get() * self.quickened.get().exp2());
+        let hz = Hz::new(self.base.get() * self.vibrato_rate_control.get().exp2());
         self.lfo.retarget(hz, rate);
-        self.shake.retarget(hz, rate);
+        self.pitch_lfo.retarget(hz, rate);
     }
 
     /// Starts the LFO of a new note again. The pitch's follows at the next
     /// [`follow`](Self::follow) of a new note.
     pub(crate) fn restart(&mut self) {
         self.lfo.restart();
-        self.quickened = Bipolar::default();
+        self.vibrato_rate_control = Bipolar::default();
     }
 
     /// Takes the channel's Vibrato Rate, and for a `fresh` note its Vibrato Delay.
     pub(crate) fn follow(&mut self, sound: SoundControllers, fresh: bool, rate: SampleRate) {
-        if fresh || sound.vibrato_rate != self.quickened {
-            self.quickened = sound.vibrato_rate;
+        if fresh || sound.vibrato_rate != self.vibrato_rate_control {
+            self.vibrato_rate_control = sound.vibrato_rate;
             self.retarget(rate);
         }
         if fresh {
             let delay = VIBRATO_DELAY_RANGE.get() * sound.vibrato_delay.get().max(0.0);
-            self.shake = self.lfo.with_delay(Seconds::new(delay));
+            self.pitch_lfo = self.lfo.with_delay(Seconds::new(delay));
         }
     }
 }

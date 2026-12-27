@@ -304,7 +304,7 @@ fn a_new_files_records_are_not_an_old_notes() {
         for _ in 0..loads {
             let _waiting = rig.handle.set(loaded(text));
             rig.play(100, &[]);
-            drop(rig.handle.collect());
+            rig.serve();
         }
         is(cents(&mut rig, &[control(0, 20, 127)]), 0.0);
     }
@@ -397,7 +397,7 @@ fn a_new_instrument_keeps_the_tuning() {
     rig.play(100, &[]);
     let _waiting = rig.handle.set(loaded(text));
     rig.play(100, &[]);
-    drop(rig.handle.collect());
+    rig.serve();
     is(cents(&mut rig, &[on(0, 60)]), 200.0);
 }
 

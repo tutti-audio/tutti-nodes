@@ -8,10 +8,8 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::receiver::{InitializedMode, Modes};
-use tutti_graph_node::tutti_rt_notify::Notifiers;
 use tutti_graph_node::{
-    BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode,
-    WorkContext,
+    BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode, Running,
 };
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
@@ -19,6 +17,7 @@ use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, SyncedTransport,
     TransportSource,
 };
+use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{
     Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
@@ -27,16 +26,16 @@ use tutti_rt_seqlock::Generation;
 use tutti_sfz::ControllerError;
 use tutti_sfz_file::SourceNumber;
 use tutti_ump::Group;
-use tutti_units::{Amplitude, Frame, Losses, Normalized};
+use tutti_units::{Amplitude, Losses, Normalized};
 use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
 use crate::bus::SENDS;
-use crate::feeder::SfzFeeder;
 use crate::load::LoadedSfz;
 use crate::pool::pool_size;
 use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
-use crate::stream::{HandleStream, NodeStream, sides};
+use crate::source::SfzSource;
+use crate::stream::{Paging, Reader};
 use crate::version::Version;
 
 /// How many stereo outputs an [`SfzNode`] has, from 1 to [`MAX`](Self::MAX); 1 by default.
@@ -399,7 +398,10 @@ pub struct SfzNode<F> {
     /// The number of voices playing; each processor writes it through its own writer.
     sounding: Gauge<u32>,
     counters: SfzCounters,
-    stream: NodeStream,
+    /// What the handle and the work share.
+    stream: VoiceReadingHandle,
+    /// The work of the processor made last, until it is taken.
+    work: Option<Box<dyn BackgroundWork>>,
 }
 
 /// What an [`SfzNode`] has counted.
@@ -462,12 +464,12 @@ pub struct SfzHandle<F> {
     config: SfzConfig,
     #[controls(skip)]
     replacer: Replacer<Version<F>>,
-    /// What `collect` runs: lets a waiting instrument in and old ones go.
+    /// Says which versions a voice may still sound, for the controllers set on them.
     #[controls(skip)]
     work: ReplacerWork<Version<F>>,
-    /// The versions not yet given back, the one set last at the end.
+    /// What new notes sound, set last.
     #[controls(skip)]
-    versions: Vec<Arc<Version<F>>>,
+    version: Arc<Version<F>>,
     /// The instrument set last.
     #[controls(skip)]
     loaded: Arc<LoadedSfz<F>>,
@@ -480,7 +482,7 @@ pub struct SfzHandle<F> {
     #[controls(skip)]
     count: u64,
     #[controls(skip)]
-    stream: HandleStream,
+    stream: VoiceReadingHandle,
 }
 
 impl<F> fmt::Debug for SfzHandle<F> {
@@ -536,19 +538,19 @@ impl<F: Float> SfzNode<F> {
         let version = Version::new(Arc::clone(&loaded), config.seed, &set);
         let (source, replacer) = PlaceSource::new(Arc::clone(&version));
         let (sets, read) = gauge(0_u64);
-        let (node_stream, handle_stream) = sides(&loaded, pool_size(config.voices).get());
+        let stream = VoiceReadingHandle::default();
         let handle = SfzHandle {
             level: level.clone(),
             config,
             replacer,
             work: source.work(),
-            versions: vec![version],
+            version,
             loaded,
             set,
             sets,
             count: 0,
             readings: readings.clone(),
-            stream: handle_stream,
+            stream: stream.clone(),
         };
         let node = Self {
             source,
@@ -558,7 +560,8 @@ impl<F: Float> SfzNode<F> {
             transport: None,
             sounding: readings.sounding,
             counters,
-            stream: node_stream,
+            stream,
+            work: None,
         };
         (node, handle)
     }
@@ -612,10 +615,11 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// New notes sound the new instrument, and a note that sounds goes on with the one it started
     /// with. The newest one wins. The node takes one at a time, so one set before the node has run
-    /// since the last set **waits**, and only [`collect`](Self::collect) or another `set` hands it
-    /// over; a newer one takes the place of one that waits, which the node then never gets.
+    /// since the last set **waits** until the node's background work, another `set` or an offline
+    /// render hands it over; a newer one takes the place of one that waits, which the node then
+    /// never gets.
     ///
-    /// Returns the number to compare [`applied`](Self::applied) with. It allocates, so call it off
+    /// Returns the number to compare [`running`](Self::running) with. It allocates, so call it off
     /// the audio thread.
     ///
     /// # What the old file still hears
@@ -636,6 +640,8 @@ impl<F: Float> SfzHandle<F> {
     ///
     /// ```
     /// use std::sync::Arc;
+    /// use tutti_graph_node::tutti_rt_notify::Notifiers;
+    /// use tutti_graph_node::{BackgroundWork, Node, WorkContext};
     /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
     /// # use tutti_units::{Frame, Samples};
@@ -659,78 +665,63 @@ impl<F: Float> SfzHandle<F> {
     /// let first = load("<region> sample=*sine")?;
     /// let (mut node, mut handle) = SfzNode::new(first.clone(), SfzConfig::default());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
+    /// // A graph runs the node's work on your threads. Here it is stepped by hand.
+    /// let mut work = node.take_work().ok_or("a node rendered live has work")?;
+    /// # let (notifiers, _tick) = Notifiers::new();
+    /// # let (notifier, _listener) = notifiers.notifier();
+    /// # let mut cx = WorkContext::new(Frame::ZERO, &notifier);
     ///
     /// let generation = handle.set(load("<region> sample=*saw")?);
-    /// assert!(!handle.applied().has_reached(generation)); // the node has not run yet
+    /// assert!(!handle.running().generation.has_reached(generation)); // the node has not run yet
     /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
     /// rig.run(Samples::new(64), start)?;
-    /// assert!(handle.applied().has_reached(generation));
+    /// assert!(handle.running().generation.has_reached(generation));
     ///
-    /// // No note sounds the first instrument, so it comes back.
-    /// let gone = handle.collect();
-    /// assert!(gone.iter().any(|old| Arc::ptr_eq(old, &first)));
+    /// // No note sounds the first instrument, so the work lets it go.
+    /// work.step(&mut cx)?;
+    /// rig.run(Samples::new(64), start)?;
+    /// work.step(&mut cx)?;
+    /// assert_eq!(Arc::strong_count(&first), 1);
     /// # Ok(())
     /// # }
     /// ```
     pub fn set(&mut self, loaded: Arc<LoadedSfz<F>>) -> Generation {
         let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.set);
-        // The feeder has the instrument before a voice can read it.
-        self.stream.add(&loaded);
         self.loaded = loaded;
-        self.versions.push(Arc::clone(&version));
+        self.version = Arc::clone(&version);
         self.replacer.set(version)
     }
 
-    /// Returns the number of the last instrument that new notes sound.
+    /// Returns the number of the last instrument the node has taken for its new notes, and the first
+    /// frame it did.
     ///
-    /// One is applied once this [has reached](Generation::has_reached) what its [`set`](Self::set)
-    /// returned. One that a newer `set` replaced counts as applied with the newer one. See
-    /// [`set`](Self::set) for an example.
+    /// A instrument is running once [`running().generation`](Running::generation)
+    /// [has reached](Generation::has_reached) what its [`set`](Self::set) returned, from
+    /// [`since`](Running::since): the first frame of the first block that ran with it. No instrument
+    /// is running before a block has, also one the node was prepared with. One that a newer `set`
+    /// replaced counts with the newer one. See [`set`](Self::set) for an example.
     #[must_use]
-    pub fn applied(&self) -> Generation {
-        self.replacer.running().generation
+    pub fn running(&self) -> Running {
+        self.replacer.running()
     }
 
-    /// Hands a waiting instrument to the node, and returns the instruments it is done with.
+    /// Has the node's work open again the recordings that failed to read.
     ///
-    /// The waiting one is handed over if the node has run since the last set. An instrument is done
-    /// with once no voice sounds it, or once a newer one replaced it while it waited. One may stay
-    /// alive until the next `Graph::reclaim`.
-    ///
-    /// Call it regularly, where your program calls `Graph::reclaim`: without it a waiting
-    /// instrument is never played and one done with stays in memory. It allocates and frees, so
-    /// call it off the audio thread. See [`set`](Self::set) for an example.
-    pub fn collect(&mut self) -> Vec<Arc<LoadedSfz<F>>> {
-        // The work tells nobody, needs no frame and does not fail.
-        let (notifier, _) = Notifiers::new().0.notifier();
-        let mut cx = WorkContext::new(Frame::ZERO, &notifier);
-        let _ = self.work.step(&mut cx);
-        let kept = self.work.kept();
-        let (still, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.versions)
-            .into_iter()
-            .partition(|version| kept.iter().any(|kept| Arc::ptr_eq(kept, version)));
-        self.versions = still;
-        if !gone.is_empty() {
-            self.stream
-                .keep(self.versions.iter().map(|version| &version.loaded));
-        }
-        gone.iter()
-            .map(|version| Arc::clone(&version.loaded))
-            .collect()
+    /// The graph reports each failure once, as a [`WorkError`](tutti_graph_node::WorkError) with
+    /// the recording's path, and the work opens it no more until this is called. A recording
+    /// whose source panicked stays failed. An offline render reads for itself and takes no retry.
+    pub fn retry(&self) {
+        self.stream.retry();
     }
 
-    /// Returns the feeder of the node's streamed instruments on the first call, and `None` after.
+    /// Returns the bytes of the page buffers the node's work has alive for streamed recordings,
+    /// as of its last step.
     ///
-    /// A *streamed* instrument is one loaded with [`LoadSfz::streamed`](crate::LoadSfz::streamed).
-    /// The feeder follows what [`set`](Self::set) sets. With no streamed instrument it has nothing
-    /// to read.
-    ///
-    /// An offline render needs none: a node prepared
-    /// [`Offline`](tutti_graph_node::RenderMode::Offline) reads for itself as it renders.
-    ///
-    /// See [Streaming from disk](crate#streaming-from-disk) for an example.
-    pub fn feeder(&mut self) -> Option<SfzFeeder> {
-        self.stream.feeder.take()
+    /// This is beside what the banks keep in memory
+    /// ([`Bank::resident_bytes`](tutti_sfz::Bank::resident_bytes)).
+    #[must_use]
+    pub fn page_bytes(&self) -> usize {
+        self.stream.page_bytes()
     }
 
     /// Returns another node with what this handle has set now, for a render of its own.
@@ -741,7 +732,7 @@ impl<F: Float> SfzHandle<F> {
     /// It copies the instrument set last, the config, the level and the instrument's own
     /// controllers. It has heard no message, and a later call on either handle does not reach the
     /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); its handle
-    /// has a feeder of its own.
+    /// has background work of its own.
     ///
     /// # Examples
     ///
@@ -843,7 +834,8 @@ impl<F: Float> SfzHandle<F> {
         value: Normalized,
     ) -> Result<(), ControllerError> {
         self.cell(number)?;
-        for version in &self.versions {
+        // Every instrument a voice may still sound, and the one that waits.
+        for version in self.work.kept() {
             if let Some(cell) = version.cell(number) {
                 cell.store(value);
             }
@@ -871,9 +863,8 @@ impl<F: Float> SfzHandle<F> {
 
     /// The cell of `number` in the instrument set last.
     fn cell(&self, number: SourceNumber) -> Result<&Param<Normalized>, ControllerError> {
-        self.versions
-            .last()
-            .and_then(|version| version.cell(number))
+        self.version
+            .cell(number)
             .ok_or(ControllerError::Unknown(number))
     }
 
@@ -917,7 +908,17 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             .map_err(|e| PrepareError::Failed(Box::new(e)))?;
         // An offline render reads for itself, and may block and allocate to.
         let offline = cx.config().mode() == RenderMode::Offline;
-        let paging = self.stream.paging(offline, voices.get())?;
+        // The feeder takes the instruments from the replacer itself.
+        let (feeder, pages) = VoiceFeeder::new(SfzSource::new(self.source.work()), voices.get());
+        let (reader, work) = if offline {
+            (Reader::Offline(Box::new(feeder)), None)
+        } else {
+            let replacer = self.source.work();
+            let work = VoiceReadingWork::new(replacer, feeder, &self.stream, cx.notifier().clone());
+            let work: Box<dyn BackgroundWork> = Box::new(work);
+            (Reader::BackgroundWork(cx.notifier().clone()), Some(work))
+        };
+        let paging = Paging::new(pages, reader);
         let processor = SfzProcessor::new(Parts {
             places,
             config: self.config,
@@ -933,6 +934,12 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             paging,
         })
         .ok_or_else(|| PrepareError::Failed(Box::new(ReaderInUse)))?;
+        // Only once nothing can fail: a refused node has no processor for a work to read for.
+        self.work = work;
         Ok(ports.finish(processor))
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        self.work.take()
     }
 }

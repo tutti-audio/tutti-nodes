@@ -18,7 +18,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::song::{self, Song};
 use tutti_nodes_convolution::{
-    Convolver, ImpulseResponse, MatrixConvolver, MatrixImpulseResponse, Partitioning, Swap,
+    Convolver, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
 };
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, SyncedSweep, Vibrato};
@@ -43,9 +43,8 @@ use tutti_nodes_modulation::{
 };
 use tutti_nodes_modulator::{AutoPan, FrequencyShifter, LfoWave, RingModulator, Tremolo};
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepTable, MinBlepWave,
-    Noise, NoiseColour, Oscillator, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable,
-    WavetableOscillator,
+    Chaos, ChaosSystem, LogisticRate, MinBlepTable, MinBlepWave, Noise, NoiseColour, Oscillator,
+    OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
 };
 use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, Vowel};
 #[cfg(feature = "fft")]
@@ -121,7 +120,7 @@ fn convolvers() {
             )
             .expect("a response");
             plain(
-                MatrixConvolver::new(stereo(), stereo(), response, Swap::default())
+                Convolver::from_matrix(stereo(), stereo(), response, Swap::default())
                     .expect("a convolver")
                     .0,
             )
@@ -446,7 +445,7 @@ fn oscillators() {
             let table =
                 Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
             let (node, controls) =
-                MinBlepOscillator::<f32>::new(MinBlepWave::Saw, table, pitch, half);
+                Oscillator::<f32>::with_min_blep(MinBlepWave::Saw, table, pitch, half);
             stopped(node, move || controls.amplitude.store(off))
         }),
         case("noise", &[], move || {
@@ -469,8 +468,13 @@ fn oscillators() {
         case("minblep synced", &[], move || {
             let table =
                 Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
-            let (node, controls) =
-                MinBlepSynced::<f32>::new(MinBlepWave::Saw, table, pitch, Hz::new(990.0), half);
+            let (node, controls) = SyncedOscillator::<f32>::with_min_blep(
+                MinBlepWave::Saw,
+                table,
+                pitch,
+                Hz::new(990.0),
+                half,
+            );
             stopped(node, move || controls.amplitude.store(off))
         }),
         case("wavetable", &[], move || {

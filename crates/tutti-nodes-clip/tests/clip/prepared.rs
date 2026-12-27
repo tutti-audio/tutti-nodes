@@ -1,13 +1,14 @@
 //! Locate, then roll, for a streamed clip: what it reports prepared, and what it plays then. A
 //! [`Machine`] makes the transports. At 120 BPM a beat is 24 000 frames.
 
-use crate::rig::*;
-use crate::starved::{on_time, run, whole};
+use crate::clip_test_setup::*;
+use crate::drive::ClipValue;
+use crate::not_loaded::{on_time, run, whole};
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
+use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipValue, StreamCapacity};
 use tutti_timeline::{At, Command, Locates, Machine};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -16,7 +17,7 @@ fn at_the_head(capacity: StreamCapacity) -> (Streaming, Machine) {
     let machine = Machine::new(stopped(0.0));
     let source = MemorySource::new(ramps(LONG, 1));
     let transport = machine.transport().clone();
-    let mut streamed = streaming_with(ChannelMap::MONO, source, capacity, transport);
+    let streamed = streaming_with(ChannelMap::MONO, source, capacity, transport);
     streamed.handle.set(whole(LONG)).unwrap();
     (streamed, machine)
 }
@@ -149,7 +150,7 @@ fn a_set_while_stopped_prepares_a_streamed_clip_again() {
 }
 
 /// Rolling, a seek to where nothing is loaded is not prepared until the pages have arrived, and
-/// a clip with no value, or that sounds nowhere near, is prepared with no page.
+/// a clip that sounds nowhere near is prepared with no page.
 #[test]
 fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
     let (mut streamed, mut machine) = at_the_head(short_sighted());
@@ -174,8 +175,10 @@ fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
     let transport = stopped(0.0);
     let mut empty = streaming_with(ChannelMap::MONO, source, short_sighted(), transport);
     let mut out = Rendering::over(&mut empty.node);
+    load(&mut empty.feeder);
     out.block(64);
-    assert!(empty.handle.prepared().is_some(), "no value");
+    assert!(empty.handle.prepared().is_some(), "nowhere near");
+    assert_eq!(empty.feeder.buffers(), 0);
     let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
     empty
         .handle

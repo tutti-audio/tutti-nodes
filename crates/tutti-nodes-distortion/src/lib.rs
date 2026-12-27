@@ -10,7 +10,7 @@
 //! the distortion, flattens the top of the wave:
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_distortion::tutti_units::{Amplitude, Drive, Hz};
 //! use tutti_nodes_distortion::{Curve, Waveshape, Waveshaper};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -23,13 +23,12 @@
 //!
 //! // Add the two nodes and a speaker, each under a key you choose, and wire them in a row.
 //! let (tone_key, shaper_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(shaper_key, shaper)?;
-//! let [signal, _drive] = ports.audio_inputs().indices()?;
-//! let [shaper_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(shaper_key, signal)))?;
-//! graph.connect(Wire::audio(Port::new(shaper_key, shaper_out), speaker))?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(shaper_key, shaper)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(tone_key, shaper_key)?;
+//! graph.connect_audio(shaper_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 10 ms. Return the loudest sample, and the average size.

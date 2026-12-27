@@ -9,8 +9,8 @@ use tutti_nodes_contract::{
     process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
 };
 use tutti_nodes_oscillator::{
-    Chaos, ChaosSystem, LogisticRate, MinBlepOscillator, MinBlepSynced, MinBlepWave, Noise,
-    NoiseColour, OscillatorWave, PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
+    Chaos, ChaosSystem, LogisticRate, MinBlepWave, Noise, NoiseColour, Oscillator, OscillatorWave,
+    PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
 };
 use tutti_units::{Amplitude, Hz, Normalized};
 
@@ -91,8 +91,13 @@ fn moving_synced<F: Float>(minblep: bool) -> Instance<F> {
     let amplitude = Amplitude::new(0.5).unwrap();
     let (master, slave) = (Hz::new(220.0), Hz::new(550.0));
     let (node, controls) = if minblep {
-        let (node, controls) =
-            MinBlepSynced::<F>::new(MinBlepWave::Saw, table(), master, slave, amplitude);
+        let (node, controls) = SyncedOscillator::<F>::with_min_blep(
+            MinBlepWave::Saw,
+            table(),
+            master,
+            slave,
+            amplitude,
+        );
         (Instance::new(node), controls)
     } else {
         let (node, controls) =
@@ -203,7 +208,7 @@ fn an_oscillator_starts_its_phase_at_its_first_call() {
 fn a_minblep_oscillator_starts_its_phase_at_its_first_call() {
     first_call_equals_silence_before(
         || {
-            let (node, _) = MinBlepOscillator::<f64>::new(
+            let (node, _) = Oscillator::<f64>::with_min_blep(
                 MinBlepWave::Saw,
                 table(),
                 Hz::new(440.0),

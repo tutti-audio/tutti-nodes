@@ -4,7 +4,7 @@
 use crate::support::{RATE, Rig, mono, ramp};
 use tutti_buffers::{ChannelCount, ChannelMap, Interleaved, Planes, PlanesBuf};
 use tutti_nodes_inlet::{Inlet, PushError, WidthMismatch};
-use tutti_units::{Losses, Samples};
+use tutti_units::Samples;
 
 #[test]
 fn the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written() {
@@ -27,7 +27,7 @@ fn the_plain_inlet_passes_frames_bit_for_bit_in_the_order_written() {
     let right: Vec<f32> = (0..300).map(|n| -(n as f32) - 0.5).collect();
     assert_eq!(played[0], left);
     assert_eq!(played[1], right);
-    assert_eq!(writer.losses(), Losses::ZERO);
+    assert_eq!(writer.losses(), Samples::ZERO);
 }
 
 #[test]
@@ -50,9 +50,9 @@ fn an_empty_ring_plays_silence_and_counts_every_missing_frame() {
     for plane in rig.block(64) {
         assert_eq!(plane, [0.0; 64]);
     }
-    assert_eq!(writer.losses(), Losses::lost(64));
+    assert_eq!(writer.losses(), Samples::new(64));
     rig.block(17);
-    assert_eq!(writer.losses(), Losses::lost(81));
+    assert_eq!(writer.losses(), Samples::new(81));
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn a_short_ring_plays_what_it_has_then_silence_and_counts_exactly_the_rest() {
     let out = rig.block(64);
     assert_eq!(out[0][..40], ramp::<f32>(1, 40)[..]);
     assert_eq!(out[0][40..], [0.0; 24]);
-    assert_eq!(writer.losses(), Losses::lost(24));
+    assert_eq!(writer.losses(), Samples::new(24));
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing() {
     let message = writer.push(mono(&wrong)).unwrap_err().to_string();
     assert!(message.contains('2') && message.contains('1'), "{message}");
     assert_eq!(writer.remaining_capacity(), Samples::new(16));
-    assert_eq!(writer.losses(), Losses::ZERO);
+    assert_eq!(writer.losses(), Samples::ZERO);
 
     writer
         .push(Interleaved::new(&[1.0, -1.0, 2.0, -2.0], ChannelCount::STEREO).unwrap())
@@ -124,7 +124,7 @@ fn a_push_of_the_wrong_width_is_refused_by_name_and_changes_nothing() {
     let out = rig.block(2);
     assert_eq!(out[0], [1.0, 2.0]);
     assert_eq!(out[1], [-1.0, -2.0]);
-    assert_eq!(writer.losses(), Losses::ZERO);
+    assert_eq!(writer.losses(), Samples::ZERO);
 }
 
 /// The accepted count is the frames of every push that wrote, of both views, whatever the width; a

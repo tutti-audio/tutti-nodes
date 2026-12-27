@@ -46,8 +46,6 @@ tutti-dsp-interpolation.workspace = true
 # `ModulatedDelay` and `Sweep`: the swept delay; `Vibrato`: the vibrato; `Phaser` and its layout: the chain of swept all-passes.
 tutti-dsp-time-varying-delay.workspace = true
 serde = { workspace = true, optional = true }
-# `FeedbackDelayError`.
-thiserror.workspace = true
 
 [dev-dependencies]
 # The publisher of a transport the tests publish on purpose.

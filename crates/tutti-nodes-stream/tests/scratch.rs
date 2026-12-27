@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::num::NonZeroUsize;
 
 use tutti_buffers::AudioBuf;
-use tutti_nodes_stream::{Feeder, Filled, MemorySource, Wanted};
+use tutti_nodes_stream::{Feeder, FillProgress, LoadRequest, MemorySource};
 use tutti_units::{SampleRate, Samples};
 
 thread_local! {
@@ -61,15 +61,15 @@ fn the_read_page_is_made_at_the_first_load() {
     let mut load = || {
         allocated(|| {
             feeder
-                .fill(&mut Wanted::new(&spans), &mut [])
+                .fill(&mut LoadRequest::new(&spans), &mut [])
                 .expect("a load")
         })
     };
     let (filled, first) = load();
-    assert_eq!(filled, Filled::More);
+    assert_eq!(filled, FillProgress::PageSent);
     assert!(first >= 2 * PAGE_BYTES, "{first} bytes at the first load");
     let (filled, second) = load();
-    assert_eq!(filled, Filled::More);
+    assert_eq!(filled, FillProgress::PageSent);
     assert!(
         (PAGE_BYTES..2 * PAGE_BYTES).contains(&second),
         "{second} bytes at the second load"

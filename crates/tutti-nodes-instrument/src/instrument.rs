@@ -9,8 +9,8 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_general_midi::master;
 use tutti_graph_node::{
-    AudioOutput, Declaration, EventInput, EventOutput, FixedRate, Io, Node, PrepareContext,
-    PrepareError, Processor, RelativeRate,
+    AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
+    PrepareContext, PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
 use tutti_nodes_cut::CutFade;
@@ -476,8 +476,8 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         });
         store_tuning(&mut table, self.tuning);
         let allocator = table.allocator();
-        let heard_as = every_channel(|channel| allocator.acting_channel(channel));
-        let sounding = every_channel(|channel| Modulation::from_channel(allocator, channel));
+        let acting_settings = every_channel(|channel| allocator.acting_channel(channel));
+        let modulations = every_channel(|channel| Modulation::from_channel(allocator, channel));
         let span = block.max(CUT_FADE.get());
         let patch = self.patch.reader(cx, self.rules.polyphony)?;
         let core = Core {
@@ -491,13 +491,13 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             table,
             tuning: self.tuning,
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
-            heard_as,
-            sounding,
-            stale: [false; CHANNELS],
+            acting_settings,
+            modulations,
+            stale_channels: [false; CHANNELS],
             fade: CutFade::new(CUT_FADE),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
             settings,
-            setting: [F::ZERO; EFFECT_OUTPUTS],
+            effect_settings: [F::ZERO; EFFECT_OUTPUTS],
             controls: core::array::from_fn(|_| vec![F::ZERO; block]),
             reply,
             replies: ArrayVec::new(),
@@ -509,6 +509,10 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             float: PhantomData,
         };
         Ok(ports.finish(InstrumentProcessor { patch, core }))
+    }
+
+    fn take_work(&mut self) -> Option<Box<dyn BackgroundWork>> {
+        self.patch.take_work()
     }
 }
 
@@ -534,11 +538,11 @@ struct Core<F, V: InstrumentVoice> {
     note: [Vec<F>; PLANES],
     /// Each channel's settings as they acted when it was last read, which its notes and fades
     /// render with.
-    heard_as: [ChannelSettings; CHANNELS],
+    acting_settings: [ChannelSettings; CHANNELS],
     /// What each channel does to its notes, as of the last message.
-    sounding: [Modulation; CHANNELS],
-    /// The channels whose `heard_as` is behind the allocator.
-    stale: [bool; CHANNELS],
+    modulations: [Modulation; CHANNELS],
+    /// The channels whose `acting_settings` is behind the allocator.
+    stale_channels: [bool; CHANNELS],
     /// The notes silenced at once, still fading out.
     fade: CutFade<F, PLANES>,
     /// The voices summed on each plane of the outputs, before the level.
@@ -546,7 +550,7 @@ struct Core<F, V: InstrumentVoice> {
     /// The control outputs of the effect settings.
     settings: [AudioOutput; EFFECT_OUTPUTS],
     /// What each gives from the frame reached.
-    setting: [F; EFFECT_OUTPUTS],
+    effect_settings: [F; EFFECT_OUTPUTS],
     /// The block of each.
     controls: [Vec<F>; EFFECT_OUTPUTS],
     reply: EventOutput,
@@ -567,10 +571,11 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
     /// effects have, and reads what its notes render with from each channel a message changed.
     fn retarget(&mut self) {
         let allocator = self.table.allocator();
-        self.setting = effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
+        self.effect_settings =
+            effects::outputs(allocator.reverb(), allocator.chorus()).map(F::from_design);
         for channel in MidiChannel::all() {
-            if core::mem::take(&mut self.stale[channel.index()]) {
-                self.heard_as[channel.index()] = allocator.acting_channel(channel);
+            if core::mem::take(&mut self.stale_channels[channel.index()]) {
+                self.acting_settings[channel.index()] = allocator.acting_channel(channel);
             }
         }
         self.table.retain(|played, allocator| {
@@ -612,8 +617,8 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             self.table.turn_voices_off(context);
             refresh(
                 self.table.allocator(),
-                &mut self.sounding,
-                &mut self.stale,
+                &mut self.modulations,
+                &mut self.stale_channels,
                 false,
             );
         }
@@ -623,18 +628,26 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 let Self {
                     table,
                     note,
-                    heard_as,
-                    sounding,
+                    acting_settings,
+                    modulations,
                     fade,
                     ..
                 } = self;
                 let reply = table.apply_universal_silencing(addressed, context, |played| {
-                    fade_out(fade, note, sounding, heard_as, played, context, feed);
+                    fade_out(
+                        fade,
+                        note,
+                        modulations,
+                        acting_settings,
+                        played,
+                        context,
+                        feed,
+                    );
                 });
                 refresh(
                     self.table.allocator(),
-                    &mut self.sounding,
-                    &mut self.stale,
+                    &mut self.modulations,
+                    &mut self.stale_channels,
                     false,
                 );
                 return reply;
@@ -645,8 +658,8 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 self.fade.clear();
                 refresh(
                     self.table.allocator(),
-                    &mut self.sounding,
-                    &mut self.stale,
+                    &mut self.modulations,
+                    &mut self.stale_channels,
                     true,
                 );
                 return None;
@@ -657,8 +670,8 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                 let Some(message) = self.table.translate(channel, message) else {
                     refresh(
                         self.table.allocator(),
-                        &mut self.sounding,
-                        &mut self.stale,
+                        &mut self.modulations,
+                        &mut self.stale_channels,
                         false,
                     );
                     return None;
@@ -671,18 +684,26 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         let Self {
             table,
             note,
-            heard_as,
-            sounding,
+            acting_settings,
+            modulations,
             fade,
             ..
         } = self;
         table.receive_silencing(channel, message, patch, context, |played| {
-            fade_out(fade, note, sounding, heard_as, played, context, feed);
+            fade_out(
+                fade,
+                note,
+                modulations,
+                acting_settings,
+                played,
+                context,
+                feed,
+            );
         });
         refresh(
             self.table.allocator(),
-            &mut self.sounding,
-            &mut self.stale,
+            &mut self.modulations,
+            &mut self.stale_channels,
             false,
         );
         None
@@ -710,8 +731,8 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
                     self.table.turn_voices_off(context);
                     refresh(
                         self.table.allocator(),
-                        &mut self.sounding,
-                        &mut self.stale,
+                        &mut self.modulations,
+                        &mut self.stale_channels,
                         false,
                     );
                 }
@@ -729,11 +750,11 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         context: &V::Context,
         feed: &mut dyn VoiceFeed<V>,
     ) {
-        let length = feed.piece().map_or(usize::MAX, NonZeroUsize::get);
+        let length = feed.max_frames().map_or(usize::MAX, NonZeroUsize::get);
         let mut from = span.start;
         loop {
             let to = span.end.min(from.saturating_add(length));
-            feed.before(&mut self.table.voices_mut().map(|played| &mut played.voice));
+            feed.before_render(&mut self.table.voices_mut().map(|played| &mut played.voice));
             self.render_piece(from..to, context, feed);
             from = to;
             if from >= span.end {
@@ -755,14 +776,14 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             note,
             mix,
             fade,
-            setting,
+            effect_settings,
             controls,
             missing,
-            sounding,
-            heard_as,
+            modulations,
+            acting_settings,
             ..
         } = self;
-        for (control, &value) in controls.iter_mut().zip(setting.iter()) {
+        for (control, &value) in controls.iter_mut().zip(effect_settings.iter()) {
             control[span.clone()].fill(value);
         }
         let mut mix = mix.each_mut().map(|plane| &mut plane[span.clone()]);
@@ -772,8 +793,8 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         table.retain(|played, allocator| {
             played.heard |= frames > 0;
             let channel = VoiceChannel::new(
-                sounding[played.channel.index()],
-                &heard_as[played.channel.index()],
+                modulations[played.channel.index()],
+                &acting_settings[played.channel.index()],
                 allocator,
                 played.channel,
                 played.key,
@@ -810,11 +831,11 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
 }
 
 /// Reads again what each channel that the allocator's last call changed does to its notes, or
-/// every channel for `all`, and marks it in `stale` for the next retarget.
+/// every channel for `all`, and marks it in `stale_channels` for the next retarget.
 fn refresh(
     allocator: &VoiceAllocator,
-    sounding: &mut [Modulation; CHANNELS],
-    stale: &mut [bool; CHANNELS],
+    modulations: &mut [Modulation; CHANNELS],
+    stale_channels: &mut [bool; CHANNELS],
     all: bool,
 ) {
     let changes = allocator.changes();
@@ -828,8 +849,8 @@ fn refresh(
             || universal.routes.contains(channel)
             || changes.reset.contains(channel)
         {
-            sounding[channel.index()] = Modulation::from_channel(allocator, channel);
-            stale[channel.index()] = true;
+            modulations[channel.index()] = Modulation::from_channel(allocator, channel);
+            stale_channels[channel.index()] = true;
         }
     }
 }
@@ -871,7 +892,7 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
         chorus_left,
         chorus_right,
     ] = planes.each_mut().map(|plane| &mut **plane);
-    feed.around(voice, &mut |voice| {
+    feed.render_voice(voice, &mut |voice| {
         voice.render(
             channel,
             context,
@@ -890,8 +911,8 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
 fn fade_out<F: Float, V: InstrumentVoice>(
     fade: &mut CutFade<F, PLANES>,
     note: &mut [Vec<F>; PLANES],
-    sounding: &[Modulation; CHANNELS],
-    heard_as: &[ChannelSettings; CHANNELS],
+    modulations: &[Modulation; CHANNELS],
+    acting_settings: &[ChannelSettings; CHANNELS],
     played: &mut Played<V>,
     context: &V::Context,
     feed: &mut dyn VoiceFeed<V>,
@@ -901,8 +922,8 @@ fn fade_out<F: Float, V: InstrumentVoice>(
     }
     let index = played.channel.index();
     let channel = VoiceChannel {
-        modulation: sounding[index],
-        controllers: &heard_as[index],
+        modulation: modulations[index],
+        controllers: &acting_settings[index],
         key_controls: played.key_controls,
         key_pan: played.key_pan,
     };
@@ -919,7 +940,10 @@ impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
 {
     fn process(&mut self, io: &mut Io<'_, '_, F>) {
         let Self { patch, core } = self;
-        patch.read(|patch, context, feed| core.process(io, patch, context, feed));
+        let first = io.output_frame();
+        patch.read(first, |patch, context, feed| {
+            core.process(io, patch, context, feed);
+        });
         patch.report(core.table.iter().map(|played| &played.voice));
     }
 
@@ -1031,7 +1055,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             && !self.glide.is_moving()
         {
             // A setting moves only at an event, so it stands at what the last one left.
-            for (&output, &value) in self.settings.iter().zip(&self.setting) {
+            for (&output, &value) in self.settings.iter().zip(&self.effect_settings) {
                 if value != F::ZERO {
                     io.rest_audio(output, 0, value);
                 }

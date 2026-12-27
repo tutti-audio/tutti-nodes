@@ -66,14 +66,14 @@
 //! let (base_key, extra_key) = (NodeKey::new(1), NodeKey::new(2));
 //! let ports = graph.add(base_key, Level(base.clone()))?;
 //! let [control] = ports.audio_inputs().indices()?;
-//! let [base_out] = ports.audio_outputs().indices()?;
 //! let [extra_out] = graph.add(extra_key, Level(extra))?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
 //!
 //! // The second node turns the first one's knob. Its own control input has no wire.
 //! let wire = Wire::audio(Port::new(extra_key, extra_out), Port::new(base_key, control));
 //! graph.connect(wire)?;
-//! graph.connect(Wire::audio(Port::new(base_key, base_out), speaker))?;
+//! graph.connect_audio(base_key, speaker)?;
 //! graph.commit()?;
 //!
 //! let mut play = || {

@@ -15,28 +15,26 @@
 //! - **A far seek** while rolling adds the clips there first, then stops, seeks, waits with a
 //!   [`Locate`] for them to be prepared, and rolls.
 //! - **A clip that fades** is left in the graph until its fade has rendered: the app waits
-//!   [`CLIP_FADE`] frames past the last output frame it wanted the clip at, and the removal lands
+//!   [`CLIP_FADE`] frames past the last output frame it played the clip at, and the removal lands
 //!   in a block after that. One that landed sooner would ramp what is left of the fade to silence
 //!   over its block.
 //!
-//! An app with a device runs the feeders on a thread of their own, and `manage` on the thread that
-//! owns the graph. Offline, one loop does both between blocks: it fills every feeder until it has
-//! nothing left to read, which is what makes a render the same every time.
+//! The graph here renders offline, where each clip reads for itself inside its block, which is
+//! what makes a render the same every time. An app with a device renders in real time, serves the
+//! graph's [`WorkQueue`](tutti_graph::WorkQueue) on threads of its own for the reading, and runs
+//! `manage` on the thread that owns the graph.
 //!
 //! `cargo run --release -p tutti-nodes-clip --example many_clips`
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::error::Error;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, MaxBlock};
-use tutti_dsp_sample::SampleLayout;
-use tutti_graph::{Generation, Graph, NodeKey, Port, Renderer, Wire};
-use tutti_graph_node::{AudioInput, RenderConfig};
+use tutti_graph::{Generation, Graph, NodeKey, Renderer};
+use tutti_graph_node::RenderMode;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{
-    CLIP_FADE, ClipFeeder, ClipValue, Filled, StreamCapacity, StreamedClip, StreamedClipHandle,
-    TransportPublisher,
-};
+use tutti_nodes_clip::{CLIP_FADE, Clip, ClipConfig, ClipControls, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, LoopRegion, StopMode, Transport};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, SampleRate, Samples};
@@ -54,7 +52,7 @@ const CLIPS: usize = 3_000;
 const LENGTH: usize = 4_096;
 const APART: usize = 480;
 
-/// A clip is in the graph from this long before it sounds, at the latest: the feeder's lookahead,
+/// A clip is in the graph from this long before it sounds, at the latest: its lookahead,
 /// one second in the default capacity, and half a second for the commit that brings it in.
 const LEAD: usize = 3 * RATE / 2;
 /// The clips that come within this much more are added by the same commit, so that one commit
@@ -84,10 +82,9 @@ fn song() -> Vec<Item> {
 
 /// A clip that is in the graph.
 struct Live {
-    handle: StreamedClipHandle<f32>,
-    feeder: ClipFeeder<f32, MemorySource>,
-    /// The output frame after the last one it was wanted at.
-    wanted_until: usize,
+    controls: ClipControls,
+    /// The output frame after the last one it was played at.
+    played_until: usize,
 }
 
 /// What the app was asked to do that waits for its clips.
@@ -111,11 +108,11 @@ fn frame_of(beat: Beat) -> usize {
 
 struct App {
     clips: Vec<Item>,
-    /// The audio every clip plays, standing for a decoder over a file.
-    audio: Arc<AudioBuf<f32>>,
+    /// The sound every clip plays, standing for a file, which each clip opens for itself.
+    sound: ClipSound,
     graph: Graph<f32>,
     renderer: Renderer<f32>,
-    speaker: Port<AudioInput>,
+    speaker: NodeKey,
     transport: TransportPublisher,
     /// Each command sent, with the frame it was sent at.
     commands: Vec<(usize, Command)>,
@@ -127,7 +124,7 @@ struct App {
     /// Whether the graph has edits no commit has taken.
     edited: bool,
     intent: Option<Intent>,
-    /// The frames the clips taken out of the graph had left silent for want of pages.
+    /// The frames the clips taken out of the graph had left silent because pages were not loaded.
     lost: u64,
 }
 
@@ -135,9 +132,11 @@ impl App {
     fn new(clips: Vec<Item>) -> Result<Self, Box<dyn Error>> {
         let parts = Graph::<f32>::builder()
             .max_block(MaxBlock::new(Samples::new(BLOCK)).ok_or("a block")?)
+            .mode(RenderMode::Offline)
             .build()?;
         let mut graph = parts.graph;
-        let speaker = graph.add_output(NodeKey::new(u64::MAX), ChannelMap::MONO)?;
+        let speaker = NodeKey::new(u64::MAX);
+        graph.add_output(speaker, ChannelMap::MONO)?;
         let transport = Transport::new(
             TempoMap::constant(Bpm::new(120.0).ok_or("a tempo")?),
             Default::default(),
@@ -145,9 +144,13 @@ impl App {
             Samples::new(BLOCK),
         );
         let audio: Vec<f32> = (0..LENGTH).map(|n| (n as f32 * 0.03).sin()).collect();
+        let audio = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &audio));
+        let sound = ClipSound::streamed(move || {
+            Ok::<_, Infallible>(MemorySource::new(Arc::clone(&audio)))
+        })?;
         Ok(Self {
             clips,
-            audio: Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &audio)),
+            sound,
             graph,
             renderer: parts.renderer,
             speaker,
@@ -178,9 +181,13 @@ impl App {
     /// The stretches of the song playback can reach from here within `ahead` frames: around the
     /// playhead, and from every place it can jump to.
     fn places(&self, behind: usize, ahead: usize) -> Vec<(usize, usize)> {
-        // A command given for the next block waits for it, so take the song as it is there.
-        let transport = self.transport.transport().at(Frame::new(self.now as u64));
-        let playhead = frame_of(transport.position_at(Frame::new(self.now as u64)).beat);
+        let transport = self.transport.transport();
+        // What plays from here on, one span for each change that waits: a command due on this
+        // frame is in the first.
+        let mut spans = transport.spans(Frame::new(self.now as u64)..Frame::new(u64::MAX));
+        let playhead = spans.next().map_or(0, |(span, transport)| {
+            frame_of(transport.position_at(span.start).beat)
+        });
         let mut places = vec![(playhead.saturating_sub(behind), playhead + ahead)];
         let mut jump_to = |frame: usize| places.push((frame, frame + ahead));
         // A wrap cannot wait, so the start of an armed loop is always kept.
@@ -188,8 +195,7 @@ impl App {
             jump_to(frame_of(region.get().start));
         }
         // So are the places its queued changes take it to.
-        let queued = transport.spans(Frame::new(self.now as u64)..Frame::new(u64::MAX));
-        for (span, transport) in queued.skip(1) {
+        for (span, transport) in spans {
             jump_to(frame_of(transport.position_at(span.start).beat));
         }
         match self.intent {
@@ -220,29 +226,18 @@ impl App {
 
     fn add(&mut self, index: usize) -> Result<Live, Box<dyn Error>> {
         let item = self.clips[index];
-        let (node, mut handle, feeder) = StreamedClip::<f32>::new(
-            &RenderConfig::default(),
-            ChannelMap::MONO,
-            &self.transport,
-            MemorySource::new(Arc::clone(&self.audio)),
-            StreamCapacity::default(),
-        )?;
-        let layout = SampleLayout::new(Samples::new(LENGTH))?;
-        let value = ClipValue::streamed(layout, beat(item.start))
+        let config = ClipConfig::new(self.sound.clone(), beat(item.start))
             .with_length(BeatDuration::new(item.length as f64 / FRAMES_A_BEAT))
             .with_gain(Gain::new(f64::from(item.gain)));
-        handle.set(value)?;
+        let (node, controls) = Clip::new(&self.transport, config)?;
         // The key is the clip's place in the list. Inputs are summed in the order of their
         // sources' keys, so which clips came in first does not show in the output.
         let key = NodeKey::new(index as u64);
-        let declaration = self.graph.add(key, node).map_err(|e| e.to_string())?;
-        let [out] = declaration.audio_outputs().indices()?;
-        self.graph
-            .connect(Wire::audio(Port::new(key, out), self.speaker))?;
+        self.graph.add(key, node).map_err(|e| e.to_string())?;
+        self.graph.connect_audio(key, self.speaker)?;
         Ok(Live {
-            handle,
-            feeder,
-            wanted_until: 0,
+            controls,
+            played_until: 0,
         })
     }
 
@@ -256,7 +251,7 @@ impl App {
         let taken = self.overlapping(&self.places(BEHIND, LEAD + SLACK));
         for index in &taken {
             if let Some(clip) = self.live.get_mut(index) {
-                clip.wanted_until = self.now + BLOCK;
+                clip.played_until = self.now + BLOCK;
             }
         }
         let due = needed.iter().any(|index| !self.live.contains_key(index));
@@ -264,27 +259,27 @@ impl App {
             for &index in &taken {
                 if !self.live.contains_key(&index) {
                     let mut clip = self.add(index)?;
-                    clip.wanted_until = self.now + BLOCK;
+                    clip.played_until = self.now + BLOCK;
                     self.live.insert(index, clip);
                     self.edited = true;
                 }
             }
-            // What is no longer wanted goes with the same commit, once `CLIP_FADE` frames have
-            // rendered past the last frame it was wanted at: a jump on that frame leaves it fading
+            // What is no longer played goes with the same commit, once `CLIP_FADE` frames have
+            // rendered past the last frame it was played at: a jump on that frame leaves it fading
             // that long. The removal then lands in the next block rendered.
             let gone: Vec<usize> = self
                 .live
                 .iter()
                 .filter(|(index, clip)| {
                     taken.binary_search(index).is_err()
-                        && self.now >= clip.wanted_until + CLIP_FADE.get()
+                        && self.now >= clip.played_until + CLIP_FADE.get()
                 })
                 .map(|(&index, _)| index)
                 .collect();
             for index in gone {
                 self.graph.remove(NodeKey::new(index as u64))?;
                 if let Some(clip) = self.live.remove(&index) {
-                    self.lost += clip.handle.readings.missing.get().lost;
+                    self.lost += clip.controls.losses().not_loaded.get() as u64;
                 }
             }
         }
@@ -323,8 +318,7 @@ impl App {
                     to: beat(to),
                     at: At::NextBlock,
                 })?;
-                self.advance();
-                // The seek waits for the next block, and is counted as it waits.
+                // The count with the seek that waits.
                 let count = self.transport.source().locates();
                 let now = Frame::new(self.now as u64);
                 // The bound is for a source that never delivers; these are all in memory.
@@ -343,19 +337,12 @@ impl App {
             return Ok(());
         };
         for (place, clip) in self.live.values().enumerate() {
-            locate.report(place, clip.handle.prepared())?;
+            let ready = clip.controls.is_ready();
+            locate.report(place, ready.then(|| self.transport.source().locates()))?;
         }
         if locate.poll(Frame::new(self.now as u64)).is_some() {
             self.intent = None;
             self.send(Command::Play { at: At::NextBlock })?;
-        }
-        Ok(())
-    }
-
-    /// Reads what every clip in the graph will need.
-    fn feed(&mut self) -> Result<(), Box<dyn Error>> {
-        for clip in self.live.values_mut() {
-            while matches!(clip.feeder.fill()?, Filled::Read { .. }) {}
         }
         Ok(())
     }
@@ -377,22 +364,22 @@ impl App {
         self.graph.reclaim();
     }
 
-    /// Whether every clip that starts within the feeder's lookahead, one second, of a place
+    /// Whether every clip that starts within a clip's lookahead, one second, of a place
     /// playback can be at is in the graph. A render offline cannot show a clip that came too late:
-    /// its feeder is given all the time it needs.
+    /// it reads all it needs as it goes.
     fn in_time(&self) -> bool {
         self.overlapping(&self.places(0, RATE))
             .iter()
             .all(|index| self.live.contains_key(index))
     }
 
-    /// The frames that clips left silent for want of pages.
+    /// The frames that clips left silent because pages were not loaded.
     fn missing(&self) -> u64 {
         self.lost
             + self
                 .live
                 .values()
-                .map(|clip| clip.handle.readings.missing.get().lost)
+                .map(|clip| clip.controls.losses().not_loaded.get() as u64)
                 .sum::<u64>()
     }
 }
@@ -469,7 +456,6 @@ fn render_near() -> Result<Rendered, Box<dyn Error>> {
         app.advance();
         app.manage()?;
         app.advance();
-        app.feed()?;
         app.roll()?;
         app.advance();
         most = most.max(app.live.len());
@@ -510,7 +496,6 @@ fn render_all(commands: &[(usize, Command)], lengths: usize) -> Result<Rendered,
         if let Some((at, _)) = next.peek() {
             end = end.min(at - app.now);
         }
-        app.feed()?;
         app.renderer.render(Samples::new(end), |_, _, planes| {
             out.extend_from_slice(planes.plane(0));
         });

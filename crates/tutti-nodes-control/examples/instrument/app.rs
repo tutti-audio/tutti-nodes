@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tutti_graph::{
-    AudioOutput, BackgroundWork, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port,
-    PrepareContext, PrepareError, Processor, Samples, Wire,
+    AudioOutput, BackgroundWork, ChannelMap, Declaration, Graph, Io, Node, NodeKey, PrepareContext,
+    PrepareError, Processor, Samples,
 };
 use tutti_music::MeterMap;
 use tutti_nodes_control::{PlaceReader, PlaceSource, TransportPublisher};
@@ -112,7 +112,7 @@ impl Processor<f32> for InstrumentProcessor {
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().workers(0).build()?;
-    let (mut graph, mut renderer, work) = (parts.graph, parts.renderer, parts.work);
+    let (mut graph, mut renderer, work_queue) = (parts.graph, parts.renderer, parts.work_queue);
 
     // A constant level each, so that the output says which sounds are ringing.
     let piano: Arc<Sound> = Arc::new(vec![0.25; 256]);
@@ -125,9 +125,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         sounds,
         strikes: Arc::clone(&strikes),
     };
-    let [out] = graph.add(key, node)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+    graph.add(key, node)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(key, speaker)?;
 
     // Each change of the graph is committed through the transport, which then knows how late the
     // graph is. This instrument adds no latency.
@@ -139,10 +140,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let latency = graph.topology().timing().alignment().get();
     transport.change_latency(latency, || Frame::ZERO, || graph.commit())?;
 
-    // An app serves the queue on threads of its own, with `work.run`. Here it is served between
-    // blocks, so that the program does the same every time.
+    // An app does the background work on threads of its own, with `work_queue.run`. Here it is done
+    // between blocks, so that the program does the same every time.
     let mut play = || {
-        work.run_for(Duration::from_millis(1), |_, error| eprintln!("{error}"));
+        work_queue.run_for(Duration::from_millis(1), |_, error| eprintln!("{error}"));
         let mut level = 0.0;
         renderer.render(block, |_, _, planes| level = planes.plane(0)[0]);
         level

@@ -27,15 +27,15 @@
 //! let notes = NoteToCv::mono(NoteNumber::new(69).unwrap());
 //!
 //! let (inlet_key, notes_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [events_out] = graph.add(inlet_key, inlet)?.event_outputs().indices()?;
+//! graph.add(inlet_key, inlet)?;
 //! let ports = graph.add(notes_key, notes)?;
-//! let [events_in] = ports.event_inputs().indices()?;
-//! let [gate, _trigger, pitch, _velocity] = ports.audio_outputs().indices()?;
-//! let gate_out = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+//! let [_gate, _trigger, pitch, _velocity] = ports.audio_outputs().indices()?;
+//! let gate_out = NodeKey::new(3);
+//! graph.add_output(gate_out, ChannelMap::MONO)?;
 //! let pitch_out = graph.add_output(NodeKey::new(4), ChannelMap::MONO)?;
 //!
-//! graph.connect(Wire::event(Port::new(inlet_key, events_out), Port::new(notes_key, events_in)))?;
-//! graph.connect(Wire::audio(Port::new(notes_key, gate), gate_out))?;
+//! graph.connect_events(inlet_key, notes_key)?;
+//! graph.connect_audio(notes_key, gate_out)?;
 //! graph.connect(Wire::audio(Port::new(notes_key, pitch), pitch_out))?;
 //! graph.commit()?;
 //!

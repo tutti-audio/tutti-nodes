@@ -130,7 +130,7 @@ fn a_stopped_transport_takes_no_point_and_empties_the_ring() {
         recorder.drain(&stopped(), &mut points);
     }
     assert_eq!(points, []);
-    assert_eq!(recorder.losses().lost, 0);
+    assert_eq!(recorder.losses(), Samples::ZERO);
     feed.block(|frame| frame as f64);
     recorder.drain(&playing(5000, 0.0), &mut points);
     assert_eq!(points, [point(5000, 0.0)]);
@@ -179,7 +179,7 @@ fn the_frames_a_full_ring_refuses_are_counted() {
     let (mut feed, mut recorder) = recorder(BLOCK, 100);
     feed.block(|frame| frame as f64);
     feed.block(|frame| frame as f64);
-    assert_eq!(recorder.losses().lost, BLOCK as u64);
+    assert_eq!(recorder.losses(), Samples::new(BLOCK));
     let mut points = Vec::new();
     recorder.drain(&playing(0, 0.0), &mut points);
     assert_eq!(points.len(), 5);

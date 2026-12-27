@@ -53,7 +53,7 @@ pub struct PlaceTable<T> {
 
 impl<T> PlaceTable<T> {
     /// A table of `places` places with `value` in the first, where new notes sound it.
-    fn of(number: Generation, numbered: Generation, value: Option<Arc<T>>, places: usize) -> Self {
+    fn new(number: Generation, numbered: Generation, value: Option<Arc<T>>, places: usize) -> Self {
         let mut table: Box<[Option<Arc<T>>]> =
             core::iter::repeat_with(|| None).take(places).collect();
         if let Some(first) = table.first_mut() {
@@ -182,7 +182,7 @@ impl<T: Send + Sync + 'static> Places<T> {
             }
             let value = waiting.or_else(|| published.get(published.current).cloned());
             let number = state.next_table();
-            let table = PlaceTable::of(number, state.current, value, 1);
+            let table = PlaceTable::new(number, state.current, value, 1);
             state.let_go(&published.places, &table.places);
             tables.publish(table);
             return;
@@ -335,7 +335,7 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
     pub fn new(first: Arc<T>) -> (Self, Replacer<T>) {
         let number = Generation::new(0);
         let places = Arc::new(Places {
-            tables: Publisher::new(PlaceTable::of(number, number, Some(first), 1)),
+            tables: Publisher::new(PlaceTable::new(number, number, Some(first), 1)),
             state: Mutex::new(PlacesState {
                 table: number,
                 set: number,
@@ -377,7 +377,7 @@ impl<T: Send + Sync + 'static> PlaceSource<T> {
         let value = published.get(published.current).cloned();
         shared
             .tables
-            .publish(PlaceTable::of(state.table, state.current, value, places));
+            .publish(PlaceTable::new(state.table, state.current, value, places));
         let tables = Published::new(&shared.tables, cx);
         let (writers, sounding): (Vec<_>, Vec<_>) = (0..places).map(|_| gauge(0_u32)).unzip();
         let (taken_writer, taken) = gauge(state.table);
@@ -543,18 +543,56 @@ impl<T: Send + Sync + 'static> ReplacerWork<T> {
         let places = published.places.iter().flatten();
         places.chain(&state.waiting).cloned().collect()
     }
+
+    /// Brings `list` up to [`kept`](Self::kept), and returns whether it changed.
+    ///
+    /// Values no longer kept leave it, and new ones are added at its end, so the newest is last.
+    /// A value in both keeps its place. It locks and allocates.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use tutti_nodes_control::PlaceSource;
+    ///
+    /// let (source, replacer) = PlaceSource::new(Arc::new("piano"));
+    /// let work = source.work();
+    /// let mut list = Vec::new();
+    /// assert!(work.update_kept(&mut list));
+    /// assert!(!work.update_kept(&mut list));
+    ///
+    /// replacer.set(Arc::new("organ"));
+    /// assert!(work.update_kept(&mut list));
+    /// assert_eq!(list, [Arc::new("organ")]);
+    /// ```
+    pub fn update_kept(&self, list: &mut Vec<Arc<T>>) -> bool {
+        let among = |all: &[Arc<T>], one: &Arc<T>| all.iter().any(|other| Arc::ptr_eq(other, one));
+        let kept = self.kept();
+        let is_same = kept.iter().all(|value| among(list, value))
+            && list.iter().all(|value| among(&kept, value));
+        if is_same {
+            return false;
+        }
+        list.retain(|value| among(&kept, value));
+        for value in kept {
+            if !among(list, &value) {
+                list.push(value);
+            }
+        }
+        true
+    }
 }
 
 impl<T: Send + Sync + 'static> BackgroundWork for ReplacerWork<T> {
     fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
         if self.0.has_work(&self.0.state()) {
             Due::Now {
-                runs_out: Seconds::ZERO,
+                time_left: Seconds::ZERO,
             }
         } else {
             Due::After {
                 wait: IDLE,
-                runs_out: None,
+                time_left: None,
             }
         }
     }
@@ -608,7 +646,9 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
     /// Calls `block` with the current table and returns its result.
     ///
     /// Call it once per block, before [`report`](Self::report), with the block's first frame of
-    /// the node's output.
+    /// the node's output. A value read here counts as running from `first`:
+    /// [`Replacer::running`] says so. To look at the table before a block has run, such as in
+    /// `prepare`, use [`peek`](Self::peek).
     ///
     /// In a graph that renders [offline](RenderMode::Offline), a value set before the block is in
     /// this table, unless the last table was not yet reported: no work has to run.
@@ -636,6 +676,36 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
             running.set(table.value, first);
             block(table)
         })
+    }
+
+    /// Calls `with` with the current table and returns its result, without taking it.
+    ///
+    /// For `prepare`, to work out what a processor starts from. No block has run with the value,
+    /// so [`Replacer::running`] does not move: a value is running once a block ran on it, not at
+    /// `prepare`. [`written`](Self::written) answers as before.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use std::sync::Arc;
+    /// # use arc_lend::Collector;
+    /// # use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// use tutti_nodes_control::PlaceSource;
+    ///
+    /// let (source, replacer) = PlaceSource::new(Arc::new("piano"));
+    /// let number = replacer.set(Arc::new("organ"));
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// // In `prepare`.
+    /// let mut reader = source.reader(&mut cx, NonZeroUsize::MIN)?;
+    /// let current = reader.peek(|table| table.get(table.current()).map(|value| **value));
+    /// assert_eq!(current, Some("organ"));
+    /// assert!(!replacer.running().generation.has_reached(number));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn peek<R>(&mut self, with: impl FnOnce(&PlaceTable<T>) -> R) -> R {
+        self.tables.peek(with)
     }
 
     /// Tells the other side which places still sound, `voices` being the place of each voice.

@@ -44,7 +44,7 @@ pub(crate) fn audio_tap<F: Width>() -> Sink<F> {
     let channels = reader.channels().count();
     let mut buffer = PlanesBuf::<F>::zero(reader.channels(), Samples::new(512));
     Sink::new(Instance::new(node), move |out| {
-        out.push(lost(channels, reader.losses().lost));
+        out.push(lost(channels, reader.losses().get() as u64));
         while let Pull::Ready(span) = reader.pull(buffer.as_planes_mut()) {
             let planes = buffer.as_planes();
             for channel in 0..channels {
@@ -75,7 +75,7 @@ pub(crate) fn event_tap<F: Width>() -> Sink<F> {
 pub(crate) fn feedback_send<F: Width>() -> Sink<F> {
     let config = RenderConfig::default();
     let delay = config.max_block().get();
-    let (send, mut back) = feedback::<F>(STEREO, Samples::new(delay));
+    let (send, mut back) = feedback::<F>(STEREO, Samples::new(delay)).expect("a delay");
     let losses = send.losses();
     let mut rig = NodeRig::prepare(&mut back, config).expect("the return prepares");
     let [output] = rig
@@ -99,7 +99,7 @@ pub(crate) fn feedback_send<F: Width>() -> Sink<F> {
                 }
             }
         }
-        out.push(lost(2, losses.get().lost));
+        out.push(lost(2, losses.get().get() as u64));
         at += frames as u64;
     })
 }

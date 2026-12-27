@@ -11,15 +11,13 @@
 //!
 //! ```
 //! use std::sync::Arc;
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_clip::tutti_buffers::AudioBuf;
-//! use tutti_nodes_clip::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_clip::tutti_timeline::{Playback, Transport};
 //! use tutti_nodes_clip::tutti_units::{Beat, Bpm, Frame, SampleRate};
-//! use tutti_nodes_clip::{Clip, ClipAudio, ClipValue, TransportPublisher, SampleLayout};
+//! use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
 //!
-//! let config = RenderConfig::default(); // as the graph: 48 kHz
 //! let parts = Graph::<f32>::builder().build()?;
 //! let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
@@ -33,16 +31,16 @@
 //! .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })?;
 //! let transport = TransportPublisher::new(transport);
 //!
-//! // The node goes into the graph. You keep the handle, which says what it plays.
-//! let (clip, mut handle) = Clip::<f32>::new(&config, ChannelMap::MONO, &transport);
+//! // The node goes into the graph. You keep its controls, which say what it plays.
 //! let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
-//! let layout = SampleLayout::new(take.frames())?; // the whole take, once, forward
-//! handle.set(ClipValue::new(ClipAudio::Float(take), layout, Beat::new(1.0)))?;
+//! let config = ClipConfig::new(take, Beat::new(1.0)); // the whole take, once, forward
+//! let (clip, controls) = Clip::new(&transport, config)?;
 //!
 //! let key = NodeKey::new(1);
-//! let [out] = graph.add(key, clip)?.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+//! graph.add(key, clip)?;
+//! let speaker = NodeKey::new(2);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread.
@@ -56,24 +54,42 @@
 //!
 //! # Which node?
 //!
-//! - To place audio that is in memory on the timeline, use [`Clip`].
-//! - To play a file too long to keep in memory, use [`StreamedClip`]. Your program runs its
-//!   [`ClipFeeder`], which reads the file while it plays.
-//! - To change the speed and keep the pitch, use `StretchedClip` or `StretchedStreamedClip`
-//!   (feature `fft`).
+//! - To place a recording on the timeline, use [`Clip`].
 //! - To listen to a sample or a take on its own, started by a signal and not by the song, use
 //!   [`Player`].
 //!
-//! # Setting what plays
+//! What a clip does follows from its [`ClipConfig`]:
 //!
-//! Each node comes with a *handle* (a `ClipHandle`, for instance) that stays in your program. Its
-//! `set` takes a value such as a [`ClipValue`]: the audio, where it starts, and how it is read.
+//! - Its [`ClipSound`] is audio in memory, or, with [`ClipSound::streamed`], a source that is
+//!   read while it plays, such as a file too long to keep in memory.
+//! - Its [`ClipPitch`] says whether the pitch goes with the speed, as on tape, or stays (feature
+//!   `fft`).
 //!
-//! `set` refuses what the node cannot play, with a [`ClipError`] that says why, and then changes
-//! nothing. It returns a [`Generation`], a number that [`ClipHandle::applied`] reaches once the
-//! node plays the new value.
+//! # Reading a streamed sound
 //!
-//! The audio must be at your program's sample rate. Convert it first with the `Conversion` of
+//! There is nothing to run for it: a clip's reading is the
+//! [background work](tutti_graph_node::BackgroundWork) of its node, which the graph puts in its
+//! `WorkQueue`. Your program serves
+//! that queue, on threads of its own or a slice at a time, and every streamed clip in the graph is
+//! read. A graph that renders offline needs not even that: there a clip reads for itself.
+//!
+//! A source that fails is reported by the queue, under the node's key, and
+//! [`ClipControls::fault`] says why until [`ClipControls::retry`] has the source opened again.
+//!
+//! # Changing what plays
+//!
+//! [`Clip::new`] returns [`ClipControls`], which you keep: clones of it may be held anywhere.
+//! [`ClipControls::set`] gives the clip another config. It refuses what the clip cannot play,
+//! with a [`ClipError`] that says why, gives the config back and changes nothing. One of those is
+//! [`ClipError::NeedsNewNode`]: a config of another width, a streamed sound in place of a loaded
+//! one or another way with the pitch needs a clip of its own. `set` returns a [`Generation`],
+//! which [`ClipControls::running`] reaches once the clip plays the new config.
+//!
+//! [`ClipControls::is_ready`] says whether all that the clip needs for where the transport is, or
+//! is about to be, has been read. A program that starts a song or seeks waits for it.
+//!
+//! The audio must be at your program's sample rate. A streamed source at another rate is
+//! converted as it is read. Convert loaded audio first with the `Conversion` of
 //! [`tutti_nodes_stream`].
 //!
 //! # No clicks
@@ -84,24 +100,22 @@
 //! # Many clips
 //!
 //! A clip is a node of its own. While the song plays, the graph skips one that is not about to
-//! sound, at about 0.07 µs a block. A streamed clip is called again its lookahead before it sounds.
+//! sound. A streamed clip is called again its lookahead before it sounds.
 //!
 //! `cargo bench -p tutti-nodes-clip --bench tracks -- <design> <workers>` measures 1 000 streamed
-//! stereo clips, 20 of them sounding, against 20 readers, one a track. At blocks of 64 frames on
-//! one 32-core machine and one thread: 111 µs a block against 39 µs, and 2.4 ms to add a clip and
-//! commit against 0.04 ms.
+//! stereo clips, 20 of them sounding, against 20 readers, one a track.
 //!
 //! So a program with many thousands of clips keeps the list itself, and puts in the graph only
-//! those near the playhead. A commit grows with the graph: about 2.4 ms with 1 000 streamed stereo
-//! clips in it, 13 ms with 3 000 and 93 ms with 10 000 (`--bench tracks -- clips 0 <clips>`, the
-//! same machine).
+//! those near the playhead. A commit grows with the graph.
 //!
 //! # Programs to read
 //!
+//! - [`examples/play.rs`] plays, moves and fails clips, with a thread that serves the work queue.
 //! - [`examples/many_clips.rs`] is that program, over a loop, a queued seek and a far one.
 //! - [`examples/record.rs`] records a take, punched in and out over a loop, and places each pass as
 //!   a clip.
 //!
+//! [`examples/play.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/play.rs
 //! [`examples/many_clips.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/many_clips.rs
 //! [`examples/record.rs`]: https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/examples/record.rs
 //!
@@ -113,10 +127,11 @@
 //!
 //! # Crate features
 //!
-//! - `fft` (off by default): the stretched clips, over a phase vocoder.
-//! - `serde` (off by default): `Serialize` and `Deserialize` for what a project saves of a clip:
-//!   [`ClipFade`], [`ClipMap`], [`ClipInterpolation`], [`StreamCapacity`] and, without their audio,
-//!   `ClipValue<F, Streamed>` and, with `fft`, `StretchedClipValue<F, Streamed>`.
+//! - `fft` (off by default): clips that keep their pitch, over a phase vocoder
+//!   (`ClipPitch::Kept`).
+//! - `serde` (off by default): `Serialize` and `Deserialize` for the parts of a clip's config that
+//!   a project saves beside what it says of its sound: [`ClipFade`], [`ClipMap`], [`ClipPitch`],
+//!   [`ClipInterpolation`], [`StreamCapacity`] and, with `fft`, `VocoderSettings`.
 //!
 //! The crate needs the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
@@ -129,44 +144,36 @@ compile_error!(
      graph is in the tutti-dsp crates."
 );
 
+mod check;
+mod config;
+mod controls;
 mod error;
-mod handle;
-mod level;
-mod material;
+mod frame_source;
+mod gain_envelope;
 mod node;
 mod place;
 mod player;
 mod processor;
+mod reopening;
 #[cfg(feature = "fft")]
 mod settings;
+mod source_spans;
 mod streamed;
-#[cfg(feature = "fft")]
-mod stretched;
 mod value;
 #[cfg(feature = "fft")]
 mod vocoded;
-mod wanted;
+mod work;
 
+pub use config::{ClipConfig, ClipFloat, ClipPitch, ClipSound};
+pub use controls::{ClipControls, ClipLosses};
 pub use error::ClipError;
-pub use handle::{
-    CheckedClipValue, ClipHandle, ClipReadings, StreamedClipHandle, StreamedClipReadings,
-};
-pub use level::ClipFade;
+pub use gain_envelope::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};
 #[cfg(feature = "fft")]
 pub use settings::VocoderSettings;
-pub use streamed::{
-    ClipFeeder, Cover, Filled, Pin, StreamCapacity, StreamedClip, StreamedParts, Target,
-};
-#[cfg(feature = "fft")]
-pub use stretched::{
-    CheckedStretchedClipValue, StretchedClip, StretchedClipHandle, StretchedClipReadings,
-    StretchedClipValue, StretchedStreamedClip, StretchedStreamedClipHandle,
-    StretchedStreamedClipReadings, StretchedStreamedParts,
-};
-pub use tutti_nodes_stream::{Fault, FeedError, SourcePanicked};
-pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
+pub use streamed::StreamCapacity;
+pub use value::{ClipAudio, ClipInterpolation, ClipMap};
 
 /// The frames a clip goes on sounding for after what it plays ends.
 ///
@@ -175,7 +182,7 @@ pub use value::{ClipAudio, ClipInterpolation, ClipMap, ClipValue, Streamed};
 ///
 /// A clip node taken out of the graph before a block has rendered these frames has its fade cut
 /// short. So a program that removes clips it has no more use for keeps each this long past the last
-/// frame it was wanted at.
+/// frame it was played at.
 pub const CLIP_FADE: tutti_units::Samples = tutti_dsp_splice::FADE_LENGTH;
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
@@ -206,9 +213,9 @@ pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
 pub use tutti_graph_node;
 /// Plays, stops and moves through the song the synced nodes follow.
 pub use tutti_nodes_control::TransportPublisher;
-/// The transport a clip reads, to read only.
-pub use tutti_nodes_control::TransportSource;
-/// The source a streamed clip reads, and what its feeder answers.
+/// What a clip follows: the program's transport, or a plugin host's.
+pub use tutti_nodes_control::{HostTransportWriter, SetError, TransportSource};
+/// The sources a streamed sound is read from.
 pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
@@ -218,7 +225,7 @@ pub use tutti_rt_metrics;
 pub use tutti_rt_notify;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.
 pub use tutti_rt_seqlock;
-/// Which [`set`](ClipHandle::set) a clip has applied.
+/// Which [`set`](ClipControls::set) a clip plays.
 pub use tutti_rt_seqlock::Generation;
 /// The playback state a clip follows, and its time maps.
 pub use tutti_timeline;

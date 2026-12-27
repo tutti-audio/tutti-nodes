@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 A 440 Hz tone goes through a volume control to a speaker:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_gain::Gain;
 use tutti_nodes_gain::tutti_units::{Amplitude, Db, Hz};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
@@ -38,15 +38,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
     let (gain, _volume) = Gain::new(ChannelMap::MONO, Db::new(-6.0));
     let (tone_key, gain_key) = (NodeKey::new(1), NodeKey::new(2));
-    let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-    let ports = graph.add(gain_key, gain)?;
-    let [signal, _control] = ports.audio_inputs().indices()?;
-    let [gain_out] = ports.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
+    graph.add(tone_key, tone)?;
+    graph.add(gain_key, gain)?;
+    let speaker = NodeKey::new(3);
+    graph.add_output(speaker, ChannelMap::MONO)?;
 
     // Wire them: tone to gain, gain to speaker.
-    graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(gain_key, signal)))?;
-    graph.connect(Wire::audio(Port::new(gain_key, gain_out), speaker))?;
+    graph.connect_audio(tone_key, gain_key)?;
+    graph.connect_audio(gain_key, speaker)?;
     graph.commit()?;
 
     // On the audio thread: compute 480 samples, 10 ms.

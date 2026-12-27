@@ -108,12 +108,8 @@ fn render(controller: u8, frames: usize) -> Result<[Vec<f32>; 2], Box<dyn Error>
     let (node, _handle) = SfzNode::new(loaded.clone(), SfzConfig::default());
     let instrument = build.key();
     let declaration = build.graph.add(instrument, node)?;
-    let [events_in] = declaration.event_inputs().indices()?;
     let [first, send1, send2, send3, send4] = declaration.audio_outputs().indices()?;
-    build.graph.connect(Wire::event(
-        Port::new(inlet_key, events_out),
-        Port::new(instrument, events_in),
-    ))?;
+    build.graph.connect_events(inlet_key, instrument)?;
 
     // The output is the graph's Mix of the buses, each at its gain.
     let plan = loaded.effects();
@@ -129,7 +125,6 @@ fn render(controller: u8, frames: usize) -> Result<[Vec<f32>; 2], Box<dyn Error>
     let declaration = build.graph.add(mix_key, mix)?;
     // The five signals, and after them the control inputs of the five weights.
     let [i0, i1, i2, i3, i4, ..] = declaration.audio_inputs().indices::<10>()?;
-    let output = declaration.audio_outputs().indices()?;
 
     let chains = [
         (first, &plan.main),
@@ -155,11 +150,8 @@ fn render(controller: u8, frames: usize) -> Result<[Vec<f32>; 2], Box<dyn Error>
     }
 
     let speaker_key = build.key();
-    let speaker = build.graph.add_output(speaker_key, ChannelMap::STEREO)?;
-    let [mixed] = output;
-    build
-        .graph
-        .connect(Wire::audio(Port::new(mix_key, mixed), speaker))?;
+    build.graph.add_output(speaker_key, ChannelMap::STEREO)?;
+    build.graph.connect_audio(mix_key, speaker_key)?;
     build.graph.commit()?;
 
     let address = Address {

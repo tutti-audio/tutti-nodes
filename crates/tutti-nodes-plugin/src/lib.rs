@@ -32,7 +32,7 @@
 //!     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 //!
 //!     // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
-//!     let queue = parts.work;
+//!     let queue = parts.work_queue;
 //!     let work = queue.clone();
 //!     thread::spawn(move || work.run(|_, error| eprintln!("{error}")));
 //!     let timeouts = Timeouts::new()

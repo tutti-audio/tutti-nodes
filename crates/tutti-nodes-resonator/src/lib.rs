@@ -10,7 +10,7 @@
 //! through it. That is the strongest frequency of a bass singer's "ah", and far from those of "ee":
 //!
 //! ```
-//! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+//! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_resonator::tutti_units::{Amplitude, Hz, Mix};
 //! use tutti_nodes_resonator::{FormantFilter, Voice, Vowel};
@@ -23,13 +23,12 @@
 //!
 //! // Add the two nodes and a speaker, each under a key you choose, and wire them in a row.
 //! let (tone_key, mouth_key) = (NodeKey::new(1), NodeKey::new(2));
-//! let [tone_out] = graph.add(tone_key, tone)?.audio_outputs().indices()?;
-//! let ports = graph.add(mouth_key, mouth)?;
-//! let [source, _mix] = ports.audio_inputs().indices()?;
-//! let [mouth_out] = ports.audio_outputs().indices()?;
-//! let speaker = graph.add_output(NodeKey::new(3), ChannelMap::MONO)?;
-//! graph.connect(Wire::audio(Port::new(tone_key, tone_out), Port::new(mouth_key, source)))?;
-//! graph.connect(Wire::audio(Port::new(mouth_key, mouth_out), speaker))?;
+//! graph.add(tone_key, tone)?;
+//! graph.add(mouth_key, mouth)?;
+//! let speaker = NodeKey::new(3);
+//! graph.add_output(speaker, ChannelMap::MONO)?;
+//! graph.connect_audio(tone_key, mouth_key)?;
+//! graph.connect_audio(mouth_key, speaker)?;
 //! graph.commit()?;
 //!
 //! // On the audio thread: play 200 ms, and note the loudest sample of the second half.

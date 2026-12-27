@@ -7,7 +7,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
 use tutti_rt_metrics::SharedCounter;
-use tutti_units::Losses;
+use tutti_units::Samples;
 
 /// The way into a feedback loop: takes a signal, which the
 /// [`FeedbackReturn`](crate::FeedbackReturn) plays later.
@@ -35,17 +35,17 @@ use tutti_units::Losses;
 /// use tutti_graph_node::testing::NodeRig;
 /// use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 /// use tutti_nodes_feedback::feedback;
-/// use tutti_units::{Frame, Losses, Samples};
+/// use tutti_units::{Frame, Samples};
 ///
-/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512));
+/// let (mut send, _back) = feedback::<f32>(ChannelMap::MONO, Samples::new(512))?;
 /// let losses = send.losses();
 /// let mut rig = NodeRig::prepare(&mut send, RenderConfig::default())?;
 /// let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
 ///
 /// rig.run(Samples::new(64), start)?;
-/// assert_eq!(losses.get(), Losses::ZERO);
+/// assert_eq!(losses.get(), Samples::ZERO);
 /// rig.run(Samples::new(64), start)?; // the return is a block behind
-/// assert_eq!(losses.get(), Losses::lost(64));
+/// assert_eq!(losses.get(), Samples::new(64));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -62,7 +62,7 @@ impl<F: Float + AtomicSample> FeedbackSend<F> {
     ///
     /// See [`FeedbackSend`] for an example.
     #[must_use]
-    pub fn losses(&self) -> SharedCounter<Losses> {
+    pub fn losses(&self) -> SharedCounter<Samples> {
         self.ring.losses()
     }
 }

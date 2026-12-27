@@ -448,7 +448,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// from then on is background work of `queue`, so serve the queue. What happens to it comes
     /// as the second value.
     ///
-    /// The queue is your graph's, [`GraphParts::work`](tutti_graph::GraphParts::work). It closes
+    /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue). It closes
     /// when that graph is dropped, and then the plugin gets no more work: the events end, and
     /// [`save`](Self::save), [`restore`](Self::restore) and restarts no longer happen.
     ///
@@ -1420,7 +1420,7 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         drop(requests);
         if !self.unhandled_reports.is_empty() || is_asked || has_sent {
             return Due::Now {
-                runs_out: Seconds::new(0.1),
+                time_left: Seconds::new(0.1),
             };
         }
         let wait = if self.has_pending_work() {
@@ -1430,7 +1430,7 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         };
         Due::After {
             wait,
-            runs_out: None,
+            time_left: None,
         }
     }
 

@@ -14,7 +14,7 @@ Sends a signal back to an earlier point of an audio graph, to build a feedback l
 ```toml
 [dependencies]
 tutti-nodes-feedback = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 The `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -23,8 +23,8 @@ A click that echoes every 512 samples. `Click` is a small node that plays it:
 
 ```rust
 use tutti_graph::{
-    AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, Port, PrepareContext,
-    PrepareError, Processor, Samples, Wire,
+    AudioOutput, ChannelMap, Declaration, Graph, Io, Node, NodeKey, PrepareContext,
+    PrepareError, Processor, Samples,
 };
 use tutti_nodes_feedback::feedback;
 
@@ -65,18 +65,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
     // The two ends of the loop, 512 frames apart.
-    let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+    let (send, back) = feedback(ChannelMap::MONO, Samples::new(512))?;
     let (click_key, send_key, back_key) = (NodeKey::new(1), NodeKey::new(2), NodeKey::new(3));
-    let [click] = graph.add(click_key, Click)?.audio_outputs().indices()?;
-    let [send_in] = graph.add(send_key, send)?.audio_inputs().indices()?;
-    let [back_out] = graph.add(back_key, back)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(4), ChannelMap::MONO)?;
+    graph.add(click_key, Click)?;
+    graph.add(send_key, send)?;
+    graph.add(back_key, back)?;
+    let speaker = NodeKey::new(4);
+    graph.add_output(speaker, ChannelMap::MONO)?;
 
     // The click goes into the loop. What comes back is heard, and goes round again.
-    let into_send = Port::new(send_key, send_in);
-    graph.connect(Wire::audio(Port::new(click_key, click), into_send))?;
-    graph.connect(Wire::audio(Port::new(back_key, back_out), into_send))?;
-    graph.connect(Wire::audio(Port::new(back_key, back_out), speaker))?;
+    graph.connect_audio(click_key, send_key)?;
+    graph.connect_audio(back_key, send_key)?;
+    graph.connect_audio(back_key, speaker)?;
     graph.commit()?; // both ends in one commit
 
     let mut heard = Vec::new();

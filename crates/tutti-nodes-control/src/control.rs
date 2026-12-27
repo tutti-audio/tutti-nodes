@@ -54,7 +54,8 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
     /// Adds a mono control input to `ports` and returns the control that reads it.
     ///
     /// `cell` is the knob, `offset` says how the input moves its value and `range` is where the
-    /// result stays. The input is labelled with [`control_label`] of `cell`.
+    /// result stays. The input is a [control input](tutti_graph_node::Declaration::control_input),
+    /// never the node's main input, labelled with [`control_label`] of `cell`.
     ///
     /// See [`Control`] for an example.
     pub fn declare(
@@ -63,7 +64,7 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> Control<U> {
         offset: Offset,
         range: RangeInclusive<U>,
     ) -> Self {
-        let port = ports.labelled_audio_input(ChannelMap::MONO, control_label(&cell.to_cell()));
+        let port = ports.control_input(ChannelMap::MONO, control_label(&cell.to_cell()));
         Self {
             cell: ports.read(cell, |value| value.get().to_bits()),
             offset,

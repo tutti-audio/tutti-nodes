@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 ```toml
 [dependencies]
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "5b668005717cbdddee61ca9a8bccc1362d25529c" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "931da07d314fe4f5bd58fb7eaa06af9b9ae859f9" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -25,7 +25,7 @@ Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tut
 Samples written by a producer come out of the graph:
 
 ```rust
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, SampleRate, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, SampleRate, Samples};
 use tutti_nodes_inlet::Inlet;
 use tutti_nodes_inlet::tutti_buffers::Interleaved;
 
@@ -37,9 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (inlet, mut writer) =
         Inlet::<f32>::new(ChannelMap::MONO, Samples::new(4096), SampleRate::HZ_48000);
     let inlet_key = NodeKey::new(1);
-    let [inlet_out] = graph.add(inlet_key, inlet)?.audio_outputs().indices()?;
-    let speaker = graph.add_output(NodeKey::new(2), ChannelMap::MONO)?;
-    graph.connect(Wire::audio(Port::new(inlet_key, inlet_out), speaker))?;
+    graph.add(inlet_key, inlet)?;
+    let speaker = NodeKey::new(2);
+    graph.add_output(speaker, ChannelMap::MONO)?;
+    graph.connect_audio(inlet_key, speaker)?;
     graph.commit()?;
 
     // The producer's side: write some sound. This never waits.
@@ -49,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut played = Vec::new();
     renderer.render(Samples::new(4), |_, _, planes| played.extend_from_slice(planes.plane(0)));
     assert_eq!(played, [0.25, 0.5, -0.5, 0.0]);
-    assert_eq!(writer.losses().lost, 1);
+    assert_eq!(writer.losses(), Samples::new(1));
     Ok(())
 }
 ```

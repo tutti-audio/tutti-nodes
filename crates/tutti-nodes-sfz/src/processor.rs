@@ -112,7 +112,7 @@ fn midi2_action(message: ChannelVoice) -> Option<Action> {
 }
 
 /// What [`SfzProcessor::new`] is made from.
-pub(crate) struct Parts<F> {
+pub(crate) struct Parts<F: Float> {
     pub(crate) places: PlaceReader<Version<F>>,
     pub(crate) config: SfzConfig,
     pub(crate) rate: SampleRate,
@@ -126,10 +126,12 @@ pub(crate) struct Parts<F> {
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
     pub(crate) counters: SfzCounters,
-    pub(crate) paging: Paging,
+    pub(crate) paging: Paging<F>,
 }
 
 pub(crate) struct SfzProcessor<F: Float> {
+    /// Before the engine, which has the pages: fields drop in this order, so the node's work
+    /// sees no voice sounding an instrument once it finds the pages gone.
     places: PlaceReader<Version<F>>,
     engine: Engine<F>,
 }
@@ -165,14 +167,12 @@ struct Engine<F: Float> {
     mix: Buses<F>,
     sounding: Option<GaugeWriter<u32>>,
     counters: SfzCounters,
-    paging: Paging,
-    /// A window with no page.
-    bare: Window,
+    paging: Paging<F>,
 }
 
 /// The frames an offline render gives between two runs of its feeder: fewer than any voice has in
 /// memory from the start of its sample.
-const PIECE: usize = 64;
+const OFFLINE_FRAMES: usize = 64;
 
 /// One file as a block has it.
 struct File<'t, F> {
@@ -328,7 +328,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         // Read before the values it tells of.
         let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
-        let current = places.read(Frame::ZERO, |table| {
+        let current = places.peek(|table| {
             let current = table.current();
             let version = table.get(current)?;
             *version.audio.try_borrow_mut().ok()? =
@@ -372,7 +372,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             sounding,
             counters,
             paging,
-            bare: Window::new(),
         };
         Some(Self { places, engine })
     }
@@ -387,7 +386,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         if current == self.current {
             return;
         }
-        if self.voices.pool.sounds(self.current) {
+        if self.voices.pool.is_sounding(self.current) {
             if let Some(oldest) = self.former.take()
                 && let Some(file) = File::get(table, oldest)
             {
@@ -419,7 +418,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 sounding: &[],
             };
             let tuning = tuned(&self.device, &self.voices.pool.slots[index]);
-            let window = self.paging.window(index, &self.bare);
+            let window = self.paging.window(index);
             self.voices.cut(index, file, &world, tuning, window);
         }
     }
@@ -444,7 +443,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             sounding: &[],
         };
         let tuning = tuned(&self.device, &self.voices.pool.slots[index]);
-        let window = self.paging.window(index, &self.bare);
+        let window = self.paging.window(index);
         self.voices.cut(index, file, &world, tuning, window);
     }
 
@@ -624,7 +623,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 world: &world,
                 sinc: &file.loaded.sinc,
             }
-            .through(self.paging.window(slot, &self.bare));
+            .through(self.paging.window(slot));
             self.voices
                 .pool
                 .start(slot, &pending, file.place, note, &file.loaded.bank, &inputs);
@@ -833,10 +832,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// Cuts the voices of `channel`, or of every channel.
     fn cut_voices(&mut self, files: &Files<'_, F>, frame: u64, channel: Option<MidiChannel>) {
         for index in 0..self.voices.pool.slots.len() {
-            let sounds = self.voices.pool.slots[index]
+            let cut = self.voices.pool.slots[index]
                 .sounding
                 .is_some_and(|s| channel.is_none_or(|c| c == s.channel));
-            if sounds {
+            if cut {
                 self.cut(index, files, frame);
             }
         }
@@ -948,9 +947,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// frame of its sample, where it is.
     fn state_voices(&mut self, files: &Files<'_, F>) {
         let rate = self.rate;
-        let Some(pages) = self.paging.pages() else {
-            return;
-        };
+        let pages = self.paging.pages();
         for (index, slot) in self.voices.pool.slots.iter().enumerate() {
             let reading = slot
                 .sounding
@@ -971,12 +968,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         let now = self.time(frame);
         // Offline, the voices go a piece at a time, each after the feeder has read for it.
         let fed = self.paging.reads_for_itself() && self.sounds_streamed(files);
-        let length = if fed { PIECE } else { span.len() };
+        let length = if fed { OFFLINE_FRAMES } else { span.len() };
         for from in span.clone().step_by(length) {
             let piece = from..span.end.min(from.saturating_add(length));
             if fed {
                 self.state_voices(files);
-                self.paging.read();
+                self.paging.read_offline();
             }
             for index in 0..self.voices.pool.slots.len() {
                 let Some(sounding) = self.voices.pool.slots[index].sounding else {
@@ -999,7 +996,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                     transport,
                     sounding: &[],
                 };
-                let window = self.paging.window(index, &self.bare);
+                let window = self.paging.window(index);
                 Voices::render(
                     &mut self.voices.pool.slots[index],
                     &mut self.mix,
@@ -1143,7 +1140,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             }
         }
         // The file before is done with its last voice: nothing of a later block reaches it.
-        self.former = self.former.filter(|&place| self.voices.pool.sounds(place));
+        self.former = self
+            .former
+            .filter(|&place| self.voices.pool.is_sounding(place));
     }
 }
 
@@ -1156,14 +1155,14 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
         let slots = engine.voices.pool.slots.iter();
         self.places
             .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));
+        engine.paging.wake_reader();
     }
 
     /// Another file may be waiting, an own controller set, or pages arrived, which the feeder
     /// waits for an answer to, while the node sleeps.
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        let pages = self.engine.paging.pages();
         self.places.written()
             || self.engine.set.get() != self.engine.taken
-            || pages.is_some_and(|pages| pages.has_swaps())
+            || self.engine.paging.pages().has_swaps()
     }
 }

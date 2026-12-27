@@ -1,13 +1,14 @@
 //! The pages a feeder keeps for the places a transport can jump to.
 
-use crate::rig::*;
-use crate::starved::*;
+use crate::clip_test_setup::*;
+use crate::drive::{Built, ClipValue, streamed_clip};
+use crate::not_loaded::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::RenderConfig;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_nodes_clip::{ClipError, Cover, Filled, Pin, StreamCapacity, StreamedClip, Target};
+use tutti_nodes_clip::{ClipError, StreamCapacity};
+use tutti_nodes_stream::FillProgress;
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 
@@ -64,7 +65,7 @@ fn every_wrap_misses_nothing() {
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 240_000, true);
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
-    assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
+    assert_eq!(streamed.handle.places_refused(), 0);
 }
 
 /// A queued seek's target is kept from the moment it is published, however far off its frame.
@@ -87,7 +88,7 @@ fn a_queued_jump_is_kept_before_it_is_near() {
     streamed.handle.set(whole(LONG)).unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
-    assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
+    assert_eq!(streamed.handle.places_refused(), 0);
     // Up to the frame with no more filling: the target's pages are in, though the way there is
     // not.
     run(&mut out, &mut streamed, 48_000, false);
@@ -101,7 +102,7 @@ fn a_queued_jump_is_kept_before_it_is_near() {
         48_000_usize.wrapping_sub(96_000),
     );
     assert_eq!(streamed.handle.readings.missing.get().lost, missed);
-    assert_eq!(streamed.feeder.targets(), [(Target::Jump, Pin::Kept)]);
+    assert_eq!(streamed.handle.places_refused(), 0);
 }
 
 /// A clip that would start on the frame of a queued seek is composed ahead there before the seek
@@ -123,7 +124,7 @@ fn frames_composed_past_a_queued_seek_are_not_missing() {
     let source = MemorySource::new(ramps(LONG, 1));
     let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), queued);
     // It starts on beat 2, which is the seek's frame, and lasts a beat.
-    let value = tutti_nodes_clip::ClipValue::streamed(
+    let value = ClipValue::streamed(
         tutti_dsp_sample::SampleLayout::new(tutti_units::Samples::new(LONG)).unwrap(),
         Beat::new(2.0),
     )
@@ -146,7 +147,7 @@ fn a_moved_loop_releases_its_pages() {
     let start = looped(stopped(0.0), 4.0, 6.0);
     let mut streamed = streaming_with(ChannelMap::MONO, source, pinning(0.1), start);
     // The clip starts on beat 8, past where the lookahead reads and where the loop is.
-    let value = tutti_nodes_clip::ClipValue::streamed(
+    let value = ClipValue::streamed(
         tutti_dsp_sample::SampleLayout::new(tutti_units::Samples::new(LONG)).unwrap(),
         Beat::new(8.0),
     );
@@ -159,25 +160,19 @@ fn a_moved_loop_releases_its_pages() {
         }
     };
     play(&mut out, &mut streamed);
-    assert_eq!(
-        streamed.feeder.targets(),
-        [(Target::LoopStart, Pin::Silent)]
-    );
     assert_eq!(streamed.feeder.buffers(), 0);
     streamed.command(out.frame(), loop_of(Some((9.0, 10.0))));
     play(&mut out, &mut streamed);
-    assert_eq!(streamed.feeder.targets(), [(Target::LoopStart, Pin::Kept)]);
     // 4 992 frames from frame 24 000 of the source: pages 23 to 28.
     assert_eq!(streamed.feeder.buffers(), 6);
     streamed.command(out.frame(), loop_of(None));
     streamed.stop_on(out.frame(), 0.0);
     play(&mut out, &mut streamed);
-    assert_eq!(streamed.feeder.targets(), []);
     assert_eq!(streamed.feeder.buffers(), 0);
 }
 
-/// A target whose margin reads more places than there are slots for is refused by name, and the
-/// read-ahead keeps its slots.
+/// A target whose margin reads more places than there are slots for is refused and counted, and
+/// the read-ahead keeps its slots.
 #[test]
 fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
     let source = MemorySource::new(ramps(LONG, 1));
@@ -192,11 +187,7 @@ fn a_target_that_does_not_fit_is_refused_and_the_rest_plays() {
     streamed.handle.set(whole(LONG).with_map(map)).unwrap();
     let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 4_096, true);
-    let targets = streamed.feeder.targets();
-    assert!(
-        matches!(targets, [(Target::LoopStart, Pin::Refused(_))]),
-        "{targets:?}"
-    );
+    assert_eq!(streamed.handle.places_refused(), 1);
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
 }
 
@@ -214,12 +205,12 @@ fn scattered(n: usize, lasts: f64, source: impl Fn(usize) -> f64) -> Segment<Sec
 fn a_margin_is_checked() {
     for margin in [f64::NAN, f64::INFINITY, -1.0] {
         let transport = Publisher::new(playing(0, 0.0));
-        let refused = StreamedClip::<f32>::new(
-            &RenderConfig::default(),
+        let refused = streamed_clip(
             ChannelMap::MONO,
             &transport,
             MemorySource::new(ramps(4_000, 1)),
             pinning(margin),
+            Built::Direct,
         )
         .err();
         assert!(
@@ -244,7 +235,8 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
     let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(cues), playing(0, 0.0));
     streamed.handle.set(whole(LONG)).unwrap();
     let beats = [Beat::new(4.0), Beat::new(6.0)];
-    let cued = streamed.handle.set_cues(&beats[..cues]).unwrap();
+    streamed.handle.set_cues(&beats[..cues]).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
     match fills {
         Some(fills) => {
             for _ in 0..fills {
@@ -254,23 +246,14 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
         None => {
             load(&mut streamed.feeder);
             let answer = streamed.feeder.fill().unwrap();
-            assert!(
-                matches!(answer, Filled::Ready { cues_sent, .. } if cues_sent == cued),
-                "{answer:?}"
-            );
+            assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
         }
     }
-    let mut out = Rendering::over(&mut streamed.node);
     run(&mut out, &mut streamed, 1_024, false);
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
-    let covered = streamed.feeder.covers(Beat::new(beat));
     streamed.roll_at(1_024, beat);
     run(&mut out, &mut streamed, 3_072, false);
-    let missed = streamed.handle.readings.missing.get().lost;
-    // What `covers` said before the jump is what the jump then found.
-    let found = if missed == 0 { Cover::Hit } else { Cover::Miss };
-    assert_eq!(covered, found, "{missed} frames missed");
-    missed
+    streamed.handle.readings.missing.get().lost
 }
 
 /// A jump to a cue far from the playhead misses nothing, where without the cue it does.
@@ -290,28 +273,20 @@ fn what_is_about_to_sound_is_read_before_the_targets_in_order() {
     assert!(jump_to(2, Some(3), 4.0) > 1_000);
 }
 
-/// The targets are the loop's start and then the cues, each by its place in the list and the
-/// generation of that list, and a cue where the clip does not sound is silent.
+/// A cue where the clip does not sound holds nothing, and is not refused.
 #[test]
-fn a_cue_is_reported_by_its_list_and_place() {
+fn a_cue_where_the_clip_is_silent_holds_nothing() {
     let source = MemorySource::new(ramps(LONG, 1));
-    let start = looped(playing(0, 0.0), 0.0, 1.0);
-    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(2), start);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), stopped(-8.0));
     streamed.handle.set(whole(LONG)).unwrap();
-    load(&mut streamed.feeder);
-    let of = streamed
-        .handle
-        .set_cues(&[Beat::new(4.0), Beat::new(-8.0)])
-        .unwrap();
-    load(&mut streamed.feeder);
-    assert_eq!(
-        streamed.feeder.targets(),
-        [
-            (Target::LoopStart, Pin::Kept),
-            (Target::Cue { of, place: 0 }, Pin::Kept),
-            (Target::Cue { of, place: 1 }, Pin::Silent),
-        ]
-    );
+    streamed.handle.set_cues(&[Beat::new(-4.0)]).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    for _ in 0..64 {
+        load(&mut streamed.feeder);
+        out.block(64);
+    }
+    assert_eq!(streamed.feeder.buffers(), 0);
+    assert_eq!(streamed.handle.places_refused(), 0);
 }
 
 /// The pages of a list's cues go with it.
@@ -341,9 +316,9 @@ fn a_new_list_of_cues_releases_the_old_ones_pages() {
 #[test]
 fn a_list_of_cues_is_checked() {
     let source = MemorySource::new(ramps(LONG, 1));
-    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), playing(0, 0.0));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), stopped(-8.0));
     streamed.handle.set(whole(LONG)).unwrap();
-    let of = streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
+    streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
     let refused = streamed.handle.set_cues(&[Beat::new(1.0), Beat::new(2.0)]);
     assert!(
         matches!(refused, Err(ClipError::Cues { cues: 2, most: 1 })),
@@ -356,11 +331,13 @@ fn a_list_of_cues_is_checked() {
             "{refused:?}"
         );
     }
-    load(&mut streamed.feeder);
-    assert_eq!(
-        streamed.feeder.targets(),
-        [(Target::Cue { of, place: 0 }, Pin::Kept)]
-    );
+    let mut out = Rendering::over(&mut streamed.node);
+    for _ in 0..64 {
+        load(&mut streamed.feeder);
+        out.block(64);
+    }
+    // The cue on beat 4 is still kept: pages 93 to 96.
+    assert_eq!(streamed.feeder.buffers(), 4);
     assert_eq!(StreamCapacity::default().cues, 0);
 }
 
@@ -372,17 +349,20 @@ fn each_cue_has_room_for_its_margin() {
     streamed.handle.set(whole(LONG)).unwrap();
     let beats: [Beat; 6] = std::array::from_fn(|n| Beat::new(1.0 + n as f64));
     streamed.handle.set_cues(&beats).unwrap();
+    let _out = Rendering::over(&mut streamed.node);
     load(&mut streamed.feeder);
-    let targets = streamed.feeder.targets();
+    assert_eq!(streamed.handle.places_refused(), 0);
+    // Four or five pages a cue, besides what is about to sound.
     assert!(
-        targets.len() == 6 && targets.iter().all(|(_, pin)| *pin == Pin::Kept),
-        "{targets:?}"
+        streamed.feeder.buffers() >= 6 * 4,
+        "{}",
+        streamed.feeder.buffers()
     );
 }
 
 /// The page buffers [`StreamCapacity`] states for a default clip of a stereo source: what is about
 /// to sound takes at most 15, each target at most 8, and however seeks outrun loading, no more
-/// than 31 without cues.
+/// than 45 without cues.
 #[test]
 fn a_default_clip_has_the_buffers_its_capacity_states() {
     let buffers = |transport: Transport, cues: usize| {
@@ -422,51 +402,15 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
             out.block(64);
         }
         let answer = streamed.feeder.fill().unwrap();
-        assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
+        assert!(matches!(answer, FillProgress::Complete), "{answer:?}");
         (streamed.feeder.buffers(), most)
     };
     let alone = buffers(playing(0, 0.0), 0);
     assert!((13..=15).contains(&alone.0), "{alone:?}");
     let armed = buffers(looped(playing(0, 0.0), 40.0, 56.0), 0);
     assert!((alone.0 + 6..=alone.0 + 8).contains(&armed.0), "{armed:?}");
-    assert!(armed.1 <= 31, "{armed:?}");
+    assert!(armed.1 <= 45, "{armed:?}");
     let cued = buffers(playing(0, 0.0), 2);
     assert!((alone.0 + 12..=alone.0 + 16).contains(&cued.0), "{cued:?}");
-    assert!(cued.1 <= 47, "{cued:?}");
-}
-
-/// `covers` reads what has been sent: a place not loaded is a miss, a kept target and what is about
-/// to sound are hits, and a place where the clip does not sound is neither.
-#[test]
-fn covers_answers_from_what_has_been_sent() {
-    let source = MemorySource::new(ramps(LONG, 1));
-    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), playing(0, 0.0));
-    let covers = |streamed: &Streaming, beat: f64| streamed.feeder.covers(Beat::new(beat));
-    // No value, so nothing sounds anywhere.
-    assert_eq!(covers(&streamed, 4.0), Cover::Silent);
-    streamed.handle.set(whole(LONG)).unwrap();
-    streamed.handle.set_cues(&[Beat::new(4.0)]).unwrap();
-    assert_eq!(covers(&streamed, 0.0), Cover::Miss);
-    assert_eq!(covers(&streamed, 4.0), Cover::Miss);
-    load(&mut streamed.feeder);
-    assert_eq!(covers(&streamed, 0.0), Cover::Hit);
-    assert_eq!(covers(&streamed, 4.0), Cover::Hit);
-    assert_eq!(covers(&streamed, 6.0), Cover::Miss);
-    assert_eq!(covers(&streamed, -8.0), Cover::Silent);
-    assert_eq!(covers(&streamed, f64::NAN), Cover::Silent);
-}
-
-/// A place whose margin reads more than one stretch of the source is a hit only with all of them
-/// sent: across the wrap of a loop, the loop's start is kept and the end before it is not loaded.
-#[test]
-fn covers_needs_every_stretch_the_margin_reads() {
-    let source = MemorySource::new(ramps(LONG, 1));
-    let at = looped(playing(0, 0.0), 4.0, 8.0);
-    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(0), at);
-    streamed.handle.set(whole(LONG)).unwrap();
-    load(&mut streamed.feeder);
-    let covers = |beat: f64| streamed.feeder.covers(Beat::new(beat));
-    assert_eq!(covers(4.0), Cover::Hit);
-    // 480 frames before the wrap, well within the margin.
-    assert_eq!(covers(7.98), Cover::Miss);
+    assert!(cued.1 <= 61, "{cued:?}");
 }
