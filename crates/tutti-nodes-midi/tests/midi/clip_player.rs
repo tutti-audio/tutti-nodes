@@ -9,6 +9,8 @@ use tutti_nodes_contract::{
     Instance, SkipWrite, events_stay_within_the_declared_rate, f32_agrees_with_f64,
     output_does_not_depend_on_the_cut, process_does_not_allocate, write_while_skipped_is_heard,
 };
+use tutti_nodes_midi::tutti_general_midi::receiver::{InitializedMode, Modes};
+use tutti_nodes_midi::tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::Playback;
 use tutti_nodes_midi::{Capacity, ClipPlayer, ClipTimeline, Count};
@@ -162,4 +164,36 @@ fn a_clip_player_reads_its_chase_with_the_room_it_was_made_with() {
     let count = |count| Count::new(count).unwrap();
     let room = Capacity::new(count(2), count(128));
     assert!(sent(node(&events).with_tuning(room)) > 0);
+}
+
+#[test]
+fn a_clip_player_reads_its_clip_in_the_modes_it_is_given() {
+    // Volume, then General MIDI 2 System On, which resets a device that is that and nothing
+    // else and means nothing to one of its own mode.
+    let system_on = sysex7::Packets::from_payload(
+        Group::MIN,
+        sysex7::Payload::try_from([0x7E, 0x7F, 0x09, 0x03].as_slice()).unwrap(),
+    );
+    let events: Vec<(f64, Ump)> = [(0.0, cc(7, 40))]
+        .into_iter()
+        .chain(system_on.map(|p| (0.1, p)))
+        .chain([(8.0, on(60))])
+        .collect();
+    let part_way = Playback::Playing {
+        since: Frame::ZERO,
+        from: Beat::new(0.25),
+    };
+    let session = Publisher::new(stopped().with_playback(part_way).unwrap());
+    let sent = |node: ClipPlayer| Chain::new(vec![Box::new(node)], 16).render(2);
+    let volume = |heard: &[(u64, Ump)]| heard.iter().any(|e| e.1 == cc(7, 40));
+
+    let (node, _) = ClipPlayer::new(&session, at_beats(events.clone()));
+    assert!(!volume(&sent(node)));
+
+    let own = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    let (node, controls) = ClipPlayer::new(&session, at_beats(events));
+    let node = node.with_modes(own);
+    // The clip it was made with is worked out again, so a jump in it reads no further back.
+    assert_eq!(controls.clip.get().modes(), own);
+    assert!(volume(&sent(node)));
 }

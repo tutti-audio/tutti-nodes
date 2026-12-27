@@ -176,6 +176,8 @@ pub use tutti_buffers;
 pub use tutti_graph_node;
 /// The settings of the MIDI effects these nodes play, re-exported.
 pub use tutti_midi_effects;
+/// The General MIDI receiver a [`ClipPlayer`] reads its clip with, for the modes it is given.
+pub use tutti_midi_effects::tutti_general_midi;
 /// Clips and MIDI files, for a [`ClipPlayer`].
 pub use tutti_midi_effects::tutti_midi_file;
 /// The standard messages, with the time code an [`MtcOut`] starts from.

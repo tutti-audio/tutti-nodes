@@ -6,6 +6,7 @@ use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RelativeRate,
 };
+use tutti_midi_effects::tutti_general_midi::receiver::Modes;
 use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
 use tutti_param::Controls;
 use tutti_units::{Frame, Losses, Samples};
@@ -107,6 +108,8 @@ pub struct ClipPlayer {
     transport: TransportSource,
     clip: Setting<ClipTimeline>,
     tuning: Capacity,
+    /// `None` for the player's own.
+    modes: Option<Modes>,
     notes: usize,
     events: u32,
     counters: NoteCounters,
@@ -130,6 +133,11 @@ pub struct ClipPlayerReadings {
 #[derive(Clone, Debug, Controls)]
 pub struct ClipPlayerControls {
     /// The clip played.
+    ///
+    /// A node given [`with_modes`](ClipPlayer::with_modes) takes a clip made with the same:
+    /// `clip.with_modes(modes)` ([`ClipTimeline::with_modes`]). A clip made for other modes
+    /// plays rightly, but a jump in it reads it from its start, which in a long clip takes more
+    /// calls; [`ClipTimeline::modes`] says what a clip was made for.
     ///
     /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
@@ -158,6 +166,7 @@ impl ClipPlayer {
             transport: transport.into(),
             clip: Setting::new(clip),
             tuning: Capacity::DEFAULT,
+            modes: None,
             notes: NOTES,
             events: CLIP_EVENTS,
             counters,
@@ -168,6 +177,46 @@ impl ClipPlayer {
             readings,
         };
         (node, controls)
+    }
+
+    /// Returns the node reading its clips as a device of `modes` does: those of the instrument
+    /// its output goes to ([`tutti_midi_effects::ClipPlayer::with_modes`], which also says which
+    /// to give). Without this it is a General MIDI 2 device and nothing else.
+    ///
+    /// The clip the node has is made for `modes` again, in this call. Make a clip set later
+    /// with the same ([`ClipTimeline::with_modes`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_midi::{ClipPlayer, ClipTimeline};
+    /// use tutti_nodes_midi::tutti_general_midi::receiver::{InitializedMode, Modes};
+    /// use tutti_nodes_midi::tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_nodes_midi::TransportPublisher;
+    /// # use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate};
+    /// // A transport at 120 beats a minute, playing from beat 0.
+    /// let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
+    ///     .with_playback(Playback::Playing { since: Frame::ZERO, from: Beat::ZERO })
+    ///     .unwrap();
+    /// let session = TransportPublisher::new(transport);
+    ///
+    /// // An SFZ instrument plays the output.
+    /// let sfz = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    /// let (node, controls) = ClipPlayer::new(&session, ClipTimeline::default());
+    /// let node = node.with_modes(sfz);
+    /// assert_eq!(controls.clip.get().modes(), sfz);
+    /// controls.clip.set(ClipTimeline::default().with_modes(sfz));
+    /// ```
+    #[must_use]
+    pub fn with_modes(mut self, modes: Modes) -> Self {
+        self.modes = Some(modes);
+        let clip = self.clip.get().with_modes(modes);
+        self.clip.set(clip);
+        self
     }
 
     /// Returns the node with room for `tuning`'s tuning programs (one bank of 128 without this).
@@ -270,6 +319,9 @@ impl<F: Float> Node<F> for ClipPlayer {
         // The receiver is made with the default's room.
         if self.tuning != Capacity::DEFAULT {
             effect = effect.with_tuning(self.tuning);
+        }
+        if let Some(modes) = self.modes {
+            effect = effect.with_modes(modes);
         }
         ports.set_final_call(releases(effect.max_releases()));
         let processor = ClipPlayerProcessor {

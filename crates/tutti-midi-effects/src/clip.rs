@@ -120,6 +120,25 @@ impl ClipTimeline {
         self
     }
 
+    /// Returns the modes the clip is made for: those given [`with_modes`](Self::with_modes).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClipTimeline;
+    /// use tutti_midi_effects::tutti_general_midi::receiver::{InitializedMode, Modes};
+    /// use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
+    ///
+    /// let own = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
+    /// let clip = ClipTimeline::default();
+    /// assert_ne!(clip.modes(), own);
+    /// assert_eq!(clip.with_modes(own).modes(), own);
+    /// ```
+    #[must_use]
+    pub fn modes(&self) -> Modes {
+        self.index.modes
+    }
+
     /// Returns the packets, in the order they are played.
     ///
     /// # Examples
