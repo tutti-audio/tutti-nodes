@@ -677,4 +677,3 @@ impl<T: Send + Sync + 'static> PlaceReader<T> {
 
 #[cfg(all(test, loom))]
 mod model;
-

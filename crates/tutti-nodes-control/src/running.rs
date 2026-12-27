@@ -60,8 +60,7 @@ impl RunningWriter {
     pub fn set(&mut self, generation: Generation, frame: Frame) {
         if generation != self.last && generation.has_reached(self.last) {
             self.last = generation;
-            self.cell
-                .write([u64::from(generation.get()), frame.get()]);
+            self.cell.write([u64::from(generation.get()), frame.get()]);
         }
     }
 

@@ -9,7 +9,9 @@ use std::task::{Context, Waker};
 use arc_lend::Collector;
 use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::tutti_rt_notify::Notifiers;
-use tutti_graph_node::{BackgroundWork, Due, PrepareContext, RenderConfig, RenderMode, WorkContext};
+use tutti_graph_node::{
+    BackgroundWork, Due, PrepareContext, RenderConfig, RenderMode, WorkContext,
+};
 use tutti_nodes_control::{PlaceReader, PlaceSource, ReaderInUse, Replacer, ReplacerWork};
 use tutti_units::Frame;
 
@@ -135,7 +137,10 @@ fn a_value_runs_from_the_first_frame_of_the_first_block_that_reads_it() {
     };
     at(&mut reader, 100);
     let running = rig.replacer.running();
-    assert_eq!((running.generation, running.since), (unread, Frame::new(100)));
+    assert_eq!(
+        (running.generation, running.since),
+        (unread, Frame::new(100))
+    );
 
     let set = rig.replacer.set(Arc::clone(&third));
     assert_eq!(rig.replacer.running().generation, unread);
@@ -149,11 +154,18 @@ fn a_value_runs_from_the_first_frame_of_the_first_block_that_reads_it() {
 
     drop(reader);
     let after = rig.replacer.set(Arc::clone(&first));
-    assert_eq!(rig.replacer.running().generation, set, "no processor took it");
+    assert_eq!(
+        rig.replacer.running().generation,
+        set,
+        "no processor took it"
+    );
     let mut reader = rig.reader(1).unwrap();
     reader.read(Frame::new(500), |_| {});
     let running = rig.replacer.running();
-    assert_eq!((running.generation, running.since), (after, Frame::new(500)));
+    assert_eq!(
+        (running.generation, running.since),
+        (after, Frame::new(500))
+    );
 }
 
 /// What a set lets go of on its way, and what waits to be replaced, is dropped.
@@ -225,7 +237,11 @@ fn offline_a_value_set_before_a_block_sounds_in_it() {
     };
     replacer.set(Arc::clone(&second));
     replacer.set(Arc::clone(&third));
-    assert_eq!(value(&mut reader), Some(2), "the last table was not reported");
+    assert_eq!(
+        value(&mut reader),
+        Some(2),
+        "the last table was not reported"
+    );
     assert_eq!(value(&mut reader), Some(3));
 }
 

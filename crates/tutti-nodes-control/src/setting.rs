@@ -9,9 +9,10 @@ use tutti_graph_node::{PrepareContext, Running};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 
+use crate::Published;
+use crate::notifier_list::NotifierList;
 use crate::published::generation;
 use crate::running::{NOTHING, RunningReader, later, running_gauge};
-use crate::Published;
 
 /// A value your program can change while a node plays, and ask from when the node has used it.
 ///
@@ -53,6 +54,8 @@ pub struct Setting<T, E = Infallible> {
     /// What each processor runs. A node prepared again has a second processor while the first
     /// still plays.
     readers: Arc<Mutex<SettingReaders>>,
+    /// The background work of the nodes that read it.
+    notifiers: NotifierList,
 }
 
 /// The rule of a [`Setting`]: called with the new value and the present one.
@@ -155,7 +158,10 @@ impl<T: Send + Sync + 'static> Setting<T> {
             // `publish` does not say what number it gave, so ask for the one that follows.
             let seq = self.cell.seq();
             match self.cell.publish_if_seq(seq, value) {
-                Ok(new) => return generation(new),
+                Ok(new) => {
+                    self.notifiers.notify();
+                    return generation(new);
+                }
                 Err(back) => value = back,
             }
         }
@@ -171,6 +177,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
                 past: NOTHING,
                 live: Vec::new(),
             })),
+            notifiers: NotifierList::default(),
         }
     }
 
@@ -242,11 +249,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         self.replace(Some(seen), value)
     }
 
-    fn replace(
-        &self,
-        seen: Option<Generation>,
-        value: T,
-    ) -> Result<Generation, SetError<T, E>> {
+    fn replace(&self, seen: Option<Generation>, value: T) -> Result<Generation, SetError<T, E>> {
         let mut value = Arc::new(value);
         loop {
             let seq = self.cell.seq();
@@ -265,7 +268,10 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
             }
             // It fails if another value came in since the check, which is then made again.
             match self.cell.publish_if_seq(seq, value) {
-                Ok(new) => return Ok(generation(new)),
+                Ok(new) => {
+                    self.notifiers.notify();
+                    return Ok(generation(new));
+                }
                 Err(back) => value = back,
             }
         }
@@ -331,6 +337,11 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// For a node's `prepare`, since it allocates. What the processor then
     /// [reads](Published::read) counts as running.
     ///
+    /// The node's background work is notified of every change from now on, by whichever clone
+    /// and method it was made. Work that looks at the value takes a reader too and only
+    /// [peeks](Published::peek_with_generation), so that
+    /// [`running`](Self::running) says what the processor uses.
+    ///
     /// See [`Setting`] for an example.
     #[must_use]
     pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Published<T> {
@@ -338,6 +349,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
         let mut readers = self.readers.lock();
         readers.prune();
         readers.live.push(reader);
+        self.notifiers.add(cx.notifier());
         Published::recording(&self.cell, cx, writer)
     }
 }
@@ -348,6 +360,7 @@ impl<T, E> Clone for Setting<T, E> {
             cell: self.cell.clone(),
             check: self.check.clone(),
             readers: Arc::clone(&self.readers),
+            notifiers: self.notifiers.clone(),
         }
     }
 }

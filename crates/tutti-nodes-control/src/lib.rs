@@ -163,6 +163,7 @@ mod control;
 mod designed_values;
 mod grid;
 mod handoff;
+mod notifier_list;
 mod places;
 mod ports;
 mod published;

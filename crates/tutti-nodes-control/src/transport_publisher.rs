@@ -6,38 +6,18 @@ use std::sync::Arc;
 use arc_lend::{Publisher, Reader};
 use tutti_graph_node::PrepareContext;
 use tutti_graph_node::tutti_rt_notify::Notifier;
-use tutti_rt_lock::Mutex;
 use tutti_timeline::{
     Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
 };
 use tutti_units::{Frame, Samples};
 
 use crate::TransportSource;
+use crate::notifier_list::NotifierList;
 use crate::transport_source::Source;
 
 /// How long the past is kept unless [`Machine::set_history_length`] says otherwise, in seconds:
 /// longer than any sound card is behind.
 const HISTORY_SECONDS: usize = 60;
-
-/// Who is told that the song was changed. Clones share the list.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct TransportNotifiers(Arc<Mutex<Vec<Notifier>>>);
-
-impl TransportNotifiers {
-    pub(crate) fn add(&self, notifier: Notifier) {
-        let mut notifiers = self.0.lock();
-        notifiers.retain(|notifier| !notifier.is_closed());
-        if !notifier.is_closed() {
-            notifiers.push(notifier);
-        }
-    }
-
-    fn notify(&self) {
-        let mut notifiers = self.0.lock();
-        notifiers.retain(|notifier| !notifier.is_closed());
-        notifiers.iter().for_each(Notifier::notify);
-    }
-}
 
 /// A latency that replaces the present one once a later block has been rendered.
 #[derive(Clone, Copy, Debug)]
@@ -113,7 +93,7 @@ pub struct TransportPublisher {
     /// The latency added to commands now.
     latency: Samples,
     lower_latency: Option<LowerLatency>,
-    notifiers: TransportNotifiers,
+    notifiers: NotifierList,
 }
 
 impl TransportPublisher {
@@ -135,7 +115,7 @@ impl TransportPublisher {
             published,
             latency: Samples::ZERO,
             lower_latency: None,
-            notifiers: TransportNotifiers::default(),
+            notifiers: NotifierList::default(),
         }
     }
 
@@ -387,7 +367,9 @@ impl TransportPublisher {
         mut reachable: impl FnMut() -> Frame,
         commit: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        let before = self.lower_latency.map_or(self.latency, |lower| lower.latency);
+        let before = self
+            .lower_latency
+            .map_or(self.latency, |lower| lower.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
         // sent.
         if latency > self.latency {
@@ -542,6 +524,9 @@ impl TransportPublisher {
     /// `reachable` is as for [`command`](Self::command): `change` gets it with the latency added.
     /// Use it for what a [`Machine`] does and this type has no method for.
     ///
+    /// The nodes are given the transport, and their background work is notified, only if
+    /// `change` left the machine with another transport than before.
+    ///
     /// # Examples
     ///
     /// Take back the commands that would undo a stop, then give the stop:
@@ -558,7 +543,8 @@ impl TransportPublisher {
     /// # let block = Samples::new(512);
     /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
     /// let mut transport = TransportPublisher::new(start);
-    /// transport.command(Command::Play { at: At::NextBar }, Frame::ZERO)?;
+    /// let later = At::Frame(Frame::new(48_000));
+    /// transport.command(Command::Play { at: later }, Frame::ZERO)?;
     ///
     /// let stop = Command::Stop { at: At::NextBlock, mode: StopMode::Stop };
     /// let taken_back = transport.update(Frame::ZERO, |machine, from| {
@@ -644,7 +630,7 @@ impl fmt::Debug for TransportPublisher {
 #[derive(Clone, Debug)]
 pub struct PublishedTransport {
     publisher: Publisher<Transport>,
-    notifiers: TransportNotifiers,
+    notifiers: NotifierList,
 }
 
 impl PublishedTransport {
@@ -708,7 +694,7 @@ impl From<Publisher<Transport>> for PublishedTransport {
     fn from(publisher: Publisher<Transport>) -> Self {
         Self {
             publisher,
-            notifiers: TransportNotifiers::default(),
+            notifiers: NotifierList::default(),
         }
     }
 }

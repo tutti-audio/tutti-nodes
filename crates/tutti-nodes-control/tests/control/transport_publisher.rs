@@ -195,7 +195,10 @@ fn a_longer_latency_moves_the_commands_that_wait() {
     assert_eq!(rig.transport.latency(), Samples::new(600));
     let start = BLOCK + 600;
     assert_eq!(rig.transport.deadline(), Some(Frame::new(start)));
-    assert_eq!(rig.block(BLOCK, [BLOCK, start - 1, start]), [false, false, true]);
+    assert_eq!(
+        rig.block(BLOCK, [BLOCK, start - 1, start]),
+        [false, false, true]
+    );
     assert_eq!(rig.losses.get(), Losses::ZERO);
 }
 
@@ -208,8 +211,14 @@ fn a_shorter_latency_counts_once_a_block_of_the_new_graph_is_rendered() {
     change_latency(&mut transport, 0, BLOCK);
     assert_eq!(transport.latency(), Samples::new(600));
     transport.advance(Frame::new(BLOCK));
-    assert_eq!(transport.latency(), Samples::new(600), "nothing was rendered");
-    transport.command(play(At::NextBlock), Frame::new(BLOCK)).unwrap();
+    assert_eq!(
+        transport.latency(),
+        Samples::new(600),
+        "nothing was rendered"
+    );
+    transport
+        .command(play(At::NextBlock), Frame::new(BLOCK))
+        .unwrap();
     assert_eq!(transport.deadline(), Some(Frame::new(BLOCK + 600)));
     transport.advance(Frame::new(2 * BLOCK));
     assert_eq!(transport.latency(), Samples::ZERO);
@@ -338,7 +347,11 @@ fn the_work_of_a_node_that_reads_the_transport_is_notified_after_a_command() {
     transport.update(Frame::ZERO, |_, _| {});
     assert_eq!(heard(&mut ears), [false; 3], "nothing changed");
     change_latency(&mut transport, 600, 0);
-    assert_eq!(heard(&mut ears), [true; 3], "a command that waits was moved");
+    assert_eq!(
+        heard(&mut ears),
+        [true; 3],
+        "a command that waits was moved"
+    );
     // A node that is gone is forgotten, and the others are still told.
     let (ear, _set) = ears.remove(0);
     drop(ear);

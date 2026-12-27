@@ -49,8 +49,8 @@ impl TransportReadings {
 /// later, off the audio thread.
 ///
 /// For a value your program sets, get one from [`Setting::reader`](crate::Setting::reader): the
-/// setting then tells your program what was taken and from which frame. [`new`](Self::new) reads a plain
-/// [`Publisher`], which tells nothing back.
+/// setting then tells your program what was taken and from which frame. [`new`](Self::new) reads a
+/// plain [`Publisher`], which tells nothing back.
 ///
 /// # Examples
 ///
@@ -186,6 +186,34 @@ impl<T: Send + Sync + 'static> Published<T> {
     /// ```
     pub fn peek<R>(&mut self, with: impl FnOnce(&T) -> R) -> R {
         with(&self.reader.lend())
+    }
+
+    /// Does what [`peek`](Self::peek) does, and also tells `with` the number of the value: the
+    /// one [`Setting::set`](crate::Setting::set) returned for it.
+    ///
+    /// For background work that prepares something for each new value. Compare the number with
+    /// the last one you saw: [`written`](Self::written) is about what was
+    /// [read](Self::read), which peeking does not change.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arc_lend::Collector;
+    /// # use tutti_graph_node::{PrepareContext, RenderConfig};
+    /// use tutti_nodes_control::Setting;
+    ///
+    /// let setting = Setting::new(1);
+    /// # let (config, mut collector) = (RenderConfig::default(), Collector::new());
+    /// # let mut cx = PrepareContext::new(&config, &mut collector);
+    /// let mut reader = setting.reader(&mut cx);
+    /// let number = setting.set(2);
+    /// let seen = reader.peek_with_generation(|value, generation| (*value, generation));
+    /// assert_eq!(seen, (2, number));
+    /// assert!(!setting.running().generation.has_reached(number));
+    /// ```
+    pub fn peek_with_generation<R>(&mut self, with: impl FnOnce(&T, Generation) -> R) -> R {
+        let loan = self.reader.lend();
+        with(&loan, generation(loan.seq()))
     }
 
     /// Returns whether there is a value to [`read`](Self::read): one published since the last
