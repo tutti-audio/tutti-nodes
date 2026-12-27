@@ -2,8 +2,8 @@
 //! renders, and its pages belong to the node.
 
 use crate::drive::{
-    Built, ClipFeeder, ClipValue, FeedError, Filled, StreamedClipHandle, StreamedNode, memory_clip,
-    streamed_clip,
+    Built, ClipFeeder, ClipValue, FeedError, FillProgress, StreamedClipHandle, StreamedNode,
+    memory_clip, streamed_clip,
 };
 use crate::rig::*;
 use arc_lend::Publisher;
@@ -177,7 +177,7 @@ where
 /// Fills until nothing more is sent.
 pub(crate) fn load(feeder: &mut ClipFeeder) {
     for _ in 0..FRAMES {
-        if !matches!(feeder.fill().unwrap(), Filled::Read { .. }) {
+        if !matches!(feeder.fill().unwrap(), FillProgress::PageSent { .. }) {
             return;
         }
     }
@@ -541,7 +541,7 @@ fn a_node_removed_in_mid_play_frees_its_pages_off_the_audio_thread() {
         render(1);
         answer = streamed.feeder.fill();
     }
-    assert_eq!(answer, Err(FeedError::Detached));
+    assert_eq!(answer, Err(FeedError::ReaderDropped));
 }
 
 #[test]
@@ -807,13 +807,13 @@ fn a_lookahead_is_checked_and_bounded() {
     let _out = Rendering::over(&mut streamed.node);
     let mut last = streamed.feeder.fill().unwrap();
     for _ in 0..16 {
-        if matches!(last, Filled::Read { .. }) {
+        if matches!(last, FillProgress::PageSent { .. }) {
             last = streamed.feeder.fill().unwrap();
         }
     }
     // Four pages of the source.
     assert_eq!(streamed.feeder.buffers(), 4);
-    assert!(matches!(last, Filled::Ready { .. }), "{last:?}");
+    assert!(matches!(last, FillProgress::Complete { .. }), "{last:?}");
     assert_eq!(streamed.handle.places_refused(), 0);
 }
 

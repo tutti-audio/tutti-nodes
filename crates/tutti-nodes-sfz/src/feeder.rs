@@ -244,7 +244,7 @@ impl SfzFeeder {
     ///
     /// # Errors
     ///
-    /// Returns [`FeedError::Detached`] once the node is gone.
+    /// Returns [`FeedError::ReaderDropped`] once the node is gone.
     pub fn fill(&mut self) -> Result<VoiceFilled, FeedError> {
         self.feeder.fill()
     }

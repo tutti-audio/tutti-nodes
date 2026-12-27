@@ -18,7 +18,7 @@ use tutti_units::{Frame, Samples};
 pub(crate) const COMPOSE_AHEAD_FRAMES: usize = crate::CLIP_FADE.get();
 
 /// What the frames of a clip's sides are made of: the source read along the clip's path
-/// ([`Direct`]), or a vocoder over it.
+/// ([`DirectRenderer`]), or a vocoder over it.
 pub(crate) trait ClipRenderer<F: Float, M: FrameSource<F>>: Send + 'static {
     /// Whether `next`, the output frame `at` after `prior`, is another side.
     fn is_new_side(

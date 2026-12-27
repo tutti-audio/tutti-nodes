@@ -21,7 +21,7 @@ const MAX_PIECES_PER_PLAN: usize = 8192;
 /// Adds to `spans` the stored frames that `clip` reads at the output frames `frames` under
 /// `transport`, and past each cut for the [`COMPOSE_AHEAD_FRAMES`] frames the old side of a jump
 /// runs on, in the order they are needed. Returns the frame it got to: the end of `frames`, or
-/// short of it where they are cut into more than [`PIECES`] pieces.
+/// short of it where they are cut into more than [`MAX_PIECES_PER_PLAN`] pieces.
 pub(crate) fn spans_read<F: Float>(
     transport: &Transport,
     clip: &PreparedConfig<F, LoadedAudio<F>>,

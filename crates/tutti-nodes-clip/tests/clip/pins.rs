@@ -1,6 +1,6 @@
 //! The pages a feeder keeps for the places a transport can jump to.
 
-use crate::drive::{Built, ClipValue, Filled, streamed_clip};
+use crate::drive::{Built, ClipValue, FillProgress, streamed_clip};
 use crate::not_loaded::*;
 use crate::rig::*;
 use crate::streamed::*;
@@ -245,7 +245,10 @@ fn jump_to(cues: usize, fills: Option<usize>, beat: f64) -> u64 {
         None => {
             load(&mut streamed.feeder);
             let answer = streamed.feeder.fill().unwrap();
-            assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
+            assert!(
+                matches!(answer, FillProgress::Complete { .. }),
+                "{answer:?}"
+            );
         }
     }
     run(&mut out, &mut streamed, 1_024, false);
@@ -401,7 +404,10 @@ fn a_default_clip_has_the_buffers_its_capacity_states() {
             out.block(64);
         }
         let answer = streamed.feeder.fill().unwrap();
-        assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
+        assert!(
+            matches!(answer, FillProgress::Complete { .. }),
+            "{answer:?}"
+        );
         (streamed.feeder.buffers(), most)
     };
     let alone = buffers(playing(0, 0.0), 0);

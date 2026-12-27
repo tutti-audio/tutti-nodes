@@ -692,7 +692,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
     /// which is the old side of it, and `jump` says where.
     fn walk_to<A>(&mut self, path: ClipPath<'_, F, A>, centre: i64) {
         let map = path.clip.map.as_ref();
-        // Bounded by the hop: a start leaves `walked` at the first output, before which the
+        // Bounded by the hop: a start leaves `walked_index` at the first output, before which the
         // first centres lie, and every frame after takes the centre a hop on, whatever index a
         // render asks for ([`goes_on`](Self::goes_on) lets it run a margin of frames to it).
         loop {
@@ -959,7 +959,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         let geometry = settings.geometry_at(rate);
         let length = geometry.geometry().length().get();
         let hop = geometry.geometry().hop().get();
-        // The frames over the first output composed ahead, `BRIDGE_STEPS` a hop.
+        // The frames over the first output composed ahead, `FILL_PRIMING_STEPS_PER_HOP` a hop.
         let over = (length + COMPOSE_AHEAD_FRAMES - 2) / hop + 1;
         let primable = || PrimableVocoder::new(channels, settings, rate, offset);
         Self {

@@ -438,7 +438,7 @@ impl<S: VoiceSource> VoiceFeeder<S> {
     ///
     /// # Errors
     ///
-    /// Returns [`FeedError::Detached`] once the [`VoicePages`] are dropped. A file that fails is
+    /// Returns [`FeedError::ReaderDropped`] once the [`VoicePages`] are dropped. A file that fails is
     /// not an error of the step: see [`faults`](Self::faults).
     ///
     /// # Examples

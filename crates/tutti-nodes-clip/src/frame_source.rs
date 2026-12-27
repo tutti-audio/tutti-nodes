@@ -155,7 +155,7 @@ pub(crate) struct AudioInPages<F: ClipFloat> {
     pub(crate) node_position: GaugeWriter<u64>,
     /// The frames of a page.
     pub(crate) page_frames: usize,
-    /// The output frames the work plans ahead of [`at`](Self::at): a node that sleeps is
+    /// The output frames the work plans ahead of [`node_position`](Self::node_position): a node that sleeps is
     /// called again this long before its clip may sound, so that its pages are asked for in
     /// time.
     pub(crate) lookahead_frames: u64,

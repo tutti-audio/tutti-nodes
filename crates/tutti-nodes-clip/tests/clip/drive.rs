@@ -351,21 +351,21 @@ impl Node<f32> for StreamedNode {
 
 /// What a step of the reading did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Filled {
+pub(crate) enum FillProgress {
     /// A page was read, or there is more to do at once.
-    Read {},
+    PageSent {},
     /// The node has to give a page back first.
-    Waiting {},
+    WaitingForReader {},
     /// All that is requested has been sent.
-    Ready {},
+    Complete {},
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FeedError {
     /// The node is gone.
-    Detached,
+    ReaderDropped,
     /// The clip has failed.
-    Faulted,
+    SourceFailed,
 }
 
 /// The reading of a streamed clip, run by hand.
@@ -378,19 +378,19 @@ pub(crate) struct ClipFeeder {
 }
 
 impl ClipFeeder {
-    pub(crate) fn fill(&mut self) -> Result<Filled, FeedError> {
+    pub(crate) fn fill(&mut self) -> Result<FillProgress, FeedError> {
         let mut work = self.work.lock();
         let work = work.as_mut().expect("a node that has been prepared");
         let mut cx = WorkContext::new(self.rendered, &self.notifier);
         let failed = self.controls.fault().is_some();
         if work.step(&mut cx).is_err() || failed {
-            return Err(FeedError::Faulted);
+            return Err(FeedError::SourceFailed);
         }
         Ok(match work.due(&mut cx) {
-            Due::Done => return Err(FeedError::Detached),
-            Due::Now { .. } => Filled::Read {},
-            Due::After { wait, .. } if wait.as_millis() <= 10 => Filled::Waiting {},
-            Due::After { .. } => Filled::Ready {},
+            Due::Done => return Err(FeedError::ReaderDropped),
+            Due::Now { .. } => FillProgress::PageSent {},
+            Due::After { wait, .. } if wait.as_millis() <= 10 => FillProgress::WaitingForReader {},
+            Due::After { .. } => FillProgress::Complete {},
         })
     }
 

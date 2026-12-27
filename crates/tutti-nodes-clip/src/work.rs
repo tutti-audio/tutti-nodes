@@ -82,7 +82,7 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) jump_margin_frames: u64,
     /// The bytes of one page.
     pub(crate) page_bytes: usize,
-    /// The number [`StreamState::reset`] gave this work.
+    /// The number [`StreamState::start_new_work`] gave this work.
     pub(crate) work_number: usize,
 }
 

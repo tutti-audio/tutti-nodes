@@ -1,7 +1,7 @@
 //! A streamed clip that does not have what it plays: pages not loaded in time, a source that
 //! fails, and the forks and notices that go with it.
 
-use crate::drive::{ClipValue, FeedError, Filled, Streamed};
+use crate::drive::{ClipValue, FeedError, FillProgress, Streamed};
 use crate::rig::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
@@ -184,7 +184,7 @@ fn sets_before_the_first_block_wait_for_it() {
     let ready_or_waiting = |streamed: &mut Streaming| {
         let mut answer = streamed.feeder.fill().unwrap();
         for _ in 0..64 {
-            if matches!(answer, Filled::Read { .. }) {
+            if matches!(answer, FillProgress::PageSent { .. }) {
                 answer = streamed.feeder.fill().unwrap();
             }
         }
@@ -193,7 +193,7 @@ fn sets_before_the_first_block_wait_for_it() {
     let mut out = Rendering::over(&mut streamed.node);
     let mut answer = None;
     let mut sets = 0;
-    while !matches!(answer, Some(Filled::Waiting { .. })) {
+    while !matches!(answer, Some(FillProgress::WaitingForReader { .. })) {
         assert!(sets < 16, "{answer:?} after {sets} values");
         let region = Samples::new(sets * 5_000)..Samples::new(LONG);
         let layout = SampleLayout::new(Samples::new(LONG))
@@ -207,7 +207,10 @@ fn sets_before_the_first_block_wait_for_it() {
     }
     out.block(64);
     let answer = ready_or_waiting(&mut streamed);
-    assert!(matches!(answer, Filled::Ready { .. }), "{answer:?}");
+    assert!(
+        matches!(answer, FillProgress::Complete { .. }),
+        "{answer:?}"
+    );
     // It plays the last value.
     run(&mut out, &mut streamed, 4_096, true);
     on_time(
@@ -346,7 +349,7 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     while out.frame() < 8_192 {
         for _ in 0..16 {
             match streamed.feeder.fill() {
-                Ok(Filled::Read { .. }) => {}
+                Ok(FillProgress::PageSent { .. }) => {}
                 _ => break,
             }
         }
@@ -360,10 +363,10 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     );
     assert!(streamed.feeder.fault().is_some());
     for _ in 0..2 {
-        assert_eq!(streamed.feeder.fill(), Err(FeedError::Faulted));
+        assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
     }
     from.store(usize::MAX, Ordering::Relaxed);
-    assert_eq!(streamed.feeder.fill(), Err(FeedError::Faulted));
+    assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
     streamed.feeder.retry();
     run(&mut out, &mut streamed, 10_000, true);
     on_time(&out.out[0], 8_256..10_000, 0);
@@ -378,10 +381,10 @@ fn a_source_that_panics_fails_its_own_clip() {
     let mut out = Rendering::over(&mut broken.node);
     let mut sound = clip_of_ramp(playing(0, 0.0));
     let _sound = Rendering::over(&mut sound.node);
-    assert_eq!(broken.feeder.fill(), Err(FeedError::Faulted));
+    assert_eq!(broken.feeder.fill(), Err(FeedError::SourceFailed));
     let fault = broken.feeder.fault().expect("a fault");
     assert!(fault.to_string().contains("panicked"), "{fault}");
-    assert_eq!(broken.feeder.fill(), Err(FeedError::Faulted));
+    assert_eq!(broken.feeder.fill(), Err(FeedError::SourceFailed));
     load(&mut sound.feeder);
     assert!(sound.feeder.fault().is_none());
 
