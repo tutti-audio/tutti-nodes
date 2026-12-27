@@ -14,6 +14,7 @@ use tutti_sfz::{
 use tutti_sfz_file::RegionIndex;
 use tutti_units::{Amplitude, Losses};
 
+use crate::device::Read;
 use crate::load::LoadedSfz;
 use crate::room::Room;
 
@@ -99,6 +100,8 @@ pub(crate) struct Slot<F: Float> {
     /// What of [`Voice::missing`] the node's readings have.
     pub(crate) counted: usize,
     pub(crate) sounding: Option<Sounding>,
+    /// What the device last said of the note the voice sounds.
+    pub(crate) read: Option<Read>,
 }
 
 impl<F: Float + SamplePoint<F>> Slot<F> {
@@ -141,6 +144,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
                 voice: Voice::new(settings),
                 counted: 0,
                 sounding: None,
+                read: None,
             })
             .collect();
         Self {
@@ -196,6 +200,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
     ) {
         let slot = &mut self.slots[index];
         slot.voice.start(bank, pending.strike, inputs);
+        slot.read = None;
         if pending.off {
             slot.voice.turn_off(bank);
         }

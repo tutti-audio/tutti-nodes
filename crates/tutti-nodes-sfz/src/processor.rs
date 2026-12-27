@@ -52,10 +52,6 @@ pub const GAIN_RAMP: Seconds = Seconds::new(0.005);
 /// A larger value counts as this one, so the output of an `f32` graph stays finite.
 pub const MAX_LEVEL: f64 = 1.0e6;
 
-/// The numbers SFZ gives the pitch wheel and Channel Pressure as sources.
-const WHEEL: SourceNumber = SourceNumber::new(128);
-const PRESSURE: SourceNumber = SourceNumber::new(129);
-
 fn tuned<F: Float>(device: &Device, slot: &Slot<F>) -> Tuning {
     slot.sounding.map_or_else(Tuning::default, |sounding| {
         device.tuning(sounding.channel, sounding.key, sounding.note)
@@ -812,7 +808,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                             .iter()
                             .map(|number| SourceNumber::new(u16::from(number.get()))),
                     );
-                    moved.extend([WHEEL, PRESSURE]);
+                    moved.extend([SourceNumber::PITCH_WHEEL, SourceNumber::CHANNEL_PRESSURE]);
                     self.moved(files, frame, channel, reached, &moved);
                 }
                 // Local Control says nothing to a receiver with no keyboard.
@@ -823,13 +819,19 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 self.moved(files, frame, channel, reached, &[number]);
             }
             Said::Pressure => {
-                self.moved(files, frame, channel, own, &[PRESSURE]);
+                self.moved(
+                    files,
+                    frame,
+                    channel,
+                    own,
+                    &[SourceNumber::CHANNEL_PRESSURE],
+                );
             }
             // In a zone a bend is each note's pitch, over the zone's sensitivity, and the
             // file's wheel stays at its centre.
             Said::Bend if self.device.manager(channel).is_some() => {}
             Said::Bend => {
-                self.moved(files, frame, channel, own, &[WHEEL]);
+                self.moved(files, frame, channel, own, &[SourceNumber::PITCH_WHEEL]);
             }
         }
     }
@@ -995,22 +997,27 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 let Some(file) = files.at(sounding.place) else {
                     continue;
                 };
+                let read = self.device.read_again(
+                    &mut self.voices.pool.slots[index].read,
+                    sounding.channel,
+                    sounding.key,
+                    sounding.note,
+                );
                 let world = Surroundings {
                     receiver: self.device.channels(),
                     bank: &file.loaded.bank,
-                    note: sounding.note.and_then(|note| self.device.zoned(note)),
+                    note: read.zoned,
                     now,
                     transport,
                     sounding: &[],
                 };
-                let tuning = tuned(&self.device, &self.voices.pool.slots[index]);
                 let window = self.paging.window(index, &self.bare);
                 Voices::render(
                     &mut self.voices.pool.slots[index],
                     &mut self.mix,
                     file,
                     &world,
-                    tuning,
+                    read.tuning,
                     window,
                     piece.clone(),
                 );

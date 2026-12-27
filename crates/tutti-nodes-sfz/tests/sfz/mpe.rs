@@ -349,6 +349,24 @@ fn a_joined_channels_pedals_are_its_managers() {
     near(last(&mut rig, &[on_channel_control(0, 66, 0)]), 0.0);
 }
 
+/// A Control Change 74 at the centre moves no value of a note that stands there, and still takes
+/// the place of the file's own: from a Member Channel, and from the Manager Channel.
+#[test]
+fn a_third_dimension_at_the_centre_takes_the_files_place() {
+    let text =
+        "<control> set_cc74=127 <region> sample=c5.wav key=60 amp_veltrack=0 volume_oncc74=-12";
+    for channel in [1, 0] {
+        let mut rig = Rig::new(text, zone(3));
+        let file = level(0.5) * decibels(-12.0);
+        near(last(&mut rig, &[on_channel(0, 1, 60)]), file);
+        let centre = level(0.5) * decibels(-12.0 * 64.0 / 127.0);
+        near(
+            last(&mut rig, &[on_channel_control(channel, 74, 64)]),
+            centre,
+        );
+    }
+}
+
 /// A channel that joins a zone has what the Manager Channel was told (M1-100 section 2.3.1), so
 /// the Manager's next message of the same value is a repeat on it too: a Sostenuto pedal that
 /// was down does not go down again and catch the note struck since.

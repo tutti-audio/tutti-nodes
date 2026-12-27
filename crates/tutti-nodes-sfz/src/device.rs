@@ -9,25 +9,25 @@ use core::num::NonZeroUsize;
 
 use tutti_general_midi::mpe::{Changes, Receiver};
 use tutti_general_midi::receiver::Config;
-use tutti_midi_receiver::{Event, NoteControl, NoteEvent, Receiver as ChannelVoices};
+use tutti_midi_receiver::{
+    ChannelSettings, Event, NoteControl, NoteEvent, Receiver as ChannelVoices,
+};
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::{self, NoteNumber};
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::receiver::Event as NoteRule;
 use tutti_midi1::{MidiChannel, U7};
 use tutti_mpe::Zones;
 use tutti_sfz::{NoteRecord, Selector, Tuning};
 use tutti_ump::Group;
 use tutti_ump::midi2::{ChannelVoice, ControlValue, RegisteredPerNoteController};
-use tutti_units::{Cents, Semitones};
+use tutti_units::Cents;
 use tutti_universal_sysex::device_control::master::Master;
 use tutti_universal_sysex::tuning::{Capacity, KeyTable};
 use tutti_universal_sysex::{Addressed, DeviceId};
 
 use crate::SfzConfig;
 use crate::room::Room;
-
-/// A full Per-Note Pitch Bend until RPN 00/07 says otherwise: the instruments' allocator's.
-const PER_NOTE_BEND_RANGE: Semitones = Semitones::new(48.0);
 
 /// The keys of every channel.
 const KEYS: usize = 16 * 128;
@@ -41,6 +41,29 @@ struct Noted {
     down: bool,
     /// The record selection gave it, and the place of the file whose selector did.
     record: Option<(usize, NoteRecord)>,
+    /// When a value of its own last changed.
+    moved: u64,
+}
+
+/// What may have changed the pitch, pressure or third dimension of a note, by when: each change
+/// takes the next count, so that what was read at a count is good while nothing it is made of has a
+/// later one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Moves {
+    count: u64,
+    /// The last change that may be of any note.
+    every: u64,
+    /// The last change of each channel.
+    channel: [u64; 16],
+}
+
+/// What the device says of the note a voice sounds.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Read {
+    /// The count of changes it was read at.
+    at: u64,
+    pub(crate) tuning: Tuning,
+    pub(crate) zoned: Option<Zoned>,
 }
 
 /// The notes kept, each at the place its id ends in, so that one is found at once.
@@ -124,7 +147,7 @@ impl Notes {
 }
 
 /// What an MPE zone says of one of its notes, besides its pitch.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Zoned {
     pub(crate) channel: MidiChannel,
     pub(crate) pressure: U7,
@@ -139,6 +162,7 @@ pub(crate) struct Device {
     notes: Notes,
     /// The notes the message being read stops at once.
     stopped: Room<u32>,
+    moves: Moves,
 }
 
 impl Device {
@@ -155,7 +179,7 @@ impl Device {
         // Room for every key of every channel down beside the notes of the voices.
         let config = Config::new(
             notes.saturating_add(KEYS),
-            PER_NOTE_BEND_RANGE,
+            ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
             Capacity::DEFAULT,
         )
         .with_modes(SfzConfig::MODES)
@@ -167,6 +191,7 @@ impl Device {
             built_in: table,
             notes: Notes::new(places),
             stopped: Room::new(places),
+            moves: Moves::default(),
         };
         device.store_built_in();
         device
@@ -179,8 +204,7 @@ impl Device {
             // Every capacity has program 0 of bank 0.
             let stored = self.receiver.set_table(U7::MIN, U7::MIN, table);
             debug_assert!(stored.is_ok(), "no tuning program 0 of bank 0");
-            self.drain();
-            let _ = self.receiver.take_changes();
+            let _ = self.heard();
         }
     }
 
@@ -223,8 +247,7 @@ impl Device {
     pub(crate) fn receive(&mut self, channel: MidiChannel, message: ChannelVoice) -> Changes {
         // Id 0 names no note, and only a Note On starts one.
         let _ = self.receiver.receive(channel, message, 0, |_| None);
-        self.drain();
-        self.receiver.take_changes()
+        self.heard()
     }
 
     /// Starts a note, and returns its id. It is kept past its voices and its key, for the
@@ -249,11 +272,11 @@ impl Device {
                 channel,
                 down: true,
                 record: None,
+                moved: 0,
             });
         }
         let started = self.receiver.receive(channel, message, id, |_| None);
-        self.drain();
-        let _ = self.receiver.take_changes();
+        let _ = self.heard();
         let (place, _) = place?;
         if started.is_none() {
             self.notes.places[place] = None;
@@ -266,44 +289,111 @@ impl Device {
     /// the node has no event output to send it on.
     pub(crate) fn receive_universal(&mut self, heard: Addressed) {
         let _ = self.receiver.receive_universal(heard);
-        self.drain();
-        let _ = self.receiver.take_changes();
+        let _ = self.heard();
     }
 
     /// Releases every note, as for an input that went quiet.
     pub(crate) fn turn_voices_off(&mut self) {
         self.receiver.turn_voices_off();
-        self.drain();
-        let _ = self.receiver.take_changes();
+        let _ = self.heard();
     }
 
     /// The power-up state: the stored tuning programs are kept, but program 0 of bank 0 holds
     /// the tuning built in again.
     pub(crate) fn system_reset(&mut self) {
         self.receiver.system_reset();
-        while self.receiver.next_event().is_some() {}
-        let _ = self.receiver.take_changes();
+        let _ = self.heard();
         self.store_built_in();
         self.stopped.clear();
         self.notes.places.fill(None);
     }
 
-    fn drain(&mut self) {
+    fn next_count(&mut self) -> u64 {
+        self.moves.count += 1;
+        self.moves.count
+    }
+
+    fn every_note_moved(&mut self) {
+        self.moves.every = self.next_count();
+    }
+
+    fn note_moved(&mut self, id: u32) {
+        let count = self.next_count();
+        if let Some(noted) = self.notes.get_mut(id) {
+            noted.moved = count;
+        }
+    }
+
+    /// The notes of `channel`, and from a Manager Channel those of its zone.
+    fn channel_moved(&mut self, channel: MidiChannel) {
+        let count = self.next_count();
+        for each in self.zone_of(channel) {
+            self.moves.channel[usize::from(each.get())] = count;
+        }
+    }
+
+    /// Takes what the receiver reports of the call just made to it: keeps what its events say
+    /// of the notes' keys, marks the notes they and its changes say may have moved, and
+    /// returns the changes. Every call that has the receiver read something ends here.
+    fn heard(&mut self) -> Changes {
         while let Some(event) = self.receiver.next_event() {
-            let (id, stop) = match event {
-                // A note the receiver drops, as one struck over four times on its key is, has
-                // voices the selector's own Note Off still finds.
-                Event::Note(NoteRule::Release { id, .. })
-                | Event::PerNote(NoteEvent::Dropped { id, .. }) => (id, false),
-                Event::Note(NoteRule::Stop(id)) => (id, true),
-                _ => continue,
-            };
-            if let Some(noted) = self.notes.get_mut(id) {
-                noted.down = false;
-                if stop {
-                    // There is room: one a note kept.
-                    let _ = self.stopped.push(id);
-                }
+            match event {
+                Event::Note(note) => match note {
+                    NoteRule::Start(note) => self.note_moved(note.id),
+                    NoteRule::Retarget { from, to } | NoteRule::Retrigger { from, to } => {
+                        self.note_moved(from);
+                        self.note_moved(to.id);
+                    }
+                    NoteRule::Release { id, .. } => {
+                        self.note_moved(id);
+                        self.note_up(id, false);
+                    }
+                    NoteRule::Stop(id) => {
+                        self.note_moved(id);
+                        self.note_up(id, true);
+                    }
+                    NoteRule::Recapture(id) => self.note_moved(id),
+                },
+                Event::PerNote(note) => match note {
+                    NoteEvent::Started { id, .. }
+                    | NoteEvent::Control { id, .. }
+                    | NoteEvent::Cleared { id, .. }
+                    | NoteEvent::Released { id, .. } => self.note_moved(id),
+                    // A note the receiver drops, as one struck over four times on its key is,
+                    // has voices the selector's own Note Off still finds.
+                    NoteEvent::Dropped { id, .. } => {
+                        self.note_moved(id);
+                        self.note_up(id, false);
+                    }
+                },
+                Event::ChannelPitch { channel, .. } => self.channel_moved(channel),
+                Event::Retune { id, .. } => self.note_moved(id),
+                Event::SoundOff { .. } => {}
+            }
+        }
+        let changes = self.receiver.take_changes();
+        let universal = &changes.general_midi.universal;
+        if universal.tuning
+            || changes.zones
+            || !changes.reset.is_empty()
+            || changes.general_midi.status
+        {
+            self.every_note_moved();
+        } else if !universal.base.items.is_empty() {
+            for channel in universal.base.channels {
+                self.channel_moved(channel);
+            }
+        }
+        changes
+    }
+
+    /// The key of `id` is up; with `stop`, its voices are to be stopped at once.
+    fn note_up(&mut self, id: u32, stop: bool) {
+        if let Some(noted) = self.notes.get_mut(id) {
+            noted.down = false;
+            if stop {
+                // There is room: one a note kept.
+                let _ = self.stopped.push(id);
             }
         }
     }
@@ -313,10 +403,35 @@ impl Device {
         self.stopped.pop()
     }
 
+    /// Brings `read`, what was last read for a voice of `note` struck at `key` of `channel`, up
+    /// to now: it is read again only where a message since may have changed it.
+    pub(crate) fn read_again(
+        &self,
+        read: &mut Option<Read>,
+        channel: MidiChannel,
+        key: NoteNumber,
+        note: Option<u32>,
+    ) -> Read {
+        let noted = note.and_then(|id| self.notes.get(id));
+        let of_channel = |channel: MidiChannel| self.moves.channel[usize::from(channel.get())];
+        let moved = noted
+            .map_or(0, |noted| noted.moved.max(of_channel(noted.channel)))
+            .max(of_channel(channel))
+            .max(self.moves.every);
+        match *read {
+            Some(read) if read.at >= moved => read,
+            _ => *read.insert(Read {
+                at: self.moves.count,
+                tuning: self.tuning(channel, key, note),
+                zoned: note.and_then(|id| self.zoned(id)),
+            }),
+        }
+    }
+
     /// The pressure and third dimension of `note`, while it is a zone's.
     pub(crate) fn zoned(&self, note: u32) -> Option<Zoned> {
         let channel = self.notes.get(note)?.channel;
-        self.manager(channel)?;
+        let manager = self.manager(channel)?;
         let channels = self.channels();
         let pressure = channels.note_pressure(note)?.to_u7();
         let timbre = channels
@@ -328,10 +443,12 @@ impl Device {
                 _ => None,
             });
         // At the centre with nothing sent, the file's own value of Control Change 74 stands.
-        let told = channels
-            .channel(channel)
-            .last_told(tutti_midi1::control_change::ControllerNumber::SOUND_CONTROLLER_5)
-            .is_some();
+        let told = [channel, manager].into_iter().any(|each| {
+            let settings = channels.channel(each);
+            settings
+                .last_told(ControllerNumber::SOUND_CONTROLLER_5)
+                .is_some()
+        });
         Some(Zoned {
             channel,
             pressure,
@@ -402,3 +519,6 @@ impl Device {
         self.receiver.general_midi().universal_receiver().master()
     }
 }
+
+#[cfg(test)]
+mod tests;

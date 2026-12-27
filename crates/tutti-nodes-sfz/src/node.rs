@@ -328,6 +328,9 @@ impl Default for SfzConfig {
 /// Registered or Assignable Controller is a source of the file's. A Pitch Bend reaches as far as the region's `bend_up`
 /// and `bend_down`.
 ///
+/// - A key struck again while down, or releasing, keeps what is each note's own (a per-note
+///   pitch, pressure or controller) for four strikes. A fifth puts out the oldest: its voices
+///   sound on, at its key's tuning and with none of what was its own, and end as the file says.
 /// - All Sound Off cuts the channel's voices with a fade of [`CUT_FADE`](crate::CUT_FADE)
 ///   frames.
 /// - All Notes Off, and the messages that also function as it, are a Note Off for each key that

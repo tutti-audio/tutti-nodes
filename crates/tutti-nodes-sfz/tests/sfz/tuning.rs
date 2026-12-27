@@ -397,3 +397,46 @@ fn a_new_instrument_keeps_the_tuning() {
     drop(rig.handle.collect());
     is(cents(&mut rig, &[on(0, 60)]), 200.0);
 }
+
+/// The node keeps what is a note's own (its pitch here, M2-104 section 7.4.3's Attribute
+/// Pitch 7.9) for four strikes of a key. A fifth puts out the oldest, whose voice sounds on at
+/// its key's tuning.
+#[test]
+fn a_fifth_strike_of_a_key_puts_out_what_was_the_oldest_notes_own() {
+    let mut rig = keyed("");
+    let strike = |attribute| {
+        let message = ChannelVoice::NoteOn {
+            note: note(60),
+            velocity: Velocity::MAX,
+            attribute,
+        };
+        voice(0, message)
+    };
+    // The sum of the voices' speeds through the ramp, over 2000 frames that start with `events`.
+    let speeds = |rig: &mut Rig, events: &[Timed<Ump>]| {
+        let out = rig.play(2_000, events);
+        (out[1_999] - out[999]) / level(1_000.0 / 100_000.0)
+    };
+
+    // An octave up, at twice the speed, and three at the key's own.
+    let up = Attribute::Pitch7_9(Pitch::from(note(72)));
+    let plain = || strike(Attribute::NoAttributeData);
+    let four = speeds(&mut rig, &[strike(up), plain(), plain(), plain()]);
+    assert!((four - 5.0).abs() < 1e-3, "{four}");
+
+    let five = speeds(&mut rig, &[plain()]);
+    assert!(
+        (five - 5.0).abs() < 1e-3,
+        "{five}: the oldest kept its pitch"
+    );
+}
+
+/// Channel Coarse and Fine Tuning move a note that sounds, and are no value of its own that it
+/// is told of.
+#[test]
+fn a_channel_tuning_moves_a_note_that_sounds() {
+    let mut rig = keyed("");
+    is(cents(&mut rig, &[on(0, 60)]), 0.0);
+    is(cents(&mut rig, &rpn(2, 66)), 200.0);
+    is(cents(&mut rig, &rpn(1, 0x60)), 250.0);
+}
