@@ -232,7 +232,7 @@ pub trait VoiceSource {
 
 /// What one [`VoiceFeeder::fill`] did.
 ///
-/// `within` is about how long it is before some voice reaches a frame that is not loaded. If no
+/// `time_left` is about how long it is before some voice reaches a frame that is not loaded. If no
 /// voice lacks a page it is one [lead](VoiceSource::lead). A program that runs many feeders orders
 /// them by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,17 +240,17 @@ pub enum VoiceFillProgress {
     /// A page was read. Call again.
     PageSent {
         /// The time left.
-        within: Seconds,
+        time_left: Seconds,
     },
     /// A requested page has no slot or no buffer until the node answers: a block must render.
     WaitingForReader {
         /// The time left.
-        within: Seconds,
+        time_left: Seconds,
     },
     /// Every requested page has been sent. The node has them from its next block on.
     Complete {
         /// The time left.
-        within: Seconds,
+        time_left: Seconds,
     },
 }
 
@@ -537,22 +537,22 @@ impl<S: VoiceSource> VoiceFeeder<S> {
             }
         }
         if let Some(urgent) = first {
-            let within = before(lead, urgent.horizon);
+            let time_left = before(lead, urgent.horizon);
             return Ok(if self.load(urgent) {
-                VoiceFillProgress::PageSent { within }
+                VoiceFillProgress::PageSent { time_left }
             } else {
-                VoiceFillProgress::WaitingForReader { within }
+                VoiceFillProgress::WaitingForReader { time_left }
             });
         }
         if let Some(horizon) = waiting {
             return Ok(VoiceFillProgress::WaitingForReader {
-                within: before(lead, horizon),
+                time_left: before(lead, horizon),
             });
         }
         if idle && self.voices.iter().all(|v| v.planner.unanswered() == 0) {
             self.drop_spares();
         }
-        Ok(VoiceFillProgress::Complete { within: lead })
+        Ok(VoiceFillProgress::Complete { time_left: lead })
     }
 
     /// Takes the node's answers, and the pages they bring back.

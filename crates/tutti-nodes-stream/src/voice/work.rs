@@ -203,10 +203,10 @@ where
         // How long the voices' pages last, as the last step found.
         let time_until_empty = match self.last_fill_progress {
             Some(
-                VoiceFillProgress::PageSent { within }
-                | VoiceFillProgress::WaitingForReader { within }
-                | VoiceFillProgress::Complete { within },
-            ) => within,
+                VoiceFillProgress::PageSent { time_left }
+                | VoiceFillProgress::WaitingForReader { time_left }
+                | VoiceFillProgress::Complete { time_left },
+            ) => time_left,
             None => Seconds::ZERO,
         };
         let is_waiting = matches!(

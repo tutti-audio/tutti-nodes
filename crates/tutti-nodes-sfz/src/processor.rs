@@ -172,7 +172,7 @@ struct Engine<F: Float> {
 
 /// The frames an offline render gives between two runs of its feeder: fewer than any voice has in
 /// memory from the start of its sample.
-const PIECE: usize = 64;
+const OFFLINE_FRAMES: usize = 64;
 
 /// One file as a block has it.
 struct File<'t, F> {
@@ -386,7 +386,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         if current == self.current {
             return;
         }
-        if self.voices.pool.sounds(self.current) {
+        if self.voices.pool.is_sounding(self.current) {
             if let Some(oldest) = self.former.take()
                 && let Some(file) = File::get(table, oldest)
             {
@@ -832,10 +832,10 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
     /// Cuts the voices of `channel`, or of every channel.
     fn cut_voices(&mut self, files: &Files<'_, F>, frame: u64, channel: Option<MidiChannel>) {
         for index in 0..self.voices.pool.slots.len() {
-            let sounds = self.voices.pool.slots[index]
+            let cut = self.voices.pool.slots[index]
                 .sounding
                 .is_some_and(|s| channel.is_none_or(|c| c == s.channel));
-            if sounds {
+            if cut {
                 self.cut(index, files, frame);
             }
         }
@@ -968,12 +968,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         let now = self.time(frame);
         // Offline, the voices go a piece at a time, each after the feeder has read for it.
         let fed = self.paging.reads_for_itself() && self.sounds_streamed(files);
-        let length = if fed { PIECE } else { span.len() };
+        let length = if fed { OFFLINE_FRAMES } else { span.len() };
         for from in span.clone().step_by(length) {
             let piece = from..span.end.min(from.saturating_add(length));
             if fed {
                 self.state_voices(files);
-                self.paging.read();
+                self.paging.read_offline();
             }
             for index in 0..self.voices.pool.slots.len() {
                 let Some(sounding) = self.voices.pool.slots[index].sounding else {
@@ -1140,7 +1140,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             }
         }
         // The file before is done with its last voice: nothing of a later block reaches it.
-        self.former = self.former.filter(|&place| self.voices.pool.sounds(place));
+        self.former = self
+            .former
+            .filter(|&place| self.voices.pool.is_sounding(place));
     }
 }
 

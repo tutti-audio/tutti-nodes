@@ -15,7 +15,7 @@ use crate::voice::SoundFontVoice;
 
 /// The frames an offline render gives its voices between two readings of the files: under the
 /// shortest head.
-const PIECE: NonZeroUsize = NonZeroUsize::new(64).unwrap();
+const OFFLINE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
 /// What one sample of a sounding voice states at the end of a block, all zeros for none.
 #[repr(C)]
@@ -47,7 +47,7 @@ impl Reading {
 }
 
 /// The feeder's voices for an instrument of `polyphony`: two a voice, for a linked pair.
-pub(crate) fn feeds(polyphony: NonZeroUsize) -> usize {
+pub(crate) fn feeder_voices(polyphony: NonZeroUsize) -> usize {
     polyphony.get().saturating_mul(2)
 }
 
@@ -61,7 +61,7 @@ pub(crate) enum Reader {
 
 /// States what each of the two samples of `voice` reads: where it has given a frame of a paged
 /// sample, where it is.
-fn state(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
+fn state_playheads(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
     let heads = voice.playheads();
     for (part, head) in heads.into_iter().enumerate() {
         let reading = head.map(|head| Reading::new(head, voice.sounding(), voice.output_rate()));
@@ -70,19 +70,19 @@ fn state(pages: &mut VoicePages<Reading>, voice: &SoundFontVoice) {
 }
 
 /// The processor's side of the pages.
-pub(crate) struct Feed {
+pub(crate) struct Paging {
     pages: Box<VoicePages<Reading>>,
     reader: Reader,
-    /// Which voices the last report named.
-    seen: Box<[bool]>,
+    /// Whether the report being made has named each voice.
+    reported: Box<[bool]>,
 }
 
-impl Feed {
+impl Paging {
     pub(crate) fn new(pages: VoicePages<Reading>, reader: Reader, polyphony: NonZeroUsize) -> Self {
         Self {
             pages: Box::new(pages),
             reader,
-            seen: vec![false; polyphony.get()].into(),
+            reported: vec![false; polyphony.get()].into(),
         }
     }
 
@@ -96,22 +96,22 @@ impl Feed {
     }
 
     /// Starts the report of a block's sounding voices.
-    pub(crate) fn begin(&mut self) {
-        self.seen.fill(false);
+    pub(crate) fn start_report(&mut self) {
+        self.reported.fill(false);
     }
 
     /// States what the sounding `voice` reads.
-    pub(crate) fn sounds(&mut self, voice: &SoundFontVoice) {
-        if let Some(seen) = self.seen.get_mut(voice.fed_as()) {
-            *seen = true;
+    pub(crate) fn report_voice(&mut self, voice: &SoundFontVoice) {
+        if let Some(reported) = self.reported.get_mut(voice.fed_as()) {
+            *reported = true;
         }
-        state(&mut self.pages, voice);
+        state_playheads(&mut self.pages, voice);
     }
 
-    /// States that the voices [`sounds`](Self::sounds) did not name read nothing.
-    pub(crate) fn end(&mut self) {
-        for (number, &seen) in self.seen.iter().enumerate() {
-            if !seen {
+    /// States that the voices [`report_voice`](Self::report_voice) did not name read nothing.
+    pub(crate) fn finish_report(&mut self) {
+        for (number, &reported) in self.reported.iter().enumerate() {
+            if !reported {
                 self.pages.state(2 * number, None);
                 self.pages.state(2 * number + 1, None);
             }
@@ -124,11 +124,11 @@ impl Feed {
     }
 }
 
-impl VoiceFeed<SoundFontVoice> for Feed {
+impl VoiceFeed<SoundFontVoice> for Paging {
     fn piece(&self) -> Option<NonZeroUsize> {
         // A note starts inside a span, so an offline render reads between pieces whatever
         // sounds now.
-        matches!(self.reader, Reader::Offline(_)).then_some(PIECE)
+        matches!(self.reader, Reader::Offline(_)).then_some(OFFLINE_FRAMES)
     }
 
     fn before(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
@@ -142,7 +142,7 @@ impl VoiceFeed<SoundFontVoice> for Feed {
                 pages.state(2 * voice.fed_as(), None);
                 pages.state(2 * voice.fed_as() + 1, None);
             } else {
-                state(pages, voice);
+                state_playheads(pages, voice);
             }
         }
         // Each step sends a page, or waits for the answers installed after it.

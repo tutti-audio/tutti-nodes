@@ -27,26 +27,26 @@ use crate::version::Version;
 pub(crate) struct SfzSource<F> {
     replacer: ReplacerWork<Version<F>>,
     /// Those the replacer keeps, as last taken, the newest last.
-    list: Vec<Arc<Version<F>>>,
+    instruments: Vec<Arc<Version<F>>>,
 }
 
 impl<F: Float> SfzSource<F> {
     pub(crate) fn new(replacer: ReplacerWork<Version<F>>) -> Self {
         Self {
             replacer,
-            list: Vec::new(),
+            instruments: Vec::new(),
         }
     }
 
     fn find(&self, instrument: u64) -> Option<&LoadedSfz<F>> {
-        self.list
+        self.instruments
             .iter()
             .map(|version| &*version.loaded)
             .find(|loaded| loaded.bank.instrument() == instrument)
     }
 
     fn settings(&self) -> impl Iterator<Item = StreamSettings> + '_ {
-        self.list
+        self.instruments
             .iter()
             .filter_map(|version| version.loaded.bank.stream_settings())
     }
@@ -62,7 +62,7 @@ impl<F: Float> VoiceSource for SfzSource<F> {
     /// of one a voice states are among them, since an instrument is published before a voice can
     /// read it.
     fn refresh(&mut self) -> bool {
-        self.replacer.update_kept(&mut self.list)
+        self.replacer.update_kept(&mut self.instruments)
     }
 
     fn lead(&self) -> Seconds {

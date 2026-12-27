@@ -98,7 +98,7 @@ impl<F: Float> Paging<F> {
     }
 
     /// Where it does, reads until what the voices have stated is read.
-    pub(crate) fn read(&mut self) {
+    pub(crate) fn read_offline(&mut self) {
         if let Reader::Offline(feeder) = &mut self.reader {
             // Each step sends a page, or waits for the answers installed after it.
             let steps = self.pages.voices().saturating_mul(2 * Window::SLOTS);

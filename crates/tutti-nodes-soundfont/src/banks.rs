@@ -18,7 +18,7 @@ use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 
 use crate::patch::voices;
 use crate::source::BankSource;
-use crate::stream::{Feed, Reader, feeds};
+use crate::stream::{Paging, Reader, feeder_voices};
 use crate::voice::SoundFontVoice;
 
 /// The banks a block of a SoundFont instrument reads.
@@ -71,7 +71,7 @@ impl Source {
             return Err(PrepareError::Failed(Box::new(BanksInUse)));
         };
         let source = BankSource::new(self.places.work());
-        let (feeder, pages) = VoiceFeeder::new(source, feeds(polyphony));
+        let (feeder, pages) = VoiceFeeder::new(source, feeder_voices(polyphony));
         let (reader, work) = if cx.config().mode() == RenderMode::Offline {
             (Reader::Offline(Box::new(feeder)), None)
         } else {
@@ -84,7 +84,7 @@ impl Source {
         *self.work.lock() = work;
         Ok(BankReader {
             places,
-            feed: Feed::new(pages, reader, polyphony),
+            paging: Paging::new(pages, reader, polyphony),
         })
     }
 
@@ -291,10 +291,10 @@ impl SoundFontHandle {
 ///
 /// It reads the table in force once a block and reports which of its banks the voices sound.
 pub struct BankReader {
-    /// Before the feed, which has the pages: fields drop in this order, so the node's work sees
+    /// Before the paging, which has the pages: fields drop in this order, so the node's work sees
     /// no voice sounding a bank once it finds the pages gone.
     places: PlaceReader<Bank>,
-    feed: Feed,
+    paging: Paging,
 }
 
 impl fmt::Debug for BankReader {
@@ -309,23 +309,23 @@ impl PatchReader<SoundFontVoice> for BankReader {
         first: Frame,
         block: impl FnOnce(&dyn Patch, &BankTable, &mut dyn VoiceFeed<SoundFontVoice>) -> R,
     ) -> R {
-        let feed = &mut self.feed;
+        let paging = &mut self.paging;
         self.places
-            .read(first, |table| block(&NewNotes(table), table, feed))
+            .read(first, |table| block(&NewNotes(table), table, paging))
     }
 
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a SoundFontVoice>) {
-        let feed = &mut self.feed;
-        feed.begin();
+        let paging = &mut self.paging;
+        paging.start_report();
         self.places.report(voices.map(|voice| {
-            feed.sounds(voice);
+            paging.report_voice(voice);
             voice.place()
         }));
-        feed.end();
-        feed.wake_reader();
+        paging.finish_report();
+        paging.wake_reader();
     }
 
     fn wakes(&mut self) -> bool {
-        self.places.written() || self.feed.has_swaps()
+        self.places.written() || self.paging.has_swaps()
     }
 }

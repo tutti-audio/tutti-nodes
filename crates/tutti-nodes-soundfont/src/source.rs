@@ -22,26 +22,26 @@ pub(crate) struct BankSource {
     /// Says which banks the node's voices may read.
     replacer: ReplacerWork<Bank>,
     /// Those the replacer keeps, as last taken, the newest last.
-    list: Vec<Arc<Bank>>,
+    banks: Vec<Arc<Bank>>,
 }
 
 impl BankSource {
     pub(crate) fn new(replacer: ReplacerWork<Bank>) -> Self {
         Self {
             replacer,
-            list: Vec::new(),
+            banks: Vec::new(),
         }
     }
 
     fn find(&self, instrument: u64) -> Option<&Bank> {
-        self.list
+        self.banks
             .iter()
             .find(|bank| bank.instrument() == instrument)
             .map(Arc::as_ref)
     }
 
     fn settings(&self) -> impl Iterator<Item = StreamSettings> + '_ {
-        self.list.iter().filter_map(|bank| bank.stream_settings())
+        self.banks.iter().filter_map(|bank| bank.stream_settings())
     }
 }
 
@@ -54,7 +54,7 @@ impl VoiceSource for BankSource {
     /// Takes the banks the node's voices may read, as the replacer has them now: the bank of a
     /// sample a voice states is among them, since a bank is published before a voice can read it.
     fn refresh(&mut self) -> bool {
-        self.replacer.update_kept(&mut self.list)
+        self.replacer.update_kept(&mut self.banks)
     }
 
     fn lead(&self) -> Seconds {

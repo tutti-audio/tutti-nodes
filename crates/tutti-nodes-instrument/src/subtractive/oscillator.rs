@@ -7,7 +7,7 @@ use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_param::Stepped;
 use tutti_units::{Cents, Normalized, RunningPhase, Samples};
 
-use super::GRID;
+use super::CONTROL_FRAMES;
 
 /// The wave of one of a [`SubtractiveVoice`](crate::SubtractiveVoice)'s oscillators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Stepped)]
@@ -26,7 +26,7 @@ pub enum Wave {
 }
 
 impl Wave {
-    fn of_the_bank(self) -> UnisonWave {
+    fn unison_wave(self) -> UnisonWave {
         match self {
             Self::Saw => UnisonWave::Saw,
             Self::Pulse => UnisonWave::Pulse,
@@ -116,7 +116,7 @@ impl VoiceOscillator {
         if first {
             self.bank.set(target);
         } else {
-            self.bank.ramp_to(target, Samples::new(GRID));
+            self.bank.ramp_to(target, Samples::new(CONTROL_FRAMES));
         }
     }
 
@@ -136,19 +136,22 @@ impl VoiceOscillator {
         let fade = self.fade.block(Samples::new(frames));
         if fade.value_at(0) >= 1.0 {
             match right {
-                Some(right) => self.bank.mix_into(self.wave.of_the_bank(), left, right),
-                None => self.bank.mix_mono_into(self.wave.of_the_bank(), left),
+                Some(right) => self.bank.mix_into(self.wave.unison_wave(), left, right),
+                None => self.bank.mix_mono_into(self.wave.unison_wave(), left),
             }
             return;
         }
         // The copy reads the same phases, so the two waves are of one note.
         let mut before = self.bank;
-        let (mut old, mut new) = ([[0.0_f32; GRID]; 2], [[0.0_f32; GRID]; 2]);
+        let (mut old, mut new) = (
+            [[0.0_f32; CONTROL_FRAMES]; 2],
+            [[0.0_f32; CONTROL_FRAMES]; 2],
+        );
         {
             let [old_left, old_right] = &mut old;
             let [new_left, new_right] = &mut new;
-            let from = self.from.of_the_bank();
-            let to = self.wave.of_the_bank();
+            let from = self.from.unison_wave();
+            let to = self.wave.unison_wave();
             if right.is_some() {
                 before.mix_into(from, &mut old_left[..frames], &mut old_right[..frames]);
                 self.bank

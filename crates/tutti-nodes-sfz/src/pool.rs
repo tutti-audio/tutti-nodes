@@ -182,7 +182,7 @@ impl<F: Float + SamplePoint<F>> Pool<F> {
     }
 
     /// Whether a voice of the file at `place` sounds.
-    pub(crate) fn sounds(&self, place: usize) -> bool {
+    pub(crate) fn is_sounding(&self, place: usize) -> bool {
         self.slots
             .iter()
             .any(|slot| slot.sounding.is_some_and(|s| s.place == place))
