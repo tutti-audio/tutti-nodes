@@ -430,8 +430,8 @@ impl<F: ClipFloat> ClipControls<F> {
         self.controls.is_ready()
     }
 
-    /// Makes a second clip with the config of this one, its cues among it, which follows `transport`, such
-    /// as for an offline render beside the one that plays.
+    /// Makes a second clip with the config of this one, cues included, which follows `transport`.
+    /// Use it for an offline render beside the one that plays.
     ///
     /// # Errors
     ///
