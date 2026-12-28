@@ -442,8 +442,8 @@ impl MidiClipControls {
     /// # ));
     /// # let config = MidiClipConfig::new(Beat::ZERO);
     /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
-    /// let from = (controls.notes(), controls.config());
-    /// let to = (controls.notes(), from.1.with_length(BeatDuration::new(0.0)));
+    /// let from = controls.notes_and_config();
+    /// let to = (from.0.clone(), from.1.with_length(BeatDuration::new(0.0)));
     /// assert!(controls.check_changes(&from, &to).is_err());
     /// assert_eq!(controls.config().length, None);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -475,6 +475,11 @@ impl MidiClipControls {
 
     /// Returns the config set last.
     ///
+    /// Another thread can set other notes and another config between this and
+    /// [`notes`](Self::notes). To save a clip, or to say what it has to
+    /// [`check_changes`](Self::check_changes) and [`set_changes`](Self::set_changes), read both at
+    /// once with [`notes_and_config`](Self::notes_and_config).
+    ///
     /// # Examples
     ///
     /// ```
@@ -498,6 +503,9 @@ impl MidiClipControls {
 
     /// Returns the notes set last, as they were given. A clone shares its packets.
     ///
+    /// To have them with the config that goes with them, read both at once with
+    /// [`notes_and_config`](Self::notes_and_config).
+    ///
     /// # Examples
     ///
     /// ```
@@ -517,6 +525,32 @@ impl MidiClipControls {
     #[must_use]
     pub fn notes(&self) -> ClipTimeline {
         self.cell.current.lock().notes.clone()
+    }
+
+    /// Returns the notes and the config set last, both from one reading of the clip: what to save,
+    /// and what to give [`check_changes`](Self::check_changes) and
+    /// [`set_changes`](Self::set_changes) as what the clip has.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
+    /// # use tutti_nodes_midi::tutti_timeline::Transport;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, Bpm, SampleRate, Samples};
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let transport = TransportPublisher::new(Transport::new(
+    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
+    /// # ));
+    /// let config = MidiClipConfig::new(Beat::new(4.0));
+    /// let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
+    /// assert_eq!(controls.notes_and_config(), (ClipTimeline::default(), config));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn notes_and_config(&self) -> (ClipTimeline, MidiClipConfig) {
+        let current = self.cell.current.lock();
+        (current.notes.clone(), current.config)
     }
 
     /// Returns the config the node plays, by its generation, and the first frame it played it.

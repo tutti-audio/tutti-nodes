@@ -1,5 +1,8 @@
 //! `MidiClip`: the contract, and what a published transport and clip give in a graph.
 
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use arc_lend::Publisher;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
@@ -438,6 +441,37 @@ fn a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_control
         })
     );
     assert_eq!(controls.config(), config);
+}
+
+/// The pair is from one reading: while another thread gives the clip one set of notes with its
+/// config and then another, no pair mixes them.
+#[test]
+fn notes_and_config_never_mix_two_sets() {
+    let session = Publisher::new(straight());
+    let first = (at_beats([(0.0, on(60))]), placed());
+    let second = (
+        at_beats([(0.0, on(64))]),
+        MidiClipConfig::new(Beat::new(8.0)),
+    );
+    let (_clip, controls) = node(&session, first.0.clone());
+    let is_done = AtomicBool::new(false);
+    let start_together = Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start_together.wait();
+            for _ in 0..20_000 {
+                for (notes, config) in [&second, &first] {
+                    controls.set_notes(notes.clone(), *config).unwrap();
+                }
+            }
+            is_done.store(true, Ordering::SeqCst);
+        });
+        start_together.wait();
+        while !is_done.load(Ordering::SeqCst) {
+            let read = controls.notes_and_config();
+            assert!(read == first || read == second, "{read:?}");
+        }
+    });
 }
 
 #[test]
