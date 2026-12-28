@@ -72,7 +72,6 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) stream_state: Arc<StreamState>,
     /// The frames the node has been short of.
     pub(crate) frames_not_loaded: Counter<Samples>,
-    pub(crate) name: Option<Arc<str>>,
     pub(crate) rate: SampleRate,
     /// The output frames planned ahead.
     pub(crate) lookahead_frames: u64,
@@ -377,8 +376,8 @@ impl<F: ClipFloat> ClipWork<F> {
             Some(fault) => WorkError::new(fault.to_string()),
             None => WorkError::new(FeedError::SourceFailed),
         };
-        match &self.parts.name {
-            Some(name) => error.with_name(Arc::clone(name)),
+        match self.parts.stream_state.sound_name() {
+            Some(name) => error.with_name(name),
             None => error,
         }
     }

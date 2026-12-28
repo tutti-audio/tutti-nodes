@@ -263,7 +263,6 @@ impl<F: ClipFloat> Clip<F> {
             stopped_needs: needed.clone(),
             stream_state: Arc::clone(&controls.stream_state),
             frames_not_loaded: controls.not_loaded.clone(),
-            name: sound.shared_name(),
             rate: session,
             lookahead_frames: layout.lookahead_frames,
             jump_margin_frames: capacity.jump_margin_frames(session.get()),

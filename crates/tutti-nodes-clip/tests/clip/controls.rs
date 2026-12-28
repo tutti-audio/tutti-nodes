@@ -18,8 +18,10 @@ use tutti_nodes_clip::{
 };
 use tutti_param::Controls;
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
-use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples};
+use tutti_timeline::{
+    At, Command, HostPosition, SecondsPerBeat, Segment, StopMode, TimeMap, Transport,
+};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples, Seconds};
 
 const BLOCK: usize = 512;
 /// The frames of a beat at 120 BPM.
@@ -1365,4 +1367,204 @@ fn sound_and_config_never_mixes_two_sets() {
             );
         }
     });
+}
+
+/// The name is a part of the sound, so that a program that keeps what a clip plays by comparing
+/// it sees a sound that was renamed.
+#[test]
+fn a_sound_with_another_name_is_not_equal() {
+    let loaded = ClipSound::from(audio()).with_name("take.wav");
+    for sound in [loaded, streamed().0] {
+        assert!(sound == sound.clone());
+        assert!(sound == sound.clone().with_name("take.wav"));
+        assert!(sound != sound.clone().with_name("new.wav"));
+    }
+}
+
+/// A new name alone needs no new node, of a streamed sound neither, and is what the controls then
+/// give to save.
+#[test]
+fn a_renamed_sound_reaches_the_controls() {
+    let transport = TransportPublisher::new(transport());
+    for sound in [ClipSound::from(audio()), streamed().0] {
+        let described = (sound, ClipConfig::new(Beat::ZERO));
+        let (_clip, controls) =
+            Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
+
+        let renamed = (
+            described.0.clone().with_name("new.wav"),
+            described.1.clone(),
+        );
+        assert_eq!(controls.check_changes(&described, &renamed), Ok(()));
+        controls.set_changes(&described, &renamed).unwrap();
+        assert_eq!(controls.sound().name(), Some("new.wav"));
+
+        let again = renamed.0.clone().with_name("newer.wav");
+        controls.set_sound(again, controls.config()).unwrap();
+        assert_eq!(controls.sound_and_config().0.name(), Some("newer.wav"));
+
+        // A change of something else leaves the name the clip has.
+        let mut later = renamed.clone();
+        later.1.start = Beat::new(4.0);
+        controls.set_changes(&renamed, &later).unwrap();
+        assert_eq!(controls.sound().name(), Some("newer.wav"));
+    }
+}
+
+/// A sound that was set through the controls is not given back for the new name of the one it
+/// replaced.
+#[test]
+fn a_new_name_does_not_bring_a_replaced_sound_back() {
+    let transport = TransportPublisher::new(transport());
+    let described = (ClipSound::from(audio()), ClipConfig::new(Beat::ZERO));
+    let (_clip, controls): (Clip, _) =
+        Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
+    let retake = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; 96]))
+        .with_name("retake.wav");
+    controls
+        .set_sound(retake.clone(), controls.config())
+        .unwrap();
+
+    let renamed = (
+        described.0.clone().with_name("new.wav"),
+        described.1.clone(),
+    );
+    controls.set_changes(&described, &renamed).unwrap();
+    assert!(controls.sound() == retake);
+}
+
+/// Renaming a sound while it plays changes no frame of what is heard.
+#[test]
+fn a_new_name_is_not_heard() {
+    let configs = [
+        ClipConfig::new(Beat::ZERO),
+        #[cfg(feature = "fft")]
+        ClipConfig::new(Beat::ZERO)
+            .with_pitch(tutti_nodes_clip::ClipPitch::Kept(Default::default())),
+    ];
+    for (config, is_quieter) in configs
+        .iter()
+        .flat_map(|config| [(config, false), (config, true)])
+    {
+        for is_streamed in [false, true] {
+            let heard = |is_renamed: bool| {
+                let mut app = App::new(RenderMode::Offline);
+                let mut transport = TransportPublisher::new(transport());
+                let sound = if is_streamed {
+                    streamed().0
+                } else {
+                    ClipSound::from(audio())
+                };
+                let described = (sound, config.clone());
+                let (clip, controls) =
+                    Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
+                app.add(clip);
+                app.send(&mut transport, play());
+                app.run(20);
+                let mut changed = described.clone();
+                if is_renamed {
+                    changed.0 = changed.0.with_name("new.wav");
+                }
+                if is_quieter {
+                    changed.1.gain = Gain::new(0.5);
+                }
+                controls.set_changes(&described, &changed).unwrap();
+                app.run(20);
+                app.out
+            };
+            let plain = heard(false);
+            assert!(plain.iter().any(|sample| *sample != 0.0));
+            assert_eq!(
+                heard(true),
+                plain,
+                "streamed: {is_streamed}, quieter: {is_quieter}, {config:?}"
+            );
+        }
+    }
+}
+
+/// An error of a streamed sound calls it by the name it has when it fails.
+#[test]
+fn an_error_calls_a_renamed_sound_by_its_new_name() {
+    // A rename alone, and one beside another change.
+    for is_quieter in [false, true] {
+        let mut app = App::new(RenderMode::Realtime);
+        let mut transport = TransportPublisher::new(transport());
+        let (sound, switch) = streamed();
+        let (clip, controls) =
+            Clip::new(&transport, sound.clone(), ClipConfig::new(Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(2);
+        let mut config = controls.config();
+        if is_quieter {
+            config.gain = Gain::new(0.5);
+        }
+        controls
+            .set_sound(sound.with_name("new.wav"), config)
+            .unwrap();
+        switch.broken.store(true, SeqCst);
+        app.send(&mut transport, seek(8.0, At::NextBlock));
+        app.send(&mut transport, play());
+        app.run(8);
+        let fault = controls.fault().expect("a fault");
+        assert_eq!(fault.name(), Some("new.wav"));
+        assert!(
+            app.reports[0].1.starts_with("new.wav: "),
+            "{:?}",
+            app.reports
+        );
+    }
+}
+
+/// A tempo that changed since the config was set can be one it would now be refused at. A new
+/// name alone is taken all the same.
+#[test]
+fn a_new_name_is_taken_where_the_tempo_has_outrun_the_config() {
+    let segment = |start: f64| Segment::<Beat> {
+        start: BeatDuration::new(start),
+        source: Seconds::new(start * 0.5),
+        slope: SecondsPerBeat::new(0.5).unwrap(),
+    };
+    // 240 frames at 120 BPM, 48 at 600: under the shortest.
+    let short = TimeMap::new([segment(0.0), segment(0.01)]).unwrap();
+    // 1.5 source frames a frame at 120 BPM, 3 at 240: over the capacity's 2.
+    let fast = TimeMap::new([Segment::<Beat> {
+        start: BeatDuration::new(0.0),
+        source: Seconds::new(0.0),
+        slope: SecondsPerBeat::new(0.75).unwrap(),
+    }])
+    .unwrap();
+    for (sound, map, bpm) in [
+        (ClipSound::from(audio()), short, 600.0),
+        (streamed().0, fast, 240.0),
+    ] {
+        let mut publisher = TransportPublisher::new(transport());
+        let described = (sound, ClipConfig::new(Beat::ZERO).with_map(map));
+        let (_clip, controls) =
+            Clip::new(&publisher, described.0.clone(), described.1.clone()).unwrap();
+        let set_last = controls.set(described.1.clone()).unwrap();
+
+        let tempo = Command::Tempo {
+            map: TempoMap::constant(Bpm::new(bpm).unwrap()),
+            at: At::NextBlock,
+        };
+        publisher.command(tempo, Frame::ZERO).unwrap();
+        publisher.advance(Frame::new(BLOCK as u64));
+        controls
+            .check(&described.1)
+            .expect_err("the config no longer passes");
+
+        let renamed = (
+            described.0.clone().with_name("new.wav"),
+            described.1.clone(),
+        );
+        assert_eq!(controls.check_changes(&described, &renamed), Ok(()));
+        let taken = controls.set_changes(&described, &renamed).unwrap();
+        assert_eq!(taken, set_last, "nothing is published");
+        assert_eq!(controls.sound().name(), Some("new.wav"));
+
+        let again = renamed.0.clone().with_name("newer.wav");
+        controls.set_sound(again, controls.config()).unwrap();
+        assert_eq!(controls.sound().name(), Some("newer.wav"));
+    }
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** two `ClipSound`s of the same audio under different names are no longer equal. `ClipControls::set_changes` of a sound that was only renamed changed nothing, so `sound` kept the old name, and a program that saved it saved the wrong one. It takes the new name now, as `set_sound` did already, with no fade and no new node. A new name that comes alone is taken whatever the tempo. The errors of a streamed sound use it, after `set_sound` too. To ask whether two sounds are the same audio, give clones of both the same name before `==`.
 - `ClipConfig` saves and loads with the `serde` feature. What `Clip::new` refuses of a config, it refuses of one that was read back.
 - **Breaking:** the sound is not a part of `ClipConfig`, which is no longer generic. `ClipConfig::new(start)` takes the start alone, and `Clip::new(transport, sound, config)` takes the sound beside it. `ClipConfig::sound` is gone.
 - **Breaking:** `ClipControls::config` returns where and how the clip plays, and `ClipControls::sound` what it plays. `set` keeps the sound; `set_sound(sound, config)` gives another one, with its config, in one step. `sound_and_config` reads both at once.
