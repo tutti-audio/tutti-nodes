@@ -491,6 +491,9 @@ fn an_instrument_equals_itself_and_no_other_load_of_the_same_text() {
     assert!(one != other);
     let hashed =
         |loaded: &LoadedSfz<f64>| BuildHasherDefault::<DefaultHasher>::default().hash_one(loaded);
-    assert_eq!(hashed(&one), hashed(&Arc::clone(&one)));
-    assert_ne!(hashed(&one), hashed(&other));
+    let before = hashed(&one);
+    assert_ne!(before, hashed(&other));
+    // The same instrument wherever it is moved.
+    let moved = Box::new(Arc::into_inner(one).expect("the only handle"));
+    assert_eq!(hashed(&moved), before);
 }
