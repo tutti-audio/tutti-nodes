@@ -58,7 +58,7 @@ tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "904b8
 # `Param<U>`, the cell a control is.
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "904b8f5c8c208befd5711492754c29d9c914fc47", version = "0.1.0" }
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0", default-features = false }
 # `Mutex`, which catches a wait on the audio thread.
 tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "22c99620604a85db60f4042acb035b0eabaef97e", version = "0.1.0" }
 # `Fuse`: a source that panics is not read again.
@@ -72,21 +72,21 @@ tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev =
 tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d", version = "0.1.0" }
 tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d", version = "0.1.0" }
 tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d", version = "0.1.0" }
-tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35779c940d943c16649b5f15f99290b3f49ce62c", version = "0.1.0" }
-tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35779c940d943c16649b5f15f99290b3f49ce62c", version = "0.1.0" }
-tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35779c940d943c16649b5f15f99290b3f49ce62c", version = "0.0.0" }
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35ad64f042660b8ecc1dc2daeb7909662d50b852", version = "0.1.0" }
+tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35ad64f042660b8ecc1dc2daeb7909662d50b852", version = "0.1.0" }
+tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "35ad64f042660b8ecc1dc2daeb7909662d50b852", version = "0.0.0" }
 # The SFZ bank, the selection over it and the voice that sounds one of its regions, and the parser of the text.
-tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a", version = "0.1.0" }
-tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a", version = "0.1.0" }
+tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "e153dd9909e151c5a45cc5924d28afaf156a4207", version = "0.1.0" }
+tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "e153dd9909e151c5a45cc5924d28afaf156a4207", version = "0.1.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "e9aa52f9bdbfaab3c60170e042331b6b4c073609", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "e9aa52f9bdbfaab3c60170e042331b6b4c073609", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "7bacf418ee8003903a4b947e22ebd6bc5461c50e", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "1ec592ce2dd77592f752166712977f048a94080c", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "7bacf418ee8003903a4b947e22ebd6bc5461c50e", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "1ec592ce2dd77592f752166712977f048a94080c", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "252d688411a5de76ee0277728d3f74afd301e9fe", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "252d688411a5de76ee0277728d3f74afd301e9fe", version = "0.1.0" }
@@ -118,15 +118,15 @@ tutti-dsp-spectral-mask = { git = "https://github.com/tutti-audio/tutti-dsp", re
 # The typed spectrum views and bin counts the settings of the spectral nodes are given in.
 tutti-spectrum = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "e9aa52f9bdbfaab3c60170e042331b6b4c073609", version = "0.1.0", default-features = false }
 # The receivers the voice allocation is built on, which keep what each channel and note was told.
-tutti-midi-receiver = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0", default-features = false }
-tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0" }
-tutti-universal-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0" }
-tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0", default-features = false }
-tutti-midi-file = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0" }
-tutti-general-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0" }
+tutti-midi-receiver = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0", default-features = false }
+tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0" }
+tutti-universal-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0" }
+tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0", default-features = false }
+tutti-midi-file = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0" }
+tutti-general-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0" }
 # The MPE Profile's zone layout, which the tests of the voice allocation give it.
-tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "8f26b3b421dcec379a303d579e7eec64d3f5e5ed", version = "0.1.0", default-features = false }
+tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "50bb76e036cddb0a5a3313abb1f791898d92f24d", version = "0.1.0", default-features = false }
 # The signals and the spectrum estimate the tests of the dsp crates share; a dev-dependency only.
 tutti-dsp-fixtures = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "252d688411a5de76ee0277728d3f74afd301e9fe", version = "0.1.0" }
 tutti-dsp-analysis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "252d688411a5de76ee0277728d3f74afd301e9fe", version = "0.1.0" }
@@ -150,12 +150,12 @@ assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0b9c9a8de200ba82a5045df51139b72adf7ac89a", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
-tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0b9c9a8de200ba82a5045df51139b72adf7ac89a", version = "0.1.0" }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "59c6c719759e4d06e2c58bd6fec6acf6f89e4ccd", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "59c6c719759e4d06e2c58bd6fec6acf6f89e4ccd", version = "0.1.0" }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0b9c9a8de200ba82a5045df51139b72adf7ac89a", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "59c6c719759e4d06e2c58bd6fec6acf6f89e4ccd", version = "0.1.0" }
 # The plugin the ARA cases load, at the revision `tutti-plugin` pins.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "e7fe2d310c98985f94dc61f6cf5d0331efb235e1" }
+tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "837fd81e378beaebbafa74282db0e10e3849a675" }
 libtest-mimic = { version = "0.8.1" }
 tempfile = { version = "3.10" }
 # A list of a fixed room, for the ports of a block.
