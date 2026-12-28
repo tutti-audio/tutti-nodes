@@ -20,7 +20,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "4b1e9e0d3ad18629ab16304298135f04b205a289" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "7bacf418ee8003903a4b947e22ebd6bc5461c50e" }
 ```
 
 The `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
