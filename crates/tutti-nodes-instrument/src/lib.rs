@@ -101,7 +101,7 @@
 //! - `serde` (off by default): `Serialize` and `Deserialize` for what a saved sound of a
 //!   [`SubtractiveVoice`] names: [`Wave`], [`LfoShape`], [`SvfResponse`], [`LadderFilter`],
 //!   [`LadderType`], [`LadderSaturation`], [`NoiseColour`], [`Unison`], for an
-//!   [`InstrumentConfig`], and the rules of `tutti-voice-allocation`.
+//!   [`InstrumentConfig`] and [`EffectSettings`], and the rules of `tutti-voice-allocation`.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]

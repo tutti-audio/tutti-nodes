@@ -8,11 +8,12 @@ use core::fmt::Debug;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tutti_nodes_instrument::{
-    InstrumentConfig, LadderFilter, LadderSaturation, LadderType, LfoShape, NoiseColour,
-    SvfResponse, Unison, Wave,
+    EffectSettings, InstrumentConfig, LadderFilter, LadderSaturation, LadderType, LfoShape,
+    NoiseColour, SvfResponse, Unison, Wave,
 };
 use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
+use tutti_units::{Feedback, Hz, Seconds};
 use tutti_universal_sysex::tuning::KeyTable;
 
 /// `value` writes `json`, and `json` reads back as `value`.
@@ -86,4 +87,24 @@ fn an_instrument_config_saves_by_field_name() {
         serde_json::from_str::<InstrumentConfig>(&json).unwrap(),
         want
     );
+}
+
+#[test]
+fn effect_settings_save_by_name_and_read_back() {
+    let settings = EffectSettings {
+        reverb_time: Seconds::new(2.5),
+        chorus_rate: Hz::new(0.5),
+        chorus_depth: Seconds::new(0.25),
+        chorus_feedback: Feedback::new(0.5).unwrap(),
+    };
+    let json = r#"{"reverb_time":2.5,"chorus_rate":0.5,"chorus_depth":0.25,"chorus_feedback":0.5}"#;
+    assert_eq!(serde_json::to_string(&settings).unwrap(), json);
+    assert_eq!(
+        serde_json::from_str::<EffectSettings>(json).unwrap(),
+        settings
+    );
+    // A feedback of 1 would sound for ever.
+    let bad = json.replace(r#""chorus_feedback":0.5"#, r#""chorus_feedback":1.0"#);
+    let read = serde_json::from_str::<EffectSettings>(&bad);
+    assert!(read.is_err(), "{bad} reads as {read:?}");
 }

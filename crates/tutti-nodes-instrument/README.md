@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-instrument/src/lib.rs) shows each voice and every control. Build it with `cargo doc --open -p tutti-nodes-instrument`.
 
-The optional `serde` feature saves and loads the settings of a sound. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+The optional `serde` feature saves and loads the settings of a sound and of its effects. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
 
 ## License
 

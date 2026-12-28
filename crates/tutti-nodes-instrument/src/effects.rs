@@ -16,7 +16,11 @@ const STOPPED_OCTAVES: f64 = -64.0;
 /// An [`Instrument`](crate::Instrument) sends what the messages have changed as signals that add to
 /// these. So set a reverb's and a chorus's controls to these values, and wire the instrument's
 /// signals to their control inputs. See [Effect settings](crate::Instrument#effect-settings).
+///
+/// With the `serde` feature they can be saved. Reading refuses a feedback out of
+/// [`Feedback`]'s range.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EffectSettings {
     /// The Reverb Time of the Large Hall, 1.82 s: the time in which the low part of the sound falls
     /// by 60 dB (section 4.4.2).
