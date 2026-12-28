@@ -134,6 +134,89 @@ struct LossReaders {
     unsent_replies: SharedCounter<Losses>,
     missing: SharedCounter<Samples>,
 }
+
+/// The settings an [`Instrument`] is made with.
+///
+/// A [`VoiceConfig`] converts into one, with every other setting at its default, so a
+/// constructor takes either. Where you need more, start from the default and change what you need:
+///
+/// ```
+/// use tutti_nodes_instrument::InstrumentConfig;
+/// use tutti_ump::Group;
+/// use tutti_ump::midi1::MidiChannel;
+///
+/// // The messages of channel 1 of the second Group alone.
+/// let config = InstrumentConfig {
+///     group: Group::new(1).unwrap(),
+///     channel: Some(MidiChannel::new(0).unwrap()), // counted from 0
+///     ..InstrumentConfig::default()
+/// };
+/// assert_eq!(InstrumentConfig::default().group, Group::MIN);
+/// # let _ = config;
+/// ```
+///
+/// A tuning is a table of pitches. Twelve equal steps with A4 at 432 Hz, built by
+/// [`KeyTable::from_pitches`], which refuses a pitch no entry can name. Key 0 falls below note 0
+/// here, so it is given `None` and stays at "no change":
+///
+/// ```
+/// use tutti_music::{KeyMapping, Temperament};
+/// use tutti_nodes_instrument::InstrumentConfig;
+/// use tutti_universal_sysex::tuning::{FrequencyData, KeyTable};
+/// use tutti_units::{Cents, PositiveHz};
+///
+/// // A scale, and which key plays which degree: degree 0 on middle C, A4 at 432 Hz.
+/// let scale = Temperament::equal(12, Cents::new(1200.0))?;
+/// let keys = KeyMapping::linear(60, 69, PositiveHz::new(432.0).unwrap())?;
+/// let table = KeyTable::from_pitches(|key| {
+///     keys.pitch(&scale, key.get())
+///         .filter(|&pitch| FrequencyData::checked_nearest(pitch).is_some())
+/// })?;
+/// let config = InstrumentConfig {
+///     tuning: Some(table),
+///     ..InstrumentConfig::default()
+/// };
+/// # let _ = config;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct InstrumentConfig {
+    /// Which note goes to which voice: how many sound at once (the *polyphony*), mono and legato,
+    /// pedals and the like. Its [`device`](VoiceConfig::device) is the device ID of the
+    /// instrument's Universal System Exclusive messages.
+    pub voices: VoiceConfig,
+    /// The Group (a set of 16 MIDI channels) whose messages the instrument reads, the first by
+    /// default.
+    pub group: Group,
+    /// The one channel whose channel voice messages the instrument plays, or `None`, the default,
+    /// for every channel of its Group.
+    pub channel: Option<MidiChannel>,
+    /// The tuning the instrument starts in: a key sounds at the pitch its entry names, and a key
+    /// whose entry is "no change" at equal temperament with A4 at 440 Hz. `None`, the default, is
+    /// equal temperament for every key. [Tuning](Instrument#tuning) says what keeps the table and
+    /// what replaces it.
+    pub tuning: Option<KeyTable>,
+}
+
+impl Default for InstrumentConfig {
+    fn default() -> Self {
+        Self::from(VoiceConfig::default())
+    }
+}
+
+impl From<VoiceConfig> for InstrumentConfig {
+    fn from(voices: VoiceConfig) -> Self {
+        Self {
+            voices,
+            group: Group::MIN,
+            channel: None,
+            tuning: None,
+        }
+    }
+}
+
 /// An instrument: MIDI notes in, stereo sound out.
 ///
 /// It also gives the stereo feeds of a reverb and a chorus (the *sends*) and the signals that set
@@ -141,7 +224,7 @@ struct LossReaders {
 ///
 /// To make one, choose three things:
 ///
-/// - the [`VoiceConfig`], such as how many notes can sound at once (the *polyphony*);
+/// - the [`InstrumentConfig`], such as how many notes can sound at once (the *polyphony*);
 /// - the *patch* `P`, which says which voices a note starts, such as
 ///   [`MelodicPatch`](crate::MelodicPatch) ([`InstrumentPatch`]);
 /// - the *voice* `V`, which makes the sound of one note, such as [`SynthVoice`](crate::SynthVoice)
@@ -221,10 +304,10 @@ struct LossReaders {
 ///
 /// Each message acts from its own frame.
 ///
-/// The node reads the channel voice messages of one Group (a set of 16 channels): the first, unless
-/// [`with_group`](Self::with_group) says another. It reads every channel, or one with
-/// [`with_channel`](Self::with_channel). MIDI 2.0 messages are read as they are, and MIDI 1.0 ones
-/// are translated by the allocator's receiver.
+/// The node reads the channel voice messages of one Group (a set of 16 channels),
+/// [`InstrumentConfig::group`]. It reads every channel, or the one [`InstrumentConfig::channel`]
+/// names. MIDI 2.0 messages are read as they are, and MIDI 1.0 ones are translated by the
+/// allocator's receiver.
 ///
 /// Whatever the channel setting, it also reads these from its Group:
 ///
@@ -235,14 +318,14 @@ struct LossReaders {
 ///
 /// # Tuning
 ///
-/// A key starts in equal temperament with A4 (key 69) at 440 Hz (RP-020), or in the table given to
-/// [`with_tuning`](Self::with_tuning).
+/// A key starts in equal temperament with A4 (key 69) at 440 Hz (RP-020), or in the table of
+/// [`InstrumentConfig::tuning`].
 ///
 /// The MIDI Tuning Standard's messages change the tuning while the instrument plays. A dump stores
 /// a tuning for the notes to come, and a real-time change moves the sounding notes too. Rhythm
 /// Channels (drums) take no key tuning. Master Tuning adds on top.
 ///
-/// The table given to `with_tuning` is tuning program 0 of bank 0, which every channel plays until
+/// The table of the config is tuning program 0 of bank 0, which every channel plays until
 /// it selects another. Every `prepare` stores it anew, so what messages stored before is gone.
 ///
 /// - A System Reset returns to how the instrument was built: program 0 of bank 0 has the table
@@ -332,13 +415,10 @@ struct LossReaders {
 /// of designs, not algorithms (section 4.4.1). A value changes at its message's frame. GM2 System
 /// On, GM1 System On and System Reset return every signal to 0.
 pub struct Instrument<V, P> {
-    rules: VoiceConfig,
+    config: InstrumentConfig,
     patch: P,
     voice: V,
     level: Param<Amplitude>,
-    group: Group,
-    channel: Option<MidiChannel>,
-    tuning: Option<KeyTable>,
     unsent_replies: SharedCounterWriter<Losses>,
     missing: SharedCounterWriter<Samples>,
 }
@@ -346,9 +426,9 @@ pub struct Instrument<V, P> {
 impl<V, P> fmt::Debug for Instrument<V, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Instrument")
-            .field("rules", &self.rules)
-            .field("group", &self.group)
-            .field("channel", &self.channel)
+            .field("voices", &self.config.voices)
+            .field("group", &self.config.group)
+            .field("channel", &self.config.channel)
             .finish_non_exhaustive()
     }
 }
@@ -356,8 +436,9 @@ impl<V, P> fmt::Debug for Instrument<V, P> {
 impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     /// Creates an instrument, and the controls that move it.
     ///
-    /// It has `rules.polyphony` voices, each a clone of `voice`, and starts notes as `patch` says.
-    /// Its level is 1. `rules.device` is the device ID of its Universal System Exclusive messages.
+    /// It has `config.voices.polyphony` voices, each a clone of `voice`, and starts notes as
+    /// `patch` says. Its level is 1. `config` is an [`InstrumentConfig`], or a [`VoiceConfig`]
+    /// where every other setting is to be its default.
     ///
     /// # Examples
     ///
@@ -368,14 +449,19 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
     /// use tutti_voice_allocation::VoiceConfig;
     ///
     /// // Eight notes at once, at half volume.
-    /// let rules = VoiceConfig::poly(NonZeroUsize::new(8).unwrap());
+    /// let voices = VoiceConfig::poly(NonZeroUsize::new(8).unwrap());
     /// let (voice, _sound) = SynthVoice::new();
-    /// let (_node, volume) = Instrument::new(rules, MelodicPatch, voice);
+    /// let (_node, volume) = Instrument::new(voices, MelodicPatch, voice);
     /// volume.level.store(Amplitude::clamped(0.5));
     /// assert_eq!(volume.losses().unsent_replies.total(), 0);
     /// ```
     #[must_use]
-    pub fn new(rules: VoiceConfig, patch: P, voice: V) -> (Self, InstrumentControls) {
+    pub fn new(
+        config: impl Into<InstrumentConfig>,
+        patch: P,
+        voice: V,
+    ) -> (Self, InstrumentControls) {
+        let config = config.into();
         let (unsent_writer, unsent_replies) = shared_counter();
         let (missing_writer, missing) = shared_counter();
         let controls = InstrumentControls {
@@ -386,93 +472,14 @@ impl<V: InstrumentVoice, P: InstrumentPatch<V>> Instrument<V, P> {
             },
         };
         let node = Self {
-            rules,
+            config,
             patch,
             voice,
             level: controls.level.clone(),
-            group: Group::MIN,
-            channel: None,
-            tuning: None,
             unsent_replies: unsent_writer,
             missing: missing_writer,
         };
         (node, controls)
-    }
-
-    /// Returns the instrument reading the messages of `group`; without this, the first Group.
-    ///
-    /// See [`with_channel`](Self::with_channel) for an example of the same shape.
-    #[must_use]
-    pub const fn with_group(mut self, group: Group) -> Self {
-        self.group = group;
-        self
-    }
-
-    /// Returns the instrument starting in the tuning `table`.
-    ///
-    /// A key sounds at the pitch its entry names. A key whose entry is "no change" sounds at equal
-    /// temperament with A4 at 440 Hz. [Tuning](Self#tuning) says what keeps the table and what
-    /// replaces it.
-    ///
-    /// # Examples
-    ///
-    /// Twelve equal steps with A4 at 432 Hz. A table is built from pitches by
-    /// [`KeyTable::from_pitches`], which refuses a pitch no entry can name. Key 0 falls below note
-    /// 0 here, so it is given `None` and stays at "no change":    ///
-    /// ```
-    /// use core::num::NonZeroUsize;
-    /// use tutti_music::{KeyMapping, Temperament};
-    /// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
-    /// use tutti_universal_sysex::tuning::{FrequencyData, KeyTable};
-    /// use tutti_units::{Cents, PositiveHz};
-    /// use tutti_voice_allocation::VoiceConfig;
-    ///
-    /// // A scale, and which key plays which degree: degree 0 on middle C, A4 at 432 Hz.
-    /// let scale = Temperament::equal(12, Cents::new(1200.0))?;
-    /// let keys = KeyMapping::linear(60, 69, PositiveHz::new(432.0).unwrap())?;
-    /// let table = KeyTable::from_pitches(|key| {
-    ///     keys.pitch(&scale, key.get())
-    ///         .filter(|&pitch| FrequencyData::checked_nearest(pitch).is_some())
-    /// })?;
-    ///
-    /// let (voice, _controls) = SynthVoice::new();
-    /// let rules = VoiceConfig::poly(NonZeroUsize::new(32).unwrap());
-    /// let (instrument, _level) = Instrument::new(rules, MelodicPatch, voice);
-    /// let instrument = instrument.with_tuning(table);
-    /// # let _ = instrument;
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    #[must_use]
-    pub const fn with_tuning(mut self, table: KeyTable) -> Self {
-        self.tuning = Some(table);
-        self
-    }
-
-    /// Returns the instrument playing the channel voice messages of `channel` alone.
-    ///
-    /// Without this it plays every channel of its Group.
-    ///
-    /// # Examples
-    ///
-    /// One instrument for channel 1, in a second Group:
-    ///
-    /// ```
-    /// use tutti_nodes_instrument::{Instrument, MelodicPatch, SynthVoice};
-    /// use tutti_ump::Group;
-    /// use tutti_ump::midi1::MidiChannel;
-    /// use tutti_voice_allocation::VoiceConfig;
-    ///
-    /// let (voice, _sound) = SynthVoice::new();
-    /// let (node, _volume) = Instrument::new(VoiceConfig::default(), MelodicPatch, voice);
-    /// let node = node
-    ///     .with_group(Group::new(1).unwrap())
-    ///     .with_channel(MidiChannel::new(0).unwrap()); // channel 1, counted from 0
-    /// # let _ = node;
-    /// ```
-    #[must_use]
-    pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
-        self.channel = Some(channel);
-        self
     }
 }
 
@@ -501,28 +508,28 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         // `as` saturates, and a rate is positive.
         let steps = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
         let mut number = 0;
-        let mut table = VoiceTable::new(self.rules, || {
+        let mut table = VoiceTable::new(self.config.voices, || {
             let mut voice = voice.clone();
             voice.number(number);
             number += 1;
             Played::new(voice, steps)
         });
-        store_tuning(&mut table, self.tuning);
+        store_tuning(&mut table, self.config.tuning);
         let allocator = table.allocator();
         let acting_settings = every_channel(|channel| allocator.acting_channel(channel));
         let modulations = every_channel(|channel| Modulation::from_channel(allocator, channel));
         let span = block.max(CUT_FADE.get());
-        let patch = self.patch.reader(cx, self.rules.polyphony)?;
+        let patch = self.patch.reader(cx, self.config.voices.polyphony)?;
         let core = Core {
             events,
             level,
             glide: Ramp::new(Amplitude::UNITY.get()).with_steps(steps),
             outs,
-            input: InputReader::new(self.group, self.rules.device),
+            input: InputReader::new(self.config.group, self.config.voices.device),
             clock: FrameClock::new(rate),
-            channel: self.channel,
+            channel: self.config.channel,
             table,
-            tuning: self.tuning,
+            tuning: self.config.tuning,
             note: core::array::from_fn(|_| vec![F::ZERO; span]),
             acting_settings,
             modulations,
@@ -536,7 +543,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             replies: ArrayVec::new(),
             replied: [None; REPLIES_PER_BLOCK],
             window: block as u64,
-            group: self.group,
+            group: self.config.group,
             unsent_replies: self.unsent_replies.clone(),
             missing: self.missing.clone(),
             float: PhantomData,

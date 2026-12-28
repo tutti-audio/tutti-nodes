@@ -9,7 +9,7 @@ use crate::support::{
 use tutti_events::Timed;
 use tutti_nodes_contract::midi::{midi2_ump, pitch_bend, timed};
 use tutti_nodes_contract::{Instance, Source, Step, render};
-use tutti_nodes_instrument::{CUT_FADE, GAIN_RAMP, Instrument, SynthVoice};
+use tutti_nodes_instrument::{CUT_FADE, GAIN_RAMP, Instrument, InstrumentConfig, SynthVoice};
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::system::RealTime;
 use tutti_ump::{Address, Group, Ump};
@@ -428,9 +428,12 @@ fn an_instrument_hears_its_group_and_channel_alone() {
         )
     };
     let events = [at(0, 2, 60), at(1, 0, 61), at(1, 2, 62)];
-    let node = instrument(8)
-        .with_group(Group::new(1).unwrap())
-        .with_channel(MidiChannel::new(2).unwrap());
+    let config = InstrumentConfig {
+        group: Group::new(1).unwrap(),
+        channel: Some(MidiChannel::new(2).unwrap()),
+        ..rules(8).into()
+    };
+    let node = Instrument::new(config, One, Level::default()).0;
     let [left, _] = streams::<f64>(Instance::new(node).with_events(0, events), 1);
     assert_stream(&left, |_| centred(&[62]), 1e-9, "Group 2, Channel 3");
 }

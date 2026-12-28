@@ -100,8 +100,8 @@
 //!
 //! - `serde` (off by default): `Serialize` and `Deserialize` for what a saved sound of a
 //!   [`SubtractiveVoice`] names: [`Wave`], [`LfoShape`], [`SvfResponse`], [`LadderFilter`],
-//!   [`LadderType`], [`LadderSaturation`], [`NoiseColour`], [`Unison`], and the rules of
-//!   `tutti-voice-allocation`.
+//!   [`LadderType`], [`LadderSaturation`], [`NoiseColour`], [`Unison`], for an
+//!   [`InstrumentConfig`], and the rules of `tutti-voice-allocation`.
 //!
 //! The nodes need the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]
@@ -132,8 +132,8 @@ mod voice;
 pub use channel::VoiceChannel;
 pub use effects::EffectSettings;
 pub use instrument::{
-    CUT_FADE, GAIN_RAMP, Instrument, InstrumentControls, InstrumentLosses, MAX_LEVEL,
-    REPLIES_PER_BLOCK,
+    CUT_FADE, GAIN_RAMP, Instrument, InstrumentConfig, InstrumentControls, InstrumentLosses,
+    MAX_LEVEL, REPLIES_PER_BLOCK,
 };
 pub use modulation::{Modulation, SoundControllers};
 pub use patch::{InstrumentPatch, PatchReader, VoiceFeed};

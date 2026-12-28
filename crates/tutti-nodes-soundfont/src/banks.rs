@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
+use tutti_nodes_instrument::{InstrumentConfig, InstrumentControls, PatchReader, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
@@ -20,6 +20,7 @@ use crate::patch::voices;
 use crate::source::BankSource;
 use crate::stream::{Paging, Reader, feeder_voices};
 use crate::voice::SoundFontVoice;
+use crate::{SoundFontInstrument, soundfont_instrument};
 
 /// The banks a block of a SoundFont instrument reads.
 ///
@@ -101,7 +102,7 @@ impl Source {
 #[error("the SoundFont patch's banks are in use by a processor that lives")]
 pub struct BanksInUse;
 
-/// The controls of a [`SoundFontInstrument`](crate::SoundFontInstrument): its level, its counts,
+/// The controls of a [`SoundFontInstrument`]: its level, its counts,
 /// and its bank.
 ///
 /// Keep them when the node goes into the graph. Clones control the same node, so any thread but
@@ -143,6 +144,16 @@ pub struct SoundFontControls {
     instrument: InstrumentControls,
     #[controls(skip)]
     places: Replacer<Bank>,
+    /// What the node was made with, for [`fork`](Self::fork).
+    #[controls(skip)]
+    config: InstrumentConfig,
+    /// The bank the node was given last, shared by the clones, for [`fork`](Self::fork).
+    ///
+    /// Only the controls lock it, and the audio thread has no use for it: it takes its banks from
+    /// the places it reads. The node's work has places of its own and never locks this, so whoever
+    /// has this lock may take the places' and never the other way round.
+    #[controls(skip)]
+    bank_set_last: Arc<Mutex<Arc<Bank>>>,
     #[controls(skip)]
     stream: VoiceReadingHandle,
 }
@@ -152,11 +163,15 @@ impl SoundFontControls {
         instrument: InstrumentControls,
         places: Replacer<Bank>,
         stream: VoiceReadingHandle,
+        config: InstrumentConfig,
+        bank: Arc<Bank>,
     ) -> Self {
         Self {
             level: instrument.level.clone(),
             instrument,
             places,
+            config,
+            bank_set_last: Arc::new(Mutex::new(bank)),
             stream,
         }
     }
@@ -253,6 +268,9 @@ impl SoundFontControls {
     /// # }
     /// ```
     pub fn set(&self, bank: Arc<Bank>) -> Generation {
+        // One lock over both, so that the node and a fork agree on the last.
+        let mut bank_set_last = self.bank_set_last.lock();
+        *bank_set_last = Arc::clone(&bank);
         self.places.set(bank)
     }
 
@@ -267,6 +285,34 @@ impl SoundFontControls {
     #[must_use]
     pub fn running(&self) -> Running {
         self.places.running()
+    }
+
+    /// Returns another node with the bank set last, the config this one was made with and the
+    /// level as they are now, and its controls.
+    ///
+    /// So it reads the same Group and channel and starts in the same tuning. It has heard no
+    /// message, so its channels are as a new node's are, and a later call on either set of
+    /// controls does not reach the other. It allocates and locks, so call it off the audio thread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_soundfont::{SoundFontControls, SoundFontInstrument};
+    /// use tutti_units::Amplitude;
+    ///
+    /// /// A second node like the first, at half its level.
+    /// fn quieter(controls: &SoundFontControls) -> (SoundFontInstrument, SoundFontControls) {
+    ///     let (node, fork) = controls.fork();
+    ///     fork.level.store(Amplitude::clamped(0.5 * controls.level.load().get()));
+    ///     (node, fork)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn fork(&self) -> (SoundFontInstrument, Self) {
+        let bank = Arc::clone(&self.bank_set_last.lock());
+        let (node, controls) = soundfont_instrument(self.config, bank);
+        controls.level.store(self.level.load());
+        (node, controls)
     }
 
     /// Returns what the instrument has been short of or has left out, since it was made.

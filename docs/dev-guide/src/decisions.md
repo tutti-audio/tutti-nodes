@@ -455,9 +455,9 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ### The tuning an instrument is built with
 
-- It is part of construction (`Instrument::with_tuning`, `SfzConfig::tuning`), stored as program 0 of bank 0 at every
+- It is part of construction (`InstrumentConfig::tuning`, `SfzConfig::tuning`), stored as program 0 of bank 0 at every
   `prepare`. A tuning dump alone would be lost at each new rate or device, and a render without it would play equal
-  temperament without a word; `SfzControls::fork` carries it for the same reason, so a bounce plays it.
+  temperament without a word; `SfzControls::fork` and `SoundFontControls::fork` carry the whole config for the same reason, so a bounce plays it.
 - A System Reset returns to it, as MIDI 1.0 returns a device to its power-up status. A General MIDI System message
   gives equal temperament, General MIDI 2's initial status, with the table kept in program 0.
 - A message that returns program 0 to equal temperament replaces the table: a receiver cannot tell it from a dump.

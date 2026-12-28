@@ -11,18 +11,21 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, BackgroundWork, Node, OutputFrame, PrepareError, RenderConfig,
 };
-use tutti_nodes_contract::midi::{first_address, midi1_ump, timed};
-use tutti_nodes_instrument::REPLIES_PER_BLOCK;
+use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
+use tutti_nodes_instrument::{InstrumentConfig, REPLIES_PER_BLOCK};
 use tutti_nodes_soundfont::{
     BanksInUse, SoundFontControls, SoundFontInstrument, SoundFontLosses, soundfont_instrument,
 };
 use tutti_soundfont::Bank;
-use tutti_ump::Ump;
-use tutti_ump::midi1::{U7, channel_voice};
-use tutti_units::{Frame, Losses, Samples};
+use tutti_ump::midi1::{MidiChannel, U7, channel_voice};
+use tutti_ump::{Address, Group, Ump};
+use tutti_units::{Amplitude, Frame, Losses, Samples, Semitones};
+use tutti_universal_sysex::tuning::KeyTable;
+use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
-    BLOCK, HALF, QUARTER, control, file, load, off, on, one, preset, request, rules, serve, zone,
+    BLOCK, HALF, QUARTER, SINE, control, file, load, off, on, on_to, one, preset, request, rules,
+    serve, zone,
 };
 
 /// The blocks by which every gain has arrived and a released note has ended.
@@ -112,6 +115,11 @@ impl Played {
         let rig = &mut self.rig;
         assert_no_alloc(|| rig.run(frames, output)).unwrap();
         self.frame += BLOCK as u64;
+        self.left()[BLOCK - 1]
+    }
+
+    /// The left output of the last block.
+    fn left(&self) -> &[f64] {
         let port = self
             .rig
             .declaration()
@@ -120,7 +128,17 @@ impl Played {
             .next()
             .unwrap()
             .0;
-        self.rig.audio_output(port).iter().next().unwrap()[BLOCK - 1]
+        &self.rig.audio_output(port).iter().next().unwrap()[..BLOCK]
+    }
+
+    /// The left output of `count` blocks, `events` in the first.
+    fn blocks(&mut self, events: &[Timed<Ump>], count: usize) -> Vec<f64> {
+        let mut out = Vec::new();
+        for at in 0..count {
+            self.block(if at == 0 { events } else { &[] });
+            out.extend_from_slice(self.left());
+        }
+        out
     }
 
     /// Runs [`BLOCKS`] blocks, `events` in the first, and returns the level they end on.
@@ -222,8 +240,8 @@ fn a_bank_set_before_the_node_has_run_waits_and_the_latest_wins() {
     let set = played.controls.set(Arc::clone(&latest));
     // The latest took its place, and nothing else keeps it.
     assert_eq!(Arc::strong_count(&waiting), 1);
-    // The test's and the one that waits.
-    assert_eq!(Arc::strong_count(&latest), 2, "still waiting");
+    // The test's, the controls' and the one that waits.
+    assert_eq!(Arc::strong_count(&latest), 3, "still waiting");
 
     // Nothing but the work installs it.
     played.block(&[]);
@@ -342,6 +360,119 @@ fn a_reply_past_the_replies_a_block_takes_is_counted() {
     let mut lost = SoundFontLosses::default();
     lost.unsent_replies = Losses::refused(1);
     assert_eq!(played.controls.losses(), lost);
+}
+
+#[test]
+fn a_fork_has_the_bank_set_last_and_the_level_and_is_apart_from_then_on() {
+    // What a note at full velocity sounds, on the left, of a sample at `of` full scale: CC 7 at
+    // `volume` multiplies by its square, and a SoundFont pans linearly, so in the centre each side
+    // has half.
+    let note = |of: f64, volume: f64| of * (volume / 127.0).powi(2) * 0.5;
+    let one_voice = VoiceConfig::poly(1.try_into().unwrap());
+    let (node, controls) = soundfont_instrument(one_voice, half());
+    let mut played = Played::over(node, controls, 0);
+    // A message the fork does not hear.
+    played.steady(&[control(0, 7, 40), on(0, 60, 127)]);
+    played.controls.set(quarter());
+    played.controls.level.store(Amplitude::clamped(0.5));
+
+    let (node, controls) = played.controls.fork();
+    let mut fork = Played::over(node, controls, 0);
+    near(fork.steady(&[]), 0.0, "it has no note");
+    // One voice, so the second note cuts the first.
+    let forked = note(0.25, 100.0) * 0.5;
+    near(
+        fork.steady(&[on(0, 60, 127), on(0, 62, 127)]),
+        forked,
+        "the bank set last at the level set",
+    );
+
+    played.controls.set(half());
+    played.controls.level.store(Amplitude::UNITY);
+    fork.work();
+    near(fork.steady(&[on(0, 64, 127)]), forked, "as it was");
+
+    fork.controls.set(quarter());
+    fork.controls.level.store(Amplitude::clamped(0.25));
+    // A block takes the table there is, and the work then hands over the one that waits.
+    played.block(&[]);
+    played.work();
+    near(
+        played.steady(&[on(0, 65, 127)]),
+        note(0.5, 40.0),
+        "the original's own bank and level",
+    );
+}
+
+/// A fork, prepared, of a node made with `config` over `bank`.
+fn forked(config: InstrumentConfig, bank: Arc<Bank>) -> Played {
+    let (_node, controls) = soundfont_instrument(config, bank);
+    let (node, controls) = controls.fork();
+    Played::over(node, controls, 0)
+}
+
+/// Key 60 in the tuning sounds the pitch of key 72: the sine of 480 Hz an octave up.
+#[test]
+fn a_fork_starts_in_the_tuning() {
+    let table = KeyTable::from_pitches(|key| {
+        (key.get() <= 115).then(|| Semitones::new(f64::from(key.get()) + 12.0))
+    })
+    .expect("pitches an entry can name");
+    let config = InstrumentConfig {
+        tuning: Some(table),
+        ..rules().into()
+    };
+    let mut fork = forked(config, one(vec![zone((0, 127), SINE, &[])]));
+    let mut left = fork.blocks(&[on(0, 60, 127)], 400);
+    left.drain(..4_800);
+    let crossings: Vec<usize> = (1..left.len())
+        .filter(|&at| left[at - 1] < 0.0 && left[at] >= 0.0)
+        .collect();
+    let (first, last) = (crossings[0], crossings[crossings.len() - 1]);
+    let hz = (crossings.len() - 1) as f64 * 48_000.0 / (last - first) as f64;
+    assert!((hz - 960.0).abs() < 0.5, "{hz} Hz");
+}
+
+/// The level of a note at full velocity of [`half`] with everything else at its start: CC 7 at 100
+/// multiplies by its square, and a SoundFont pans linearly, so in the centre each side has half.
+fn note_of_half() -> f64 {
+    0.5 * (100.0_f64 / 127.0).powi(2) * 0.5
+}
+
+#[test]
+fn a_fork_plays_its_channel_alone() {
+    let config = InstrumentConfig {
+        channel: Some(MidiChannel::new(2).unwrap()),
+        ..rules().into()
+    };
+    let mut fork = forked(config, half());
+    near(fork.steady(&[on_to(0, 0, 60, 127)]), 0.0, "another channel");
+    near(
+        fork.steady(&[on_to(0, 2, 62, 127)]),
+        note_of_half(),
+        "its channel",
+    );
+}
+
+#[test]
+fn a_fork_reads_its_group_alone() {
+    let second = Group::new(1).unwrap();
+    let config = InstrumentConfig {
+        group: second,
+        ..rules().into()
+    };
+    let mut fork = forked(config, half());
+    near(fork.steady(&[on(0, 60, 127)]), 0.0, "the first Group");
+    let address = Address {
+        group: second,
+        channel: MidiChannel::MIN,
+    };
+    let message = tutti_nodes_contract::midi::note_on(62, u16::MAX);
+    near(
+        fork.steady(&[timed(0, midi2_ump(address, message))]),
+        note_of_half(),
+        "its Group",
+    );
 }
 
 #[test]
