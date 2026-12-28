@@ -18,14 +18,14 @@ use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 const BLOCK: usize = 512;
 
 /// The first frame a follower computed at which the song played, and the beat there, as bits.
-struct FirstHeard {
+struct FirstPlayingFrame {
     frame: AtomicU64,
     beat: AtomicU64,
 }
 
 /// Reads the transport at the start of each block it computes.
-struct Follower(Option<SyncedTransport>, Arc<FirstHeard>);
-struct FollowerProcessor(SyncedTransport, Arc<FirstHeard>, AudioOutput);
+struct Follower(Option<SyncedTransport>, Arc<FirstPlayingFrame>);
+struct FollowerProcessor(SyncedTransport, Arc<FirstPlayingFrame>, AudioOutput);
 
 impl Node<f32> for Follower {
     fn prepare(
@@ -61,10 +61,10 @@ impl Processor<f32> for FollowerProcessor {
 }
 
 /// Passes nothing on, and says it delays by so many frames.
-struct Late(usize);
-struct LateProcessor(AudioOutput);
+struct NodeWithLatency(usize);
+struct NodeWithLatencyProcessor(AudioOutput);
 
-impl Node<f32> for Late {
+impl Node<f32> for NodeWithLatency {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
@@ -73,21 +73,21 @@ impl Node<f32> for Late {
         let _input: AudioInput = declaration.audio_input(ChannelMap::MONO);
         let output = declaration.audio_output(ChannelMap::MONO);
         declaration.set_latency(Latency::new(Samples::new(self.0)).expect("a small latency"));
-        Ok((declaration, Box::new(LateProcessor(output))))
+        Ok((declaration, Box::new(NodeWithLatencyProcessor(output))))
     }
 }
 
-impl Processor<f32> for LateProcessor {
+impl Processor<f32> for NodeWithLatencyProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         io.audio_output(self.0).plane_mut(0).fill(0.0);
     }
 }
 
 /// A node with a last call, so the renderer spends a block on it once it is removed.
-struct LastCall;
-struct LastCallProcessor;
+struct NodeWithLastCall;
+struct NodeWithLastCallProcessor;
 
-impl Node<f32> for LastCall {
+impl Node<f32> for NodeWithLastCall {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
@@ -96,11 +96,11 @@ impl Node<f32> for LastCall {
         let _events: EventOutput =
             declaration.event_output(tutti_graph::FixedRate::new(1).unwrap());
         declaration.set_final_call(tutti_graph::FixedRate::new(1).unwrap());
-        Ok((declaration, Box::new(LastCallProcessor)))
+        Ok((declaration, Box::new(NodeWithLastCallProcessor)))
     }
 }
 
-impl Processor<f32> for LastCallProcessor {
+impl Processor<f32> for NodeWithLastCallProcessor {
     fn process(&mut self, _: &mut Io<'_, '_, f32>) {}
 }
 
@@ -130,8 +130,8 @@ fn starts_at_its_first_frame(after_a_last_call: bool, with_a_last_call: bool) {
     let speaker = NodeKey::new(9);
     graph.add_output(speaker, ChannelMap::MONO).unwrap();
     let (before, within) = (NodeKey::new(1), NodeKey::new(4));
-    graph.add(before, LastCall).unwrap();
-    graph.add(within, LastCall).unwrap();
+    graph.add(before, NodeWithLastCall).unwrap();
+    graph.add(within, NodeWithLastCall).unwrap();
     graph.commit().unwrap();
     render(renderer);
     if after_a_last_call {
@@ -145,7 +145,7 @@ fn starts_at_its_first_frame(after_a_last_call: bool, with_a_last_call: bool) {
     let play = Command::Play { at: At::NextBlock };
     publisher.command(play, reachable()).unwrap();
 
-    let heard = Arc::new(FirstHeard {
+    let heard = Arc::new(FirstPlayingFrame {
         frame: AtomicU64::new(u64::MAX),
         beat: AtomicU64::new(0),
     });
@@ -155,12 +155,12 @@ fn starts_at_its_first_frame(after_a_last_call: bool, with_a_last_call: bool) {
     let mut cx = tutti_graph_node::PrepareContext::new(&config, &mut collector);
     let transport = SyncedTransport::new(&publisher, counter, &mut cx).unwrap();
     let follower = NodeKey::new(2);
-    let late = NodeKey::new(3);
+    let latency_node = NodeKey::new(3);
     let follower_node = Follower(Some(transport), Arc::clone(&heard));
     graph.add(follower, follower_node).unwrap();
-    graph.add(late, Late(AHEAD)).unwrap();
-    graph.connect_audio(follower, late).unwrap();
-    graph.connect_audio(late, speaker).unwrap();
+    graph.add(latency_node, NodeWithLatency(AHEAD)).unwrap();
+    graph.connect_audio(follower, latency_node).unwrap();
+    graph.connect_audio(latency_node, speaker).unwrap();
     if with_a_last_call {
         graph.remove(within).unwrap();
     }
@@ -229,7 +229,7 @@ fn a_play_after_a_patch_starts_whole(
     let mut follower = |publisher: &TransportPublisher| {
         let (counter, _losses) = shared_counter();
         let transport = SyncedTransport::new(publisher, counter, &mut cx).unwrap();
-        let heard = Arc::new(FirstHeard {
+        let heard = Arc::new(FirstPlayingFrame {
             frame: AtomicU64::new(u64::MAX),
             beat: AtomicU64::new(0),
         });
@@ -239,17 +239,17 @@ fn a_play_after_a_patch_starts_whole(
     let speaker = NodeKey::new(9);
     graph.add_output(speaker, ChannelMap::MONO).unwrap();
     let (before, within) = (NodeKey::new(1), NodeKey::new(4));
-    graph.add(before, LastCall).unwrap();
-    graph.add(within, LastCall).unwrap();
-    let (old, new, late) = (NodeKey::new(2), NodeKey::new(5), NodeKey::new(3));
+    graph.add(before, NodeWithLastCall).unwrap();
+    graph.add(within, NodeWithLastCall).unwrap();
+    let (old, new, latency_node) = (NodeKey::new(2), NodeKey::new(5), NodeKey::new(3));
     graph.add(old, follower(&publisher).0).unwrap();
     // What the followers feed, so that each computes `latency` frames ahead.
     let sink = if latency == 0 {
         speaker
     } else {
-        graph.add(late, Late(latency)).unwrap();
-        graph.connect_audio(late, speaker).unwrap();
-        late
+        graph.add(latency_node, NodeWithLatency(latency)).unwrap();
+        graph.connect_audio(latency_node, speaker).unwrap();
+        latency_node
     };
     graph.connect_audio(old, sink).unwrap();
     let metrics = graph.metrics().clone();

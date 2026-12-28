@@ -84,8 +84,10 @@ struct PendingLatencyDrop {
 /// # Latency
 ///
 /// A node with latency after it computes frames before they are heard. Commit each change of the
-/// graph through [`change_latency`](Self::change_latency), and every command takes effect late
-/// enough for every node, also for those of a graph that the renderer has yet to take.
+/// graph through [`change_latency`](Self::change_latency). A command given afterwards through
+/// [`command`](Self::command) then takes effect late enough for every node, also for those of a
+/// graph that the renderer has yet to take. A longer latency moves waiting ones too, as
+/// `change_latency` says.
 ///
 /// # Where the song is
 ///
@@ -98,11 +100,10 @@ pub struct TransportPublisher {
     /// The latency added to commands now.
     latency: Samples,
     pending_latency_drop: Option<PendingLatencyDrop>,
-    /// The first frame that the graph committed last is sure to compute. A command that starts or
-    /// moves the song takes effect no earlier than the latency after it.
-    new_graph_from: Frame,
-    /// The last Seek given. While it waits, a Stop given after it is not to take effect before it.
-    last_seek: Option<CommandId>,
+    /// No command is given an earlier frame than this, which never goes back: it is that of the
+    /// command given before, so that none overtakes it, and after a commit the frame the new graph
+    /// is sure to compute, plus its latency.
+    earliest_command_frame: Frame,
     notifiers: NotifierList,
     /// As in [`TransportOrigin::Published`].
     held_back_locates: Arc<Mutex<u64>>,
@@ -127,8 +128,7 @@ impl TransportPublisher {
             publisher,
             latency: Samples::ZERO,
             pending_latency_drop: None,
-            new_graph_from: Frame::ZERO,
-            last_seek: None,
+            earliest_command_frame: Frame::ZERO,
             notifiers: NotifierList::default(),
             held_back_locates: Arc::default(),
         }
@@ -183,10 +183,20 @@ impl TransportPublisher {
     /// latency: the [latency](Self::latency) is added here. The command takes effect on the frame
     /// its [`At`](tutti_timeline::At) names, and no earlier than that sum.
     ///
-    /// Right after a [`change_latency`](Self::change_latency), a Play or a Seek also waits until
-    /// the new graph is sure to compute, plus the latency, so that a node new in that graph
-    /// misses nothing of the song: up to two of the largest blocks more. So does a Stop given
-    /// while a Seek still waits, to keep their order. Every other command takes effect as before.
+    /// Nor does it take effect before the earliest frame that a command given earlier could, so
+    /// commands for the next block take effect in the order given, whatever the latency and
+    /// `reachable` did in between.
+    ///
+    /// After a [`change_latency`](Self::change_latency), a command also takes effect no earlier
+    /// than the latency after the frame from which the new graph is sure to compute, so that a
+    /// node new in that graph misses nothing of the song. That frame is two of the largest blocks
+    /// after the one `reachable` returned after the commit, and a commit that lowered the latency
+    /// counts the longer one here. So right after a commit
+    /// [`At::NextBlock`](tutti_timeline::At::NextBlock) is up to two blocks later than it would
+    /// be. A bar or grid line before that earliest frame is passed over for the next one. A
+    /// frame before it, or a beat that the song reaches before it, is too early: the command takes
+    /// effect as soon as it can and counts as late, or, for a beat in a loop, when the loop comes
+    /// round to it again.
     ///
     /// It allocates, so do not call it on the audio thread.
     ///
@@ -221,16 +231,9 @@ impl TransportPublisher {
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
         self.apply_latency_drop(reachable);
-        let is_seek = matches!(command, Command::Seek { .. });
-        let earliest = if self.waits_for_the_new_graph(&command) {
-            self.earliest_start(reachable)
-        } else {
-            reachable + self.latency
-        };
-        let id = self.machine.command(command, earliest)?.id;
-        if is_seek {
-            self.last_seek = Some(id);
-        }
+        let first_frame = (reachable + self.latency).max(self.earliest_command_frame);
+        let id = self.machine.command(command, first_frame)?.id;
+        self.earliest_command_frame = first_frame;
         self.publish_if_changed();
         Ok(id)
     }
@@ -341,7 +344,7 @@ impl TransportPublisher {
     /// render. The publisher takes the block to be the
     /// [largest](Transport::max_block) of its transport, so give the transport the largest block
     /// of the renderer. Before the first frame there is no graph before the new one, and no block
-    /// is added. A Play or a Seek given after the commit waits for those blocks too; see
+    /// is added. A command given after the commit waits for those blocks too; see
     /// [`command`](Self::command).
     ///
     /// The longer of the old and the new latency counts until a block of the new graph is sure to
@@ -365,17 +368,19 @@ impl TransportPublisher {
     ///
     /// Returns what `commit` returns. The latency then stays as it was, and so do the commands
     /// that wait, except one whose frame was rendered while `commit` ran: it takes effect as
-    /// soon as it can.
+    /// soon as it can, which right after an earlier commit is once that graph is sure to compute.
     ///
     /// # Panics
     ///
     /// If `commit` panics, the commands kept from the nodes are given back to them and the panic
     /// goes on. The graph may or may not have changed by then, so the longer of the two latencies
-    /// counts, until a later call here succeeds.
+    /// counts, until a later call here succeeds, and commands wait for the new graph as after a
+    /// commit that succeeded.
     ///
     /// If `reachable` panics after `commit` has returned, the latency of a change that was made
     /// is counted all the same, but the commands kept from the nodes go back to the frames they
-    /// had, which may now be too early for them.
+    /// had, which may now be too early for them, and later commands do not wait for the new
+    /// graph.
     ///
     /// # Examples
     ///
@@ -453,15 +458,12 @@ impl TransportPublisher {
         // it renders, and the renderer renders a block of each graph it takes before it takes
         // another, and it may not have done that for the one before. Neither block is longer than
         // the largest. Before the first frame there is no graph before it.
-        let late = if reachable_after == Frame::ZERO {
+        let frames_until_taken = if reachable_after == Frame::ZERO {
             Samples::ZERO
         } else {
             max_block + max_block
         };
-        let new_graph_from = reachable_after + late;
-        if may_have_changed {
-            self.new_graph_from = new_graph_from;
-        }
+        let new_graph_from = reachable_after + frames_until_taken;
         if let Ok(Ok(_)) = &commit_result {
             let ahead_now = if reachable_after == reachable_before {
                 computed_ahead
@@ -474,9 +476,16 @@ impl TransportPublisher {
                 computed_ahead: ahead_now,
             });
         }
-        // As `earliest_start`, field by field: `held_commands` borrows the machine.
-        let earliest = reachable_after.max(self.new_graph_from) + self.latency;
-        let released_commands = held_commands.map(|held_commands| held_commands.release(earliest));
+        // A commit that panicked may have sent the graph.
+        let computes_from = if matches!(commit_result, Ok(Err(_))) {
+            reachable_after
+        } else {
+            new_graph_from
+        };
+        self.earliest_command_frame =
+            (computes_from + self.latency).max(self.earliest_command_frame);
+        let released_commands =
+            held_commands.map(|held_commands| held_commands.release(self.earliest_command_frame));
         if released_commands.is_some() {
             self.publish_if_changed();
         }
@@ -495,25 +504,6 @@ impl TransportPublisher {
         if is_changed || held_back_locates > 0 {
             self.notifiers.notify();
         }
-    }
-
-    /// Whether `command` has to wait until the graph committed last is sure to compute: one that
-    /// starts or moves the song, since a node new in that graph would miss its first frames. A
-    /// Stop loses nothing in either graph, but must not overtake a Seek that waits, which would
-    /// move the song it has stopped.
-    fn waits_for_the_new_graph(&self, command: &Command) -> bool {
-        match command {
-            Command::Play { .. } | Command::Seek { .. } => true,
-            Command::Stop { .. } => self
-                .last_seek
-                .is_some_and(|seek| self.machine.is_waiting(seek)),
-            _ => false,
-        }
-    }
-
-    /// The first frame a Play or a Seek given at `reachable` can take effect on.
-    fn earliest_start(&self, reachable: Frame) -> Frame {
-        reachable.max(self.new_graph_from) + self.latency
     }
 
     /// Takes the lower latency once a block of the graph that has it has been rendered.
@@ -665,10 +655,11 @@ impl TransportPublisher {
     /// `reachable` is as for [`command`](Self::command): `change` gets it with the latency added.
     /// Use it for what a [`Machine`] does and this type has no method for.
     ///
-    /// The frame is not moved for a graph that the renderer has yet to take, so give a Play or a
-    /// Seek through [`command`](Self::command): right after a
-    /// [`change_latency`](Self::change_latency), one given here may take effect before a node new
-    /// in that graph computes.
+    /// The frame is that sum alone: it is not moved for a graph that the renderer has yet to take,
+    /// nor for the commands given earlier. So a command given here may take effect before a node new in that graph
+    /// computes, and before one given earlier through [`command`](Self::command): give commands
+    /// through that. One given through it afterwards takes effect no earlier than the frame handed
+    /// out here.
     ///
     /// The nodes are given the transport, and their background work is notified, only if
     /// `change` left the machine with another transport than before.
@@ -707,7 +698,10 @@ impl TransportPublisher {
         change: impl FnOnce(&mut Machine, Frame) -> R,
     ) -> R {
         self.apply_latency_drop(reachable);
-        let result = change(&mut self.machine, reachable + self.latency);
+        let from = reachable + self.latency;
+        // `change` may give a command: none given later through `command` is to overtake it.
+        self.earliest_command_frame = self.earliest_command_frame.max(from);
+        let result = change(&mut self.machine, from);
         self.publish_if_changed();
         result
     }

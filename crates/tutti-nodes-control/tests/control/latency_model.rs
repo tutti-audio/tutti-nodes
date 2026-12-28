@@ -2,6 +2,9 @@
 //! while a change is committed, nodes that compute as far ahead as their latency, commands,
 //! latencies that grow and shrink, and graphs that remove a node with a last call, which the
 //! renderer spends a block of the old graph on.
+//!
+//! A second kind of run gives commands of every kind between such commits, and looks at the order
+//! they take effect in.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,8 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_music::MeterMap;
 use tutti_nodes_control::{TransportPublisher, TransportSource};
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, PlayState, StopMode, Transport};
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_timeline::{
+    At, Command, CommandId, CommandResult, LoopRegion, PlayState, StopMode, Transport,
+};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 
 const BLOCK: u64 = 16;
 const LATENCIES: [u64; 5] = [0, 24, 80, 200, 640];
@@ -252,5 +257,109 @@ fn run(seed: u64) {
 fn no_node_misses_a_start_or_sees_a_computed_frame_change() {
     for seed in 0..RUNS {
         run(seed);
+    }
+}
+
+/// Returns a command for the next block, of any kind.
+fn any_command(random: &mut Random) -> Command {
+    let at = At::NextBlock;
+    let beat = Beat::new(random.below(32) as f64);
+    match random.below(6) {
+        0 => Command::Play { at },
+        1 => Command::Stop {
+            at,
+            mode: StopMode::Pause,
+        },
+        2 => Command::Seek { to: beat, at },
+        3 => Command::Loop {
+            region: LoopRegion::new(Beat::ZERO, beat + BeatDuration::new(4.0)),
+            at,
+        },
+        4 => Command::Tempo {
+            map: TempoMap::constant(Bpm::new(60.0 + random.below(120) as f64).unwrap()),
+            at,
+        },
+        _ => Command::Meter {
+            map: MeterMap::default(),
+            at,
+        },
+    }
+}
+
+/// Keeps the frame each command that ended in the last `advance` took effect on.
+fn note_applied(transport: &TransportPublisher, applied: &mut BTreeMap<CommandId, Frame>) {
+    for finished in transport.finished() {
+        if let CommandResult::Applied { frame } = finished.result {
+            applied.insert(finished.id, frame);
+        }
+    }
+}
+
+fn run_commands_in_order(seed: u64) {
+    let mut random = Random((seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut transport = TransportPublisher::new(stopped());
+    let mut rendered = 0;
+    let mut applied = BTreeMap::new();
+    let mut last_tempo = None;
+    let mut waiting = Vec::new();
+    for _ in 0..STEPS {
+        match random.below(8) {
+            0 => rendered += BLOCK * random.below(60),
+            1 => {
+                transport.advance(Frame::new(rendered));
+                note_applied(&transport, &mut applied);
+            }
+            2 if !waiting.is_empty() => {
+                let cancelled = waiting[random.below(waiting.len() as u64) as usize];
+                let _ = transport.cancel_if(Frame::new(rendered), |id, _| id == cancelled);
+            }
+            2..=5 => {
+                let command = any_command(&mut random);
+                // A full queue is refused.
+                if let Ok(id) = transport.command(command.clone(), Frame::new(rendered)) {
+                    waiting.push(id);
+                    if let Command::Tempo { map, .. } = command {
+                        last_tempo = Some((id, map));
+                    }
+                }
+            }
+            _ => {
+                let latency = LATENCIES[random.below(LATENCIES.len() as u64) as usize];
+                let during = BLOCK * random.below(4);
+                let fails = random.below(8) == 0;
+                let frames = std::cell::Cell::new(rendered);
+                let commit = || {
+                    frames.set(frames.get() + during);
+                    if fails { Err(()) } else { Ok(()) }
+                };
+                let reachable = || Frame::new(frames.get());
+                let committed =
+                    transport.change_latency(Samples::new(latency as usize), reachable, commit);
+                assert_eq!(committed.is_err(), fails);
+                rendered = frames.get();
+            }
+        }
+    }
+    transport.advance(Frame::new(1_000_000));
+    note_applied(&transport, &mut applied);
+    // In the order of their numbers, which is the order given.
+    let frames: Vec<Frame> = applied.values().copied().collect();
+    assert!(
+        frames.is_sorted(),
+        "seed {seed}: a command took effect before one given earlier: {applied:?}"
+    );
+    if let Some((id, map)) = last_tempo
+        && applied.contains_key(&id)
+    {
+        assert_eq!(*transport.transport().tempo_map(), map, "seed {seed}");
+    }
+}
+
+/// Commands for the next block take effect in the order given, so that a newer one of any kind
+/// wins over an older one, whatever is committed between them.
+#[test]
+fn commands_take_effect_in_the_order_given() {
+    for seed in 0..RUNS {
+        run_commands_in_order(seed);
     }
 }
