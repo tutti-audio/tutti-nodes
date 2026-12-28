@@ -1332,3 +1332,37 @@ fn set_changes_loses_nothing_that_another_thread_sets() {
         }
     });
 }
+
+/// The pair is from one reading: with another thread giving the clip one sound with its config
+/// and then another, no pair mixes them.
+#[test]
+fn sound_and_config_never_mixes_two_sets() {
+    let transport = TransportPublisher::new(transport());
+    let sound_of = || ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; 48]));
+    let first = (sound_of(), ClipConfig::new(Beat::ZERO));
+    let second = (sound_of(), ClipConfig::new(Beat::new(8.0)));
+    let (_clip, controls): (Clip, _) =
+        Clip::new(&transport, first.0.clone(), first.1.clone()).unwrap();
+    let is_done = AtomicBool::new(false);
+    let start_together = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start_together.wait();
+            for _ in 0..20_000 {
+                for (sound, config) in [&second, &first] {
+                    controls.set_sound(sound.clone(), config.clone()).unwrap();
+                }
+            }
+            is_done.store(true, SeqCst);
+        });
+        start_together.wait();
+        while !is_done.load(SeqCst) {
+            let (sound, config) = controls.sound_and_config();
+            assert_eq!(
+                sound == first.0,
+                config == first.1,
+                "a sound with the other's config"
+            );
+        }
+    });
+}

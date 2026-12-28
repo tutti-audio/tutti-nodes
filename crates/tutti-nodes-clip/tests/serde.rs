@@ -111,8 +111,8 @@ fn a_config_that_is_refused_is_refused_after_reading() {
     let new = || ClipConfig::new(Beat::ZERO);
     let fade = |seconds| ClipFade::new(Seconds::new(seconds), Law::Linear);
 
-    type Is = fn(&ClipError) -> bool;
-    let refused: [(&ClipSound, ClipConfig, Is); 7] = [
+    type IsExpectedReason = fn(&ClipError) -> bool;
+    let refused: [(&ClipSound, ClipConfig, IsExpectedReason); 7] = [
         (&loaded, new().with_length(BeatDuration::new(0.0)), |e| {
             matches!(e, ClipError::Length { .. })
         }),

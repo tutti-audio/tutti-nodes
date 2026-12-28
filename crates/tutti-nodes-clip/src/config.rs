@@ -35,8 +35,13 @@ impl<F> ClipFloat for F where F: Float + SamplePoint<F> + tutti_nodes_stream::ru
 
 /// The audio of a clip: loaded in memory, or read from a source while the clip plays.
 ///
-/// Make one [`From`] a loaded buffer, or with [`streamed`](Self::streamed). It is cheap to clone,
-/// and two are equal if they are the same audio: the same buffer, or clones of one streamed sound.
+/// Make one [`From`] a loaded buffer, or with [`streamed`](Self::streamed). It is cheap to clone.
+///
+/// Two are equal if they are the same audio: the same buffer, or clones of one streamed sound with
+/// the same [capacity](Self::with_capacity). So a clone given another capacity is another sound.
+/// The [name](Self::with_name) is not compared:
+/// [`set_changes`](crate::ClipControls::set_changes) of a sound that was only renamed changes
+/// nothing.
 ///
 /// # Examples
 ///

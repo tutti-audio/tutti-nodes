@@ -346,6 +346,10 @@ impl<F: ClipFloat> ClipControls<F> {
     /// [`running`](Self::running) reaches the generation once the clip plays it. A streamed clip
     /// reads what the new config needs at once, also while the song is stopped.
     ///
+    /// The config is for the sound that the clip has now: another thread can have set another
+    /// sound since [`config`](Self::config) was read. To change one field whatever was set
+    /// meanwhile, give [`set_changes`](Self::set_changes) the same sound twice.
+    ///
     /// # Errors
     ///
     /// Returns [`SetError::RefusedByCheck`] with the config and why, and changes nothing. The
@@ -404,7 +408,7 @@ impl<F: ClipFloat> ClipControls<F> {
     /// let (_clip, controls) = Clip::new(&transport, take, ClipConfig::new(Beat::ZERO))?;
     ///
     /// let retake = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.2; 960]);
-    /// controls.set_sound(retake.into(), controls.config())?;
+    /// controls.set_sound(retake, controls.config())?;
     /// assert_eq!(controls.sound().frames(), Samples::new(960));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -414,10 +418,11 @@ impl<F: ClipFloat> ClipControls<F> {
     )]
     pub fn set_sound(
         &self,
-        sound: ClipSound<F>,
+        sound: impl Into<ClipSound<F>>,
         config: ClipConfig,
     ) -> Result<Generation, SetError<(ClipSound<F>, ClipConfig), ClipError>> {
         let controls = &*self.controls;
+        let sound = sound.into();
         controls.set_under_lock(&mut controls.current_config.lock(), sound, config)
     }
 
@@ -428,6 +433,11 @@ impl<F: ClipFloat> ClipControls<F> {
     /// field in which `to` differs from `from` is taken from `to`. It is for a program that
     /// describes its clips and changes them through their controls too: setting what the
     /// description changed keeps what was set beside it.
+    ///
+    /// This is the one way another sound comes without a config of its own: what `from` and `to`
+    /// share of the config stays as the clip has it. So a trim set through the controls stays on
+    /// the new sound, or, where it does not fit that sound, the change is refused with
+    /// [`ClipError::Layout`].
     ///
     /// # Errors
     ///
@@ -518,15 +528,31 @@ impl<F: ClipFloat> ClipControls<F> {
     }
 
     /// Returns the config set last.
+    ///
+    /// Another thread can set another sound and config between this and [`sound`](Self::sound).
+    /// To save a clip, or to say what it has to [`check_changes`](Self::check_changes) and
+    /// [`set_changes`](Self::set_changes), read both at once with
+    /// [`sound_and_config`](Self::sound_and_config).
     #[must_use]
     pub fn config(&self) -> ClipConfig {
         self.controls.current_config.lock().config.clone()
     }
 
     /// Returns the sound set last.
+    ///
+    /// To have it with the config that goes with it, read both at once with
+    /// [`sound_and_config`](Self::sound_and_config), as [`config`](Self::config) says.
     #[must_use]
     pub fn sound(&self) -> ClipSound<F> {
         self.controls.current_config.lock().sound.clone()
+    }
+
+    /// Returns the sound and the config set last, both from one reading of the clip: what to save,
+    /// and what to give [`check_changes`](Self::check_changes) and
+    /// [`set_changes`](Self::set_changes) as what the clip has.
+    #[must_use]
+    pub fn sound_and_config(&self) -> (ClipSound<F>, ClipConfig) {
+        self.controls.sound_and_config()
     }
 
     /// Returns the config the clip plays, by its generation, and the first frame it played it.
