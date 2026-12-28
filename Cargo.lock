@@ -1521,7 +1521,7 @@ dependencies = [
 [[package]]
 name = "tutti-aiff"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "thiserror",
  "tutti-audio-file",
@@ -1532,7 +1532,7 @@ dependencies = [
 [[package]]
 name = "tutti-ara"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "bitflags",
  "libc",
@@ -1561,7 +1561,7 @@ source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=35c620589ae9fa5c6
 [[package]]
 name = "tutti-ara-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "cc",
  "tutti-ara-sys",
@@ -1570,7 +1570,7 @@ dependencies = [
 [[package]]
 name = "tutti-ara-test-shell"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "clap-sys",
  "tutti-ara-sys",
@@ -1582,7 +1582,7 @@ dependencies = [
 [[package]]
 name = "tutti-au"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "bitflags",
  "block2",
@@ -1597,6 +1597,7 @@ dependencies = [
  "objc2-core-midi",
  "objc2-foundation",
  "raw-window-handle",
+ "serde",
  "tutti-buffers",
  "tutti-events",
  "tutti-music",
@@ -1612,7 +1613,7 @@ dependencies = [
 [[package]]
 name = "tutti-au-test-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "block2",
  "objc2",
@@ -1629,7 +1630,7 @@ dependencies = [
 [[package]]
 name = "tutti-audio-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -1638,7 +1639,7 @@ dependencies = [
 [[package]]
 name = "tutti-buffers"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=5f103203335a83a6633aab0b29190628eb8fd31e#5f103203335a83a6633aab0b29190628eb8fd31e"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=955bc68ef4d0e0bdcbf189701225a91fac2a0d4b#955bc68ef4d0e0bdcbf189701225a91fac2a0d4b"
 dependencies = [
  "audioadapter",
  "bytemuck",
@@ -1651,7 +1652,7 @@ dependencies = [
 [[package]]
 name = "tutti-clap"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "bitflags",
  "clap-sys",
@@ -1681,7 +1682,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-analog-filter"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "serde",
@@ -1695,7 +1696,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-analysis"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "realfft",
  "thiserror",
@@ -1707,7 +1708,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-chaos"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "tutti-param",
@@ -1717,7 +1718,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-delay-line"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "thiserror",
@@ -1731,7 +1732,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-dynamics"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "serde",
@@ -1749,7 +1750,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-fir"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "realfft",
@@ -1766,7 +1767,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-fixtures"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "realfft",
  "tutti-buffers",
@@ -1777,7 +1778,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-interpolation"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "thiserror",
@@ -1789,7 +1790,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-lti"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "thiserror",
@@ -1800,7 +1801,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-modulator"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1815,7 +1816,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-noise"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "rand_core",
  "rand_xoshiro",
@@ -1826,7 +1827,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-nonlinear"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "libm",
  "serde",
@@ -1842,7 +1843,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-oscillator"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "tutti-units",
@@ -1851,7 +1852,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-paging"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "thiserror",
@@ -1863,7 +1864,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-quantization"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "thiserror",
@@ -1875,7 +1876,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-recursive-design"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "libm",
  "num-complex",
@@ -1891,7 +1892,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-reverb"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "rand_core",
  "rand_xoshiro",
@@ -1909,7 +1910,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-sample"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "bytemuck",
  "serde",
@@ -1922,7 +1923,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-section"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "serde",
@@ -1935,7 +1936,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-spatial"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "realfft",
@@ -1956,7 +1957,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-spectral-mask"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "realfft",
  "serde",
@@ -1972,7 +1973,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-splice"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "tutti-buffers",
  "tutti-units",
@@ -1981,7 +1982,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-stft"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "libm",
  "realfft",
@@ -1997,7 +1998,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-synthesis"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "num-complex",
  "realfft",
@@ -2016,7 +2017,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-time-varying-delay"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "thiserror",
@@ -2031,7 +2032,7 @@ dependencies = [
 [[package]]
 name = "tutti-dsp-window"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=916c90cc7564429302344f09ae6aa489c99983d5#916c90cc7564429302344f09ae6aa489c99983d5"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc#0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc"
 dependencies = [
  "serde",
  "tutti-units",
@@ -2040,7 +2041,7 @@ dependencies = [
 [[package]]
 name = "tutti-events"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=5f103203335a83a6633aab0b29190628eb8fd31e#5f103203335a83a6633aab0b29190628eb8fd31e"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=955bc68ef4d0e0bdcbf189701225a91fac2a0d4b#955bc68ef4d0e0bdcbf189701225a91fac2a0d4b"
 dependencies = [
  "bytemuck",
  "serde",
@@ -2051,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "tutti-flac"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "md-5",
  "serde",
@@ -2064,7 +2065,7 @@ dependencies = [
 [[package]]
 name = "tutti-general-midi"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "libm",
  "serde",
@@ -2080,7 +2081,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "arc-lend",
  "thiserror",
@@ -2106,7 +2107,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-memory"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "bytemuck",
  "loom",
@@ -2117,7 +2118,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-node"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "arc-lend",
  "arrayvec",
@@ -2135,7 +2136,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-plan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -2147,7 +2148,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-pool"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "loom",
  "thiserror",
@@ -2157,7 +2158,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-render"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "arrayvec",
  "atomic_refcell",
@@ -2185,7 +2186,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-spec"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=b7298c5b4d32e8ad311cda78ce565ba511f74f70#b7298c5b4d32e8ad311cda78ce565ba511f74f70"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=2f331749507407d49a62e7fb2f8ef477f422097e#2f331749507407d49a62e7fb2f8ef477f422097e"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -2251,7 +2252,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-ci"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "bitflags",
  "thiserror",
@@ -2265,7 +2266,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-ci-profiles"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "thiserror",
  "tutti-general-midi",
@@ -2283,7 +2284,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-derive"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2314,7 +2315,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "encoding_rs",
  "thiserror",
@@ -2332,7 +2333,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-receiver"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "libm",
  "serde",
@@ -2346,7 +2347,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-set"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "serde",
 ]
@@ -2354,7 +2355,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi1"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "bytemuck",
  "libm",
@@ -2368,7 +2369,7 @@ dependencies = [
 [[package]]
 name = "tutti-mp3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "libm",
  "serde",
@@ -2381,7 +2382,7 @@ dependencies = [
 [[package]]
 name = "tutti-mpe"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "serde",
  "thiserror",
@@ -2395,7 +2396,7 @@ dependencies = [
 [[package]]
 name = "tutti-music"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "libm",
  "serde",
@@ -3272,7 +3273,7 @@ dependencies = [
 [[package]]
 name = "tutti-param"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "atomic_float",
  "libm",
@@ -3287,7 +3288,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "tutti-ara",
  "tutti-au",
@@ -3312,7 +3313,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-child"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "windows-sys",
 ]
@@ -3320,7 +3321,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-client"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "bytemuck",
  "futures-core",
@@ -3353,7 +3354,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-db"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "serde",
 ]
@@ -3361,7 +3362,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -3394,7 +3395,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-scan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "futures-core",
  "objc2-foundation",
@@ -3417,7 +3418,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-server"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -3451,7 +3452,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-types"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "bitflags",
  "dpi",
@@ -3471,7 +3472,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "tutti-midi-ci-profiles",
  "tutti-midi-receiver",
@@ -3484,7 +3485,7 @@ dependencies = [
 [[package]]
 name = "tutti-plugin-wire"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "bytemuck",
  "postcard",
@@ -3504,7 +3505,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-lock"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "tutti-rt-scope",
 ]
@@ -3512,7 +3513,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-log"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "crossbeam-queue",
  "tracing-core",
@@ -3524,7 +3525,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-main-thread"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "libc",
  "windows-sys",
@@ -3533,7 +3534,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-metrics"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "atomic",
  "bytemuck",
@@ -3544,7 +3545,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-notify"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "loom",
  "tutti-rt-scope",
@@ -3553,7 +3554,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-panic"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "tutti-rt-lock",
  "tutti-rt-metrics",
@@ -3563,7 +3564,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-request-flags"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "loom",
 ]
@@ -3571,12 +3572,12 @@ dependencies = [
 [[package]]
 name = "tutti-rt-scope"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 
 [[package]]
 name = "tutti-rt-seqlock"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "bytemuck",
  "loom",
@@ -3586,7 +3587,7 @@ dependencies = [
 [[package]]
 name = "tutti-rt-slot"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-rt?rev=22c99620604a85db60f4042acb035b0eabaef97e#22c99620604a85db60f4042acb035b0eabaef97e"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=0b51f4f6b169e93bce4f5d22303728229e34f1f4#0b51f4f6b169e93bce4f5d22303728229e34f1f4"
 dependencies = [
  "crossbeam-queue",
  "crossbeam-utils",
@@ -3597,7 +3598,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=5cf544c6c12447452f5b99ea01857c8fa954a3a2#5cf544c6c12447452f5b99ea01857c8fa954a3a2"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=763e05779dbd1b67e88ef7151281c4d76d86cbdb#763e05779dbd1b67e88ef7151281c4d76d86cbdb"
 dependencies = [
  "serde",
  "thiserror",
@@ -3628,7 +3629,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=5cf544c6c12447452f5b99ea01857c8fa954a3a2#5cf544c6c12447452f5b99ea01857c8fa954a3a2"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=763e05779dbd1b67e88ef7151281c4d76d86cbdb#763e05779dbd1b67e88ef7151281c4d76d86cbdb"
 dependencies = [
  "serde",
  "thiserror",
@@ -3639,7 +3640,7 @@ dependencies = [
 [[package]]
 name = "tutti-shared-plugin"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin?rev=188b1591087f2df97274237504e0ef6464acc8bf#188b1591087f2df97274237504e0ef6464acc8bf"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=636fe5b7f84132366c32a7af9009139bff9def56#636fe5b7f84132366c32a7af9009139bff9def56"
 dependencies = [
  "block2",
  "clap-sys",
@@ -3660,7 +3661,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=16d5ca45cd9343f718b3e834410c37b0b21e0147#16d5ca45cd9343f718b3e834410c37b0b21e0147"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=285f339ad1771b013aa5f20bc37a61b52cdc6667#285f339ad1771b013aa5f20bc37a61b52cdc6667"
 dependencies = [
  "serde",
  "thiserror",
@@ -3683,7 +3684,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=16d5ca45cd9343f718b3e834410c37b0b21e0147#16d5ca45cd9343f718b3e834410c37b0b21e0147"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=285f339ad1771b013aa5f20bc37a61b52cdc6667#285f339ad1771b013aa5f20bc37a61b52cdc6667"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -3694,12 +3695,12 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file-testing"
 version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=16d5ca45cd9343f718b3e834410c37b0b21e0147#16d5ca45cd9343f718b3e834410c37b0b21e0147"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=285f339ad1771b013aa5f20bc37a61b52cdc6667#285f339ad1771b013aa5f20bc37a61b52cdc6667"
 
 [[package]]
 name = "tutti-spectrum"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-buffers?rev=5f103203335a83a6633aab0b29190628eb8fd31e#5f103203335a83a6633aab0b29190628eb8fd31e"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=955bc68ef4d0e0bdcbf189701225a91fac2a0d4b#955bc68ef4d0e0bdcbf189701225a91fac2a0d4b"
 dependencies = [
  "libm",
  "num-complex",
@@ -3712,7 +3713,7 @@ dependencies = [
 [[package]]
 name = "tutti-tempo"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "libm",
  "serde",
@@ -3723,7 +3724,7 @@ dependencies = [
 [[package]]
 name = "tutti-test-support"
 version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "serde",
  "serde_json",
@@ -3732,7 +3733,7 @@ dependencies = [
 [[package]]
 name = "tutti-timeline"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-timeline?rev=98131df71a13dd78bd90f18b0e27113f65367013#98131df71a13dd78bd90f18b0e27113f65367013"
+source = "git+https://github.com/tutti-audio/tutti-timeline?rev=d4fe63f6929d67920bf324b995c8af8d53ef74e7#d4fe63f6929d67920bf324b995c8af8d53ef74e7"
 dependencies = [
  "arrayvec",
  "bytemuck",
@@ -3747,7 +3748,7 @@ dependencies = [
 [[package]]
 name = "tutti-ump"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "bytemuck",
  "libm",
@@ -3763,7 +3764,7 @@ dependencies = [
 [[package]]
 name = "tutti-units"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "bytemuck",
  "libm",
@@ -3776,7 +3777,7 @@ dependencies = [
 [[package]]
 name = "tutti-units-derive"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-units?rev=32086b675e342afe54a4151e9310e12e62a6181b#32086b675e342afe54a4151e9310e12e62a6181b"
+source = "git+https://github.com/tutti-audio/tutti-units?rev=d757fbc54ab9a88609597d8fbdbe2e471e058f75#d757fbc54ab9a88609597d8fbdbe2e471e058f75"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3786,7 +3787,7 @@ dependencies = [
 [[package]]
 name = "tutti-universal-sysex"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=01533541e1c5891ac4f7477e6d7e1f531369f250#01533541e1c5891ac4f7477e6d7e1f531369f250"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=4380a8b183c13fbd3bd3786b15c89ece49d892a5#4380a8b183c13fbd3bd3786b15c89ece49d892a5"
 dependencies = [
  "bytemuck",
  "serde",
@@ -3822,7 +3823,7 @@ dependencies = [
 [[package]]
 name = "tutti-vorbis"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "libm",
  "serde",
@@ -3835,7 +3836,7 @@ dependencies = [
 [[package]]
 name = "tutti-vst3"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=45111b65f7fd326654615ef7417689fd93b2e2ea#45111b65f7fd326654615ef7417689fd93b2e2ea"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=d98fabb6af1f4329bcb0a57d7b913938d97ae958#d98fabb6af1f4329bcb0a57d7b913938d97ae958"
 dependencies = [
  "bitflags",
  "keyboard-types",
@@ -3869,7 +3870,7 @@ source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=3f3a24bea6405b7f
 [[package]]
 name = "tutti-wav"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=dc8b4ebb28444c797177d451bd4c19da92e5a0ea#dc8b4ebb28444c797177d451bd4c19da92e5a0ea"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=f0ac4570589948e5cd97d4617ecae6ff135af2ab#f0ac4570589948e5cd97d4617ecae6ff135af2ab"
 dependencies = [
  "thiserror",
  "tutti-audio-file",
