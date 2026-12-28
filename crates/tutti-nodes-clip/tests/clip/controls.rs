@@ -457,40 +457,52 @@ fn stopped_a_value_that_is_set_is_read_at_once() {
 }
 
 /// A clip whose source fails says why, is reported once under its key, and is ready, since there
-/// is nothing to wait for. A retry opens the source again.
+/// is nothing to wait for. A retry opens the source again. Offline, where the node reads for
+/// itself, it is the same.
 #[test]
 fn a_source_that_fails_is_reported_once_and_retried() {
-    let (mut app, mut transport, controls, switch) = app();
-    switch.broken.store(true, SeqCst);
-    app.run(4);
-    let fault = controls.fault().expect("a fault");
-    assert!(fault.to_string().contains("the disk is gone"), "{fault}");
-    assert_eq!(fault.name(), Some("take.wav"));
-    assert_eq!(app.reports.len(), 1, "{:?}", app.reports);
-    assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
-    assert!(
-        app.reports[0].1.starts_with("take.wav: "),
-        "{:?}",
-        app.reports
-    );
-    assert!(controls.is_ready(), "nothing to wait for");
+    for mode in [RenderMode::Realtime, RenderMode::Offline] {
+        let mut app = App::new(mode);
+        let mut transport = TransportPublisher::new(transport());
+        let (sound, switch) = streamed();
+        // Broken from the start: offline, the first block already reads.
+        switch.broken.store(true, SeqCst);
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(4);
+        app.serve();
+        let fault = controls.fault().expect("a fault");
+        assert!(fault.to_string().contains("the disk is gone"), "{fault}");
+        assert_eq!(fault.name(), Some("take.wav"));
+        assert_eq!(app.reports.len(), 1, "{mode:?}: {:?}", app.reports);
+        assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
+        assert!(
+            app.reports[0].1.starts_with("take.wav: "),
+            "{:?}",
+            app.reports
+        );
+        assert!(controls.is_ready(), "nothing to wait for");
 
-    // Still broken: it fails again, and says so again.
-    controls.retry();
-    assert!(controls.fault().is_none(), "until it fails again");
-    app.run(2);
-    assert!(controls.fault().is_some());
-    assert_eq!(app.reports.len(), 2);
+        // Still broken: it fails again, and says so again.
+        controls.retry();
+        assert!(controls.fault().is_none(), "until it fails again");
+        app.run(2);
+        app.serve();
+        assert!(controls.fault().is_some());
+        assert_eq!(app.reports.len(), 2, "{mode:?}: {:?}", app.reports);
 
-    switch.broken.store(false, SeqCst);
-    let opened = switch.opened.load(SeqCst);
-    controls.retry();
-    app.run(2);
-    assert!(controls.fault().is_none());
-    assert_eq!(switch.opened.load(SeqCst), opened + 1);
-    app.send(&mut transport, play());
-    app.run(2);
-    app.last_block_is(BLOCK);
+        switch.broken.store(false, SeqCst);
+        let opened = switch.opened.load(SeqCst);
+        controls.retry();
+        app.run(2);
+        app.serve();
+        assert!(controls.fault().is_none());
+        assert_eq!(app.reports.len(), 2, "{mode:?}: {:?}", app.reports);
+        assert_eq!(switch.opened.load(SeqCst), opened + 1);
+        app.send(&mut transport, play());
+        app.run(2);
+        app.last_block_is(BLOCK);
+    }
 }
 
 /// A node that counts how often its work is asked.

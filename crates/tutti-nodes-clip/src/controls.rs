@@ -440,8 +440,8 @@ impl<F: ClipFloat> ClipControls<F> {
     /// [`ClipSourceError`](crate::ClipSourceError), which `get_ref().downcast_ref()` of the error
     /// gives; a source's own error is of the source's type.
     ///
-    /// Its graph reports the same error once, as it happens, among the failures of the nodes' work;
-    /// this is the state now, and also what an offline render has.
+    /// Its graph reports the same error once, as it happens, among the errors its `WorkQueue`
+    /// gives, in an offline render too; this is the state now.
     #[must_use]
     pub fn fault(&self) -> Option<WorkError> {
         let stream = &self.controls.stream_state;
