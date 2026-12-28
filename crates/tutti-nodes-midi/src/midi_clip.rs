@@ -543,8 +543,8 @@ impl MidiClipControls {
         }
     }
 
-    /// Makes a second node with the notes and the config of this one and what its builder methods set, which
-    /// follows `transport`. Use it for an offline render beside the one that plays.
+    /// Makes a second node with the notes and the config of this one and what its builder methods
+    /// set, which follows `transport`. Use it for an offline render beside the one that plays.
     ///
     /// # Errors
     ///
