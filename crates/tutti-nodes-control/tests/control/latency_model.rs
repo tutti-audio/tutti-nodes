@@ -334,7 +334,15 @@ fn run_commands_in_order(seed: u64) {
     let mut applied = BTreeMap::new();
     let mut last_tempo = None;
     let mut waiting = Vec::new();
+    // What `earliest_command_frame` returned last, and for each command that a commit of a longer
+    // latency has not moved since it was given.
+    let mut earliest = Frame::ZERO;
+    let mut unmoved = BTreeMap::new();
+    let mut last_latency = 0;
     for _ in 0..STEPS {
+        let next = transport.earliest_command_frame(Frame::new(rendered));
+        assert!(next >= earliest, "seed {seed}: {next:?} after {earliest:?}");
+        earliest = next;
         match random.below(8) {
             0 => rendered += BLOCK * random.below(60),
             1 => {
@@ -350,6 +358,7 @@ fn run_commands_in_order(seed: u64) {
                 // A full queue is refused.
                 if let Ok(id) = transport.command(command.clone(), Frame::new(rendered)) {
                     waiting.push(id);
+                    unmoved.insert(id, next);
                     if let Command::Tempo { map, .. } = command {
                         last_tempo = Some((id, map));
                     }
@@ -369,11 +378,22 @@ fn run_commands_in_order(seed: u64) {
                     transport.change_latency(Samples::new(latency as usize), reachable, commit);
                 assert_eq!(committed.is_err(), fails);
                 rendered = frames.get();
+                if latency > last_latency {
+                    unmoved.clear();
+                }
+                if !fails {
+                    last_latency = latency;
+                }
             }
         }
     }
     transport.advance(Frame::new(1_000_000));
     note_applied(&transport, &mut applied);
+    for (id, frame) in &unmoved {
+        if let Some(applied) = applied.get(id) {
+            assert_eq!(applied, frame, "seed {seed}: command {id:?}");
+        }
+    }
     // In the order of their numbers, which is the order given.
     let frames: Vec<Frame> = applied.values().copied().collect();
     assert!(
