@@ -94,8 +94,8 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         sound: &ClipSound<F>,
         config: &ClipConfig,
     ) -> Result<(), ClipError> {
-        let is_other_stream =
-            (current.sound.is_streamed() || sound.is_streamed()) && current.sound != *sound;
+        let is_other_stream = (current.sound.is_streamed() || sound.is_streamed())
+            && !current.sound.is_same_audio(sound);
         let is_other_pitch = match (current.config.pitch, config.pitch) {
             (ClipPitch::FollowsSpeed(_), ClipPitch::FollowsSpeed(_)) => false,
             #[cfg(feature = "fft")]
@@ -110,6 +110,18 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         Ok(())
     }
 
+    /// Whether `sound` and `config` differ from what is in force by the sound's name alone.
+    /// Nothing that is heard changes then, so nothing is checked or published: a tempo that has
+    /// changed since may no longer take the config in force, and a new name is no reason to
+    /// refuse it.
+    fn is_rename_alone(
+        current: &CurrentConfig<F>,
+        sound: &ClipSound<F>,
+        config: &ClipConfig,
+    ) -> bool {
+        current.sound != *sound && current.sound.is_same_audio(sound) && current.config == *config
+    }
+
     /// Checks `sound` and `config` and puts them in force.
     #[expect(
         clippy::result_large_err,
@@ -121,6 +133,11 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         sound: ClipSound<F>,
         config: ClipConfig,
     ) -> Result<Generation, SetSoundError<F>> {
+        if Self::is_rename_alone(current, &sound, &config) {
+            self.stream_state.set_sound_name(sound.shared_name());
+            current.sound = sound;
+            return Ok(self.published_configs.generation());
+        }
         let checked = match self.check_for_node(current, &sound, &config) {
             Ok(checked) => checked,
             Err(reason) => {
@@ -130,7 +147,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
                 });
             }
         };
-        let is_other = current.sound != sound
+        let is_other = !current.sound.is_same_audio(&sound)
             || current.config.layout != config.layout
             || current.config.pitch != config.pitch;
         current.audio_version += u64::from(is_other);
@@ -148,6 +165,8 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if current.config.cues != config.cues {
             self.cues.set(Arc::clone(&config.cues));
         }
+        // For the errors of the work that reads it.
+        self.stream_state.set_sound_name(sound.shared_name());
         current.sound = sound;
         current.config = config;
         Ok(self.published_configs.set(stored))
@@ -178,10 +197,13 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         from: &(ClipSound<F>, ClipConfig),
         to: &(ClipSound<F>, ClipConfig),
     ) -> (ClipSound<F>, ClipConfig) {
-        let sound = if from.0 == to.0 {
-            &current.sound
-        } else {
+        let is_other_audio = !from.0.is_same_audio(&to.0);
+        // A new name is of the audio it was given with, not of one that was set beside it.
+        let is_renamed = from.0 != to.0 && current.sound.is_same_audio(&to.0);
+        let sound = if is_other_audio || is_renamed {
             &to.0
+        } else {
+            &current.sound
         };
         let mut config = current.config.clone();
         config.apply_changes(&from.1, &to.1);
@@ -228,6 +250,8 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let (_, late_primings) = counter();
     let (_, prepared) = gauge(0);
     let cues = Arc::clone(&config.cues);
+    let stream_state: Arc<StreamState> = Arc::default();
+    stream_state.set_sound_name(sound.shared_name());
     Ok(Arc::new(ClipControlsCell {
         session,
         channels: sound.channels(),
@@ -242,7 +266,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
             placement_version: 0,
         }),
         cues: Setting::new(cues),
-        stream_state: Arc::default(),
+        stream_state,
         out_of_range,
         other_rate,
         not_loaded: starved,
@@ -429,7 +453,12 @@ impl<F: ClipFloat> ClipControls<F> {
     /// Sets what `to` changes of `from`, and leaves the rest of what the clip has, in one step: a
     /// [`set`](Self::set) from another thread comes before or after all of it.
     ///
-    /// The sound is taken from `to` if it is another one than that of `from`. Of the config, each
+    /// The sound is taken from `to` if it is another one than that of `from`; one that differs in
+    /// its [name](ClipSound::with_name) alone, only while the clip plays the audio of `to`, so that
+    /// a new name does not bring back a sound that was set beside the changes. A new name that
+    /// comes with no other change is taken whatever the tempo, also where the config in force
+    /// would be refused if set now, and it is no new generation: the one set last is returned. So
+    /// is it with [`set_sound`](Self::set_sound). Of the config, each
     /// field in which `to` differs from `from` is taken from `to`. It is for a program that
     /// describes its clips and changes them through their controls too: setting what the
     /// description changed keeps what was set beside it.
@@ -506,6 +535,9 @@ impl<F: ClipFloat> ClipControls<F> {
         let controls = &*self.controls;
         let current = controls.current_config.lock();
         let (sound, config) = ClipControlsCell::changed_sound_and_config(&current, from, to);
+        if ClipControlsCell::is_rename_alone(&current, &sound, &config) {
+            return Ok(());
+        }
         match controls.check_for_node(&current, &sound, &config) {
             Ok(_) => Ok(()),
             Err(reason) => Err(SetError::RefusedByCheck {

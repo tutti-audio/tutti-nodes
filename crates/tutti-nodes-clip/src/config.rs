@@ -37,11 +37,10 @@ impl<F> ClipFloat for F where F: Float + SamplePoint<F> + tutti_nodes_stream::ru
 ///
 /// Make one [`From`] a loaded buffer, or with [`streamed`](Self::streamed). It is cheap to clone.
 ///
-/// Two are equal if they are the same audio: the same buffer, or clones of one streamed sound with
-/// the same [capacity](Self::with_capacity). So a clone given another capacity is another sound.
-/// The [name](Self::with_name) is not compared:
-/// [`set_changes`](crate::ClipControls::set_changes) of a sound that was only renamed changes
-/// nothing.
+/// Two are equal if they are the same audio under the same [name](Self::with_name): the same
+/// buffer, or clones of one streamed sound with the same [capacity](Self::with_capacity). So a
+/// clone given another capacity or another name is another sound. A clip takes a new name of its
+/// sound as it plays, without a fade, and needs no new node for it.
 ///
 /// # Examples
 ///
@@ -207,13 +206,20 @@ impl<F: Float> Clone for ClipSound<F> {
     }
 }
 
-impl<F: Float> PartialEq for ClipSound<F> {
-    fn eq(&self, other: &Self) -> bool {
+impl<F: Float> ClipSound<F> {
+    /// Whether a clip hears no difference between the two, whatever they are called.
+    pub(crate) fn is_same_audio(&self, other: &Self) -> bool {
         match (&self.kind, &other.kind) {
             (SoundKind::Loaded(a), SoundKind::Loaded(b)) => a.is_same_audio(b),
             (SoundKind::Streamed(a, c), SoundKind::Streamed(b, d)) => Arc::ptr_eq(a, b) && c == d,
             _ => false,
         }
+    }
+}
+
+impl<F: Float> PartialEq for ClipSound<F> {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_same_audio(other) && self.name == other.name
     }
 }
 

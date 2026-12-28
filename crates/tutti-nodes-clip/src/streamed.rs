@@ -40,6 +40,8 @@ pub(crate) struct StreamState {
     failed: AtomicBool,
     retrying: AtomicBool,
     fault: Mutex<Option<WorkError>>,
+    /// What the errors call the sound: the name of the one set last.
+    sound_name: Mutex<Option<Arc<str>>>,
     /// Who to tell of a retry: the node's work.
     notifier: Mutex<Option<Notifier>>,
     /// The bytes of the pages alive.
@@ -65,6 +67,14 @@ impl StreamState {
 
     pub(crate) fn is_retrying(&self) -> bool {
         self.retrying.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn sound_name(&self) -> Option<Arc<str>> {
+        self.sound_name.lock().clone()
+    }
+
+    pub(crate) fn set_sound_name(&self, name: Option<Arc<str>>) {
+        *self.sound_name.lock() = name;
     }
 
     pub(crate) fn fault(&self) -> Option<WorkError> {
