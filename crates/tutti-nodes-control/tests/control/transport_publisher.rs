@@ -194,7 +194,7 @@ fn play(at: At) -> Command {
 
 /// How long after the frames reachable at a commit its graph may render its first frame: the block
 /// it is taken in may be the old graph's, and so may the one before that.
-const FRAMES_UNTIL_NEW_GRAPH: u64 = 2 * BLOCK;
+const FRAMES_UNTIL_NEW_GRAPH: u64 = 3 * BLOCK;
 
 /// Play waits, then a change of the graph moves what every node computes further ahead: without
 /// the move, a node of the new graph has passed the play's frame and starts late.
@@ -457,6 +457,97 @@ fn a_bar_or_a_beat_before_the_new_graph_is_passed_over() {
     };
     transport.command(at_beat_4, now).unwrap();
     assert_eq!(transport.deadline(), Some(Frame::new(96_000 + 192_000)));
+}
+
+/// A publisher whose latency has been lowered from 640 to 80 and then to 0, a frame apart, with
+/// no frame rendered during either commit: `now` is where the first of the two was made.
+fn lowered_twice(now: u64, play_at: Option<u64>) -> TransportPublisher {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 640, 0);
+    if let Some(at) = play_at {
+        let at = At::Frame(Frame::new(at));
+        transport.command(play(at), Frame::new(now)).unwrap();
+    }
+    change_latency(&mut transport, 80, now);
+    change_latency(&mut transport, 0, now + 1);
+    transport
+}
+
+/// The graph of the middle latency may run once the frame of the first is rendered, so its latency
+/// counts until the frame of the last is.
+#[test]
+fn a_latency_in_between_counts_until_the_last_graph_is_sure_to_compute() {
+    let now = 10 * BLOCK;
+    let mut transport = lowered_twice(now, None);
+    for (rendered, latency) in [
+        (now + FRAMES_UNTIL_NEW_GRAPH, 640),
+        (now + FRAMES_UNTIL_NEW_GRAPH + 1, 80),
+        (now + FRAMES_UNTIL_NEW_GRAPH + 1, 80),
+        (now + FRAMES_UNTIL_NEW_GRAPH + 2, 0),
+    ] {
+        transport.advance(Frame::new(rendered));
+        assert_eq!(transport.latency(), Samples::new(latency), "at {rendered}");
+    }
+    let mut transport = lowered_twice(now, None);
+    transport.advance(Frame::new(now + FRAMES_UNTIL_NEW_GRAPH + 2));
+    assert_eq!(transport.latency(), Samples::ZERO);
+}
+
+/// A longer latency than that of the graph committed last moves what waits, also while the latency
+/// that counts is longer still.
+#[test]
+fn a_latency_longer_than_the_last_graph_s_moves_the_commands_that_wait() {
+    let now = 10 * BLOCK;
+    let mut transport = lowered_twice(now, Some(now + 700));
+    change_latency(&mut transport, 40, now + 2);
+    let start = now + 2 + FRAMES_UNTIL_NEW_GRAPH + 640;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+}
+
+/// Once the first of two lower latencies counts, no node that runs has computed further ahead than
+/// it, so a command further off than that is still moved by a longer latency.
+#[test]
+fn a_latency_that_no_longer_counts_keeps_nothing_in_place() {
+    let now = 10 * BLOCK;
+    let later = now + FRAMES_UNTIL_NEW_GRAPH + 1;
+    let mut transport = lowered_twice(now, Some(later + 300));
+    transport.advance(Frame::new(later));
+    change_latency(&mut transport, 200, later);
+    let start = later + FRAMES_UNTIL_NEW_GRAPH + 200;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+}
+
+/// The publisher cannot tell which graph the renderer runs, and takes a frame rendered after a
+/// commit to be of its graph.
+#[test]
+fn a_frame_rendered_after_a_lower_latency_is_taken_to_be_of_its_graph() {
+    let now = 10 * BLOCK;
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 640, 0);
+    let at = At::Frame(Frame::new(now + 300));
+    transport.command(play(at), Frame::new(now)).unwrap();
+    change_latency(&mut transport, 0, now);
+    change_latency(&mut transport, 200, now + 1);
+    // Moved behind the graph of the last commit, at the latency that still counts.
+    let start = now + 1 + FRAMES_UNTIL_NEW_GRAPH + 640;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+}
+
+/// Each commit sets a frame that its graph is sure to compute, but none moves the frame of a lower
+/// latency that waits, so commits that follow each other closer than that do not keep it from
+/// counting.
+#[test]
+fn a_lower_latency_counts_while_commits_keep_it() {
+    for gap in [1, BLOCK, FRAMES_UNTIL_NEW_GRAPH] {
+        let mut transport = TransportPublisher::new(stopped());
+        change_latency(&mut transport, 48_000, 0);
+        let mut now = 0;
+        while now < 4 * FRAMES_UNTIL_NEW_GRAPH {
+            now += gap;
+            change_latency(&mut transport, 0, now);
+        }
+        assert_eq!(transport.latency(), Samples::ZERO, "a commit every {gap}");
+    }
 }
 
 /// Until a block of the new graph is sure to have been rendered, the old one may be as far ahead as

@@ -20,15 +20,37 @@ use crate::transport_source::{TransportOrigin, count_locates};
 /// longer than any sound card is behind.
 const DEFAULT_HISTORY_SECONDS: usize = 60;
 
-/// A latency that replaces the present one once a later block has been rendered.
+/// The blocks after the frame `reachable` returns after a commit before the renderer is sure to
+/// render the graph committed: it may be inside its take of the graph before the last one, which
+/// ends in a block of the one before it, then render the last one, then end that one in a block,
+/// before it takes the new one. A graph is ended in a block of its own when the next removes a
+/// node with a last call, or a wire whose events have to be released.
+const BLOCKS_UNTIL_NEW_GRAPH: usize = 3;
+
+/// The latency of a committed graph, and the first frame that it is sure to compute.
+#[derive(Clone, Copy, Debug)]
+struct CommittedLatency {
+    latency: Samples,
+    new_graph_from: Frame,
+}
+
+/// Latencies lower than the present one, which replace it as their frames are rendered.
+///
+/// Two are kept, however many graphs are committed, and a commit does not move the frame of the
+/// first, so that a lower latency counts in the end also while commits go on.
 #[derive(Clone, Copy, Debug)]
 struct PendingLatencyDrop {
-    latency: Samples,
-    /// The first frame that the graph committed is sure to compute.
-    new_graph_from: Frame,
-    /// How far ahead the nodes that run are taken to have computed: what they had before it if
-    /// no frame was rendered while it was committed, as they cannot have taken it, and its own
-    /// latency otherwise.
+    /// Counts once its frame has been rendered. It is the longest latency of the graphs committed
+    /// from the one that set the frame on, as any of those may run then.
+    next: CommittedLatency,
+    /// That of the graph committed last.
+    last: CommittedLatency,
+    /// The frame `reachable` returned after the last commit. A frame rendered since is taken to
+    /// be of its graph.
+    committed_at: Frame,
+    /// How far ahead the nodes that run are taken to have computed until then: what they had
+    /// before the last commit if no frame was rendered during it, as they cannot have taken it,
+    /// and its own latency otherwise.
     computed_ahead: Samples,
 }
 
@@ -189,10 +211,10 @@ impl TransportPublisher {
     ///
     /// After a [`change_latency`](Self::change_latency), a command also takes effect no earlier
     /// than the latency after the frame from which the new graph is sure to compute, so that a
-    /// node new in that graph misses nothing of the song. That frame is two of the largest blocks
+    /// node new in that graph misses nothing of the song. That frame is three of the largest blocks
     /// after the one `reachable` returned after the commit, and a commit that lowered the latency
     /// counts the longer one here. So right after a commit
-    /// [`At::NextBlock`](tutti_timeline::At::NextBlock) is up to two blocks later than it would
+    /// [`At::NextBlock`](tutti_timeline::At::NextBlock) is up to three blocks later than it would
     /// be. A bar or grid line before that earliest frame is passed over for the next one. A
     /// frame before it, or a beat that the song reaches before it, is too early: the command takes
     /// effect as soon as it can and counts as late, or, for a beat in a loop, when the loop comes
@@ -338,31 +360,38 @@ impl TransportPublisher {
     /// `graph.topology().timing().alignment()`. `Graph::output_latency` still says that of the
     /// last commit.
     ///
-    /// The renderer may render its first block of the new graph up to two blocks after the frame
-    /// `reachable` returns after `commit`: a graph that removes a node with a last call is taken
-    /// in a block of the graph before it, and the one before may still have its own first block to
-    /// render. The publisher takes the block to be the
+    /// The renderer may render its first block of the new graph up to three blocks after the
+    /// frame `reachable` returns after `commit`: it takes the graph before in a block of the one
+    /// before that, if the graph before removes a node with a last call or a wire whose events
+    /// have to be released, has a block of it still to render, and takes the new one in a block
+    /// of it, for the same reasons. The publisher takes the block to be the
     /// [largest](Transport::max_block) of its transport, so give the transport the largest block
-    /// of the renderer. Before the first frame there is no graph before the new one, and no block
-    /// is added. A command given after the commit waits for those blocks too; see
+    /// of the renderer. A command given after the commit waits for those blocks too; see
     /// [`command`](Self::command).
     ///
+    /// No block is added when `reachable` returns 0 after `commit`: before the first block there
+    /// is no graph before the new one. `reachable` is 0 only until a block has begun. A
+    /// renderer's count of the frames it has rendered, such as `frames_rendered()`, stays 0 until
+    /// its first block ends, so with that as `reachable` a commit during the first block adds
+    /// none, and a node new in that graph may then miss the start of a song.
+    ///
     /// The longer of the old and the new latency counts until a block of the new graph is sure to
-    /// have been rendered. The publisher sees that from the frames later calls give it.
+    /// have been rendered. The publisher sees that from the frames later calls give it. It keeps
+    /// two such frames at most: while commits go on, a lower latency counts once the frame of an
+    /// earlier one and then that of a later one have been rendered.
     ///
     /// When the new latency is longer than the present graph's, every command that no node can have
     /// computed yet is kept from the nodes while `commit` runs, and then takes effect no earlier
-    /// than the frame `reachable` returns after it, plus those two blocks, plus the new latency. So
+    /// than the frame `reachable` returns after it, plus those three blocks, plus the new latency. So
     /// a song does not start with its first beat missing, however long `commit` takes. A command
     /// that takes effect sooner than that stays where it is, whether or not
     /// [`advance`](Self::advance) has passed it.
     ///
-    /// There is one case in which a command that a node has computed may still be moved later. A
-    /// lower latency is committed while frames are rendered, and the renderer does not take that
-    /// graph. Then, before any further frame, a longer latency is committed, right away or after
-    /// lower ones still. The publisher cannot tell whether the renderer took the graph, and takes
-    /// it that it did. To keep clear of it, render a block between lowering the latency and
-    /// raising it.
+    /// The publisher cannot tell which graph the renderer runs. After a lower latency it takes it
+    /// that the frames rendered since the commit, or during it, are of the new graph, though the
+    /// renderer may take that graph up to three blocks later. When a longer latency is committed
+    /// within those blocks, a command that a node has computed may then be moved later. To keep
+    /// clear of it, render three blocks between lowering the latency and raising it.
     ///
     /// # Errors
     ///
@@ -420,14 +449,18 @@ impl TransportPublisher {
         // The latency of the graph committed last. The one that counts may still be longer.
         let graph_latency = self
             .pending_latency_drop
-            .map_or(self.latency, |pending| pending.latency);
+            .map_or(self.latency, |pending| pending.last.latency);
         // Before the commit: a block that runs the new graph may be rendered as soon as it is
         // sent, and nothing that waits may start in a frame that graph has passed. The nodes that
         // run have computed up to their own latency: what an older graph computed further ahead
         // is not heard.
-        let computed_ahead = self
-            .pending_latency_drop
-            .map_or(self.latency, |pending| pending.computed_ahead);
+        let computed_ahead = self.pending_latency_drop.map_or(self.latency, |pending| {
+            if reachable_before > pending.committed_at {
+                pending.last.latency
+            } else {
+                pending.computed_ahead
+            }
+        });
         let held_commands =
             (latency > graph_latency).then(|| self.machine.hold(reachable_before + computed_ahead));
         if let Some(held_commands) = &held_commands
@@ -448,32 +481,39 @@ impl TransportPublisher {
             Ok(result) => result.is_ok(),
             Err(_) => latency > graph_latency,
         };
+        let pending = may_have_changed
+            .then(|| self.pending_latency_drop.take())
+            .flatten();
         if may_have_changed {
             self.latency = self.latency.max(latency);
-            self.pending_latency_drop = None;
         }
         let reachable_after = reachable();
-        // The graph committed may render its first frame up to two blocks after `reachable_after`.
-        // A graph that removes a node with a last call is taken in a block that the graph before
-        // it renders, and the renderer renders a block of each graph it takes before it takes
-        // another, and it may not have done that for the one before. Neither block is longer than
-        // the largest. Before the first frame there is no graph before it.
+        // Before the first frame there is no graph before the new one.
         let frames_until_taken = if reachable_after == Frame::ZERO {
             Samples::ZERO
         } else {
-            max_block + max_block
+            Samples::new(max_block.get() * BLOCKS_UNTIL_NEW_GRAPH)
         };
         let new_graph_from = reachable_after + frames_until_taken;
         if let Ok(Ok(_)) = &commit_result {
-            let ahead_now = if reachable_after == reachable_before {
+            let last = CommittedLatency {
+                latency,
+                new_graph_from,
+            };
+            let next = pending.map_or(last, |pending| CommittedLatency {
+                latency: pending.next.latency.max(latency),
+                ..pending.next
+            });
+            let computed_ahead = if reachable_after == reachable_before {
                 computed_ahead
             } else {
                 latency
             };
             self.pending_latency_drop = (latency < self.latency).then_some(PendingLatencyDrop {
-                latency,
-                new_graph_from,
-                computed_ahead: ahead_now,
+                next,
+                last,
+                committed_at: reachable_after,
+                computed_ahead,
             });
         }
         // A commit that panicked may have sent the graph.
@@ -506,13 +546,17 @@ impl TransportPublisher {
         }
     }
 
-    /// Takes the lower latency once a block of the graph that has it has been rendered.
+    /// Takes each lower latency whose frame has been rendered.
     fn apply_latency_drop(&mut self, rendered: Frame) {
-        if let Some(pending) = self.pending_latency_drop
-            && rendered > pending.new_graph_from
+        while let Some(pending) = self.pending_latency_drop
+            && rendered > pending.next.new_graph_from
         {
-            self.latency = pending.latency;
-            self.pending_latency_drop = None;
+            self.latency = pending.next.latency;
+            self.pending_latency_drop =
+                (pending.last.latency < self.latency).then_some(PendingLatencyDrop {
+                    next: pending.last,
+                    ..pending
+                });
         }
     }
 

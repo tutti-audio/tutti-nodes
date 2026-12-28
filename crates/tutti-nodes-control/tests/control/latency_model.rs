@@ -19,7 +19,7 @@ use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 
 const BLOCK: u64 = 16;
 const LATENCIES: [u64; 5] = [0, 24, 80, 200, 640];
-const RUNS: u64 = 1_500;
+const RUNS: u64 = 6_000;
 const STEPS: u64 = 40;
 
 /// A generator of numbers that are the same on every run (xorshift).
@@ -54,6 +54,8 @@ struct Graph {
     sent: Option<(u64, bool)>,
     /// The latency of a plan taken whose first block was the old plan's last.
     adopted: Option<u64>,
+    /// Whether a block has begun, and so has taken its plan, but its frames are not counted yet.
+    inside_a_block: bool,
     /// What was computed for each frame.
     computed: BTreeMap<u64, (bool, Beat)>,
     /// The frames some node ever computed as playing.
@@ -74,6 +76,7 @@ impl Graph {
             latency: 0,
             sent: None,
             adopted: None,
+            inside_a_block: false,
             computed: BTreeMap::new(),
             played: BTreeSet::new(),
             log: Vec::new(),
@@ -125,8 +128,17 @@ impl Graph {
         }
     }
 
+    /// Takes the plan of a block, once, however long the block is under way.
+    fn begin_block(&mut self) {
+        if !self.inside_a_block {
+            self.take();
+            self.inside_a_block = true;
+        }
+    }
+
     fn render(&mut self, source: &TransportSource, seed: u64) {
-        self.take();
+        self.begin_block();
+        self.inside_a_block = false;
         let read = source.current();
         for node in &mut self.nodes {
             for frame in self.rendered + node.lead..self.rendered + node.lead + BLOCK {
@@ -173,15 +185,20 @@ fn run(seed: u64) {
     let mut transport = TransportPublisher::new(stopped());
     let source = transport.source();
     let graph = RefCell::new(Graph::new());
-    // After a lowering that rendered blocks, and any lowerings since with none in between: the
-    // frames rendered then, and the last latency.
-    let mut unsure_at = None;
+    // The last commit that was made: its latency, and the frames rendered as it began.
+    let mut last_commit: Option<(u64, u64)> = None;
+    // The latency that the publisher takes the renderer to compute ahead by: that of the last
+    // commit that blocks have been rendered during or since.
+    let mut taken_to_run = None;
+    // Half the runs render no more than a block between their steps, so that commits follow each
+    // other faster than a graph is sure to compute.
+    let blocks_at_once = if seed.is_multiple_of(2) { 12 } else { 2 };
     for _ in 0..STEPS {
         let rendered = graph.borrow().rendered;
         let now = Frame::new(rendered);
         match random.below(8) {
             0..=2 => {
-                for _ in 0..random.below(12) {
+                for _ in 0..random.below(blocks_at_once) {
                     graph.borrow_mut().render(&source, seed);
                 }
             }
@@ -207,15 +224,25 @@ fn run(seed: u64) {
             }
             _ => {
                 let latency = LATENCIES[random.below(LATENCIES.len() as u64) as usize];
-                // What `change_latency` says it cannot tell: whether the renderer took a graph
-                // committed with blocks rendered. A raise before any further block, also after
-                // later lowerings, is left out.
-                if unsure_at.is_some_and(|(at, lower)| at == rendered && latency > lower) {
+                if let Some((latency, at)) = last_commit
+                    && rendered > at
+                {
+                    taken_to_run = Some(latency);
+                }
+                // What `change_latency` says it cannot tell: that the renderer has yet to take
+                // the graph it is taken to run, and still computes further ahead. A commit that
+                // then raises the latency of the last graph is left out.
+                let running = graph.borrow().latency;
+                let raises = last_commit.is_some_and(|(last, _)| latency > last);
+                if raises && taken_to_run.is_some_and(|taken| running > taken) {
                     continue;
                 }
                 let (before, after) = (random.below(4), random.below(4));
                 let fails = random.below(8) == 0;
                 let removes_a_last_call = random.below(3) == 0;
+                // The renderer takes the plan of a block, and the commit is sent while it is
+                // inside it.
+                let is_inside_a_block = random.below(2) == 0;
                 graph.borrow_mut().log.push(format!(
                     "{rendered}: latency {latency}, {before}+{after} blocks, fails {fails}, \
                      last call {removes_a_last_call}"
@@ -227,6 +254,14 @@ fn run(seed: u64) {
                     if fails {
                         return Err(());
                     }
+                    // Not inside the very first block, where the frames rendered read 0 as
+                    // before it: `change_latency` says that it adds no block there.
+                    if is_inside_a_block && graph.borrow().rendered > 0 {
+                        graph.borrow_mut().begin_block();
+                    }
+                    // Before the first block the renderer has no graph to remove a node from.
+                    let has_a_graph = graph.borrow().rendered > 0;
+                    let removes_a_last_call = removes_a_last_call && has_a_graph;
                     graph.borrow_mut().sent = Some((latency, removes_a_last_call));
                     for _ in 0..after {
                         graph.borrow_mut().render(&source, seed);
@@ -238,10 +273,7 @@ fn run(seed: u64) {
                     transport.change_latency(Samples::new(latency as usize), reachable, commit);
                 assert_eq!(committed.is_err(), fails);
                 if !fails {
-                    let is_lower = (latency as usize) < transport.latency().get();
-                    let was_unsure = unsure_at.is_some_and(|(at, _)| at == rendered);
-                    let is_unsure = was_unsure || graph.borrow().rendered != rendered;
-                    unsure_at = (is_lower && is_unsure).then(|| (graph.borrow().rendered, latency));
+                    last_commit = Some((latency, rendered));
                 }
             }
         }
@@ -361,5 +393,46 @@ fn run_commands_in_order(seed: u64) {
 fn commands_take_effect_in_the_order_given() {
     for seed in 0..RUNS {
         run_commands_in_order(seed);
+    }
+}
+
+/// With a commit every block, latencies up and down, the latency that counts is never longer than
+/// the longest of the graphs committed lately, so a lower one counts in the end.
+#[test]
+fn a_lower_latency_counts_while_commits_go_on() {
+    // Two windows of the three blocks a graph may take to compute, and a block for each to be
+    // seen in.
+    const LATELY: u64 = 8 * BLOCK;
+    for seed in 0..RUNS {
+        let mut random = Random((seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut transport = TransportPublisher::new(stopped());
+        let mut committed: Vec<(u64, usize)> = Vec::new();
+        for step in 1..STEPS {
+            let now = step * BLOCK;
+            let latency = LATENCIES[random.below(LATENCIES.len() as u64) as usize] as usize;
+            transport
+                .change_latency(
+                    Samples::new(latency),
+                    || Frame::new(now),
+                    || Ok::<(), ()>(()),
+                )
+                .unwrap();
+            committed.push((now, latency));
+            // Those of late, and the one that ran before them.
+            let old = committed
+                .iter()
+                .filter(|(at, _)| *at + LATELY < now)
+                .count();
+            let longest = committed[old.saturating_sub(1)..]
+                .iter()
+                .map(|(_, latency)| *latency)
+                .max()
+                .unwrap();
+            assert!(
+                transport.latency().get() <= longest,
+                "seed {seed}: at {now}, {:?} counts: {committed:?}",
+                transport.latency()
+            );
+        }
     }
 }
