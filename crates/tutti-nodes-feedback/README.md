@@ -14,7 +14,7 @@ Sends a signal back to an earlier point of an audio graph, to build a feedback l
 ```toml
 [dependencies]
 tutti-nodes-feedback = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "2f331749507407d49a62e7fb2f8ef477f422097e" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7" }
 ```
 
 The `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.

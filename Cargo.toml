@@ -87,9 +87,9 @@ rtrb = { version = "0.4.1" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "955bc68ef4d0e0bdcbf189701225a91fac2a0d4b", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "955bc68ef4d0e0bdcbf189701225a91fac2a0d4b", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "2f331749507407d49a62e7fb2f8ef477f422097e", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "2f331749507407d49a62e7fb2f8ef477f422097e", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc", version = "0.1.0" }
