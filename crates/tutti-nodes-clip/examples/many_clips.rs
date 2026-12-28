@@ -226,10 +226,10 @@ impl App {
 
     fn add(&mut self, index: usize) -> Result<Live, Box<dyn Error>> {
         let item = self.clips[index];
-        let config = ClipConfig::new(self.sound.clone(), beat(item.start))
+        let config = ClipConfig::new(beat(item.start))
             .with_length(BeatDuration::new(item.length as f64 / FRAMES_A_BEAT))
             .with_gain(Gain::new(f64::from(item.gain)));
-        let (node, controls) = Clip::new(&self.transport, config)?;
+        let (node, controls) = Clip::new(&self.transport, self.sound.clone(), config)?;
         // The key is the clip's place in the list. Inputs are summed in the order of their
         // sources' keys, so which clips came in first does not show in the output.
         let key = NodeKey::new(index as u64);

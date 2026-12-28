@@ -820,11 +820,13 @@ fn streamed_take<F: crate::row::Width>() -> ClipSound<F> {
 
 fn clip_node<F: crate::row::Width>(
     sound: ClipSound<F>,
-    set_up: fn(ClipConfig<F>) -> ClipConfig<F>,
+    set_up: fn(ClipConfig) -> ClipConfig,
 ) -> Clip<F> {
     let transport = Publisher::new(Song::Lines.transport());
-    let config = ClipConfig::new(sound, Beat::new(0.01));
-    Clip::new(&transport, set_up(config)).expect("a clip").0
+    let config = ClipConfig::new(Beat::new(0.01));
+    Clip::new(&transport, sound, set_up(config))
+        .expect("a clip")
+        .0
 }
 
 /// A streamed clip that has read its pages by the time it is prepared: an entry has no graph to

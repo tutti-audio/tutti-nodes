@@ -33,8 +33,8 @@
 //!
 //! // The node goes into the graph. You keep its controls, which say what it plays.
 //! let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
-//! let config = ClipConfig::new(take, Beat::new(1.0)); // the whole take, once, forward
-//! let (clip, controls) = Clip::new(&transport, config)?;
+//! let config = ClipConfig::new(Beat::new(1.0)); // the whole take, once, forward
+//! let (clip, controls) = Clip::new(&transport, take, config)?;
 //!
 //! let key = NodeKey::new(1);
 //! graph.add(key, clip)?;
@@ -58,12 +58,13 @@
 //! - To listen to a sample or a take on its own, started by a signal and not by the song, use
 //!   [`Player`].
 //!
-//! What a clip does follows from its [`ClipConfig`]:
+//! A clip is a [`ClipSound`], which is what it plays, and a [`ClipConfig`], which is where and
+//! how:
 //!
-//! - Its [`ClipSound`] is audio in memory, or, with [`ClipSound::streamed`], a source that is
-//!   read while it plays, such as a file too long to keep in memory.
-//! - Its [`ClipPitch`] says whether the pitch goes with the speed, as on tape, or stays (feature
-//!   `fft`).
+//! - The sound is audio in memory, or, with [`ClipSound::streamed`], a source that is read while
+//!   it plays, such as a file too long to keep in memory.
+//! - The config's [`ClipPitch`] says whether the pitch goes with the speed, as on tape, or stays
+//!   (feature `fft`).
 //!
 //! # Reading a streamed sound
 //!
@@ -79,11 +80,13 @@
 //! # Changing what plays
 //!
 //! [`Clip::new`] returns [`ClipControls`], which you keep: clones of it may be held anywhere.
-//! [`ClipControls::set`] gives the clip another config. It refuses what the clip cannot play,
-//! with a [`ClipError`] that says why, gives the config back and changes nothing. One of those is
-//! [`ClipError::NeedsNewNode`]: a config of another width, a streamed sound in place of a loaded
-//! one or another way with the pitch needs a clip of its own. `set` returns a [`Generation`],
-//! which [`ClipControls::running`] reaches once the clip plays the new config.
+//! [`ClipControls::set`] gives the clip another config over the same sound, and
+//! [`ClipControls::set_sound`] another sound, with its config. Both refuse what the clip cannot
+//! play, with a [`ClipError`] that says why, give back what they were given and change nothing.
+//! One of those reasons is [`ClipError::NeedsNewNode`]: a sound of another width, a streamed
+//! sound in place of a loaded one or another way with the pitch needs a clip of its own. Both
+//! return a [`Generation`], which [`ClipControls::running`] reaches once the clip plays what was
+//! set.
 //!
 //! [`ClipControls::is_ready`] says whether all that the clip needs for where the transport is, or
 //! is about to be, has been read. A program that starts a song or seeks waits for it.
@@ -129,9 +132,10 @@
 //!
 //! - `fft` (off by default): clips that keep their pitch, over a phase vocoder
 //!   (`ClipPitch::Kept`).
-//! - `serde` (off by default): `Serialize` and `Deserialize` for the parts of a clip's config that
-//!   a project saves beside what it says of its sound: [`ClipFade`], [`ClipMap`], [`ClipPitch`],
-//!   [`ClipInterpolation`], [`StreamCapacity`] and, with `fft`, `VocoderSettings`.
+//! - `serde` (off by default): `Serialize` and `Deserialize` for [`ClipConfig`] and what it is
+//!   made of, [`ClipFade`], [`ClipMap`], [`ClipPitch`], [`ClipInterpolation`] and, with `fft`,
+//!   `VocoderSettings`, and for [`StreamCapacity`]. A program saves what names its sound beside
+//!   the config.
 //!
 //! The crate needs the standard library and 64-bit atomics.
 #![forbid(unsafe_code)]

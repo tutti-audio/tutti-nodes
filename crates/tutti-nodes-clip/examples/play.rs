@@ -157,10 +157,9 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
     ));
 
     // One clip of audio in memory, and one of a file, both from beat 0.
-    let (memory, memory_controls) = Clip::new(
-        &transport,
-        ClipConfig::new(constant_audio(0.25, 20), Beat::ZERO),
-    )?;
+    let from_the_top = ClipConfig::new(Beat::ZERO);
+    let (memory, memory_controls) =
+        Clip::new(&transport, constant_audio(0.25, 20), from_the_top.clone())?;
     let is_gone = Arc::new(AtomicBool::new(false));
     let (audio, gone) = (constant_audio(0.5, 20), Arc::clone(&is_gone));
     let file = ClipSound::streamed(move || {
@@ -170,7 +169,7 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
         })
     })?
     .with_name("strings.wav");
-    let (streamed, file_controls) = Clip::new(&transport, ClipConfig::new(file, Beat::ZERO))?;
+    let (streamed, file_controls) = Clip::new(&transport, file, from_the_top)?;
     device.add_clip(1, memory)?;
     device.add_clip(2, streamed)?;
     device.graph.commit()?;

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
-use tutti_dsp_sample::SampleLayout;
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire, WorkQueue};
 use tutti_graph_node::{
     AudioInput, BackgroundWork, Continuity, Declaration, Due, Io, Node, PrepareContext,
@@ -14,15 +13,13 @@ use tutti_graph_node::{
 };
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipFade, ClipInterpolation, ClipPitch,
-    ClipSound, ClipSourceError, HostTransportWriter, SetError, StreamCapacity, TransportPublisher,
+    Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipSound, ClipSourceError,
+    HostTransportWriter, SetError, StreamCapacity, TransportPublisher,
 };
 use tutti_param::Controls;
 use tutti_tempo::TempoMap;
-use tutti_timeline::{
-    At, Command, HostPosition, SecondsPerSecond, Segment, StopMode, TimeMap, Transport,
-};
-use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples, Seconds};
+use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples};
 
 const BLOCK: usize = 512;
 /// The frames of a beat at 120 BPM.
@@ -301,7 +298,7 @@ fn app() -> (App, TransportPublisher, ClipControls, Arc<Switch>) {
     let mut app = App::new(RenderMode::Realtime);
     let transport = TransportPublisher::new(transport());
     let (sound, switch) = streamed();
-    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
     (app, transport, controls, switch)
 }
@@ -380,7 +377,7 @@ fn it_follows_a_hosts_transport() {
     let mut app = App::new(RenderMode::Realtime);
     let mut host = HostTransportWriter::new(SampleRate::HZ_48000, Samples::new(BLOCK));
     let (sound, _) = streamed();
-    let (clip, controls) = Clip::new(&host, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&host, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
 
     let mut block = |app: &mut App, playing: bool, beat: f64| {
@@ -469,7 +466,7 @@ fn a_source_that_fails_is_reported_once_and_retried() {
         let (sound, switch) = streamed();
         // Broken from the start: offline, the first block already reads.
         switch.broken.store(true, SeqCst);
-        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
         app.add(clip);
         app.run(4);
         app.serve();
@@ -551,7 +548,7 @@ fn a_failed_clip_is_not_woken_by_its_blocks() {
     let mut app = App::new(RenderMode::Realtime);
     let mut transport = TransportPublisher::new(transport());
     let (sound, switch) = streamed();
-    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     let asked = Arc::new(AtomicUsize::new(0));
     app.add(Counted {
         clip,
@@ -580,7 +577,7 @@ fn offline_it_reads_for_itself() {
     let mut app = App::new(RenderMode::Offline);
     let mut transport = TransportPublisher::new(transport());
     let (sound, _) = streamed();
-    let (mut clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (mut clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     assert!(Node::<f32>::take_work(&mut clip).is_none());
     app.add(clip);
     let started = app.out.len();
@@ -593,35 +590,40 @@ fn offline_it_reads_for_itself() {
     assert_eq!(controls.losses().not_loaded, Samples::ZERO);
 }
 
-/// A config that would build another node is refused: another width, a loaded sound in place of a
+/// What would build another node is refused: another width, a loaded sound in place of a
 /// streamed one, or another way with the pitch.
 #[test]
 fn set_refuses_what_needs_a_new_node() {
     let (_app, _transport, controls, _) = app();
     let config = controls.config();
-    let loaded = ClipConfig::new(audio(), Beat::ZERO);
-    assert_eq!(controls.check(&loaded), Err(ClipError::NeedsNewNode));
-    let refused = controls.set(loaded).unwrap_err();
+    let loaded = (ClipSound::from(audio()), config.clone());
+    let streamed = (controls.sound(), config);
+    let Err(SetError::RefusedByCheck { value, reason }) =
+        controls.check_changes(&streamed, &loaded)
+    else {
+        panic!("a loaded sound needs a new node");
+    };
+    assert_eq!(reason, ClipError::NeedsNewNode);
+    assert!(value.0 == loaded.0);
+    let refused = controls.set_sound(loaded.0, loaded.1).unwrap_err();
     assert!(
         matches!(
             refused,
-            tutti_nodes_clip::SetError::RefusedByCheck {
+            SetError::RefusedByCheck {
                 reason: ClipError::NeedsNewNode,
                 ..
             }
         ),
         "{refused:?}"
     );
+    assert!(controls.sound() == streamed.0);
     #[cfg(feature = "fft")]
-    assert_eq!(
-        controls.check(
-            &config
-                .clone()
-                .with_pitch(ClipPitch::Kept(Default::default()))
-        ),
-        Err(ClipError::NeedsNewNode)
-    );
-    let _ = (ClipPitch::default(), config);
+    {
+        let pitch = tutti_nodes_clip::ClipPitch::Kept(Default::default());
+        let kept = controls.config().with_pitch(pitch);
+        assert_eq!(controls.check(&kept), Err(ClipError::NeedsNewNode));
+        assert!(controls.set(kept).is_err());
+    }
 }
 
 /// One source that reads more slowly than playback does not starve a clip beside it, with two
@@ -631,12 +633,12 @@ fn beside_a_slow_source_a_clip_loses_nothing() {
     let mut app = App::new(RenderMode::Realtime);
     let mut transport = TransportPublisher::new(transport());
     let (sound, _) = streamed();
-    let (clip, healthy) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, healthy) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
     let (sound, switch) = streamed();
     // Longer than the 85 ms of a page.
     switch.slow.store(200, SeqCst);
-    let (clip, slow) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, slow) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
 
     let threads: Vec<_> = (0..2)
@@ -691,7 +693,7 @@ fn a_removed_clip_holds_nothing_and_reads_ready() {
         let mut app = App::new(mode);
         let mut transport = TransportPublisher::new(transport());
         let (sound, _) = streamed();
-        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
         let key = app.add(clip);
         app.run(2);
         assert!(controls.memory_used() > 0, "{mode:?}");
@@ -758,12 +760,12 @@ fn a_streamed_clip_is_replaced_under_a_continuity() {
     let mut app = App::new(RenderMode::Realtime);
     let mut transport = TransportPublisher::new(transport());
     let continuity = Continuity::new();
-    let carried = |transport: &TransportPublisher, config: ClipConfig| {
-        let (clip, controls) = Clip::new(transport, config).unwrap();
+    let carried = |transport: &TransportPublisher, sound: ClipSound, config: ClipConfig| {
+        let (clip, controls) = Clip::new(transport, sound, config).unwrap();
         (Carried { clip, continuity }, controls)
     };
     let (sound, first) = streamed();
-    let (node, old) = carried(&transport, ClipConfig::new(sound, Beat::ZERO));
+    let (node, old) = carried(&transport, sound, ClipConfig::new(Beat::ZERO));
     let key = app.add(node);
     app.run(2);
     app.send(&mut transport, play());
@@ -776,8 +778,8 @@ fn a_streamed_clip_is_replaced_under_a_continuity() {
         .unwrap()
         .with_region(Samples::new(100_000)..Samples::new(LONG))
         .unwrap();
-    let config = ClipConfig::new(sound, Beat::ZERO).with_layout(layout);
-    let (node, new) = carried(&transport, config);
+    let config = ClipConfig::new(Beat::ZERO).with_layout(layout);
+    let (node, new) = carried(&transport, sound, config);
     app.graph.remove(key).unwrap();
     let declaration = app
         .graph
@@ -882,7 +884,7 @@ fn a_source_that_reads_short_has_ended_early() {
         let samples = vec![0.25; 100_000];
         let (sound, switch) = streamed_from(Arc::new(AudioBuf::from_mono(rate, &samples)));
         switch.short.store(true, SeqCst);
-        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
         app.add(clip);
         app.run(4);
         let fault = controls.fault().expect("a fault");
@@ -1018,7 +1020,7 @@ fn offline_a_clip_that_failed_before_it_loaded_anything_is_tried_again() {
     let mut transport = TransportPublisher::new(transport());
     let (sound, switch) = streamed();
     switch.broken.store(true, SeqCst);
-    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
     let played = app.out.len();
     app.send(&mut transport, play());
@@ -1044,7 +1046,7 @@ fn a_source_that_ended_early_is_closed_and_opened_again() {
         let switch = Arc::new(Switch::default());
         switch.half_copied.store(true, SeqCst);
         let sound = streamed_with(audio, &switch);
-        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
         app.add(clip);
         app.run(4);
         assert!(controls.fault().is_some(), "{rate:?}");
@@ -1133,7 +1135,7 @@ fn an_error_that_panics_in_its_drop_does_not_end_the_work() {
     .unwrap();
     let mut app = App::new(RenderMode::Realtime);
     let mut transport = TransportPublisher::new(transport());
-    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
     app.run(4);
     assert!(controls.fault().is_some());
@@ -1160,14 +1162,14 @@ fn cues_go_where_the_config_goes() {
         cues: 2,
         ..StreamCapacity::default()
     };
-    let config = ClipConfig::new(sound.with_capacity(capacity), Beat::ZERO);
-    let (_clip, controls) = Clip::new(&transport, config).unwrap();
+    let (sound, config) = (sound.with_capacity(capacity), ClipConfig::new(Beat::ZERO));
+    let (_clip, controls) = Clip::new(&transport, sound, config).unwrap();
     assert!(controls.params().is_empty());
     let cues = [Beat::new(4.0), Beat::new(8.0)];
     controls.set_cues(&cues).unwrap();
     assert_eq!(*controls.cues(), cues);
 
-    let (_again, again) = Clip::new(&transport, controls.config()).unwrap();
+    let (_again, again) = Clip::new(&transport, controls.sound(), controls.config()).unwrap();
     assert_eq!(*again.cues(), cues);
     let (_fork, fork) = controls.fork(&transport).unwrap();
     assert_eq!(*fork.cues(), cues);
@@ -1178,7 +1180,7 @@ fn cues_go_where_the_config_goes() {
     assert_eq!(*controls.cues(), [Beat::new(1.0)]);
 
     let too_many = controls.config().with_cues([Beat::ZERO; 3]);
-    let refused = Clip::new(&transport, too_many.clone()).map(|_| ());
+    let refused = Clip::new(&transport, controls.sound(), too_many.clone()).map(|_| ());
     assert_eq!(refused, Err(ClipError::Cues { cues: 3, most: 2 }));
     assert!(controls.set(too_many).is_err());
     assert_eq!(*controls.cues(), [Beat::new(1.0)]);
@@ -1219,7 +1221,7 @@ where
     .unwrap();
     let mut app = App::new(RenderMode::Realtime);
     let transport = TransportPublisher::new(transport());
-    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
     app.add(clip);
     app.run(4);
     controls.retry();
@@ -1236,78 +1238,76 @@ fn a_source_may_fail_to_open_with_a_boxed_error() {
     assert_eq!(boxed.get_ref().downcast_ref(), Some(&Unmounted));
 }
 
-/// A config that differs from [`ClipConfig::new`] of `sound` in every field.
-fn changed_in_every_field(sound: ClipSound) -> ClipConfig {
-    let other = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.25; 64]));
-    assert!(other != sound);
-    let fade = |seconds| ClipFade::new(Seconds::new(seconds), Default::default());
-    let map = TimeMap::<Seconds>::new([Segment {
-        start: Seconds::new(0.0),
-        source: Seconds::new(0.0),
-        slope: SecondsPerSecond::new(1.5).unwrap(),
-    }])
-    .unwrap();
-    ClipConfig::new(other, Beat::new(3.0))
-        .with_length(BeatDuration::new(2.0))
-        .with_layout(SampleLayout::new(Samples::new(64)).unwrap())
-        .with_gain(Gain::new(0.25))
-        .with_fade_in(fade(0.001))
-        .with_fade_out(fade(0.002))
-        .with_map(map)
-        .with_pitch(ClipPitch::FollowsSpeed(ClipInterpolation::Sinc))
-        .with_cues([Beat::new(1.0)])
-}
-
-/// Each field that the change has is taken, and no other.
-#[test]
-fn applying_changes_takes_the_fields_that_differ() {
-    let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; 48]));
-    let base = ClipConfig::new(sound.clone(), Beat::ZERO);
-    let other = changed_in_every_field(sound);
-
-    let mut config = base.clone();
-    config.apply_changes(&base, &other);
-    assert_eq!(config, other);
-
-    let mut config = other.clone();
-    config.apply_changes(&base, &base);
-    assert_eq!(config, other);
-}
-
 /// What the controls set stays beside what a change sets, and a change that cannot be played is
-/// refused as `set` refuses it, with the whole config.
+/// refused as `set` refuses it, with the sound and the whole config.
 #[test]
 fn set_changes_keeps_what_was_set_beside_it() {
     let transport = TransportPublisher::new(transport());
-    let described = ClipConfig::new(streamed().0, Beat::ZERO);
-    let (_clip, controls) = Clip::new(&transport, described.clone()).unwrap();
+    let described = (streamed().0, ClipConfig::new(Beat::ZERO));
+    let (_clip, controls) =
+        Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
     controls
         .set(controls.config().with_gain(Gain::new(0.5)))
         .unwrap();
 
     let mut later = described.clone();
-    later.start = Beat::new(4.0);
+    later.1.start = Beat::new(4.0);
+    assert_eq!(controls.check_changes(&described, &later), Ok(()));
+    assert_eq!(controls.config().start, Beat::ZERO, "a check sets nothing");
     controls.set_changes(&described, &later).unwrap();
     assert_eq!(controls.config().start, Beat::new(4.0));
     assert_eq!(controls.config().gain, Gain::new(0.5));
 
-    let other_sound = ClipConfig::new(streamed().0, Beat::new(4.0));
-    let refused = controls.set_changes(&later, &other_sound);
-    let Err(SetError::RefusedByCheck { value, reason }) = refused else {
-        panic!("another streamed sound needs a new node: {refused:?}");
+    let other = (streamed().0, ClipConfig::new(Beat::new(4.0)));
+    for refused in [
+        controls.check_changes(&later, &other),
+        controls.set_changes(&later, &other).map(|_| ()),
+    ] {
+        let Err(SetError::RefusedByCheck { value, reason }) = refused else {
+            panic!("another streamed sound needs a new node: {refused:?}");
+        };
+        assert_eq!(reason, ClipError::NeedsNewNode);
+        assert_eq!(value.1.gain, Gain::new(0.5));
+        assert!(value.0 == other.0);
+    }
+    assert!(controls.sound() == described.0);
+}
+
+/// Another sound that the node can play is taken by a change, and a sound that the change does
+/// not replace stays what was set beside it.
+#[test]
+fn set_changes_takes_the_sound_that_differs() {
+    let transport = TransportPublisher::new(transport());
+    let sound_of = |frames| {
+        let samples = vec![0.5; frames];
+        ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &samples))
     };
-    assert_eq!(reason, ClipError::NeedsNewNode);
-    assert_eq!(value.gain, Gain::new(0.5));
-    assert!(value.sound == other_sound.sound);
-    assert!(controls.config().sound == described.sound);
+    let described = (sound_of(48), ClipConfig::new(Beat::ZERO));
+    let (_clip, controls): (Clip, _) =
+        Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
+
+    let retake = sound_of(96);
+    controls
+        .set_sound(retake.clone(), controls.config())
+        .unwrap();
+    let mut later = described.clone();
+    later.1.start = Beat::new(2.0);
+    controls.set_changes(&described, &later).unwrap();
+    assert!(controls.sound() == retake);
+
+    let replaced = (sound_of(24), later.1.clone());
+    controls.set_changes(&later, &replaced).unwrap();
+    assert!(controls.sound() == replaced.0);
+    assert_eq!(controls.config().start, Beat::new(2.0));
 }
 
 /// A change is one step: nothing that another thread sets meanwhile is put back to what it was.
 #[test]
 fn set_changes_loses_nothing_that_another_thread_sets() {
     let transport = TransportPublisher::new(transport());
-    let described = ClipConfig::new(streamed().0, Beat::ZERO);
-    let (_clip, controls) = Clip::new(&transport, described.clone()).unwrap();
+    let described = (streamed().0, ClipConfig::new(Beat::ZERO));
+    let (_clip, controls) =
+        Clip::new(&transport, described.0.clone(), described.1.clone()).unwrap();
     let start_together = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -1315,9 +1315,9 @@ fn set_changes_loses_nothing_that_another_thread_sets() {
             start_together.wait();
             for beat in 1..20_000 {
                 let mut to = from.clone();
-                to.start = Beat::new(beat as f64);
+                to.1.start = Beat::new(beat as f64);
                 controls.set_changes(&from, &to).unwrap();
-                assert_eq!(controls.config().start, to.start, "its own start");
+                assert_eq!(controls.config().start, to.1.start, "its own start");
                 from = to;
             }
         });
@@ -1325,9 +1325,9 @@ fn set_changes_loses_nothing_that_another_thread_sets() {
         start_together.wait();
         for beat in 1..20_000 {
             let mut to = from.clone();
-            to.length = Some(BeatDuration::new(beat as f64));
+            to.1.length = Some(BeatDuration::new(beat as f64));
             controls.set_changes(&from, &to).unwrap();
-            assert_eq!(controls.config().length, to.length, "its own length");
+            assert_eq!(controls.config().length, to.1.length, "its own length");
             from = to;
         }
     });

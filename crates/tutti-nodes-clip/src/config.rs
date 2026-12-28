@@ -290,11 +290,16 @@ impl Default for ClipPitch {
     }
 }
 
-/// What a [`Clip`](crate::Clip) plays, and where and how.
+/// Where and how a [`Clip`](crate::Clip) plays its sound.
 ///
-/// A clip starts with one, and [`ClipControls::set`](crate::ClipControls::set) gives a playing
-/// clip another. A trim of a take is another config over the same sound, which costs nothing to
-/// clone.
+/// The sound itself is beside it: [`Clip::new`](crate::Clip::new) takes both, and
+/// [`ClipControls::set`](crate::ClipControls::set) gives a playing clip another config over the
+/// same sound, such as a trim of a take. Its [`layout`](Self::layout), [`cues`](Self::cues) and
+/// fades are of one sound, so another sound comes with a config of its own, through
+/// [`ClipControls::set_sound`](crate::ClipControls::set_sound).
+///
+/// With the `serde` feature it saves and loads. What [`Clip::new`](crate::Clip::new) refuses of a
+/// config, it refuses of one that was read back.
 ///
 /// # Gain and fades
 ///
@@ -308,21 +313,18 @@ impl Default for ClipPitch {
 /// # Examples
 ///
 /// ```
-/// use tutti_buffers::AudioBuf;
 /// use tutti_nodes_clip::ClipConfig;
-/// use tutti_units::{Beat, BeatDuration, Gain, SampleRate};
+/// use tutti_units::{Beat, BeatDuration, Gain};
 ///
-/// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 48_000]);
-/// let config = ClipConfig::new(audio, Beat::new(4.0))
+/// let config = ClipConfig::new(Beat::new(4.0))
 ///     .with_length(BeatDuration::new(2.0))
 ///     .with_gain(Gain::new(0.5));
 /// assert_eq!(config.start, Beat::new(4.0));
 /// ```
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-pub struct ClipConfig<F: Float = f32> {
-    /// The audio. Its channels are those of the clip's output.
-    pub sound: ClipSound<F>,
+pub struct ClipConfig {
     /// The beat at which the clip starts.
     pub start: Beat,
     /// How long the clip lasts, or `None` for as long as its sound does.
@@ -346,12 +348,11 @@ pub struct ClipConfig<F: Float = f32> {
     pub cues: Arc<[Beat]>,
 }
 
-impl<F: Float> ClipConfig<F> {
-    /// Creates a config that plays all of `sound` once from `start`, at its own speed.
+impl ClipConfig {
+    /// Creates a config that plays all of a sound once from `start`, at its own speed.
     #[must_use]
-    pub fn new(sound: impl Into<ClipSound<F>>, start: Beat) -> Self {
+    pub fn new(start: Beat) -> Self {
         Self {
-            sound: sound.into(),
             start,
             length: None,
             layout: None,
@@ -366,32 +367,9 @@ impl<F: Float> ClipConfig<F> {
 
     /// Takes from `to` each field in which it differs from `from`, and leaves the others as they
     /// are.
-    ///
-    /// It is for a program that describes its clips and changes them through their controls too:
-    /// applying what the description changed keeps what was set beside it. See
-    /// [`ClipControls::set_changes`](crate::ClipControls::set_changes).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use tutti_nodes_clip::{ClipConfig, ClipSound};
-    /// use tutti_buffers::AudioBuf;
-    /// use tutti_units::{Beat, BeatDuration, Gain, SampleRate};
-    ///
-    /// let sound = ClipSound::from(AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 48]));
-    /// let described = ClipConfig::new(sound, Beat::ZERO);
-    /// let longer = described.clone().with_length(BeatDuration::new(2.0));
-    ///
-    /// // The gain was set through the controls.
-    /// let mut config = described.clone().with_gain(Gain::new(0.5));
-    /// config.apply_changes(&described, &longer);
-    /// assert_eq!(config.gain, Gain::new(0.5));
-    /// assert_eq!(config.length, longer.length);
-    /// ```
-    pub fn apply_changes(&mut self, from: &Self, to: &Self) {
+    pub(crate) fn apply_changes(&mut self, from: &Self, to: &Self) {
         // Every field by name, so that a new one does not compile until it is applied here.
         let Self {
-            sound,
             start,
             length,
             layout,
@@ -402,9 +380,6 @@ impl<F: Float> ClipConfig<F> {
             pitch,
             cues,
         } = to;
-        if *sound != from.sound {
-            self.sound = sound.clone();
-        }
         if *start != from.start {
             self.start = *start;
         }
@@ -491,23 +466,6 @@ impl<F: Float> ClipConfig<F> {
     }
 }
 
-impl<F: Float> Clone for ClipConfig<F> {
-    fn clone(&self) -> Self {
-        Self {
-            sound: self.sound.clone(),
-            start: self.start,
-            length: self.length,
-            layout: self.layout,
-            gain: self.gain,
-            fade_in: self.fade_in,
-            fade_out: self.fade_out,
-            map: self.map.clone(),
-            pitch: self.pitch,
-            cues: Arc::clone(&self.cues),
-        }
-    }
-}
-
 /// `layout`, which counts frames at one rate, in the frames that the sound has when it is read at
 /// another: `to` frames of `frames`.
 pub(crate) fn rescale_layout(
@@ -554,4 +512,48 @@ pub(crate) fn rescale_layout(
         .with_region(scale(region.start)..scale(region.end))?
         .with_loop(loop_mode)?
         .with_direction(layout.direction())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_dsp_interpolation::Law;
+    use tutti_units::Seconds;
+
+    /// A config whose every field differs from that of `ClipConfig::new(Beat::ZERO)`.
+    fn every_field() -> ClipConfig {
+        let layout = SampleLayout::new(Samples::new(8)).unwrap();
+        let map = tutti_timeline::TimeMap::<Seconds>::from_markers(
+            [(Seconds::new(0.0), Seconds::new(0.5))],
+            2.0.try_into().unwrap(),
+        )
+        .unwrap();
+        let interpolation = ClipPitch::FollowsSpeed(ClipInterpolation::Sinc);
+        ClipConfig::new(Beat::new(1.0))
+            .with_length(BeatDuration::new(2.0))
+            .with_layout(layout)
+            .with_gain(Gain::new(0.5))
+            .with_fade_in(ClipFade::new(Seconds::new(0.25), Law::Linear))
+            .with_fade_out(ClipFade::new(Seconds::new(0.5), Law::Hold))
+            .with_map(map)
+            .with_pitch(interpolation)
+            .with_cues([Beat::new(3.0)])
+    }
+
+    #[test]
+    fn applying_changes_takes_the_fields_that_differ() {
+        let from = ClipConfig::new(Beat::ZERO);
+        let to = every_field();
+        let mut config = from.clone();
+        config.apply_changes(&from, &to);
+        assert_eq!(config, to);
+
+        // What `to` does not change stays.
+        let mut config = to.clone();
+        config.apply_changes(&from, &from);
+        assert_eq!(config, to);
+        let mut config = to.clone();
+        config.apply_changes(&from, &from.clone().with_gain(Gain::new(0.25)));
+        assert_eq!(config, to.clone().with_gain(Gain::new(0.25)));
+    }
 }

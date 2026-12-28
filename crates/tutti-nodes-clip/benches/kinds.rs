@@ -76,12 +76,12 @@ impl PlayingClips {
                 } else {
                     ClipSound::from(audio)
                 };
-                let config = ClipConfig::new(sound, Beat::ZERO)
+                let config = ClipConfig::new(Beat::ZERO)
                     .with_layout(layout)
                     .with_map(map.clone())
                     .with_pitch(pitch);
                 let (mut node, reading) =
-                    split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
+                    split_for_hand_feeding(Clip::new(&transport, sound, config).expect("a clip"));
                 let setup = NodeRig::prepare(&mut node, RenderConfig::default()).expect("a node");
                 (setup, reading)
             })

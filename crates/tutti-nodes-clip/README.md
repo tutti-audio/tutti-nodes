@@ -48,8 +48,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The node goes into the graph. You keep its controls, which say what it plays.
     let take = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 100]));
-    let config = ClipConfig::new(take, Beat::new(1.0)); // the whole take, once, forward
-    let (clip, controls) = Clip::new(&transport, config)?;
+    let config = ClipConfig::new(Beat::new(1.0)); // the whole take, once, forward
+    let (clip, controls) = Clip::new(&transport, take, config)?;
 
     let key = NodeKey::new(1);
     graph.add(key, clip)?;
@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-clip/src/lib.rs) says which node to use for what, and what many clips cost. [`examples/record.rs`](examples/record.rs) records a take and places it where it was played. Build the pages with `cargo doc --open -p tutti-nodes-clip --all-features`.
 
-The optional feature `fft` adds clips that keep their pitch at another speed, and `serde` saves and loads the parts of a clip that a project keeps. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
+The optional feature `fft` adds clips that keep their pitch at another speed, and `serde` saves and loads a `ClipConfig`: where and how a clip plays. A program saves what names its sound beside it. The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release.
 
 ## License
 

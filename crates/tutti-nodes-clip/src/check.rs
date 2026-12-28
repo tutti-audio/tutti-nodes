@@ -245,10 +245,11 @@ pub(crate) fn check_cues<F: Float>(sound: &ClipSound<F>, cues: &[Beat]) -> Resul
     }
 }
 
-/// Checks `config` for a clip that plays at `session` along `transport`. `band` is the sinc built
-/// last, which is used again if it fits.
+/// Checks `config` for a clip of `sound` that plays at `session` along `transport`. `band` is the
+/// sinc built last, which is used again if it fits.
 pub(crate) fn check_config<F: Float>(
-    config: &ClipConfig<F>,
+    sound: &ClipSound<F>,
+    config: &ClipConfig,
     session: SampleRate,
     transport: &Transport,
     band: Option<&Arc<BandLimit<F>>>,
@@ -259,8 +260,8 @@ pub(crate) fn check_config<F: Float>(
             session,
         });
     }
-    let (rate, frames) = (config.sound.sample_rate(), config.sound.frames());
-    if rate != session && !config.sound.is_streamed() {
+    let (rate, frames) = (sound.sample_rate(), sound.frames());
+    if rate != session && !sound.is_streamed() {
         return Err(ClipError::Rate {
             audio: rate,
             session,
@@ -287,7 +288,7 @@ pub(crate) fn check_config<F: Float>(
     if !config.start.get().is_finite() {
         return Err(ClipError::Start);
     }
-    check_cues(&config.sound, &config.cues)?;
+    check_cues(sound, &config.cues)?;
     if let Some(length) = config.length
         && !(length.get() > 0.0 && length.get().is_finite())
     {
@@ -307,7 +308,7 @@ pub(crate) fn check_config<F: Float>(
     }
     let (interpolation, reading) = read_requirements(config.pitch);
     let fastest = fastest_speed(config, transport, reading.speeds)?;
-    if let SoundKind::Streamed(_, capacity) = &config.sound.kind
+    if let SoundKind::Streamed(_, capacity) = &sound.kind
         && fastest > capacity.max_speed.get()
     {
         return Err(ClipError::Capacity {
@@ -328,7 +329,7 @@ pub(crate) fn check_config<F: Float>(
 
 /// What the processor plays for `config`, with `audio` as what it reads from.
 pub(crate) fn prepare_config<F: Float, A>(
-    config: &ClipConfig<F>,
+    config: &ClipConfig,
     checked: &CheckedConfig<F>,
     audio: A,
     session: SampleRate,
@@ -376,14 +377,14 @@ fn build_sinc_filter<F: Float>(
 }
 
 /// Returns whether two configs put their clip at another place.
-pub(crate) fn is_clip_moved<F: Float>(old: &ClipConfig<F>, new: &ClipConfig<F>) -> bool {
+pub(crate) fn is_clip_moved(old: &ClipConfig, new: &ClipConfig) -> bool {
     old.start != new.start || !is_same_time_map(old.map.as_ref(), new.map.as_ref())
 }
 
 /// The fastest a segment of `value` reads under `transport`, refusing a segment out of range or
 /// short. 1 for a clip with no map.
-fn fastest_speed<F: Float>(
-    value: &ClipConfig<F>,
+fn fastest_speed(
+    value: &ClipConfig,
     transport: &Transport,
     (least, most): (f64, f64),
 ) -> Result<f64, ClipError> {

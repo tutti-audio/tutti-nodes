@@ -155,7 +155,7 @@ pub enum ClipError {
     },
     /// The node cannot play this at all, and a new one can: see
     /// [`set`](crate::ClipControls::set).
-    #[error("the config needs a new clip")]
+    #[error("this needs a new clip")]
     NeedsNewNode,
     /// `prepare` was called while the processor of an earlier `prepare` is alive.
     #[error("a clip has one processor at a time, and one is still alive")]

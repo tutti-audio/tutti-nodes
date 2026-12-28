@@ -169,7 +169,7 @@ pub(crate) fn record_and_play(ring: Samples, drain_every: usize) -> Result<Playe
         at: At::NextBlock,
     })?;
     for (key, (start, audio)) in (2..).zip(recorder.passes(&transport)?) {
-        let (node, _controls) = Clip::new(&app.transport, ClipConfig::new(audio, start))?;
+        let (node, _controls) = Clip::new(&app.transport, audio, ClipConfig::new(start))?;
         let key = NodeKey::new(key);
         app.graph.add(key, node).map_err(|e| e.to_string())?;
         app.graph.connect_audio(key, app.speaker)?;

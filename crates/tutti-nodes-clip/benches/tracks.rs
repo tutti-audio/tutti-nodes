@@ -144,10 +144,10 @@ impl Session {
         })
         .expect("a source");
         // Two beats a second.
-        let config = ClipConfig::new(sound, Beat::new(2.0 * seconds))
+        let config = ClipConfig::new(Beat::new(2.0 * seconds))
             .with_length(BeatDuration::new(2.0 * (frames.get() / RATE) as f64));
         let (node, feeder) =
-            split_for_hand_feeding(Clip::new(&self.transport, config).expect("a clip"));
+            split_for_hand_feeding(Clip::new(&self.transport, sound, config).expect("a clip"));
         let declaration = self
             .graph
             .add(key, node)

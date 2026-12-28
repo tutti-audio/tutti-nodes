@@ -59,11 +59,11 @@ fn clips(map: ClipMap, interpolation: ClipInterpolation) -> Vec<NodeRig<f32>> {
     (0..CLIPS)
         .map(|_| {
             let config = RenderConfig::default();
-            let value = ClipConfig::new(take.clone(), Beat::ZERO)
+            let value = ClipConfig::new(Beat::ZERO)
                 .with_layout(layout)
                 .with_map(map.clone())
                 .with_pitch(ClipPitch::FollowsSpeed(interpolation));
-            let (mut node, _controls) = Clip::new(&transport, value).expect("a clip");
+            let (mut node, _controls) = Clip::new(&transport, take.clone(), value).expect("a clip");
             NodeRig::prepare(&mut node, config).expect("a node")
         })
         .collect()
