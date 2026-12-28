@@ -20,11 +20,9 @@ use crate::transport_source::{TransportOrigin, count_locates};
 /// longer than any sound card is behind.
 const DEFAULT_HISTORY_SECONDS: usize = 60;
 
-/// The blocks after the frame `reachable` returns after a commit before the renderer is sure to
-/// render the graph committed: it may be inside its take of the graph before the last one, which
-/// ends in a block of the one before it, then render the last one, then end that one in a block,
-/// before it takes the new one. A graph is ended in a block of its own when the next removes a
-/// node with a last call, or a wire whose events have to be released.
+/// The blocks that the renderer may render after a commit before the first of the new graph,
+/// counted from the frame `reachable` returns after the commit.
+/// [`change_latency`](TransportPublisher::change_latency) names them.
 const BLOCKS_UNTIL_NEW_GRAPH: usize = 3;
 
 /// The latency of a committed graph, and the first frame that it is sure to compute.
@@ -361,13 +359,17 @@ impl TransportPublisher {
     /// last commit.
     ///
     /// The renderer may render its first block of the new graph up to three blocks after the
-    /// frame `reachable` returns after `commit`: it takes the graph before in a block of the one
-    /// before that, if the graph before removes a node with a last call or a wire whose events
-    /// have to be released, has a block of it still to render, and takes the new one in a block
-    /// of it, for the same reasons. The publisher takes the block to be the
-    /// [largest](Transport::max_block) of its transport, so give the transport the largest block
-    /// of the renderer. A command given after the commit waits for those blocks too; see
-    /// [`command`](Self::command).
+    /// frame `reachable` returns after `commit`. At worst it is then just taking the graph
+    /// committed before, and still has to render:
+    ///
+    /// 1. a last block of the graph it had, if the one it is taking removes a node with a last
+    ///    call, or a wire whose events have to be released;
+    /// 2. the first block of the graph it is taking;
+    /// 3. a last block of that graph, if the new one removes such a node or wire.
+    ///
+    /// The publisher takes the block to be the [largest](Transport::max_block) of its transport,
+    /// so give the transport the largest block of the renderer. A command given after the commit
+    /// waits for those blocks too; see [`command`](Self::command).
     ///
     /// No block is added when `reachable` returns 0 after `commit`: before the first block there
     /// is no graph before the new one. `reachable` is 0 only until a block has begun. A
@@ -382,8 +384,8 @@ impl TransportPublisher {
     ///
     /// When the new latency is longer than the present graph's, every command that no node can have
     /// computed yet is kept from the nodes while `commit` runs, and then takes effect no earlier
-    /// than the frame `reachable` returns after it, plus those three blocks, plus the new latency. So
-    /// a song does not start with its first beat missing, however long `commit` takes. A command
+    /// than the frame `reachable` returns after it, plus those three blocks, plus the new latency.
+    /// So a song does not start with its first beat missing, however long `commit` takes. A command
     /// that takes effect sooner than that stays where it is, whether or not
     /// [`advance`](Self::advance) has passed it.
     ///
