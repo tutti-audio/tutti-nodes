@@ -12,9 +12,10 @@ use tutti_graph_node::{
     Alignment, Arrival, BackgroundWork, Node, OutputFrame, PrepareError, RenderConfig,
 };
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
-use tutti_nodes_instrument::{InstrumentConfig, REPLIES_PER_BLOCK};
+use tutti_nodes_instrument::REPLIES_PER_BLOCK;
 use tutti_nodes_soundfont::{
-    BanksInUse, SoundFontControls, SoundFontInstrument, SoundFontLosses, soundfont_instrument,
+    BanksInUse, SoundFontConfig, SoundFontControls, SoundFontInstrument, SoundFontLosses,
+    soundfont_instrument,
 };
 use tutti_soundfont::Bank;
 use tutti_ump::midi1::{MidiChannel, U7, channel_voice};
@@ -24,8 +25,8 @@ use tutti_universal_sysex::tuning::KeyTable;
 use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
-    BLOCK, HALF, QUARTER, SINE, control, file, load, off, on, on_to, one, preset, request, rules,
-    serve, zone,
+    BLOCK, HALF, QUARTER, SINE, config, control, file, load, off, on, on_to, one, preset, request,
+    rules, serve, zone,
 };
 
 /// The blocks by which every gain has arrived and a released note has ended.
@@ -51,7 +52,7 @@ struct Played {
 
 impl Played {
     fn new(bank: Arc<Bank>) -> Self {
-        let (node, controls) = soundfont_instrument(rules(), bank);
+        let (node, controls) = soundfont_instrument(config(rules()), bank);
         let mut played = Self::over(node, controls, 0);
         played.rig.honour_idle(true);
         played
@@ -284,7 +285,7 @@ fn a_clone_of_the_controls_changes_the_same_node() {
 /// since that block when the node is prepared again.
 #[test]
 fn a_bank_runs_since_the_first_block_that_ran_with_it() {
-    let (node, controls) = soundfont_instrument(rules(), half());
+    let (node, controls) = soundfont_instrument(config(rules()), half());
     let set = controls.set(quarter());
     let mut played = Played::over(node, controls, 1_000);
     assert!(!played.controls.running().generation.has_reached(set));
@@ -369,7 +370,7 @@ fn a_fork_has_the_bank_set_last_and_the_level_and_is_apart_from_then_on() {
     // has half.
     let note = |of: f64, volume: f64| of * (volume / 127.0).powi(2) * 0.5;
     let one_voice = VoiceConfig::poly(1.try_into().unwrap());
-    let (node, controls) = soundfont_instrument(one_voice, half());
+    let (node, controls) = soundfont_instrument(config(one_voice), half());
     let mut played = Played::over(node, controls, 0);
     // A message the fork does not hear.
     played.steady(&[control(0, 7, 40), on(0, 60, 127)]);
@@ -405,7 +406,7 @@ fn a_fork_has_the_bank_set_last_and_the_level_and_is_apart_from_then_on() {
 }
 
 /// A fork, prepared, of a node made with `config` over `bank`.
-fn forked(config: InstrumentConfig, bank: Arc<Bank>) -> Played {
+fn forked(config: SoundFontConfig, bank: Arc<Bank>) -> Played {
     let (_node, controls) = soundfont_instrument(config, bank);
     let (node, controls) = controls.fork();
     Played::over(node, controls, 0)
@@ -418,9 +419,9 @@ fn a_fork_starts_in_the_tuning() {
         (key.get() <= 115).then(|| Semitones::new(f64::from(key.get()) + 12.0))
     })
     .expect("pitches an entry can name");
-    let config = InstrumentConfig {
+    let config = SoundFontConfig {
         tuning: Some(table),
-        ..rules().into()
+        ..config(rules())
     };
     let mut fork = forked(config, one(vec![zone((0, 127), SINE, &[])]));
     let mut left = fork.blocks(&[on(0, 60, 127)], 400);
@@ -441,9 +442,9 @@ fn note_of_half() -> f64 {
 
 #[test]
 fn a_fork_plays_its_channel_alone() {
-    let config = InstrumentConfig {
+    let config = SoundFontConfig {
         channel: Some(MidiChannel::new(2).unwrap()),
-        ..rules().into()
+        ..config(rules())
     };
     let mut fork = forked(config, half());
     near(fork.steady(&[on_to(0, 0, 60, 127)]), 0.0, "another channel");
@@ -457,9 +458,9 @@ fn a_fork_plays_its_channel_alone() {
 #[test]
 fn a_fork_reads_its_group_alone() {
     let second = Group::new(1).unwrap();
-    let config = InstrumentConfig {
+    let config = SoundFontConfig {
         group: second,
-        ..rules().into()
+        ..config(rules())
     };
     let mut fork = forked(config, half());
     near(fork.steady(&[on(0, 60, 127)]), 0.0, "the first Group");

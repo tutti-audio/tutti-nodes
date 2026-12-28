@@ -3115,6 +3115,8 @@ dependencies = [
  "arc-lend",
  "assert_no_alloc",
  "bytemuck",
+ "serde",
+ "serde_json",
  "thiserror",
  "tutti-buffers",
  "tutti-events",

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
-use tutti_nodes_instrument::{InstrumentConfig, InstrumentControls, PatchReader, VoiceFeed};
+use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
@@ -20,7 +20,7 @@ use crate::patch::voices;
 use crate::source::BankSource;
 use crate::stream::{Paging, Reader, feeder_voices};
 use crate::voice::SoundFontVoice;
-use crate::{SoundFontInstrument, soundfont_instrument};
+use crate::{SoundFontConfig, SoundFontInstrument, soundfont_instrument};
 
 /// The banks a block of a SoundFont instrument reads.
 ///
@@ -146,7 +146,7 @@ pub struct SoundFontControls {
     places: Replacer<Bank>,
     /// What the node was made with, for [`fork`](Self::fork).
     #[controls(skip)]
-    config: InstrumentConfig,
+    config: SoundFontConfig,
     /// The bank the node was given last, shared by the clones, for [`fork`](Self::fork).
     ///
     /// Only the controls lock it, and the audio thread has no use for it: it takes its banks from
@@ -163,7 +163,7 @@ impl SoundFontControls {
         instrument: InstrumentControls,
         places: Replacer<Bank>,
         stream: VoiceReadingHandle,
-        config: InstrumentConfig,
+        config: SoundFontConfig,
         bank: Arc<Bank>,
     ) -> Self {
         Self {
@@ -192,9 +192,8 @@ impl SoundFontControls {
     /// use std::sync::Arc;
     /// use tutti_graph_node::tutti_rt_notify::Notifiers;
     /// use tutti_graph_node::{BackgroundWork, Node, WorkContext};
-    /// use tutti_nodes_soundfont::soundfont_instrument;
+    /// use tutti_nodes_soundfont::{SoundFontConfig, soundfont_instrument};
     /// use tutti_soundfont::BankLoader;
-    /// use tutti_voice_allocation::VoiceConfig;
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
     /// # use tutti_units::{Frame, Samples};
     /// # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
@@ -245,7 +244,7 @@ impl SoundFontControls {
     ///     Ok(Arc::new(BankLoader::new(square_wave_file()?).run()?))
     /// };
     /// let first = load()?;
-    /// let (mut node, controls) = soundfont_instrument(VoiceConfig::default(), first.clone());
+    /// let (mut node, controls) = soundfont_instrument(SoundFontConfig::default(), first.clone());
     /// let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default())?;
     /// // A graph runs the node's work on your threads. Here it is stepped by hand.
     /// let mut work = Node::<f32>::take_work(&mut node).ok_or("a node rendered live has work")?;

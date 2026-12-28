@@ -14,13 +14,12 @@
 //! use std::sync::Arc;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 //! use tutti_nodes_inlet::EventInlet;
-//! use tutti_nodes_soundfont::soundfont_instrument;
+//! use tutti_nodes_soundfont::{SoundFontConfig, soundfont_instrument};
 //! use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
 //! use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::{self, NoteNumber};
 //! use tutti_nodes_soundfont::tutti_ump::midi1::{MidiChannel, U7};
 //! use tutti_nodes_soundfont::tutti_ump::{Address, Group, Message, Ump};
 //! use tutti_nodes_soundfont::tutti_units::Frame;
-//! use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 //! # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
 //! # fn square_wave_file() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 //! #     use tutti_nodes_soundfont::tutti_soundfont_file::{
@@ -74,7 +73,7 @@
 //!
 //! // The inlet brings your messages into the graph. The instrument plays them.
 //! let (inlet, mut midi) = EventInlet::new(16);
-//! let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
+//! let (instrument, _controls) = soundfont_instrument(SoundFontConfig::default(), bank);
 //!
 //! let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
 //! graph.add(inlet_key, inlet)?;
@@ -131,9 +130,8 @@
 //! use std::io::Cursor;
 //! use std::sync::Arc;
 //! use tutti_graph::{Graph, NodeKey};
-//! use tutti_nodes_soundfont::{StreamSettings, soundfont_instrument};
+//! use tutti_nodes_soundfont::{SoundFontConfig, StreamSettings, soundfont_instrument};
 //! use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
-//! use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 //! # /// The bytes of an `.sf2` file with one preset: a square wave, 440 Hz on A4.
 //! # fn square_wave_file() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 //! #     use tutti_nodes_soundfont::tutti_soundfont_file::{
@@ -189,7 +187,7 @@
 //! let worker = std::thread::spawn(move || work_queue.run(|failure| eprintln!("{:?}: {}", failure.key(), failure.error())));
 //!
 //! let mut graph = parts.graph;
-//! let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
+//! let (instrument, _controls) = soundfont_instrument(SoundFontConfig::default(), bank);
 //! graph.add(NodeKey::new(1), instrument)?;
 //! graph.commit()?;
 //! # drop(graph);
@@ -200,14 +198,16 @@
 //!
 //! # What the instrument does with General MIDI
 //!
-//! Its `VoiceConfig` says it. Give its modes to what
-//! has to know, such as a clip player:
+//! A [`SoundFontConfig`] is set for a General MIDI file as it comes: Channel 10 plays drums and
+//! 64 voices can sound. Its [`VoiceConfig`](tutti_voice_allocation::VoiceConfig) says the rest.
+//! Give its modes to what has to know, such as a clip player:
 //!
 //! ```
-//! use tutti_nodes_soundfont::tutti_voice_allocation::{Modes, VoiceConfig};
+//! use tutti_nodes_soundfont::SoundFontConfig;
+//! use tutti_nodes_soundfont::tutti_voice_allocation::Modes;
 //!
-//! let rules = VoiceConfig::default();
-//! // The instrument you make with `rules` acts on a General MIDI System On.
+//! let rules = SoundFontConfig::default().voices;
+//! // The instrument you make with these settings acts on a General MIDI System On.
 //! assert!(matches!(rules.modes(), Modes::GeneralMidiWithOwnStart(..)));
 //! ```
 //!
@@ -235,6 +235,7 @@
 //!   is made. A sample that cannot be decoded is listed by `Bank::unusable_samples`, and a preset
 //!   that uses it has no region for it. Without the feature a compressed sample is refused
 //!   (`BankError::CompressedSample`).
+//! - `serde` (off by default): `Serialize` and `Deserialize` for [`SoundFontConfig`].
 //!
 //! The node needs the standard library and 64-bit atomics.
 //!
@@ -249,6 +250,7 @@ compile_error!(
 );
 
 mod banks;
+mod config;
 mod patch;
 mod sound;
 mod source;
@@ -257,10 +259,11 @@ mod voice;
 
 use std::sync::Arc;
 
-use tutti_nodes_instrument::{Instrument, InstrumentConfig};
+use tutti_nodes_instrument::Instrument;
 use tutti_soundfont::Bank;
 
 pub use banks::{BankReader, BankTable, BanksInUse, SoundFontControls, SoundFontLosses};
+pub use config::SoundFontConfig;
 pub use patch::{SoundFontPatch, preset};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
@@ -299,30 +302,28 @@ pub type SoundFontInstrument = Instrument<SoundFontVoice, SoundFontPatch>;
 
 /// Creates a node that plays `bank`, and its controls.
 ///
-/// The controls move the node's level and give it another bank while it plays. `config` is an
-/// [`InstrumentConfig`], or a [`VoiceConfig`](tutti_voice_allocation::VoiceConfig), which says how
-/// many notes can sound at once, among other things.
+/// The controls move the node's level and give it another bank while it plays. `config` says how
+/// many notes can sound at once and which channels play drums, among other things;
+/// [`SoundFontConfig::default`] plays a General MIDI file.
 ///
 /// It is [`Instrument::new`] with a [`SoundFontPatch`] of the bank and a [`SoundFontVoice`], with
 /// [`VoiceConfig::exclusive_groups`](tutti_voice_allocation::VoiceConfig::exclusive_groups) turned
-/// on in the config's voices, which a region's exclusive class needs (SoundFont 2.04 section 8.1.2,
-/// generator 57).
+/// on, which a region's exclusive class needs (SoundFont 2.04 section 8.1.2, generator 57).
 ///
-/// The percussion presets sound on a Rhythm Channel. `config.voices.rhythm_channels`, a Bank Select
-/// of 78H on a switchable channel or a General MIDI System On makes a channel one.
+/// The percussion presets, of bank 128, sound on a Rhythm Channel. Channel 10 is one by default;
+/// `config.voices.rhythm_channels`, a Bank Select of 78H on a switchable channel or a General MIDI
+/// System On makes a channel one.
 ///
 /// # Examples
 ///
 /// See the [crate page](crate#examples), which loads a bank and plays it.
 #[must_use]
 pub fn soundfont_instrument(
-    config: impl Into<InstrumentConfig>,
+    config: SoundFontConfig,
     bank: Arc<Bank>,
 ) -> (SoundFontInstrument, SoundFontControls) {
     let (patch, places, stream) = SoundFontPatch::new(Arc::clone(&bank));
-    let mut config = config.into();
-    config.voices = config.voices.with_exclusive_groups(true);
-    let (node, instrument) = Instrument::new(config, patch, SoundFontVoice::new());
+    let (node, instrument) = Instrument::new(config.instrument(), patch, SoundFontVoice::new());
     let controls = SoundFontControls::new(instrument, places, stream, config, bank);
     (node, controls)
 }

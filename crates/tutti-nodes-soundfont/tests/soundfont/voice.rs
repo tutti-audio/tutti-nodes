@@ -7,8 +7,8 @@ use tutti_voice_allocation::VoiceConfig;
 
 use crate::support::{
     ATTACK_VOL, BLOCK, CHORUS, DECAY_VOL, EXCLUSIVE_CLASS, HALF, PAN, QUARTER, RELEASE_VOL, REVERB,
-    SINE, SUSTAIN_VOL, control, control_on, file, keyed, load, node, off, on, on_to, one, preset,
-    rules, sent, streams, zone,
+    SINE, SUSTAIN_VOL, config, control, control_on, file, keyed, load, node, off, on, on_to, one,
+    preset, rules, sent, streams, zone,
 };
 use tutti_nodes_contract::midi::pitch_bend;
 use tutti_nodes_soundfont::soundfont_instrument;
@@ -141,7 +141,7 @@ fn an_nrpn_of_soundfont_moves_the_generator_it_names() {
 /// The frequency of the sine a note sounds, after `events` and until the end.
 fn pitch_of(rules: VoiceConfig, events: Vec<tutti_events::Timed<tutti_ump::Ump>>) -> f64 {
     let bank = one(vec![zone((0, 127), SINE, &[LEFT])]);
-    let node = soundfont_instrument(rules, bank).0;
+    let node = soundfont_instrument(config(rules), bank).0;
     let [left, ..] = streams(node, events, 400);
     frequency(&left[4_800..])
 }
@@ -198,7 +198,7 @@ fn a_releasing_note_the_damper_catches_holds_at_its_sustain() {
     // The key goes up at frame 640, and the damper down at 1280, the note 4 dB down.
     let events = || [on(0, 60, 127), off(640, 60), control(1_280, 64, 127)];
     let play = |redamper| {
-        let node = soundfont_instrument(rules().with_redamper(redamper), bank.clone()).0;
+        let node = soundfont_instrument(config(rules().with_redamper(redamper)), bank.clone()).0;
         let [left, ..] = streams(node, events(), 1_000);
         left
     };
@@ -218,7 +218,7 @@ fn a_releasing_note_the_damper_catches_holds_at_its_sustain() {
 #[test]
 fn a_note_released_before_it_sounded_is_not_caught() {
     let bank = one(vec![zone((0, 127), HALF, &[amount(SUSTAIN_VOL, 200)])]);
-    let node = soundfont_instrument(rules().with_redamper(true), bank).0;
+    let node = soundfont_instrument(config(rules().with_redamper(true)), bank).0;
     let events = [on(0, 60, 127), off(0, 60), control(0, 64, 127)];
     let [left, ..] = streams(node, events, BLOCKS);
     assert!(left[960..].iter().all(|&y| y == 0.0), "{}", left[960]);
@@ -295,7 +295,7 @@ fn a_keys_messages_move_its_note_and_the_drum_sets_pan_does_not() {
     let play = |messages: Vec<tutti_events::Timed<tutti_ump::Ump>>| {
         let channel = tutti_ump::midi1::MidiChannel::new(9).unwrap();
         let rules = rules().with_rhythm_channels([channel].into_iter().collect());
-        let node = soundfont_instrument(rules, bank.clone()).0;
+        let node = soundfont_instrument(config(rules), bank.clone()).0;
         let events: Vec<_> = messages
             .into_iter()
             .chain([control_on(0, 9, 91, 0), on_to(0, 9, 42, 127)])

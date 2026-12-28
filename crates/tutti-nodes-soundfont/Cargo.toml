@@ -18,6 +18,8 @@ std-only = true
 [features]
 # Decodes the compressed samples of version 3 (SF3) banks, stored as Ogg Vorbis.
 sf3 = ["tutti-soundfont/sf3"]
+# `Serialize` and `Deserialize` of `SoundFontConfig`.
+serde = ["dep:serde", "tutti-nodes-instrument/serde"]
 
 [lints]
 workspace = true
@@ -58,6 +60,7 @@ tutti-rt-slot.workspace = true
 tutti-param.workspace = true
 # `Generation`: the count of the banks set.
 tutti-rt-seqlock.workspace = true
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }
@@ -72,6 +75,8 @@ tutti-universal-sysex.workspace = true
 arc-lend.workspace = true
 # The allocation gate: the test binary installs `AllocDisabler`.
 assert_no_alloc.workspace = true
+# Saves the settings and reads them back.
+serde_json.workspace = true
 # The examples play a note through a graph.
 tutti-graph.workspace = true
 tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }

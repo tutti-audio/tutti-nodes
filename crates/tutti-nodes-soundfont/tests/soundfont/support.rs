@@ -12,7 +12,7 @@ use tutti_graph_node::tutti_rt_notify::Notifiers;
 use tutti_graph_node::{BackgroundWork, Due, RenderConfig, WorkContext, WorkError};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
 use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
-use tutti_nodes_soundfont::{SoundFontInstrument, soundfont_instrument};
+use tutti_nodes_soundfont::{SoundFontConfig, SoundFontInstrument, soundfont_instrument};
 use tutti_soundfont::{Bank, BankLoader};
 use tutti_soundfont_file_testing as testing;
 use tutti_soundfont_file_testing::{Generator, Preset, Sample, Zone, amount, instrument, sample};
@@ -149,7 +149,15 @@ pub(crate) fn rules() -> VoiceConfig {
 }
 
 pub(crate) fn node(bank: Arc<Bank>) -> SoundFontInstrument {
-    soundfont_instrument(rules(), bank).0
+    soundfont_instrument(config(rules()), bank).0
+}
+
+/// The settings with `voices` in them.
+pub(crate) fn config(voices: VoiceConfig) -> SoundFontConfig {
+    SoundFontConfig {
+        voices,
+        ..SoundFontConfig::default()
+    }
 }
 
 fn address(channel: u8) -> Address {

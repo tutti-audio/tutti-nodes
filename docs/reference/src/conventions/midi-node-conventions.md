@@ -417,7 +417,7 @@ any span of the graph's largest block shall be counted and not answered at all.
 `the_replies_of_a_block_are_counted_across_the_calls_it_lies_in`.
 
 <a id="m101"></a>**M101.** An instrument, and an `SfzNode`, shall start in the tuning it was built with
-(`InstrumentConfig::tuning`, `SfzConfig::tuning`), stored as tuning program 0 of bank 0 at every `prepare`; a fork
+(`InstrumentConfig::tuning`, `SoundFontConfig::tuning`, `SfzConfig::tuning`), stored as tuning program 0 of bank 0 at every `prepare`; a fork
 of an `SfzNode` or of a SoundFont instrument, and an instrument set on it later, keep it. A System Reset shall put it
 there again, with every channel playing it. A General MIDI System message leaves every channel in equal temperament (General MIDI 2
 section 4.9) with the programs kept, until a channel selects a tuning or a message stores into program 0 of bank

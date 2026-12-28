@@ -30,7 +30,7 @@ use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate, Samples, Seconds};
 use tutti_voice_allocation::VoiceConfig;
 
-use crate::support::{PAN, control, off, on, preset, serve, zone};
+use crate::support::{PAN, config, control, off, on, preset, serve, zone};
 
 /// The frames of each sample.
 const LENGTH: usize = 150_000;
@@ -187,14 +187,14 @@ impl<F: Float + Into<f64>> Played<F> {
 
     fn new(bank: Arc<Bank>, voices: usize) -> Self {
         let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
-        let (mut node, controls) = soundfont_instrument(rules, bank);
+        let (mut node, controls) = soundfont_instrument(config(rules), bank);
         Self::over(&mut node, controls, RenderMode::Realtime)
     }
 
     /// With the node's work, which is then run before each block.
     fn fed(bank: Arc<Bank>, voices: usize) -> Self {
         let rules = VoiceConfig::poly(voices.try_into().expect("voices"));
-        let (mut node, controls) = soundfont_instrument(rules, bank);
+        let (mut node, controls) = soundfont_instrument(config(rules), bank);
         let mut played = Self::over(&mut node, controls, RenderMode::Realtime);
         played.work = Node::<F>::take_work(&mut node);
         assert!(played.work.is_some());
@@ -463,7 +463,7 @@ fn an_offline_render_is_never_late() {
     let events = [on(100, 84, 100), off(30_000, 84), on(33_000, 60, 100)];
     let offline = |bank| {
         let rules = VoiceConfig::poly(4.try_into().expect("voices"));
-        let (mut node, controls) = soundfont_instrument(rules, bank);
+        let (mut node, controls) = soundfont_instrument(config(rules), bank);
         Played::<f64>::over(&mut node, controls, RenderMode::Offline)
     };
     let mut live = offline(first.streamed());
@@ -650,7 +650,7 @@ fn the_work_is_due_when_it_is_woken() {
     let (notifiers, _tick) = Notifiers::new();
     let set = notifiers.handle();
     let rules = VoiceConfig::poly(8.try_into().expect("voices"));
-    let (mut node, controls) = soundfont_instrument(rules, disk.streamed());
+    let (mut node, controls) = soundfont_instrument(config(rules), disk.streamed());
     let config = render(RenderMode::Realtime);
     let mut collector = Collector::new();
     let mut cx = PrepareContext::new(&config, &mut collector).with_notifiers(&set);

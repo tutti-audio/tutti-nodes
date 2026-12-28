@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `soundfont_instrument` takes an `InstrumentConfig`, or a `VoiceConfig` as before.
+- **Breaking:** `soundfont_instrument` takes a `SoundFontConfig`, and no `VoiceConfig` or `InstrumentConfig`. Its default makes Channel 10 a Rhythm Channel, so a General MIDI file plays its drums, and has 64 voices. `serde` (off by default) saves it.
 - `SoundFontControls::fork` returns another node with the bank set last, the config the node was made with and the level as they are now.
 - **Breaking:** `SoundFontHandle` is `SoundFontControls`.
 - **Breaking:** what the instrument has lost is read by `SoundFontControls::losses`, a `SoundFontLosses`, in place of its `readings`. `missing` is in `Samples`.

@@ -85,7 +85,9 @@ use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, V
 use tutti_nodes_reverb::{ConvolutionReverb, PitchShift, Shimmer};
 use tutti_nodes_reverb::{Decorrelator, EarlyReflections, Fdn, Freeverb, Plate, Spring};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzNode};
-use tutti_nodes_soundfont::{SoundFontPatch, SoundFontVoice, soundfont_instrument};
+use tutti_nodes_soundfont::{
+    SoundFontConfig, SoundFontPatch, SoundFontVoice, soundfont_instrument,
+};
 use tutti_nodes_spatial::{
     AmbisonicDecoder, AmbisonicEncoder, AmbisonicRotator, Conversion, Decoding, Distance, Fold,
     MidSide, PanLaw, Panner, Polarity, Vbap, Width,
@@ -1172,7 +1174,13 @@ fn instruments() {
         spec: no_impulse("SoundFont instrument", 0, 0, "events in"),
         make: {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
-            soundfont_instrument(rules, soundfont()).0
+            soundfont_instrument(
+                    SoundFontConfig {
+                        voices: rules,
+                        ..SoundFontConfig::default()
+                    },
+                    soundfont(),
+                ).0
         },
         with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),

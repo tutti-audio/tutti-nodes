@@ -2,6 +2,7 @@
 //! the checks of `tutti-nodes-contract`.
 
 mod banks;
+mod config;
 mod contract;
 mod destinations;
 mod mapping;

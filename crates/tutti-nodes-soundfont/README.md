@@ -5,7 +5,7 @@
 
 A SoundFont instrument for an audio graph: send it MIDI notes and it plays the recorded sounds of an `.sf2` file.
 
-- Play the presets of a SoundFont, drum kits included.
+- Play the presets of a SoundFont, with the drum kits on MIDI channel 10 as General MIDI has them.
 - Change the volume or the file while it plays.
 - Play large files straight from disk.
 
@@ -28,13 +28,12 @@ Load a file, press one key and compute a second of its sound:
 use std::sync::Arc;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Samples};
 use tutti_nodes_inlet::EventInlet;
-use tutti_nodes_soundfont::soundfont_instrument;
+use tutti_nodes_soundfont::{SoundFontConfig, soundfont_instrument};
 use tutti_nodes_soundfont::tutti_soundfont::BankLoader;
 use tutti_nodes_soundfont::tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_nodes_soundfont::tutti_ump::midi1::{MidiChannel, U7};
 use tutti_nodes_soundfont::tutti_ump::{Address, Group, Message, Ump};
 use tutti_nodes_soundfont::tutti_units::Frame;
-use tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bank = Arc::new(BankLoader::new(std::fs::read("piano.sf2")?).run()?);
@@ -43,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The inlet brings your messages into the graph. The instrument plays them.
     let (inlet, mut midi) = EventInlet::new(16);
-    let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);
+    let (instrument, _controls) = soundfont_instrument(SoundFontConfig::default(), bank);
     let (inlet_key, instrument_key) = (NodeKey::new(1), NodeKey::new(2));
     graph.add(inlet_key, inlet)?;
     graph.add(instrument_key, instrument)?;
