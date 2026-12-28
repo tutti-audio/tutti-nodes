@@ -13,7 +13,7 @@ use tutti_mpe::{Zone, Zones};
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, Outputs, SfzConfig, SfzNode};
 use tutti_sfz::SampleSource;
-use tutti_sfz_file::{Limits, NoIncludes, Text};
+use tutti_sfz_file::{Limits, NoIncludes, SourceNumber, Text};
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice;
@@ -356,12 +356,51 @@ fn zone_bends(c: &mut Criterion) {
     group.finish();
 }
 
+/// Blocks of 512 frames of 64 voices that all read controller 200, with no control input and
+/// with one whose signal moves on every frame.
+fn control_input(c: &mut Criterion) {
+    const FRAMES: usize = 512;
+    let text = "<region> sample=*sine volume_oncc200=6";
+    let mut group = c.benchmark_group("64 voices, block of 512");
+    for (name, numbers) in [("no control input", &[][..]), ("a moving one", &[200])] {
+        let config = SfzConfig {
+            control_inputs: numbers.iter().copied().map(SourceNumber::new).collect(),
+            ..SfzConfig::default()
+        };
+        let mut played = Played::with_config(text, 64, config);
+        let inputs = played.rig.declaration().audio_inputs().iter();
+        if let Some((signal, _)) = inputs.skip(1).last() {
+            let mut planes = played.rig.audio_input_mut(signal);
+            for (frame, sample) in planes.plane_mut(0).iter_mut().enumerate() {
+                *sample = (frame % FRAMES) as f32 / FRAMES as f32;
+            }
+        }
+        let notes: Vec<Ump> = (0..64).map(|key| on(32 + key)).collect();
+        played.block(&notes);
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                played.rig.event_input_mut(played.events).clear();
+                let output = OutputFrame::new(
+                    Frame::new(played.frame),
+                    Alignment::new(Samples::ZERO),
+                    Arrival::new(Samples::ZERO),
+                );
+                let frames = Samples::new(FRAMES);
+                played.rig.run(frames, output).expect("a block");
+                played.frame += FRAMES as u64;
+            });
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     note_on_of_100_regions,
     all_notes_off_with_64_keys,
     outputs,
     per_note_bends,
-    zone_bends
+    zone_bends,
+    control_input
 );
 criterion_main!(benches);

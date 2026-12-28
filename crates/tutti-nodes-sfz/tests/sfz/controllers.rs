@@ -160,7 +160,7 @@ fn a_controller_destination_setting_leaves_a_controller_to_the_file() {
 }
 
 /// Two constants, of `tenths` on `key`, whose controller 200 raises the volume to 6 dB.
-fn raised(start: u8, tenths: u8, key: u8) -> String {
+pub(crate) fn raised(start: u8, tenths: u8, key: u8) -> String {
     format!(
         "<control> set_hdcc200={start}\n\
          <region> sample=c{tenths}.wav key={key} amp_veltrack=0 volume_oncc200=6\n"
@@ -168,12 +168,12 @@ fn raised(start: u8, tenths: u8, key: u8) -> String {
 }
 
 /// What a controller of `volume_oncc200=6` at `value` multiplies a level by.
-fn raise(value: f64) -> f64 {
+pub(crate) fn raise(value: f64) -> f64 {
     10.0_f64.powf(6.0 * value / 20.0)
 }
 
 /// The level 600 frames after the block that starts with `events`.
-fn after_a_ramp(rig: &mut Rig, events: &[tutti_events::Timed<tutti_ump::Ump>]) -> f64 {
+pub(crate) fn after_a_ramp(rig: &mut Rig, events: &[tutti_events::Timed<tutti_ump::Ump>]) -> f64 {
     rig.play(600, events)[599]
 }
 

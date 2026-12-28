@@ -25,6 +25,7 @@ decode-mp3 = ["tutti-sfz/decode-mp3"]
 # `Serialize` and `Deserialize` of `SfzConfig` and its `Outputs`.
 serde = [
     "dep:serde",
+    "tutti-sfz-file/serde",
     "tutti-ump/serde",
     "tutti-universal-sysex/serde",
     "tutti-mpe/serde",

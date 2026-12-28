@@ -553,7 +553,7 @@ fn a_bad_file_silences_only_its_own_voices() {
     };
     let disk = Disk::default();
     let events = [on(0, 60), on(0, 61), on(0, 62)];
-    let mut live = Played::<f64>::fed(streamed(text, &disk), config);
+    let mut live = Played::<f64>::fed(streamed(text, &disk), config.clone());
     let mut reference = Played::<f64>::new(whole(text), config);
     let lock = |list: &Mutex<Vec<&'static str>>, name| list.lock().push(name);
     lock(&disk.gone, "ramp.wav");

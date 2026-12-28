@@ -69,7 +69,9 @@ impl KnobList {
 /// The node takes a value at the start of its next block, before the block's events, as a
 /// controller's message: it can start `on_loccN` regions and stop `stop_loccN` ones. Of several
 /// writes within a block the last is taken, and writing the value it has is no message. A value
-/// written before the node is in a graph starts nothing, and a reset keeps it.
+/// written before the node is in a graph starts nothing, and a reset keeps it. A control input
+/// can add a signal to the knob's value
+/// ([`SfzConfig::control_inputs`](crate::SfzConfig::control_inputs)).
 ///
 /// On a [`set`](crate::SfzControls::set), a knob that stands where the last file started it takes
 /// the new file's start. One you have moved keeps your value. Moving it back to that start counts
@@ -185,6 +187,22 @@ impl SfzControllers {
                 start: knob.start,
             })
             .collect()
+    }
+
+    /// Returns the cell of the controller `number`, making one at the lowest value where the
+    /// node has had no file with it: a control input names a number before any file may.
+    pub(crate) fn cell_for_input(&self, number: SourceNumber) -> Param<Normalized> {
+        let mut list = self.list.lock();
+        let at = list.find(number).unwrap_or_else(|at| {
+            let knob = Knob {
+                number,
+                cell: Param::new(Normalized::MIN),
+                start: Normalized::MIN,
+            };
+            list.all.insert(at, knob);
+            at
+        });
+        list.all[at].cell.clone()
     }
 
     /// Returns the cell of the controller `number`, which [`Version::new`] puts in a version.

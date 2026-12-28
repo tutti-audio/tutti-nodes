@@ -12,6 +12,7 @@ mod controllers;
 mod effects;
 mod events;
 mod files;
+mod inputs;
 mod jumps;
 mod mpe;
 mod notes;

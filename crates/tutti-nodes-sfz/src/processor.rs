@@ -6,7 +6,7 @@ use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::master;
-use tutti_graph_node::{AudioOutput, EventInput, Io, Processor};
+use tutti_graph_node::{AudioInput, AudioOutput, EventInput, Io, Processor};
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::DEFAULT_RELEASE_VELOCITY;
 use tutti_midi1::channel_voice::{self, NoteNumber};
@@ -20,7 +20,7 @@ use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
 use tutti_ump::Ump;
 use tutti_ump::midi2::ChannelVoice;
-use tutti_units::{Amplitude, Frame, Losses, SampleRate, Samples, Seconds};
+use tutti_units::{Amplitude, Frame, Losses, Normalized, SampleRate, Samples, Seconds};
 use tutti_voice_allocation::{self as allocation, FrameClock, Input, InputReader};
 
 use crate::bus::{BUSES, Buses, SENDS};
@@ -119,6 +119,8 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) block: usize,
     pub(crate) events: EventInput,
     pub(crate) level: Control<Amplitude>,
+    /// The control input of each of the config's numbers, in their order.
+    pub(crate) inputs: Box<[AudioInput]>,
     /// The outputs and after them the sends.
     pub(crate) outputs: Box<[AudioOutput]>,
     pub(crate) transport: Option<SyncedTransport>,
@@ -140,6 +142,8 @@ struct Engine<F: Float> {
     level: Control<Amplitude>,
     /// The level on its way to the knob's value.
     glide: Ramp<f64>,
+    /// The control inputs of the instrument's own controllers.
+    signals: Box<[Signal]>,
     outputs: Box<[AudioOutput]>,
     /// The place of the file new notes sound.
     current: usize,
@@ -165,6 +169,32 @@ struct Engine<F: Float> {
     paging: Paging<F>,
 }
 
+/// A control input of an own controller, and what it was last read to add to it.
+struct Signal {
+    port: AudioInput,
+    /// The first input of the same number, which has the sum of them all.
+    first: usize,
+    /// What is added to the controller, where 1 is its whole range; kept at `first`.
+    offset: f64,
+    /// The sum of a reading under way.
+    sum: f64,
+}
+
+/// The value of an own controller with its cell at `cell` and `offset` added by its input.
+fn with_offset(cell: Normalized, offset: f64) -> Normalized {
+    if offset == 0.0 {
+        cell
+    } else {
+        Normalized::clamped(cell.get() + offset)
+    }
+}
+
+/// How many frames apart the control inputs of the own controllers are read: the period at which
+/// a voice reads its controllers. A sounding voice hears nothing read more often, which would
+/// only start and stop `on_loccN` and `stop_loccN` regions on a finer grid, and cut every voice's
+/// rendering as often.
+const SIGNAL_STEP: usize = 64;
+
 /// The frames an offline render gives between two runs of its feeder: fewer than any voice has in
 /// memory from the start of its sample.
 const OFFLINE_FRAMES: usize = 64;
@@ -174,6 +204,8 @@ struct File<'t, F> {
     place: usize,
     loaded: &'t LoadedSfz<F>,
     own: &'t [Own],
+    /// The places in `own` of the controllers a control input moves.
+    driven: &'t [usize],
     audio: AtomicRefMut<'t, Audio>,
 }
 
@@ -184,6 +216,7 @@ impl<'t, F: Float> File<'t, F> {
             place,
             loaded: &version.loaded,
             own: &version.own,
+            driven: &version.driven,
             audio: version.audio.try_borrow_mut().ok()?,
         })
     }
@@ -309,6 +342,7 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             block,
             events,
             level,
+            inputs,
             outputs,
             transport,
             sounding,
@@ -324,15 +358,30 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             let current = table.current();
             let version = table.get(current)?;
             let mut audio = version.audio.try_borrow_mut().ok()?;
-            let fresh = Audio::new(&version.loaded, config.seed, &version.own, &audio.applied);
+            let fresh = Audio::new(&version.loaded, config.seed, &version.own, &audio.cells);
             *audio = fresh;
             Some(current)
         })?;
         // `as` saturates, and a rate is positive.
         let ramp = Samples::new((GAIN_RAMP.get() * rate.get()).round() as usize);
+        let signals = inputs
+            .iter()
+            .enumerate()
+            .map(|(at, &port)| {
+                let number = config.control_inputs.get(at);
+                let first = config.control_inputs.iter().position(|n| Some(n) == number);
+                Signal {
+                    port,
+                    first: first.unwrap_or(at),
+                    offset: 0.0,
+                    sum: 0.0,
+                }
+            })
+            .collect();
         let engine = Engine {
             events,
             level,
+            signals,
             glide: Ramp::new(1.0).with_steps(ramp),
             outputs,
             current,
@@ -377,6 +426,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         if current == self.current {
             return;
         }
+        if let Some(version) = table.get(current)
+            && let Ok(mut audio) = version.audio.try_borrow_mut()
+        {
+            // What the inputs add stands already: the new file starts with it, as no message.
+            let audio = &mut *audio;
+            for &at in &version.driven {
+                if let Some(input) = version.own[at].input {
+                    audio.applied[at] = with_offset(audio.cells[at], self.signals[input].offset);
+                }
+            }
+            audio.restore(&version.loaded, &version.own);
+        }
         if self.voices.pool.is_sounding(self.current) {
             if let Some(oldest) = self.former.take()
                 && let Some(file) = File::get(table, oldest)
@@ -400,7 +461,7 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 let Ok(audio) = version.audio.try_borrow() else {
                     return false;
                 };
-                let mut taken = version.own.iter().zip(&audio.applied);
+                let mut taken = version.own.iter().zip(&audio.cells);
                 taken.any(|(own, &taken)| own.read_followed().is_some_and(|value| value != taken))
             })
     }
@@ -463,26 +524,80 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 let Some(file) = files.get_mut(which) else {
                     break;
                 };
-                let Some(value) = file.own[index].read_followed() else {
-                    continue;
-                };
-                if value == file.audio.applied[index] {
-                    continue;
+                if let Some(value) = file.own[index].read_followed() {
+                    file.audio.cells[index] = value;
                 }
-                file.audio.applied[index] = value;
-                let number = file.own[index].number;
-                self.strikes.clear();
-                self.select(files, which, frame, |selector, loaded, world, carry| {
-                    // The number is the bank's own, and the bank the selector's.
-                    let _ = selector.set_instrument_controller(
-                        &loaded.bank,
-                        number,
-                        value,
-                        world,
-                        carry,
-                    );
-                });
-                self.start(files, which, frame);
+                self.give_controller(files, which, index, frame);
+            }
+        }
+    }
+
+    /// Gives the file `which` the value of its own controller at `index` of its own, from the
+    /// cell last taken and what its input adds, as a controller's message at `frame` where it is
+    /// another than the instrument has.
+    fn give_controller(
+        &mut self,
+        files: &mut Files<'_, F>,
+        which: Which,
+        index: usize,
+        frame: u64,
+    ) {
+        let Some(file) = files.get_mut(which) else {
+            return;
+        };
+        let input = file.own[index].input;
+        let offset = input.map_or(0.0, |input| self.signals[input].offset);
+        let value = with_offset(file.audio.cells[index], offset);
+        if value == file.audio.applied[index] {
+            return;
+        }
+        file.audio.applied[index] = value;
+        let number = file.own[index].number;
+        self.strikes.clear();
+        self.select(files, which, frame, |selector, loaded, world, carry| {
+            // The number is the bank's own, and the bank the selector's.
+            let _ = selector.set_instrument_controller(&loaded.bank, number, value, world, carry);
+        });
+        self.start(files, which, frame);
+    }
+
+    /// Reads the control inputs at frame `at` of the block, where that is a frame they are read
+    /// on, and returns whether what they add moved.
+    fn read_signals(&mut self, inputs: &Io<'_, '_, F>, first: u64, at: usize) -> bool {
+        if !(first + at as u64).is_multiple_of(SIGNAL_STEP as u64) {
+            return false;
+        }
+        for signal in &mut self.signals {
+            signal.sum = 0.0;
+        }
+        for input in 0..self.signals.len() {
+            let Signal { port, first, .. } = self.signals[input];
+            if inputs.audio_input_is_silent(port) {
+                continue;
+            }
+            let sample: f64 = inputs.audio_input(port).plane(0)[at].into();
+            // A sample that is not finite moves nothing.
+            if sample.is_finite() {
+                self.signals[first].sum += sample;
+            }
+        }
+        let mut moved = false;
+        for signal in &mut self.signals {
+            moved |= signal.sum != signal.offset;
+            signal.offset = signal.sum;
+        }
+        moved
+    }
+
+    /// Gives each file the values of the controllers its control inputs move, as messages at
+    /// `frame` where they are others than it has.
+    fn give_driven(&mut self, files: &mut Files<'_, F>, frame: u64) {
+        for which in BOTH {
+            let Some(driven) = files.get(which).map(|file| file.driven) else {
+                continue;
+            };
+            for &index in driven {
+                self.give_controller(files, which, index, frame);
             }
         }
     }
@@ -1057,12 +1172,35 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         };
         let former = self.former.and_then(|place| File::get(table, place));
         let mut files = Files { current, former };
+        // Whether an input may move a controller in this block, to nothing among others.
+        let driven = (self.signals.iter())
+            .any(|signal| signal.offset != 0.0 || !io.audio_input_is_silent(signal.port));
+        // Before the knobs are taken, so that the first frame has one message of both.
+        if driven {
+            self.read_signals(io, first, 0);
+        }
         self.take_controllers(&mut files, first);
         for (range, events) in io.event_input(self.events).segments() {
+            if driven && range.start > 0 && self.read_signals(io, first, range.start) {
+                self.give_driven(&mut files, first + range.start as u64);
+            }
             for event in events {
                 self.read(&mut files, *event.value, first + range.start as u64);
             }
-            self.render(&mut files, first, range);
+            let mut start = range.start;
+            if driven {
+                let mut point = start + SIGNAL_STEP - (first as usize + start) % SIGNAL_STEP;
+                while point < range.end {
+                    // The voices are cut only where a value moved: each piece costs them a call.
+                    if self.read_signals(io, first, point) {
+                        self.render(&mut files, first, start..point);
+                        start = point;
+                        self.give_driven(&mut files, first + point as u64);
+                    }
+                    point += SIGNAL_STEP;
+                }
+            }
+            self.render(&mut files, first, start..range.end);
         }
         let mut silent: ArrayVec<bool, BUSES> = ArrayVec::new();
         {
@@ -1142,7 +1280,9 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
             }
             // A glide of the level still on its way keeps the node awake, so that a note that
             // starts before it is over hears the rest of it.
-            if !self.glide.is_moving() {
+            // So does what an input adds to a controller: the input going silent takes it away.
+            let is_added = self.signals.iter().any(|signal| signal.offset != 0.0);
+            if !self.glide.is_moving() && !is_added {
                 io.report_idle();
             }
         }

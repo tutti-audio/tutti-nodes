@@ -10,6 +10,7 @@ use tutti_universal_sysex::DeviceId;
 #[test]
 fn a_config_saves_by_name_and_reads_back() {
     let config = SfzConfig {
+        control_inputs: vec![tutti_sfz_file::SourceNumber::new(200)],
         voices: 8.try_into().unwrap(),
         outputs: Outputs::new(3).unwrap(),
         group: Group::new(2).unwrap(),
@@ -20,7 +21,7 @@ fn a_config_saves_by_name_and_reads_back() {
     };
     let json = concat!(
         r#"{"voices":8,"outputs":3,"group":2,"device":5,"#,
-        r#""zones":null,"seed":9,"tuning":null}"#,
+        r#""zones":null,"seed":9,"tuning":null,"control_inputs":[200]}"#,
     );
     assert_eq!(serde_json::to_string(&config).unwrap(), json);
     assert_eq!(serde_json::from_str::<SfzConfig>(json).unwrap(), config);

@@ -3586,7 +3586,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=5e81cd152cc6321f40ee3da5e7daa33cc2f26b1d#5e81cd152cc6321f40ee3da5e7daa33cc2f26b1d"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=8a62870d4362b2c32667dc3f965f27ee60edd582#8a62870d4362b2c32667dc3f965f27ee60edd582"
 dependencies = [
  "thiserror",
  "tutti-aiff",
@@ -3616,8 +3616,9 @@ dependencies = [
 [[package]]
 name = "tutti-sfz-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=5e81cd152cc6321f40ee3da5e7daa33cc2f26b1d#5e81cd152cc6321f40ee3da5e7daa33cc2f26b1d"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=8a62870d4362b2c32667dc3f965f27ee60edd582#8a62870d4362b2c32667dc3f965f27ee60edd582"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-midi1",
  "tutti-units",

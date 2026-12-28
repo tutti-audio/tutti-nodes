@@ -9,19 +9,21 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_graph_node::{
-    BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode, Running,
+    AudioInput, BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor,
+    RenderMode, Running,
 };
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
 use tutti_nodes_control::{
     Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, SyncedTransport,
-    TransportSource,
+    TransportSource, control_label,
 };
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, SharedCounter, SharedCounterWriter, gauge, shared_counter};
 use tutti_rt_seqlock::Generation;
+use tutti_sfz_file::SourceNumber;
 use tutti_ump::Group;
 use tutti_units::{Amplitude, Losses, Samples};
 use tutti_universal_sysex::DeviceId;
@@ -119,7 +121,7 @@ impl Default for Outputs {
 /// assert_eq!(SfzConfig::default().voices.get(), 64);
 /// # let _ = config;
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct SfzConfig {
@@ -145,6 +147,19 @@ pub struct SfzConfig {
     /// temperament for every key. A table is built from pitches by [`KeyTable::from_pitches`].
     /// [Tuning](SfzNode#tuning) says what keeps it and what replaces it.
     pub tuning: Option<KeyTable>,
+    /// The instrument's own controllers that have a control input, by their numbers; none by
+    /// default. The node has a mono audio input for each, after its others, in this order.
+    ///
+    /// Such a controller is the value of its knob plus the signal at the input, where 1 is the
+    /// whole range, kept in 0 to 1. The knob does not move by the signal. The signal is read every
+    /// 64 frames of the whole stream, and a value that differs is a controller's message there: it
+    /// starts and stops regions on that frame, and a voice that sounds takes it at its next
+    /// control frame, one in 64 of the voice's own. A number the instrument lacks has its input
+    /// all the same, which does nothing: the instrument can change, the inputs cannot. The signals
+    /// of a number listed twice add.
+    ///
+    /// A graph takes no node with more than 64 audio inputs, so at most 63 numbers go here.
+    pub control_inputs: Vec<SourceNumber>,
 }
 
 impl SfzConfig {
@@ -175,6 +190,7 @@ impl Default for SfzConfig {
             zones: None,
             seed: 0,
             tuning: None,
+            control_inputs: Vec::new(),
         }
     }
 }
@@ -191,6 +207,7 @@ impl Default for SfzConfig {
 /// |---|---|
 /// | event input 0 | MIDI messages, as packets |
 /// | audio input 0 | the level control input, mono: decibels to add to the level |
+/// | audio inputs after it | mono control inputs, as [`SfzConfig::control_inputs`] lists them |
 /// | audio outputs, first | the notes, stereo: as many as [`SfzConfig::outputs`] |
 /// | audio outputs, last four | the sends `fx1` to `fx4`, stereo |
 ///
@@ -390,6 +407,8 @@ pub struct SfzNode<F> {
     source: PlaceSource<Version<F>>,
     config: SfzConfig,
     level: Param<Amplitude>,
+    /// The knobs, whose cells label the control inputs.
+    controllers: SfzControllers,
     transport: Option<TransportSource>,
     /// The number of voices playing; each processor writes it through its own writer.
     sounding: Gauge<u32>,
@@ -516,7 +535,7 @@ impl<F> Clone for SfzControls<F> {
             controllers: self.controllers.clone(),
             readings: self.readings.clone(),
             loss_readers: self.loss_readers.clone(),
-            config: self.config,
+            config: self.config.clone(),
             replacer: self.replacer.clone(),
             state: Arc::clone(&self.state),
             stream: self.stream.clone(),
@@ -576,7 +595,12 @@ impl<F: Float> SfzNode<F> {
             transport: transport_losses,
         };
         let level = Param::new(level);
-        let version = Version::new(Arc::clone(&loaded), config.seed, &controllers);
+        let version = Version::new(
+            Arc::clone(&loaded),
+            config.seed,
+            &controllers,
+            &config.control_inputs,
+        );
         let (source, replacer) = PlaceSource::new(version);
         let stream = VoiceReadingHandle::default();
         let state = ControlState {
@@ -588,7 +612,7 @@ impl<F: Float> SfzNode<F> {
             controllers,
             readings: readings.clone(),
             loss_readers,
-            config,
+            config: config.clone(),
             replacer,
             state: Arc::new(Mutex::new(state)),
             stream: stream.clone(),
@@ -597,6 +621,7 @@ impl<F: Float> SfzNode<F> {
             source,
             config,
             level,
+            controllers: controls.controllers.clone(),
             transport: None,
             sounding: readings.sounding,
             counters,
@@ -604,6 +629,52 @@ impl<F: Float> SfzNode<F> {
             work: None,
         };
         (node, controls)
+    }
+
+    /// Returns the control input of the own controller `number`, to wire a signal to, or `None`
+    /// if the node's [config](SfzConfig::control_inputs) gives it none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
+    /// use tutti_sfz_file::SourceNumber;
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let text = "<region> sample=*sine volume_oncc200=6";
+    /// # let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
+    /// # let loaded = tutti_nodes_sfz::LoadSfz::<f32, _>::new(sfz, NoFiles).run()?;
+    ///
+    /// let own = SourceNumber::new(200);
+    /// let config = SfzConfig {
+    ///     control_inputs: vec![own],
+    ///     ..SfzConfig::default()
+    /// };
+    /// let (node, _controls) = SfzNode::new(loaded, config);
+    /// assert!(node.control_input(own).is_some());
+    /// assert!(node.control_input(SourceNumber::new(201)).is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn control_input(&self, number: SourceNumber) -> Option<AudioInput> {
+        let at = (self.config.control_inputs.iter()).position(|&of| of == number)?;
+        // The ports of a declaration are numbered as they are added, and the level's is first.
+        let mut ports = Declaration::new();
+        for _ in 0..=at {
+            ports.audio_input(ChannelMap::MONO);
+        }
+        Some(ports.audio_input(ChannelMap::MONO))
     }
 
     /// Returns the node reading the tempo and the song position of `transport`.
@@ -732,7 +803,13 @@ impl<F: Float> SfzControls<F> {
         // The knobs first: the new version is made with their cells.
         self.controllers
             .take_file(&loaded, &state.work.values_in_use());
-        let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.controllers);
+        let config = &self.config;
+        let version = Version::new(
+            Arc::clone(&loaded),
+            config.seed,
+            &self.controllers,
+            &config.control_inputs,
+        );
         state.loaded = loaded;
         self.replacer.set(version)
     }
@@ -819,7 +896,7 @@ impl<F: Float> SfzControls<F> {
             (Arc::clone(&state.loaded), self.controllers.unshared())
         };
         let controllers = SfzControllers::new(&loaded, knobs);
-        SfzNode::build(loaded, self.config, self.level.load(), controllers)
+        SfzNode::build(loaded, self.config.clone(), self.level.load(), controllers)
     }
 
     /// Returns what the node has been short of or has left out, since it was made.
@@ -885,6 +962,12 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             Offset::Decibels,
             Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
         );
+        let inputs = (self.config.control_inputs.iter())
+            .map(|&number| {
+                let cell = self.controllers.cell_for_input(number);
+                ports.control_input(ChannelMap::MONO, control_label(&cell.to_cell()))
+            })
+            .collect();
         let outputs = (0..self.config.outputs.get() + SENDS)
             .map(|_| ports.audio_output(ChannelMap::STEREO))
             .collect();
@@ -917,11 +1000,12 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
         let paging = Paging::new(pages, reader);
         let processor = SfzProcessor::new(Parts {
             places,
-            config: self.config,
+            config: self.config.clone(),
             rate,
             block,
             events,
             level,
+            inputs,
             outputs,
             transport,
             sounding: self.sounding.reopen(),

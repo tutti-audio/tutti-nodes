@@ -27,6 +27,9 @@ use tutti_units::{Frame, Normalized, Samples};
 
 pub(crate) const RATE: u32 = 48_000;
 
+/// The sample of a control input at a frame of a run.
+pub(crate) type Signal = fn(usize) -> f64;
+
 /// Long enough that no test reaches the end of a sample.
 pub(crate) const LENGTH: usize = 96_000;
 
@@ -124,6 +127,9 @@ pub(crate) struct Rig {
     /// The level input's offset in decibels at each frame of a run; the input is marked silent
     /// without it.
     pub(crate) offset: Option<fn(usize) -> f64>,
+    /// The signal at each control input of an own controller, at each frame of a run; an input
+    /// without one is marked silent.
+    pub(crate) signals: Vec<(AudioInput, Option<Signal>)>,
     frame: u64,
     pub(crate) controls: SfzControls<f64>,
     /// The node's work, which [`serve`](Rig::serve) runs as a graph would.
@@ -144,7 +150,9 @@ impl Rig {
         let rig = NodeRig::prepare(node, RenderConfig::default()).expect("the node prepares");
         let declaration = rig.declaration();
         let [events] = declaration.event_inputs().indices().expect("one input");
-        let [level] = declaration.audio_inputs().indices().expect("one input");
+        let mut inputs = declaration.audio_inputs().iter().map(|(port, _)| port);
+        let level = inputs.next().expect("the level's input");
+        let signals = inputs.map(|port| (port, None)).collect();
         let outputs = declaration
             .audio_outputs()
             .iter()
@@ -156,6 +164,7 @@ impl Rig {
             outputs,
             level,
             offset: None,
+            signals,
             frame: 0,
             controls,
             work: node.take_work(),
@@ -214,6 +223,17 @@ impl Rig {
                     }
                 }
                 None => self.rig.silence_audio_input(self.level),
+            }
+            for &(port, signal) in &self.signals {
+                match signal {
+                    Some(signal) => {
+                        let mut planes = self.rig.audio_input_mut(port);
+                        for (k, sample) in planes.plane_mut(0)[..length].iter_mut().enumerate() {
+                            *sample = signal(from + k);
+                        }
+                    }
+                    None => self.rig.silence_audio_input(port),
+                }
             }
             let output = OutputFrame::new(
                 Frame::new(start + from as u64),

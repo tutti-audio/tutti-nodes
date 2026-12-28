@@ -20,6 +20,8 @@ pub(crate) struct Own {
     /// The node's cell of the controller, which every version that has the number shares.
     cell: Arc<AtomicF64>,
     follows: FollowsCell,
+    /// The first of the node's control inputs that moves this controller, if one does.
+    pub(crate) input: Option<usize>,
 }
 
 impl Own {
@@ -37,6 +39,8 @@ pub(crate) struct Version<F> {
     pub(crate) loaded: Arc<LoadedSfz<F>>,
     /// By number.
     pub(crate) own: Box<[Own]>,
+    /// The places in `own` of the controllers a control input moves.
+    pub(crate) driven: Box<[usize]>,
     /// The processor's. Only the one processor that reads this version borrows it, which the
     /// places the version travels by see to, so a borrow never fails.
     pub(crate) audio: AtomicRefCell<Audio>,
@@ -46,6 +50,8 @@ pub(crate) struct Version<F> {
 #[derive(Debug)]
 pub(crate) struct Audio {
     pub(crate) selector: Selector,
+    /// The value of each own controller's cell the instrument last took.
+    pub(crate) cells: Box<[Normalized]>,
     /// The value of each own controller the selector has.
     pub(crate) applied: Box<[Normalized]>,
     /// [`Selector::overflows`] as last counted.
@@ -53,11 +59,13 @@ pub(crate) struct Audio {
 }
 
 impl<F> Version<F> {
-    /// A version of `loaded`, its own controllers at what their cells in `controllers` have.
+    /// A version of `loaded`, its own controllers at what their cells in `controllers` have, and
+    /// moved by those of the node's `inputs` that name them.
     pub(crate) fn new(
         loaded: Arc<LoadedSfz<F>>,
         seed: u64,
         controllers: &SfzControllers,
+        inputs: &[SourceNumber],
     ) -> Arc<Self> {
         let own: Box<[Own]> = loaded
             .bank
@@ -70,6 +78,7 @@ impl<F> Version<F> {
                     number,
                     cell: cell.to_cell().into(),
                     follows: FollowsCell::new(),
+                    input: inputs.iter().position(|&of| of == number),
                 })
             })
             .collect();
@@ -78,7 +87,15 @@ impl<F> Version<F> {
             .map(|own| Normalized::clamped(own.cell.read()))
             .collect();
         let audio = AtomicRefCell::new(Audio::new(&loaded, seed, &own, &starts));
-        Arc::new(Self { loaded, own, audio })
+        let driven = (0..own.len())
+            .filter(|&at| own[at].input.is_some())
+            .collect();
+        Arc::new(Self {
+            loaded,
+            own,
+            driven,
+            audio,
+        })
     }
 
     /// Whether this version follows the cell of the controller `number`, if the file has it.
@@ -97,13 +114,15 @@ impl Audio {
         own: &[Own],
         before: &[Normalized],
     ) -> Self {
+        let cells: Box<[Normalized]> = own
+            .iter()
+            .zip(before)
+            .map(|(own, &before)| own.read_followed().unwrap_or(before))
+            .collect();
         let mut audio = Self {
             selector: Selector::new(&loaded.bank, seed),
-            applied: own
-                .iter()
-                .zip(before)
-                .map(|(own, &before)| own.read_followed().unwrap_or(before))
-                .collect(),
+            applied: cells.clone(),
+            cells,
             overflows: 0,
         };
         audio.restore(loaded, own);
@@ -157,10 +176,10 @@ mod tests {
     fn a_version_followed_no_longer_is_prepared_with_what_it_had() {
         let first = loaded("0.25");
         let controllers = SfzControllers::new(&first, Vec::new());
-        let version = Version::new(first, 0, &controllers);
+        let version = Version::new(first, 0, &controllers, &[]);
         controllers.take_file(&loaded("1"), core::slice::from_ref(&version));
         let audio = version.audio.borrow();
-        let again = Audio::new(&version.loaded, 0, &version.own, &audio.applied);
+        let again = Audio::new(&version.loaded, 0, &version.own, &audio.cells);
         assert_eq!(again.applied, audio.applied);
         assert_eq!(again.applied.first(), Normalized::new(0.25).as_ref());
     }
