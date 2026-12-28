@@ -14,7 +14,7 @@ use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::{MidiChannel, U7};
 use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
 use tutti_nodes_cut::CutFade;
-use tutti_rt_metrics::{Gauge, GaugeWriter};
+use tutti_rt_metrics::GaugeWriter;
 use tutti_sfz::{Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings, Window};
 use tutti_sfz_file::SourceNumber;
 use tutti_timeline::PlayState;
@@ -121,8 +121,6 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) level: Control<Amplitude>,
     /// The outputs and after them the sends.
     pub(crate) outputs: Box<[AudioOutput]>,
-    /// Moves when the app sets a controller.
-    pub(crate) set: Gauge<u64>,
     pub(crate) transport: Option<SyncedTransport>,
     pub(crate) sounding: Option<GaugeWriter<u32>>,
     pub(crate) counters: SfzCounters,
@@ -143,9 +141,6 @@ struct Engine<F: Float> {
     /// The level on its way to the knob's value.
     glide: Ramp<f64>,
     outputs: Box<[AudioOutput]>,
-    set: Gauge<u64>,
-    /// `set` as last read.
-    taken: u64,
     /// The place of the file new notes sound.
     current: usize,
     /// The place of the file before it, while a voice of that one sounds.
@@ -315,7 +310,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             events,
             level,
             outputs,
-            set,
             transport,
             sounding,
             counters,
@@ -325,14 +319,13 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
         let pool = Pool::new(voices, VoiceSettings { sample_rate: rate });
         let records = Room::new(pool.slots.len());
         let pool_size = pool_size(config.voices);
-        // Read before the values it tells of.
-        let taken = set.get();
         // A processor starts an instrument that has heard nothing, whatever one before it did.
         let current = places.peek(|table| {
             let current = table.current();
             let version = table.get(current)?;
-            *version.audio.try_borrow_mut().ok()? =
-                Audio::new(&version.loaded, config.seed, &version.own);
+            let mut audio = version.audio.try_borrow_mut().ok()?;
+            let fresh = Audio::new(&version.loaded, config.seed, &version.own, &audio.applied);
+            *audio = fresh;
             Some(current)
         })?;
         // `as` saturates, and a rate is positive.
@@ -342,8 +335,6 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             level,
             glide: Ramp::new(1.0).with_steps(ramp),
             outputs,
-            set,
-            taken,
             current,
             former: None,
             sides: core::array::from_fn(|_| Ramp::new(1.0).with_steps(ramp)),
@@ -398,6 +389,22 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         self.device.forget_records(current);
     }
 
+    /// Whether a file of `table` that the node plays has an own controller to take: one for each
+    /// own controller of at most two files to compare.
+    fn has_new_controller(&self, table: &PlaceTable<Version<F>>) -> bool {
+        [Some(self.current), self.former]
+            .into_iter()
+            .flatten()
+            .filter_map(|place| table.get(place))
+            .any(|version| {
+                let Ok(audio) = version.audio.try_borrow() else {
+                    return false;
+                };
+                let mut taken = version.own.iter().zip(&audio.applied);
+                taken.any(|(own, &taken)| own.read_followed().is_some_and(|value| value != taken))
+            })
+    }
+
     /// Cuts the voices of `file`, the one before the newest.
     fn cut_file(&mut self, file: &File<'_, F>, frame: u64) {
         let transport = self.transport_at(frame);
@@ -447,18 +454,18 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
         self.voices.cut(index, file, &world, tuning, window);
     }
 
-    /// Takes what the app has set of the instrument's own controllers since the last block, each
-    /// as a controller's message at `frame`.
+    /// Takes each of the instrument's own controllers whose cell has another value than the
+    /// instrument last took, as a controller's message at `frame`.
     fn take_controllers(&mut self, files: &mut Files<'_, F>, frame: u64) {
-        // Read before the values it tells of.
-        self.taken = self.set.get();
         for which in BOTH {
             let count = files.get(which).map_or(0, |file| file.own.len());
             for index in 0..count {
                 let Some(file) = files.get_mut(which) else {
                     break;
                 };
-                let value = file.own[index].cell.load();
+                let Some(value) = file.own[index].read_followed() else {
+                    continue;
+                };
                 if value == file.audio.applied[index] {
                     continue;
                 }
@@ -1158,11 +1165,12 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
         engine.paging.wake_reader();
     }
 
-    /// Another file may be waiting, an own controller set, or pages arrived, which the feeder
-    /// waits for an answer to, while the node sleeps.
+    /// Another file may be waiting, an own controller written, or pages arrived, which the
+    /// feeder waits for an answer to, while the node sleeps.
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
+        let engine = &self.engine;
         self.places.has_new_value()
-            || self.engine.set.get() != self.engine.taken
+            || self.places.peek(|table| engine.has_new_controller(table))
             || self.engine.paging.pages().has_swaps()
     }
 }

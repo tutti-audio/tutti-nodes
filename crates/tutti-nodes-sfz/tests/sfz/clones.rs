@@ -4,7 +4,6 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use tutti_nodes_sfz::SfzControls;
-use tutti_sfz_file::SourceNumber;
 use tutti_units::Normalized;
 
 use crate::support::*;
@@ -32,10 +31,8 @@ fn a_clone_changes_the_same_node() {
     assert!(rig.controls.running().generation.has_reached(set));
 
     let half = Normalized::new(0.5).expect("0 to 1");
-    clone
-        .set_controller(SourceNumber::new(200), half)
-        .expect("its own");
-    assert_eq!(rig.controls.controller(SourceNumber::new(200)), Ok(half));
+    knob(&clone, 200).store(half);
+    assert_eq!(knob(&rig.controls, 200).load(), half);
     near(rig.play(600, &[])[599], level(0.3) * 0.5);
 }
 

@@ -20,18 +20,15 @@ use tutti_nodes_control::{
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
-use tutti_rt_metrics::{
-    Gauge, GaugeWriter, SharedCounter, SharedCounterWriter, gauge, shared_counter,
-};
+use tutti_rt_metrics::{Gauge, SharedCounter, SharedCounterWriter, gauge, shared_counter};
 use tutti_rt_seqlock::Generation;
-use tutti_sfz::ControllerError;
-use tutti_sfz_file::SourceNumber;
 use tutti_ump::Group;
-use tutti_units::{Amplitude, Losses, Normalized, Samples};
+use tutti_units::{Amplitude, Losses, Samples};
 use tutti_universal_sysex::DeviceId;
 use tutti_universal_sysex::tuning::KeyTable;
 
 use crate::bus::SENDS;
+use crate::controllers::SfzControllers;
 use crate::load::LoadedSfz;
 use crate::pool::pool_size;
 use crate::processor::{MAX_LEVEL, Parts, SfzProcessor};
@@ -393,8 +390,6 @@ pub struct SfzNode<F> {
     source: PlaceSource<Version<F>>,
     config: SfzConfig,
     level: Param<Amplitude>,
-    /// Moves when the app sets a controller.
-    set: Gauge<u64>,
     transport: Option<TransportSource>,
     /// The number of voices playing; each processor writes it through its own writer.
     sounding: Gauge<u32>,
@@ -475,14 +470,15 @@ impl<F> fmt::Debug for SfzNode<F> {
 /// instrument it plays.
 ///
 /// Keep them when the node goes into the graph. Clones control the same node, so any thread but the
-/// audio thread can have one. See [`set`](Self::set) and
-/// [`set_controller`](Self::set_controller) for examples.
+/// audio thread can have one. See [`set`](Self::set) and [`SfzControllers`] for examples.
 #[derive(Controls)]
 pub struct SfzControls<F> {
     /// The volume of every output, sends among them, as a linear gain: 1 to start with.
     ///
     /// The node's control input adds to it in decibels.
     pub level: Param<Amplitude>,
+    /// The knobs the instrument's file defines for itself.
+    pub controllers: SfzControllers,
     /// What the node has counted.
     #[controls(skip)]
     pub readings: SfzReadings,
@@ -495,9 +491,9 @@ pub struct SfzControls<F> {
     /// What the controls have set on the node, shared by the clones.
     ///
     /// Only the controls lock it, and the audio thread has no use for it: the processor takes its
-    /// instrument from the places it reads, a controller's value from that value's own cell and
-    /// the count of sets from a gauge. The node's work has places of its own and never locks this,
-    /// so whoever has this lock may take the places' and never the other way round.
+    /// instrument from the places it reads and a controller's value from that controller's own
+    /// cell. The node's work has places of its own and never locks this, so whoever has this lock
+    /// may take the places' and the controllers', and never the other way round.
     #[controls(skip)]
     state: Arc<Mutex<ControlState<F>>>,
     #[controls(skip)]
@@ -506,24 +502,18 @@ pub struct SfzControls<F> {
 
 /// What an [`SfzControls`] and its clones have set on the node.
 struct ControlState<F> {
-    /// Says which versions a voice may still sound, for the controllers set on them.
+    /// Says which versions a voice may still sound, which follow their controllers' cells no
+    /// longer once a new file starts them elsewhere.
     work: ReplacerWork<Version<F>>,
-    /// What new notes sound, set last.
-    version: Arc<Version<F>>,
     /// The instrument set last.
     loaded: Arc<LoadedSfz<F>>,
-    /// What the app has set of instruments' own controllers, whatever file it set it for.
-    controller_values: Vec<(SourceNumber, Normalized)>,
-    /// The writer of the node's gauge of `controller_set_count`.
-    controller_set_gauge: GaugeWriter<u64>,
-    /// How many sets of a controller there have been.
-    controller_set_count: u64,
 }
 
 impl<F> Clone for SfzControls<F> {
     fn clone(&self) -> Self {
         Self {
             level: self.level.clone(),
+            controllers: self.controllers.clone(),
             readings: self.readings.clone(),
             loss_readers: self.loss_readers.clone(),
             config: self.config,
@@ -553,14 +543,15 @@ impl<F: Float> SfzNode<F> {
     /// See [`SfzNode`](SfzNode#examples), which plays a note through one.
     #[must_use]
     pub fn new(loaded: Arc<LoadedSfz<F>>, config: SfzConfig) -> (Self, SfzControls<F>) {
-        Self::build(loaded, config, Amplitude::UNITY, Vec::new())
+        let controllers = SfzControllers::new(&loaded, Vec::new());
+        Self::build(loaded, config, Amplitude::UNITY, controllers)
     }
 
     fn build(
         loaded: Arc<LoadedSfz<F>>,
         config: SfzConfig,
         level: Amplitude,
-        set: Vec<(SourceNumber, Normalized)>,
+        controllers: SfzControllers,
     ) -> (Self, SfzControls<F>) {
         // The processor takes the writer when it is made.
         let (_, sounding) = gauge(0_u32);
@@ -585,20 +576,16 @@ impl<F: Float> SfzNode<F> {
             transport: transport_losses,
         };
         let level = Param::new(level);
-        let version = Version::new(Arc::clone(&loaded), config.seed, &set);
-        let (source, replacer) = PlaceSource::new(Arc::clone(&version));
-        let (sets, read) = gauge(0_u64);
+        let version = Version::new(Arc::clone(&loaded), config.seed, &controllers);
+        let (source, replacer) = PlaceSource::new(version);
         let stream = VoiceReadingHandle::default();
         let state = ControlState {
             work: source.work(),
-            version,
             loaded,
-            controller_values: set,
-            controller_set_gauge: sets,
-            controller_set_count: 0,
         };
         let controls = SfzControls {
             level: level.clone(),
+            controllers,
             readings: readings.clone(),
             loss_readers,
             config,
@@ -610,7 +597,6 @@ impl<F: Float> SfzNode<F> {
             source,
             config,
             level,
-            set: read,
             transport: None,
             sounding: readings.sounding,
             counters,
@@ -688,8 +674,8 @@ impl<F: Float> SfzControls<F> {
     ///
     /// The channels keep what messages have told them; a controller no message has set takes the
     /// new file's value. Keys that are down are not the new file's, and its switches, counters and
-    /// timers start afresh. What you have set of an instrument's own controllers holds for every
-    /// file that has the number.
+    /// timers start afresh. An instrument's own controller takes the new file's start unless you
+    /// have moved it ([`SfzControllers`]).
     ///
     /// # Examples
     ///
@@ -743,13 +729,11 @@ impl<F: Float> SfzControls<F> {
     pub fn set(&self, loaded: Arc<LoadedSfz<F>>) -> Generation {
         // One lock over the whole of it, so that the node and `loaded` agree on the last.
         let mut state = self.state.lock();
-        let version = Version::new(
-            Arc::clone(&loaded),
-            self.config.seed,
-            &state.controller_values,
-        );
+        // The knobs first: the new version is made with their cells.
+        self.controllers
+            .take_file(&loaded, &state.work.values_in_use());
+        let version = Version::new(Arc::clone(&loaded), self.config.seed, &self.controllers);
         state.loaded = loaded;
-        state.version = Arc::clone(&version);
         self.replacer.set(version)
     }
 
@@ -791,9 +775,10 @@ impl<F: Float> SfzControls<F> {
     /// at a time, so a second `prepare` of the same node fails while the first one's lives.
     ///
     /// It copies the instrument set last, the config, the level and the instrument's own
-    /// controllers. It has heard no message, and a later call on either set of controls does not reach the
-    /// other. Give it the transport with [`with_transport`](SfzNode::with_transport); it has
-    /// background work of its own.
+    /// controllers, each with whether you have moved it, in cells of its own. It has heard no
+    /// message, and a later call on either set of controls does not reach the other. Give it the
+    /// transport with [`with_transport`](SfzNode::with_transport); it has background work of its
+    /// own.
     ///
     /// # Examples
     ///
@@ -829,106 +814,12 @@ impl<F: Float> SfzControls<F> {
     /// ```
     #[must_use]
     pub fn fork(&self) -> (SfzNode<F>, Self) {
-        let (loaded, values) = {
+        let (loaded, knobs) = {
             let state = self.state.lock();
-            (Arc::clone(&state.loaded), state.controller_values.clone())
+            (Arc::clone(&state.loaded), self.controllers.unshared())
         };
-        SfzNode::build(loaded, self.config, self.level.load(), values)
-    }
-
-    /// Sets one of the instrument's own controllers.
-    ///
-    /// These are controllers above 137 that the file names
-    /// ([`Bank::instrument_controllers`](tutti_sfz::Bank::instrument_controllers)); no MIDI message
-    /// carries them. A host that automates such a controller by MIDI is not covered.
-    ///
-    /// The node takes the value at the start of its next block, before the block's events, as a
-    /// controller's message. So it can start `on_loccN` regions and stop `stop_loccN` ones (those
-    /// of a file before are only stopped). Of several sets within a block the last is taken. A
-    /// value set before the node is in a graph starts nothing. It stays set over a reset.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ControllerError::Unknown`] where the instrument set last has no such controller of
-    /// its own.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use tutti_nodes_sfz::{ControllerError, SfzConfig, SfzNode};
-    /// use tutti_sfz_file::SourceNumber;
-    /// use tutti_units::Normalized;
-    /// # use tutti_sfz::SampleSource;
-    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
-    /// # /// Where the recordings are: here nowhere, since `*sine` is a tone made by the crate.
-    /// # struct NoFiles;
-    /// # impl SampleSource for NoFiles {
-    /// #     type Reader<'a> = std::io::Empty;
-    /// #     type Error = std::io::Error;
-    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
-    /// #         Err(std::io::ErrorKind::NotFound.into())
-    /// #     }
-    /// # }
-    /// # fn load(text: &str) -> Result<std::sync::Arc<tutti_nodes_sfz::LoadedSfz<f32>>, Box<dyn std::error::Error>> {
-    /// #     let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())?;
-    /// #     Ok(tutti_nodes_sfz::LoadSfz::new(sfz, NoFiles).run()?)
-    /// # }
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///
-    /// // Controller 200 is the file's own: it turns the volume up to 6 dB.
-    /// let text = "<region> sample=*sine volume_oncc200=6";
-    /// let (_node, controls) = SfzNode::new(load(text)?, SfzConfig::default());
-    /// let (own, midi) = (SourceNumber::new(200), SourceNumber::new(7));
-    /// let half = Normalized::new(0.5).unwrap();
-    ///
-    /// controls.set_controller(own, half)?;
-    /// assert_eq!(controls.controller(own), Ok(half));
-    /// // CC 7 is MIDI's, not the file's own.
-    /// assert_eq!(controls.set_controller(midi, half), Err(ControllerError::Unknown(midi)));
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn set_controller(
-        &self,
-        number: SourceNumber,
-        value: Normalized,
-    ) -> Result<(), ControllerError> {
-        let mut state = self.state.lock();
-        if state.version.cell(number).is_none() {
-            return Err(ControllerError::Unknown(number));
-        }
-        // Every instrument a voice may still sound, and the one that waits.
-        for version in state.work.values_in_use() {
-            if let Some(cell) = version.cell(number) {
-                cell.store(value);
-            }
-        }
-        match state
-            .controller_values
-            .iter_mut()
-            .find(|(set, _)| *set == number)
-        {
-            Some((_, set)) => *set = value,
-            None => state.controller_values.push((number, value)),
-        }
-        state.controller_set_count += 1;
-        let count = state.controller_set_count;
-        state.controller_set_gauge.set(count);
-        Ok(())
-    }
-
-    /// Returns the value of one of the instrument's own controllers: what was last set, else what
-    /// the file sets.
-    ///
-    /// See [`set_controller`](Self::set_controller) for an example.
-    ///
-    /// # Errors
-    ///
-    /// As [`set_controller`](Self::set_controller).
-    pub fn controller(&self, number: SourceNumber) -> Result<Normalized, ControllerError> {
-        let state = self.state.lock();
-        let cell = state.version.cell(number);
-        Ok(cell.ok_or(ControllerError::Unknown(number))?.load())
+        let controllers = SfzControllers::new(&loaded, knobs);
+        SfzNode::build(loaded, self.config, self.level.load(), controllers)
     }
 
     /// Returns what the node has been short of or has left out, since it was made.
@@ -1032,7 +923,6 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
             events,
             level,
             outputs,
-            set: self.set.clone(),
             transport,
             sounding: self.sounding.reopen(),
             counters: self.counters.clone(),

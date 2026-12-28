@@ -192,8 +192,10 @@ compile_error!(
 
 mod bus;
 mod channel;
+mod controllers;
 mod device;
 mod effects;
+mod follow;
 mod load;
 mod node;
 mod pool;
@@ -203,6 +205,7 @@ mod source;
 mod stream;
 mod version;
 
+pub use controllers::SfzControllers;
 pub use effects::{EffectBus, EffectPlan};
 pub use load::{LoadError, LoadSfz, LoadedSfz};
 pub use node::{Outputs, SfzConfig, SfzControls, SfzLosses, SfzNode, SfzReadings};
@@ -233,7 +236,6 @@ pub use tutti_rt_metrics;
 pub use tutti_rt_seqlock;
 /// Where an SFZ instrument's recordings come from, and why loading them fails, re-exported.
 pub use tutti_sfz;
-pub use tutti_sfz::ControllerError;
 pub use tutti_sfz::{Lead, LeadError, OpenSampleError, SampleFileError, StreamSettings};
 /// The parsed text of an SFZ instrument, re-exported.
 pub use tutti_sfz_file;

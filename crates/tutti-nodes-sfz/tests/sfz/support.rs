@@ -15,14 +15,15 @@ use tutti_graph_node::{
 };
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzControls, SfzNode};
+use tutti_param::Param;
 use tutti_sfz::SampleSource;
-use tutti_sfz_file::{Limits, NoIncludes, Text};
+use tutti_sfz_file::{Limits, NoIncludes, SourceNumber, Text};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{MidiChannel, U7};
 use tutti_ump::midi1::{channel_voice, system};
 use tutti_ump::midi2::{Attribute, ChannelVoice, Velocity};
 use tutti_ump::{Address, Group, Message, Ump, sysex7};
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, Normalized, Samples};
 
 pub(crate) const RATE: u32 = 48_000;
 
@@ -101,6 +102,16 @@ pub(crate) fn config(voices: usize) -> SfzConfig {
         voices: NonZeroUsize::new(voices).expect("some voices"),
         ..SfzConfig::default()
     }
+}
+
+/// The cell of the instrument's own controller `number`.
+#[track_caller]
+pub(crate) fn knob(controls: &SfzControls<f64>, number: u16) -> Param<Normalized> {
+    let number = SourceNumber::new(number);
+    controls
+        .controllers
+        .find_by_number(number)
+        .expect("a controller of the file")
 }
 
 /// A node, its controls and the frame it has rendered to.

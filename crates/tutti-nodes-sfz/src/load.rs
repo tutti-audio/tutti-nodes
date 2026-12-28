@@ -2,6 +2,7 @@
 
 use core::fmt;
 use core::ops::ControlFlow;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use tutti_sfz::{
     BandLimitError, Bank, BankError, BankLoader, OpenError, SampleDir, SampleSource, SincTables,
 };
 use tutti_sfz_file::RegionIndex;
-use tutti_sfz_file::Sfz;
+use tutti_sfz_file::{Sfz, SourceNumber};
 
 use crate::effects::EffectPlan;
 
@@ -66,6 +67,8 @@ struct Parsed {
     effects: EffectPlan,
     /// Each region's number, at its place.
     regions: Box<[RegionIndex]>,
+    /// The names the file gives controllers (`label_ccN`).
+    labels: BTreeMap<u32, String>,
 }
 
 impl<F, S: SampleSource> fmt::Debug for LoadSfz<F, S> {
@@ -221,6 +224,9 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                     bank,
                     effects: EffectPlan::from_sfz(&sfz),
                     regions: sfz.indexed_regions().map(|(index, _)| index).collect(),
+                    labels: (sfz.metadata().controllers.iter())
+                        .map(|(&number, label)| (number, label.to_string_lossy().into_owned()))
+                        .collect(),
                 });
             }
             return Ok(ControlFlow::Continue(()));
@@ -233,6 +239,7 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
                     sinc,
                     effects: parsed.effects,
                     regions: parsed.regions,
+                    labels: parsed.labels,
                 })
             });
         }
@@ -268,6 +275,7 @@ pub struct LoadedSfz<F> {
     effects: EffectPlan,
     /// Each region's number, at its place.
     pub(crate) regions: Box<[RegionIndex]>,
+    labels: BTreeMap<u32, String>,
 }
 
 impl<F> LoadedSfz<F> {
@@ -277,6 +285,13 @@ impl<F> LoadedSfz<F> {
     /// outputs it uses ([`Bank::outputs`]).
     pub fn bank(&self) -> &Bank {
         &self.bank
+    }
+
+    /// The name the file gives the controller `number` (`label_ccN`), if it gives one.
+    pub(crate) fn label(&self, number: SourceNumber) -> Option<&str> {
+        self.labels
+            .get(&u32::from(number.get()))
+            .map(String::as_str)
     }
 
     /// Returns the effects the file asks for after the node, and their routing.

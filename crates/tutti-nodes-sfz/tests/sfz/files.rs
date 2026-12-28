@@ -7,13 +7,11 @@ use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzNode};
-use tutti_sfz_file::{Limits, NoIncludes, SourceNumber};
+use tutti_sfz_file::{Limits, NoIncludes};
 use tutti_ump::Ump;
 use tutti_units::{Amplitude, Frame, Normalized};
 
 use crate::support::*;
-
-const CC200: SourceNumber = SourceNumber::new(200);
 
 /// A constant of `tenths` on `key`, with more opcodes.
 fn tone(tenths: u8, key: u8, more: &str) -> String {
@@ -262,20 +260,19 @@ fn own_controllers_go_to_the_new_file() {
     // Not set by the app: each file has its own.
     after(&mut rig, &[on(0, 60)]);
     load(&mut rig, &file("0.25", 3, 62));
-    assert_eq!(rig.controls.controller(CC200), Ok(value(0.25)));
+    assert_eq!(knob(&rig.controls, 200).load(), value(0.25));
     near(
         after(&mut rig, &[on(0, 62)]),
         level(0.5) + level(0.3) * 0.25,
     );
-    // Set: it reaches the voices of both.
-    rig.controls
-        .set_controller(CC200, value(0.5))
-        .expect("its own");
-    near(rig.play(600, &[])[599], level(0.5) * 0.5 + level(0.3) * 0.5);
+    // Set: it reaches the new file's voice. The file before had it move to a new start, and
+    // follows it no longer.
+    knob(&rig.controls, 200).store(value(0.5));
+    near(rig.play(600, &[])[599], level(0.5) + level(0.3) * 0.5);
     // And the next file starts at it.
     rig.play(300, &[control(0, 120, 0)]);
     load(&mut rig, &file("1", 2, 64));
-    assert_eq!(rig.controls.controller(CC200), Ok(value(0.5)));
+    assert_eq!(knob(&rig.controls, 200).load(), value(0.5));
     near(after(&mut rig, &[on(0, 64)]), level(0.2) * 0.5);
 }
 
@@ -308,14 +305,12 @@ fn a_fork_has_the_file_the_level_and_the_set_controllers() {
     let mut rig = rig(&tone(5, 60, ""));
     after(&mut rig, &[on(0, 60)]);
     let second = load(&mut rig, &text);
-    rig.controls
-        .set_controller(CC200, value(0.5))
-        .expect("its own");
+    knob(&rig.controls, 200).store(value(0.5));
     rig.controls.level.store(Amplitude::clamped(0.5));
 
     let (node, controls) = rig.controls.fork();
     assert!(Arc::ptr_eq(&controls.loaded(), &second));
-    assert_eq!(controls.controller(CC200), Ok(value(0.5)));
+    assert_eq!(knob(&controls, 200).load(), value(0.5));
     let mut fork = Rig::from_node(node, controls);
     // It has heard no message.
     near(after(&mut fork, &[]), 0.0);
@@ -323,10 +318,8 @@ fn a_fork_has_the_file_the_level_and_the_set_controllers() {
 
     // The two are apart from here on.
     fork.controls.level.store(Amplitude::UNITY);
-    fork.controls
-        .set_controller(CC200, value(1.0))
-        .expect("its own");
-    assert_eq!(rig.controls.controller(CC200), Ok(value(0.5)));
+    knob(&fork.controls, 200).store(value(1.0));
+    assert_eq!(knob(&rig.controls, 200).load(), value(0.5));
     assert_eq!(rig.controls.level.load(), Amplitude::clamped(0.5));
 }
 
