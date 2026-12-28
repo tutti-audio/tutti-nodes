@@ -2294,18 +2294,14 @@ dependencies = [
 [[package]]
 name = "tutti-midi-effects"
 version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=b02851c233b3d80a5d9da0aac6e912ce093c8944#b02851c233b3d80a5d9da0aac6e912ce093c8944"
 dependencies = [
- "assert_no_alloc",
- "criterion",
  "serde",
- "serde_json",
  "tutti-general-midi",
  "tutti-midi-file",
  "tutti-midi-receiver",
  "tutti-midi-set",
  "tutti-midi1",
- "tutti-music",
- "tutti-tempo",
  "tutti-timeline",
  "tutti-ump",
  "tutti-units",

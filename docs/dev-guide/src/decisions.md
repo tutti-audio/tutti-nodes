@@ -50,7 +50,7 @@ session keeps the controls of every node, and asks that of them (*owner*).
 ### One flat directory of crates (*owner*)
 
 Every crate is a directory of `crates/` named after it, and every node family is `tutti-nodes-<what>`. A crate with no
-node and nothing of the graph is named for what it does (`tutti-midi-effects`, `tutti-voice-allocation`). The MIDI
+node and nothing of the graph is named for what it does (`tutti-voice-allocation`). The MIDI
 nodes are in this repository, not in one of their own (*owner*).
 
 `Envelope` is a modulation source, in `tutti-nodes-modulation` beside the LFO, the follower, the automation and the
@@ -357,12 +357,13 @@ for "none".
 
 ## MIDI
 
-### Two crates without the graph (*owner*)
+### Voices and effects without the graph (*owner*)
 
 Voice allocation (stealing, layers, a patch's exclusive sets, the return to a key that is down) is
-`tutti-voice-allocation`, and the MIDI effect algorithms are `tutti-midi-effects`. Both depend on nothing of the
-graph, and the nodes over them are thin wrappers, as the audio nodes are over tutti-dsp. The note and channel rules
-themselves are the receivers' of tutti-midi-spec.
+`tutti-voice-allocation`, and the MIDI effect algorithms are `tutti-midi-effects`, a repository of its own: it
+needs only tutti-units, tutti-timeline and tutti-midi-spec. Both depend on nothing of the graph, and the nodes
+over them are thin wrappers, as the audio nodes are over tutti-dsp. The note and channel rules themselves are the
+receivers' of tutti-midi-spec.
 
 ### NoteToCv
 

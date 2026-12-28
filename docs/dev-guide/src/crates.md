@@ -22,9 +22,10 @@ the runner's latency. Nothing a runner computes, such as a coefficient, a tail o
   fade is no control, and `tutti-voice-allocation`, which picks the voice, renders no audio.
 - `tutti-nodes-stream` is recorded audio read by position, which the players share.
 
-**Pure crates**, `tutti-midi-effects` and `tutti-voice-allocation`, contain algorithms and nothing of the graph,
-which CI checks. They are `no_std`, so an instrument outside the graph takes them as they are.
-`tutti-midi-effects` is to the MIDI effect nodes what tutti-dsp is to the audio nodes.
+**A pure crate**, `tutti-voice-allocation`, contains algorithms and nothing of the graph, which CI checks. It is
+`no_std`, so an instrument outside the graph takes it as it is.
+[tutti-midi-effects](https://github.com/tutti-audio/tutti-midi-effects), a repository of its own, is to the MIDI
+effect nodes what tutti-dsp is to the audio nodes.
 
 **Test crates** are in `testing/` and are never published: `tutti-nodes-contract` (the checks every node
 passes), `tutti-nodes-bench` (benchmarks) and `tutti-nodes-test-plugin` (the plugin that the tests of the

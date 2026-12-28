@@ -2,17 +2,24 @@
 # Checks that every test the reference names exists, and that no two rules have one number.
 #
 # A test is named as a backticked snake_case name in a `*Test` paragraph of a chapter of the
-# reference. Each name must be the name of a `fn` under `crates/` or `testing/`; the script lists
-# every name that is not, and fails.
+# reference. Each name must be the name of a `fn` under `crates/` or `testing/`, or in the sources
+# of `tutti-midi-effects` at the revision this repository takes; the script lists every name that
+# is not, and fails.
 #
 # A rule's number is its anchor, `<a id="m12"></a>`: each may stand once in the reference.
 #
-# An optional argument names another directory to search in place of those two, for a tree that
+# An optional argument names another directory to search in place of those, for a tree that
 # has tests this one lacks.
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-searched=${1:-"$root/crates $root/testing"}
+searched=${1:-}
+if [ -z "$searched" ]; then
+  effects=$(cd "$root" && cargo metadata --format-version 1 --locked |
+    grep -o '"manifest_path":"[^"]*/tutti-midi-effects-[^"]*/Cargo.toml"' | cut -d'"' -f4)
+  [ -n "$effects" ] || { echo "the sources of tutti-midi-effects are not found"; exit 1; }
+  searched="$root/crates $root/testing ${effects%/Cargo.toml}"
+fi
 book="$root/docs/reference/src"
 missing=0
 checked=0

@@ -30,7 +30,7 @@ None stops a node from working. Each is a change to the crate named. Take an ent
   programs has one) sends its chase, and the notes from the new position, some calls after the jump, and the
   tuning programs that nothing has selected some calls after those. The settings of a chase that are no tuning
   program are paced by the same steps: a walk over some 1 850 packets took 0.75 ms in all, and the longest call of
-  a player some 0.6 ms (`cargo bench -p tutti-midi-effects --bench chase`).
+  a player some 0.6 ms (`cargo bench --bench chase` in its repository).
 - **`MtcOut` does not send on the time code of a followed source.** A transport that follows an external source
   has the song's tempo map at another speed, so the seconds of its positions are not the song's seconds, by a
   factor and not only by the follower's trim, and the time code of a position is made of those seconds. An app
