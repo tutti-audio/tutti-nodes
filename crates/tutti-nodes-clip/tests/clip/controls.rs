@@ -837,15 +837,15 @@ fn a_source_that_reads_short_has_ended_early() {
         app.add(clip);
         app.run(4);
         let fault = controls.fault().expect("a fault");
-        let ended = |error: &WorkError| {
+        let is_ended_early = |error: &WorkError| {
             matches!(
                 error.get_ref().downcast_ref(),
                 Some(ClipSourceError::EndedEarly { frame }) if frame.get() < 100_000
             )
         };
-        assert!(ended(&fault), "{rate:?}: {fault}");
+        assert!(is_ended_early(&fault), "{rate:?}: {fault}");
         assert!(
-            app.reported.first().is_some_and(ended),
+            app.reported.first().is_some_and(is_ended_early),
             "{rate:?}: {:?}",
             app.reports
         );
@@ -858,11 +858,14 @@ fn a_source_that_reads_short_has_ended_early() {
 /// agree.
 #[track_caller]
 fn source_error(app: &App, controls: &ClipControls) -> ClipSourceError {
-    let of = |error: &WorkError| error.get_ref().downcast_ref::<ClipSourceError>().cloned();
+    let clip_error = |error: &WorkError| error.get_ref().downcast_ref::<ClipSourceError>().cloned();
     let fault = controls.fault().expect("a fault");
-    let held = of(&fault).unwrap_or_else(|| panic!("not the clip's: {fault}"));
-    assert_eq!(app.reported.last().and_then(of), Some(held.clone()));
-    held
+    let error_of_fault = clip_error(&fault).unwrap_or_else(|| panic!("not the clip's: {fault}"));
+    assert_eq!(
+        app.reported.last().and_then(clip_error),
+        Some(error_of_fault.clone())
+    );
+    error_of_fault
 }
 
 /// A source that panics as it reads faults its clip with the panic's message.
