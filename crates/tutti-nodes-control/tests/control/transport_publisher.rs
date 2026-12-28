@@ -190,6 +190,10 @@ fn play(at: At) -> Command {
     Command::Play { at }
 }
 
+/// How long after the frames reachable at a commit its graph may render its first frame: the block
+/// it is taken in may be the old graph's, and so may the one before that.
+const TAKEN_LATE: u64 = 2 * BLOCK;
+
 /// Play waits, then a change of the graph moves what every node computes further ahead: without
 /// the move, a node of the new graph has passed the play's frame and starts late.
 #[test]
@@ -199,7 +203,7 @@ fn a_longer_latency_moves_the_commands_that_wait() {
     rig.transport.command(play(At::NextBlock), at).unwrap();
     change_latency(&mut rig.transport, 600, BLOCK);
     assert_eq!(rig.transport.latency(), Samples::new(600));
-    let start = BLOCK + 600;
+    let start = BLOCK + TAKEN_LATE + 600;
     assert_eq!(rig.transport.deadline(), Some(Frame::new(start)));
     assert_eq!(
         rig.block(BLOCK, [BLOCK, start - 1, start]),
@@ -208,7 +212,25 @@ fn a_longer_latency_moves_the_commands_that_wait() {
     assert_eq!(rig.losses.get(), Losses::ZERO);
 }
 
-/// Until a block of the new graph is rendered, the old one is as far ahead as it was.
+/// A command given while the graph with the longer latency may not be rendering yet takes effect
+/// once it is.
+#[test]
+fn a_command_given_right_after_a_longer_latency_waits_for_the_new_graph() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 600, BLOCK);
+    let now = Frame::new(BLOCK);
+    transport.command(play(At::NextBlock), now).unwrap();
+    let start = BLOCK + TAKEN_LATE + 600;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+    let update = transport.update(now, |_, earliest| earliest);
+    assert_eq!(update, Frame::new(start));
+    // Once it is rendering, only the latency is added.
+    let later = transport.update(Frame::new(10 * BLOCK), |_, earliest| earliest);
+    assert_eq!(later, Frame::new(10 * BLOCK + 600));
+}
+
+/// Until a block of the new graph is sure to have been rendered, the old one may be as far ahead as
+/// it was.
 #[test]
 fn a_shorter_latency_counts_once_a_block_of_the_new_graph_is_rendered() {
     let mut transport = TransportPublisher::new(stopped());
@@ -226,14 +248,20 @@ fn a_shorter_latency_counts_once_a_block_of_the_new_graph_is_rendered() {
         .command(play(At::NextBlock), Frame::new(BLOCK))
         .unwrap();
     assert_eq!(transport.deadline(), Some(Frame::new(BLOCK + 600)));
-    transport.advance(Frame::new(2 * BLOCK));
+    transport.advance(Frame::new(BLOCK + TAKEN_LATE));
+    assert_eq!(
+        transport.latency(),
+        Samples::new(600),
+        "the blocks rendered may all be the old graph's"
+    );
+    transport.advance(Frame::new(2 * BLOCK + TAKEN_LATE));
     assert_eq!(transport.latency(), Samples::ZERO);
 }
 
 /// Each way of saying that a later frame is reached ends the old latency.
 #[test]
 fn any_call_with_a_later_frame_ends_the_old_latency() {
-    let later = Frame::new(2 * BLOCK);
+    let later = Frame::new(2 * BLOCK + TAKEN_LATE);
     let calls: [fn(&mut TransportPublisher, Frame); 4] = [
         |transport, frame| transport.advance(frame),
         |transport, frame| {
@@ -274,7 +302,7 @@ fn of_two_changes_the_last_one_counts_in_the_end() {
     change_latency(&mut transport, 100, BLOCK);
     change_latency(&mut transport, 300, BLOCK);
     assert_eq!(transport.latency(), Samples::new(600));
-    transport.advance(Frame::new(2 * BLOCK));
+    transport.advance(Frame::new(2 * BLOCK + TAKEN_LATE));
     assert_eq!(transport.latency(), Samples::new(300));
 }
 
@@ -423,7 +451,7 @@ fn blocks_rendered_during_a_commit_do_not_cut_the_start_of_a_song() {
     let reachable = || Frame::new(rendered.get());
     let committed = transport.change_latency(Samples::new(4_800), reachable, commit);
     committed.unwrap();
-    let start = 3 * BLOCK + 4_800;
+    let start = 3 * BLOCK + TAKEN_LATE + 4_800;
     assert!(!plays_on(&transport, start - 1));
     assert!(plays_on(&transport, start));
     assert_eq!(transport.deadline(), Some(Frame::new(start)));
@@ -478,8 +506,9 @@ fn a_latency_raised_after_a_lower_one_moves_the_commands_that_wait() {
     transport.command(play(at), Frame::ZERO).unwrap();
     // 8000 frames are rendered with no call, and the leading node has computed to 8512.
     change_latency(&mut transport, 4_800, 8_000);
-    assert!(!plays_on(&transport, 12_799));
-    assert!(plays_on(&transport, 12_800));
+    let start = 12_800 + TAKEN_LATE;
+    assert!(!plays_on(&transport, start - 1));
+    assert!(plays_on(&transport, start));
 }
 
 #[test]
@@ -688,10 +717,11 @@ fn a_command_on_the_next_frame_is_not_ended_and_still_moves() {
     transport.advance(now);
     assert!(transport.finished().is_empty());
     change_latency(&mut transport, 600, 272);
-    assert!(!plays_on(&transport, 871));
-    assert!(plays_on(&transport, 872));
-    transport.advance(Frame::new(873));
-    let frame = Frame::new(872);
+    let start = 872 + TAKEN_LATE;
+    assert!(!plays_on(&transport, start - 1));
+    assert!(plays_on(&transport, start));
+    transport.advance(Frame::new(start + 1));
+    let frame = Frame::new(start);
     assert_eq!(
         transport.finished()[0].result,
         CommandResult::Applied { frame }

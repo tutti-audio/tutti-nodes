@@ -1,6 +1,7 @@
 //! Random runs of a publisher with a graph in small: blocks rendered at random moments, also
-//! while a change is committed, nodes that compute as far ahead as their latency, commands, and
-//! latencies that grow and shrink.
+//! while a change is committed, nodes that compute as far ahead as their latency, commands,
+//! latencies that grow and shrink, and graphs that remove a node with a last call, which the
+//! renderer spends a block of the old graph on.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,8 +44,11 @@ struct Graph {
     nodes: [Node; 3],
     /// The latency of the plan the renderer has.
     latency: u64,
-    /// The latency of a plan committed and not yet taken.
-    sent: Option<u64>,
+    /// The latency of a plan committed and not yet taken, and whether it removes a node with a
+    /// last call.
+    sent: Option<(u64, bool)>,
+    /// The latency of a plan taken whose first block was the old plan's last.
+    adopted: Option<u64>,
     /// What was computed for each frame.
     computed: BTreeMap<u64, (bool, Beat)>,
     /// The frames some node ever computed as playing.
@@ -64,16 +68,28 @@ impl Graph {
             nodes: [node(0), node(1), node(2)],
             latency: 0,
             sent: None,
+            adopted: None,
             computed: BTreeMap::new(),
             played: BTreeSet::new(),
             log: Vec::new(),
         }
     }
 
-    /// As the renderer, which takes the plan committed last as it begins a block.
+    /// As the renderer, which takes the plan committed last as it begins a block. A plan that
+    /// removes a node with a last call is taken in a block that the old one renders, and renders
+    /// the next block before another is taken.
     fn take(&mut self) {
-        let Some(latency) = self.sent.take() else {
-            return;
+        let latency = if let Some(latency) = self.adopted.take() {
+            latency
+        } else {
+            match self.sent.take() {
+                Some((latency, false)) => latency,
+                Some((latency, true)) => {
+                    self.adopted = Some(latency);
+                    return;
+                }
+                None => return,
+            }
         };
         if latency > self.latency {
             self.forgive_computed_starts();
@@ -194,8 +210,10 @@ fn run(seed: u64) {
                 }
                 let (before, after) = (random.below(4), random.below(4));
                 let fails = random.below(8) == 0;
+                let removes_a_last_call = random.below(3) == 0;
                 graph.borrow_mut().log.push(format!(
-                    "{rendered}: latency {latency}, {before}+{after} blocks, fails {fails}"
+                    "{rendered}: latency {latency}, {before}+{after} blocks, fails {fails}, \
+                     last call {removes_a_last_call}"
                 ));
                 let commit = || {
                     for _ in 0..before {
@@ -204,7 +222,7 @@ fn run(seed: u64) {
                     if fails {
                         return Err(());
                     }
-                    graph.borrow_mut().sent = Some(latency);
+                    graph.borrow_mut().sent = Some((latency, removes_a_last_call));
                     for _ in 0..after {
                         graph.borrow_mut().render(&source, seed);
                     }

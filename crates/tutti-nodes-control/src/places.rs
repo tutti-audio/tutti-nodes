@@ -238,8 +238,8 @@ impl<T: Send + Sync + 'static> ReplacerShared<T> {
         });
     }
 
-    /// Returns whether [`publish_changed_table`](Self::publish_changed_table) would change something, or values wait to be
-    /// dropped.
+    /// Returns whether [`publish_changed_table`](Self::publish_changed_table) would change
+    /// something, or values wait to be dropped.
     fn has_work(&self, state: &ReplacerState<T>) -> bool {
         if !state.values_to_drop.is_empty() {
             return true;

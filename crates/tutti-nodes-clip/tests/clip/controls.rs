@@ -841,8 +841,9 @@ fn a_seek_held_back_during_a_commit_is_read_and_heard_whole() {
     );
     committed.unwrap();
     assert!(!controls.is_ready(), "given back, not read");
-    let seek_at = now.get() as usize + latency;
-    app.run(6);
+    // The new graph may render its first frame two blocks after `now`.
+    let seek_at = now.get() as usize + 2 * BLOCK + latency;
+    app.run(8);
     assert!(controls.is_ready());
     // Past the fade, the song from the place sought, on the frames the seek took.
     let from = seek_at + 64;
