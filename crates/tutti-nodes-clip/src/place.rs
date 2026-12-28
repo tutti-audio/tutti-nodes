@@ -26,6 +26,10 @@ const SAME_POSITION_COUNTS: u128 = (COUNTS_PER_FRAME / 1000.0) as u128;
 /// A position this close to a whole frame, in frames, is that frame.
 const WHOLE_FRAME_TOLERANCE: f64 = 1.0 / 65_536.0;
 
+/// The source frame farthest from 0 that a clip is placed at: whatever a config says, a position
+/// counted from it, in whole frames or in parts of one, stays within its integer.
+const FARTHEST_SOURCE_FRAME: f64 = (1_u64 << 62) as f64;
+
 /// Factors closer than this are one: what rounding moves.
 const GAIN_TOLERANCE: f64 = 1e-6;
 
@@ -389,7 +393,7 @@ fn states_on_clock<F: Float, A>(
         if after < opens || after >= closes {
             continue;
         }
-        let elapsed = (after - opens) as f64 * seconds_per_frame;
+        let elapsed = after.saturating_sub(opens) as f64 * seconds_per_frame;
         let (segment, source, slope, per_frame) = match &clip.map {
             None => (
                 0,
@@ -437,6 +441,8 @@ fn states_on_clock<F: Float, A>(
             .envelope
             .factor_at(state.frames_since_start, state.frames_until_end);
         state.segment = segment as u32;
+        // Far out is past every sound, and here it leaves room to count from.
+        let at = at.clamp(-FARTHEST_SOURCE_FRAME, FARTHEST_SOURCE_FRAME);
         state.position = (at * COUNTS_PER_FRAME).round() as i128;
         state.step = source_frames_per_output_frame(slope, per_frame, rate) * COUNTS_PER_FRAME;
         state.sounds =
@@ -497,7 +503,7 @@ pub(crate) fn next_path_break<F: Float, A>(
     let closes = clip
         .length
         .map(|length| frame_of(view.seconds_at(clip.start + length)));
-    let elapsed = (after - opens) as f64 * seconds_per_frame;
+    let elapsed = after.saturating_sub(opens) as f64 * seconds_per_frame;
     // The first segment to start after `at`: rounding can leave the segment in force on the
     // frame its successor starts, one behind.
     let turns = match &clip.map {
@@ -508,7 +514,9 @@ pub(crate) fn next_path_break<F: Float, A>(
                 .iter()
                 .skip(index + 1)
                 .map(|next| {
-                    opens + (next.start.get() * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64
+                    opens.saturating_add(
+                        (next.start.get() * rate - FRAME_BOUNDARY_TOLERANCE).ceil() as i64,
+                    )
                 })
                 .find(|frame| *frame > after)
         }
