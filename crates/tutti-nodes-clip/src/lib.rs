@@ -166,7 +166,7 @@ mod work;
 
 pub use config::{ClipConfig, ClipFloat, ClipPitch, ClipSound};
 pub use controls::{ClipControls, ClipLosses};
-pub use error::ClipError;
+pub use error::{ClipError, ClipSourceError};
 pub use gain_envelope::ClipFade;
 pub use node::Clip;
 pub use player::{Player, PlayerHandle, PlayerValue};

@@ -1,9 +1,9 @@
 //! [`ClipError`].
 
-use tutti_buffers::ChannelCount;
+use tutti_buffers::{ChannelCount, SignalSpec};
 use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
 use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
-use tutti_units::{BeatDuration, SampleRate, SampleSpan, Samples, Seconds};
+use tutti_units::{BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
 
 /// Why a clip was refused, by [`Clip::new`](crate::Clip::new),
 /// [`ClipControls::set`](crate::ClipControls::set) or `prepare`. A refused config changes
@@ -160,4 +160,53 @@ pub enum ClipError {
     /// `prepare` was called while the processor of an earlier `prepare` is alive.
     #[error("a clip has one processor at a time, and one is still alive")]
     InUse,
+}
+
+/// Why a streamed clip's source cannot be read, where the clip is what says so. A source's own
+/// error, from opening, seeking or reading it, stays the source's type.
+///
+/// It is the error inside the [`WorkError`](tutti_graph_node::WorkError) that
+/// [`ClipControls::fault`](crate::ClipControls::fault) returns and that the graph's work queue
+/// reports.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_clip::ClipSourceError;
+/// use tutti_nodes_clip::tutti_graph_node::WorkError;
+///
+/// /// What to tell the user of a failed clip.
+/// fn advice(fault: &WorkError) -> String {
+///     match fault.get_ref().downcast_ref::<ClipSourceError>() {
+///         Some(ClipSourceError::Changed { .. }) => "the file changed: load it again".into(),
+///         Some(ClipSourceError::EndedEarly { .. }) => "the file is cut short".into(),
+///         _ => format!("cannot play: {fault}"),
+///     }
+/// }
+///
+/// let fault = WorkError::new(ClipSourceError::Panicked("a decoder's bug".into()));
+/// assert_eq!(advice(&fault), "cannot play: the source panicked: a decoder's bug");
+/// ```
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClipSourceError {
+    /// A source opened again has other channels, another rate or another length than the one the
+    /// sound was made with.
+    #[error("the source has {frames:?} frames of {spec:?}, not the ones it was opened with")]
+    Changed {
+        /// The channels and rate of the source opened again. It is boxed because a channel map
+        /// is large.
+        spec: Box<SignalSpec>,
+        /// Its length.
+        frames: Samples,
+    },
+    /// The source panicked, with this message.
+    #[error("the source panicked: {0}")]
+    Panicked(String),
+    /// The source gave fewer frames than the length it states.
+    #[error("the source ended at frame {}, before the length it states", .frame.get())]
+    EndedEarly {
+        /// The first frame it did not give.
+        frame: Frame,
+    },
 }

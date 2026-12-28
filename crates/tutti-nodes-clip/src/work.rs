@@ -1,6 +1,7 @@
 //! The reading of a streamed clip: the node's work, which a graph runs away from the audio thread.
 //! In an offline render the node runs it itself.
 
+use crate::ClipSourceError;
 use core::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -38,10 +39,6 @@ enum NextStep {
     Soon,
     Later,
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("the source ended at frame {}, before the length it states", .0.get())]
-struct SourceEndedEarly(Frame);
 
 /// What a [`ClipWork`] planned from last.
 struct LastPlan {
@@ -367,7 +364,12 @@ impl<F: ClipFloat> ClipWork<F> {
     fn feeder_error(&self) -> WorkError {
         let error = match self.parts.feeder.fault() {
             Some(Fault::Source(error)) => error.clone(),
-            Some(Fault::EndedEarly { frame }) => WorkError::new(SourceEndedEarly(*frame)),
+            Some(Fault::EndedEarly { frame }) => {
+                WorkError::new(ClipSourceError::EndedEarly { frame: *frame })
+            }
+            Some(Fault::Panicked(message)) => {
+                WorkError::new(ClipSourceError::Panicked(message.to_string()))
+            }
             Some(fault) => WorkError::new(fault.to_string()),
             None => WorkError::new(FeedError::SourceFailed),
         };
