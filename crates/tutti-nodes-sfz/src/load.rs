@@ -1,6 +1,7 @@
 //! [`LoadSfz`], an instrument's text on its way to a [`LoadedSfz`].
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::ops::ControlFlow;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -175,6 +176,48 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
             .map_or(self.files, BankLoader::files_read)
     }
 
+    /// Returns how much of the load is done, from 0 to 1, for a progress bar.
+    ///
+    /// Each sample file counts the same, whatever its length, and so do finishing the bank and
+    /// making the tables. It never goes back, not even at an error, and is 1 once the instrument
+    /// is loaded.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_sfz::LoadSfz;
+    /// # use tutti_sfz::SampleSource;
+    /// # use tutti_sfz_file::{Limits, NoIncludes, Text};
+    /// # struct NoFiles;
+    /// # impl SampleSource for NoFiles {
+    /// #     type Reader<'a> = std::io::Empty;
+    /// #     type Error = std::io::Error;
+    /// #     fn open(&self, _: &Text) -> Result<Self::Reader<'_>, Self::Error> {
+    /// #         Err(std::io::ErrorKind::NotFound.into())
+    /// #     }
+    /// # }
+    ///
+    /// let sfz = tutti_sfz_file::parse(b"<region> sample=*sine", &mut NoIncludes, &Limits::default())?;
+    /// let mut load = LoadSfz::<f32, _>::new(sfz, NoFiles);
+    /// assert_eq!(load.progress(), 0.0);
+    /// while load.step()?.is_continue() {}
+    /// assert_eq!(load.progress(), 1.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        if self.loaded.is_some() {
+            return 1.0;
+        }
+        // The bank's own progress has its files and its finishing; the tables are one share more.
+        let shares = (self.files + 2) as f64;
+        let bank = self
+            .loader
+            .as_ref()
+            .map_or(1.0, |loader| f64::from(loader.progress()));
+        (bank * (self.files + 1) as f64 / shares) as f32
+    }
+
     /// Does one bounded step: reads at most one sample file, or makes the tables, which is the
     /// last.
     ///
@@ -269,6 +312,9 @@ impl<F: Float, S: SampleSource> LoadSfz<F, S> {
 ///
 /// It holds the [`Bank`] and the tables its voices read by, and does not change once made. See
 /// [`LoadSfz`] for how to make one.
+///
+/// Two are equal, and hash the same, by the identity of their [`Bank`]: each load makes one equal
+/// only to itself, not to another load of the same file.
 pub struct LoadedSfz<F> {
     pub(crate) bank: Bank,
     pub(crate) sinc: SincTables<F>,
@@ -297,6 +343,20 @@ impl<F> LoadedSfz<F> {
     /// Returns the effects the file asks for after the node, and their routing.
     pub fn effects(&self) -> &EffectPlan {
         &self.effects
+    }
+}
+
+impl<F> PartialEq for LoadedSfz<F> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bank == other.bank
+    }
+}
+
+impl<F> Eq for LoadedSfz<F> {}
+
+impl<F> Hash for LoadedSfz<F> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bank.hash(state);
     }
 }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `LoadSfz::progress`, from 0 to 1, and `PartialEq`, `Eq` and `Hash` of `LoadedSfz` by the identity of its bank.
 - **Breaking:** `SfzConfig::control_inputs` gives the instrument's own controllers audio-rate control inputs, found by `SfzNode::control_input`: the controller is its knob plus the signal, read every 64 frames. `SfzConfig` is no longer `Copy`.
 - **Breaking:** an instrument's own controllers are parameters: `SfzControls::controllers` is an `SfzControllers`, which finds each by its number or its `label_ccN` and lists them for a save as `controllers.cc200`. It replaces `SfzControls::set_controller` and `SfzControls::controller`, and `ControllerError` is no longer re-exported. A controller you have not moved now takes a new file's start value.
 - `LoadSfz::open` loads an instrument by the path of its `.sfz` file. **Breaking:** `tutti_sfz::Folder` is `tutti_sfz::SampleDir`.

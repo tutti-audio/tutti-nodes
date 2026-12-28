@@ -1,5 +1,6 @@
 //! A change of file: what goes on with the file before and what the new one does.
 
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -459,4 +460,37 @@ fn a_load_in_steps_counts_its_files_and_ends_as_one_that_is_run() {
     let mut rig = rig(&tone(9, 60, ""));
     rig.controls.set(loaded);
     near(after(&mut rig, &[on(0, 62)]), level(0.3));
+}
+
+/// Three files, so five shares: the files, finishing the bank and the tables. The step that reads
+/// the last file finishes the bank.
+#[test]
+fn a_load_tells_its_progress() {
+    let text = tone(5, 60, "") + &tone(3, 62, "") + "<region> sample=none.wav key=64\n";
+    let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
+        .expect("a text that parses");
+    let mut load = LoadSfz::<f64, _>::new(sfz, Files);
+    let mut seen = vec![load.progress()];
+    while load.step().expect("a load that goes on").is_continue() {
+        seen.push(load.progress());
+    }
+    seen.push(load.progress());
+    assert_eq!(seen, [0.0, 0.2, 0.4, 0.8, 1.0]);
+}
+
+#[test]
+fn an_instrument_equals_itself_and_no_other_load_of_the_same_text() {
+    let load = || {
+        let text = tone(5, 60, "");
+        let sfz = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default())
+            .expect("a text that parses");
+        LoadSfz::<f64, _>::new(sfz, Files).run().expect("loaded")
+    };
+    let (one, other) = (load(), load());
+    assert!(one == Arc::clone(&one));
+    assert!(one != other);
+    let hashed =
+        |loaded: &LoadedSfz<f64>| BuildHasherDefault::<DefaultHasher>::default().hash_one(loaded);
+    assert_eq!(hashed(&one), hashed(&Arc::clone(&one)));
+    assert_ne!(hashed(&one), hashed(&other));
 }
