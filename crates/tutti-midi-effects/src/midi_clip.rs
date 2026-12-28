@@ -15,6 +15,9 @@ use tutti_units::{Beat, BeatDuration};
 /// is not sent. What the notes have before `content_start` is not played, but its settings are
 /// chased (see [`ClipPlayer`](crate::ClipPlayer#a-clips-edges)).
 ///
+/// A player goes by frames: a clip has the packets from the frame it starts on to the one before the
+/// frame it ends on. So where a clip is split in two, each packet is in one of them.
+///
 /// The notes are not part of it, so two clips that trim or split one take are two configs beside
 /// one [`ClipTimeline`](crate::ClipTimeline), whose clones share its packets.
 ///

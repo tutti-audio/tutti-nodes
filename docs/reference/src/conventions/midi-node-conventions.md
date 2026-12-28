@@ -1004,11 +1004,13 @@ start, or a loop wraps into the clip), and where playback starts from a stop ins
 shall come in one frame after a seek or an edit that puts the position inside while the song plays, and after a stop
 and a play on one frame.
 So of two clips on one port, the ending of one comes before the notes of the other in any merge order. What the
-notes have before its start shall be chased, and no note of it struck. A config that cannot be played shall be
+notes have on frames before that of its start shall be chased, and no note of it struck; what is on that frame shall
+be played, so that a clip split in two plays each of its notes once. A config that cannot be played shall be
 refused, and a player given one shall send nothing of it.
 
 *Test* (`tutti-midi-effects`): `a_clip_plays_its_content_from_the_beat_it_starts_on`;
 `a_trimmed_clip_chases_what_is_before_its_content_start_and_strikes_no_note_again`;
+`a_clip_split_beside_a_note_plays_it_once_and_on_its_frame`;
 `a_clip_ends_its_notes_and_lifts_its_pedals_one_frame_before_its_end`;
 `a_loop_that_wraps_out_of_a_clip_ends_its_notes_one_frame_before`;
 `a_loop_that_wraps_into_a_clip_comes_in_on_the_frame_of_the_wrap`;

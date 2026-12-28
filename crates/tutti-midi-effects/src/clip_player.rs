@@ -849,14 +849,13 @@ impl Window {
     fn cursor(self, clip: &ClipTimeline, transport: &Transport, at: Frame) -> usize {
         let position = transport.position_at(at).beat;
         let here = self.content_start + (position - self.start);
-        // An event less than a frame behind the position is on this frame.
+        // An event less than a frame behind the position is on this frame, one of the first frame
+        // of the clip too, where the clip before it has ended. What is before is chased.
         let frame = transport
             .frames_per_beat_at(at)
             .map_or(0.0, |fpb| 1.0 / fpb.get());
         let after = here - BeatDuration::new(frame * (1.0 - 1e-6));
-        let passed = clip.packets().partition_point(|e| e.0 <= after);
-        // What the content has before its start is chased, not played.
-        passed.max(clip.packets().partition_point(|e| e.0 < self.content_start))
+        clip.packets().partition_point(|e| e.0 <= after)
     }
 }
 

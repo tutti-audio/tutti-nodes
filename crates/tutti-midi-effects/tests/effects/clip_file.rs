@@ -143,6 +143,35 @@ fn a_loaded_clip_plays_the_notes_it_played() {
     assert_eq!(offs(&after), offs(&before));
 }
 
+/// A reader of decimal text can be one step of an `f64` off, as `serde_json` is without its
+/// `float_roundtrip`.
+#[test]
+fn a_bound_read_back_one_step_off_plays_the_same_notes() {
+    let seventh = |n: f64| (n / 7.0 * 61_440.0).round() / 61_440.0;
+    let [first, end] = [seventh(27.0), seventh(29.0)];
+    let notes = clip(&[
+        (seventh(26.0), on(59)),
+        (first, on(60)),
+        (seventh(28.0), off(60)),
+        (end, on(61)),
+    ]);
+    let placed = config(first, end);
+    let length = placed.length.unwrap().get();
+    for start in [first.next_down(), first, first.next_up()] {
+        for length in [length.next_down(), length, length.next_up()] {
+            let read = placed
+                .with_content_start(Beat::new(start))
+                .with_length(BeatDuration::new(length));
+            let read = (notes.clone(), read);
+            for placed in [&read, &reloaded(&read)] {
+                let mut player = ClipPlayer::new(64);
+                let out = play_placed(&mut player, placed, &[(0, rolling())], 0, 72_000, 64);
+                assert_eq!(ons(&out), [(24_000, 60)], "{placed:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn notes_before_beat_0_move_later_with_the_start() {
     let packets = [(-2.5, on(60)), (-2.0, off(60)), (1.0, on(62))];

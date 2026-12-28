@@ -83,8 +83,8 @@ fn a_trimmed_clip_chases_what_is_before_its_content_start_and_strikes_no_note_ag
                 (0.0, program(5)),
                 (0.5, control(7, 40)),
                 (0.5, on(62)),
-                // Half a frame before the content start: not played.
-                (0.999_98, on(66)),
+                // A frame and a half before the content start: on the frame before the clip's first.
+                (1.0 - 1.5 / 24_000.0, on(66)),
                 (1.5, on(64)),
                 (1.75, off(64)),
                 (2.0, off(62)),
@@ -340,6 +340,30 @@ fn a_clip_that_cannot_be_played_is_refused_and_plays_nothing() {
         let mut player = ClipPlayer::new(8);
         let out = play_placed(&mut player, config, &[(0, rolling())], 0, 1_024, 256);
         assert_eq!(out, [], "{:?}", config.1);
+    }
+}
+
+/// A beat is 24 000 frames, so these notes are on the frame of the split or up to two beside it.
+#[test]
+fn a_clip_split_beside_a_note_plays_it_once_and_on_its_frame() {
+    for split in [1.0, 1.0 + 0.4 / 24_000.0] {
+        for tenths in -20..=20 {
+            let beat = split + f64::from(tenths) / 240_000.0;
+            let whole = placed(&[(beat, on(60)), (1.5, off(60))], 0.0);
+            let first = long(whole.clone(), split);
+            let second = trimmed(
+                (whole.0.clone(), MidiClipConfig::new(Beat::new(split))),
+                split,
+            );
+            let [whole, first, second] =
+                [whole, first, second].map(|clip| ons(&heard(&clip, &[(0, rolling())], 48_000)));
+            assert_eq!(whole.len(), 1);
+            assert_eq!(
+                [first, second].concat(),
+                whole,
+                "{tenths} tenths of a frame off"
+            );
+        }
     }
 }
 

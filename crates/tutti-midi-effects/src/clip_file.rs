@@ -82,7 +82,7 @@ impl ClipTimeline {
         let end = config.length.map(|length| start + length);
 
         let mut later = BeatDuration::new(Real::ceil(-first.get()).max(0.0));
-        if first < start && bound(start + later) == Some(Tick::new(0)) {
+        if is_before(first, start) && bound(start + later) == Some(Tick::new(0)) {
             // There is no tick before the start for what is before it.
             later += BeatDuration::new(1.0);
         }
@@ -95,14 +95,14 @@ impl ClipTimeline {
         let tick_of = |beat: Beat| {
             let mut tick = Tick::from_beat(beat + later, TICKS_PER_QUARTER)?;
             if let (Some(end), Some(end_tick)) = (end, end_tick) {
-                tick = if beat < end {
+                tick = if is_before(beat, end) {
                     tick.min(previous(end_tick))
                 } else {
                     tick.max(end_tick)
                 };
             }
             if let Some(start_tick) = start_tick
-                && beat < start
+                && is_before(beat, start)
             {
                 tick = tick.min(previous(start_tick));
             }
@@ -124,6 +124,13 @@ impl ClipTimeline {
         }
         Ok((clip, saved))
     }
+}
+
+/// Whether `beat` is before a clip's bound by more than rounding. Two beats a few steps of an `f64`
+/// apart are one beat: sums and some readers of decimal text leave a bound that far off.
+fn is_before(beat: Beat, bound: Beat) -> bool {
+    let rounding = 4.0 * f64::EPSILON * bound.get().abs();
+    beat.get() < bound.get() - rounding
 }
 
 /// The tick of one of the clip's bounds, or `None` for one that all packets of a file are on the
