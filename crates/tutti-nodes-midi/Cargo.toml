@@ -18,6 +18,15 @@ std-only = true
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` of the settings the nodes take, which are those of other crates.
+serde = [
+    "tutti-midi-effects/serde",
+    "tutti-timeline/serde",
+    "tutti-ump/serde",
+    "tutti-units/serde",
+]
+
 [dependencies]
 # `PublishedValueReader`: the reader of a published setting and of the transport.
 tutti-nodes-control.workspace = true
@@ -45,6 +54,9 @@ tutti-rt-metrics.workspace = true
 tutti-rt-seqlock.workspace = true
 
 [dev-dependencies]
+# The `serde` feature's tests.
+serde.workspace = true
+serde_json.workspace = true
 # The publisher of a transport the tests publish on purpose.
 arc-lend.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }

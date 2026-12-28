@@ -2871,6 +2871,8 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "assert_no_alloc",
+ "serde",
+ "serde_json",
  "tutti-buffers",
  "tutti-events",
  "tutti-graph",

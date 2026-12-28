@@ -113,6 +113,17 @@
 //!
 //! The nodes need the standard library and 64-bit atomics.
 //!
+//! # Crate features
+//!
+//! - `serde` (off by default): `Serialize` and `Deserialize` for the settings an app saves, each
+//!   from the crate that has its type. Those are the settings of the arpeggiator and the other
+//!   effects ([`tutti_midi_effects`]), [`MidiClipConfig`], [`Translation`], the [`Capacity`] of
+//!   [`MidiClip::with_tuning`], the time code an [`MtcOut`] starts from, the units, and the tempo
+//!   map and loop of [`tutti_timeline`]. The nodes and their controls have none: an app saves what
+//!   it set. A [`ClipTimeline`] is saved as a MIDI Clip File, as [`MidiClipConfig`] shows, and the
+//!   [`Modes`](tutti_general_midi::receiver::Modes) of [`MidiClip::with_modes`] are the
+//!   instrument's, which says them again.
+//!
 //! # Types from other crates
 //!
 //! The crates whose types this one takes and gives are re-exported at its root, such as

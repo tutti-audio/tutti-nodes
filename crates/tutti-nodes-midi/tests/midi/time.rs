@@ -72,14 +72,14 @@ fn a_published_transport_wakes_and_stops_a_synced_node() {
     let mut chain = Chain::new(vec![Box::new(node)], 16);
     chain.send(0, on(60, 100));
     // Stopped, the key is not struck.
-    assert_eq!(frames(&chain.render(20), true), []);
+    assert_eq!(frames(&chain.render(20), true), [0u64; 0]);
     // Play starts while the node sleeps, at frame 10 240: the next line is at 12 000.
     session.publish(playing());
     assert_eq!(frames(&chain.render(6), true), [12_000]);
     // The stop comes at frame 13 312, inside the note's gate.
     session.publish(stopped());
     let heard = chain.render(20);
-    assert_eq!(frames(&heard, true), []);
+    assert_eq!(frames(&heard, true), [0u64; 0]);
     assert_eq!(frames(&heard, false), [13_312]);
 }
 

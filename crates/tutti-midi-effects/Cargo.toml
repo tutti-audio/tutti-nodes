@@ -15,8 +15,17 @@ exclude.workspace = true
 workspace = true
 
 [features]
-# `Serialize` and `Deserialize` of the settings of the effects. It enables no `std`.
-serde = ["dep:serde", "tutti-units/serde", "tutti-ump/serde", "tutti-midi1/serde", "tutti-midi-set/serde"]
+# `Serialize` and `Deserialize` of the settings of the effects, and of the settings of other crates
+# that the effects take. It enables no `std`.
+serde = [
+    "dep:serde",
+    "tutti-units/serde",
+    "tutti-ump/serde",
+    "tutti-midi1/serde",
+    "tutti-midi-set/serde",
+    "tutti-timeline/serde",
+    "tutti-universal-sysex/serde",
+]
 
 [dependencies]
 tutti-ump = { workspace = true }
