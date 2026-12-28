@@ -121,8 +121,6 @@ struct App {
     live: BTreeMap<usize, Live>,
     /// The last commit, while the renderer may not have adopted it.
     sent: Option<Generation>,
-    /// Whether the graph has edits no commit has taken.
-    edited: bool,
     intent: Option<Intent>,
     /// The frames the clips taken out of the graph had left silent because pages were not loaded.
     lost: u64,
@@ -159,7 +157,6 @@ impl App {
             now: 0,
             live: BTreeMap::new(),
             sent: None,
-            edited: false,
             intent: None,
             lost: 0,
         })
@@ -261,7 +258,6 @@ impl App {
                     let mut clip = self.add(index)?;
                     clip.played_until = self.now + BLOCK;
                     self.live.insert(index, clip);
-                    self.edited = true;
                 }
             }
             // What is no longer played goes with the same commit, once `CLIP_FADE` frames have
@@ -282,18 +278,15 @@ impl App {
                     self.lost += clip.controls.losses().not_loaded.get() as u64;
                 }
             }
-        }
-        // One commit is on its way at a time: the edits wait for the next block if need be.
-        if self.edited && self.sent.is_none_or(|sent| self.graph.is_running(sent)) {
-            self.sent = Some(self.graph.commit()?);
-            self.edited = false;
+            // It takes the place of a commit the renderer has not taken, and has its edits too.
+            self.sent = Some(self.graph.commit()?.generation);
         }
         self.act()
     }
 
     /// Goes on with what waits for clips, once they are in the graph the renderer runs.
     fn act(&mut self) -> Result<(), Box<dyn Error>> {
-        let running = !self.edited && self.sent.is_none_or(|sent| self.graph.is_running(sent));
+        let running = self.sent.is_none_or(|sent| self.graph.is_running(sent));
         let place = match self.intent {
             Some(Intent::Once { place, .. }) => place,
             Some(Intent::Far { to }) => to,
