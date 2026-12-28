@@ -19,7 +19,9 @@ only the crates it touches, and the crates that depend on them, take a new major
 The release is gated by CI. `release.yml` runs when the `ci` workflow completes for a push to
 `main` with the conclusion `success`, and it checks out exactly the commit CI ran on; a red or
 cancelled workflow releases nothing. It can also be started by hand (`workflow_dispatch`), which does
-not wait for CI. One job opens or updates the release PR (version bumps and changelogs of the
+not wait for CI. The tests in a release build run here and not in `ci`, which has them in a debug
+build: a job of `release.yml` runs them, and nothing is published unless it passes. To run them
+before that, see the commands in the [Contributor Guide](docs/dev-guide/src/testing.md#commands). One job opens or updates the release PR (version bumps and changelogs of the
 crates that changed); the other publishes every crate whose version on `main` is not on crates.io
 yet, in dependency order, once that PR has merged.
 
@@ -29,7 +31,7 @@ yet, in dependency order, once that PR has merged.
 - `RELEASE_PLZ_TOKEN` (repository secret): a personal access token or GitHub App token with contents
   and pull-requests write. The release PR is opened with it, because a pull request opened with
   `GITHUB_TOKEN` triggers no workflow and the required `CI result` check would never run on it.
-- `RELEASE_ENABLED` (repository variable): both jobs of `release.yml` stay off until it is `true`.
+- `RELEASE_ENABLED` (repository variable): the jobs of `release.yml` stay off until it is `true`.
 
 ## After the upstream crates are published
 

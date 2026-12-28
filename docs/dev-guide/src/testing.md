@@ -125,7 +125,7 @@ node's outputs as streams.
 ```bash
 cargo build -p tutti-nodes-test-plugin                    # the plugin the tests of tutti-nodes-plugin load
 cargo nextest run --workspace --all-features --locked     # nextest isolates each test
-cargo nextest run --workspace --all-features --locked --release
+cargo nextest run --workspace --all-features --locked --release  # the release workflow, before it publishes
 cargo test --workspace --all-features --doc --locked      # nextest does not run doctests
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 bash docs/check-tests.sh                                  # every test the reference names exists
