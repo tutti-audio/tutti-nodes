@@ -72,7 +72,7 @@ fn block(reader: &mut PlaceReader<u32>, voices: &[usize]) -> (usize, u32) {
             let place = table.current();
             (place, table.get(place).map_or(0, |value| **value))
         });
-        reader.report(voices.iter().copied());
+        reader.report_sounding_places(voices.iter().copied());
         now
     })
 }
@@ -112,9 +112,9 @@ fn a_value_set_before_the_node_has_run_waits_and_the_latest_wins() {
     let newest = rig.replacer.set(Arc::clone(&fourth));
     assert_eq!(Arc::strong_count(&third), 1, "never to be let in");
     assert_eq!(block(&mut reader, &[]).1, 2);
-    assert!(!reader.written());
+    assert!(!reader.has_new_value());
     serve(&mut rig.work);
-    assert!(reader.written(), "what wakes a sleeping node");
+    assert!(reader.has_new_value(), "what wakes a sleeping node");
     assert!(!rig.replacer.running().generation.has_reached(newest));
     assert_eq!(block(&mut reader, &[]).1, 4);
     assert!(rig.replacer.running().generation.has_reached(newest));
@@ -133,7 +133,7 @@ fn a_value_runs_from_the_first_frame_of_the_first_block_that_reads_it() {
     assert!(!rig.replacer.running().generation.has_reached(unread));
     let at = |reader: &mut PlaceReader<u32>, frame: u64| {
         reader.read(Frame::new(frame), |_| {});
-        reader.report([].into_iter());
+        reader.report_sounding_places([].into_iter());
     };
     at(&mut reader, 100);
     let running = rig.replacer.running();
@@ -232,7 +232,7 @@ fn offline_a_value_set_before_a_block_sounds_in_it() {
     let mut reader = source.reader(&mut cx, NonZeroUsize::MIN).unwrap();
     let value = |reader: &mut PlaceReader<u32>| {
         let value = reader.read(Frame::ZERO, |table| table.get(table.current()).map(|v| **v));
-        reader.report([].into_iter());
+        reader.report_sounding_places([].into_iter());
         value
     };
     replacer.set(Arc::clone(&second));
@@ -275,7 +275,12 @@ fn a_value_set_again_is_kept() {
     serve(&mut rig.work);
     block(&mut reader, &[]);
     assert!(rig.kept(&first));
-    assert!(rig.work.kept().iter().any(|kept| Arc::ptr_eq(kept, &first)));
+    assert!(
+        rig.work
+            .values_in_use()
+            .iter()
+            .any(|kept| Arc::ptr_eq(kept, &first))
+    );
 }
 
 /// A list brought up to the kept values has the newest at its end, though its place is not the
@@ -287,15 +292,15 @@ fn a_list_of_kept_values_takes_new_ones_at_its_end() {
     let mut reader = rig.reader(2).unwrap();
     let mut list = Vec::new();
     let (old, _) = block(&mut reader, &[]);
-    assert!(rig.work.update_kept(&mut list));
+    assert!(rig.work.update_values_in_use(&mut list));
     assert_eq!(list, [Arc::clone(&first)]);
 
     // A voice keeps the first, and the second is let in beside it.
     rig.replacer.set(Arc::clone(&second));
     let (new, _) = block(&mut reader, &[old]);
-    assert!(rig.work.update_kept(&mut list));
+    assert!(rig.work.update_values_in_use(&mut list));
     assert_eq!(list, [Arc::clone(&first), Arc::clone(&second)]);
-    assert!(!rig.work.update_kept(&mut list));
+    assert!(!rig.work.update_values_in_use(&mut list));
 
     // The first's voice ends, so the third goes to its place, ahead of the second's.
     block(&mut reader, &[new]);
@@ -303,6 +308,6 @@ fn a_list_of_kept_values_takes_new_ones_at_its_end() {
     block(&mut reader, &[new]);
     rig.replacer.set(Arc::clone(&third));
     block(&mut reader, &[new]);
-    assert!(rig.work.update_kept(&mut list));
+    assert!(rig.work.update_values_in_use(&mut list));
     assert_eq!(list, [second, third]);
 }

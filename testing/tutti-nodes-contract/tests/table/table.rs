@@ -41,7 +41,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::song::Song;
 use tutti_nodes_convolution::{
-    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
+    Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, SwapSettings,
 };
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
@@ -144,7 +144,7 @@ fn delta(delay: usize) -> Vec<f32> {
 
 fn convolver<F: crate::row::Width>(head: Head, delay: usize) -> Convolver<F> {
     let response = taps_of(&delta(delay), head, delay);
-    Convolver::new(STEREO, response, Swap::default())
+    Convolver::new(STEREO, response, SwapSettings::default())
         .expect("a convolver")
         .0
 }
@@ -187,7 +187,7 @@ fn convolution() {
                 Partitioning::default(),
             )
             .expect("a response");
-            Convolver::from_matrix(STEREO, STEREO, response, Swap::default())
+            Convolver::from_matrix(STEREO, STEREO, response, SwapSettings::default())
                 .expect("a convolver")
                 .0
         },
@@ -198,7 +198,7 @@ fn convolution() {
         spec: onset("convolution reverb", 1, 0),
         make: {
             let room = taps_of(&[1.0, 0.0, 0.5], Head::Direct, 0);
-            ConvolutionReverb::new(STEREO, room, Swap::default()).expect("a reverb").0
+            ConvolutionReverb::new(STEREO, room, SwapSettings::default()).expect("a reverb").0
         },
     }
 }

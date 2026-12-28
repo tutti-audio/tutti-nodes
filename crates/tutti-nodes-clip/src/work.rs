@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use arc_lend::Publisher;
 use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
-use tutti_nodes_control::{Published, TransportSource};
+use tutti_nodes_control::{PublishedValueReader, TransportSource};
 use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
 use tutti_timeline::{Playback, Transport};
@@ -65,8 +65,8 @@ impl LastPlan {
 pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) feeder: Feeder<F, ResampledClipSource<F>>,
     pub(crate) transport: TransportSource,
-    pub(crate) published_configs: Published<PublishedConfig<F>>,
-    pub(crate) cues: Published<Box<[Beat]>>,
+    pub(crate) published_configs: PublishedValueReader<PublishedConfig<F>>,
+    pub(crate) cues: PublishedValueReader<Box<[Beat]>>,
     /// Where the node is: see [`AudioInPages`](crate::frame_source::AudioInPages).
     pub(crate) node_position: Gauge<u64>,
     /// What a stopped node needs to be prepared.

@@ -9,7 +9,7 @@ use tutti_graph_node::{
     Alignment, Arrival, AudioOutput, Io, OutputFrame, PrepareContext, Processor, RenderConfig,
     RenderMode,
 };
-use tutti_nodes_control::{Control, Ports, Published};
+use tutti_nodes_control::{Control, Ports, PublishedValueReader};
 use tutti_param::Param;
 use tutti_units::{Frame, Hz, SampleRate, Samples};
 
@@ -118,7 +118,7 @@ fn a_published_value_names_its_cell() {
     let publisher = Publisher::new(1_u32);
     let (config, mut collector) = (RenderConfig::default(), Collector::new());
     let mut cx = PrepareContext::new(&config, &mut collector);
-    let _first = Published::new(&publisher, &mut cx);
-    let _second = Published::new(&publisher.clone(), &mut cx);
+    let _first = PublishedValueReader::new(&publisher, &mut cx);
+    let _second = PublishedValueReader::new(&publisher.clone(), &mut cx);
     assert_eq!(collector.len(), 1);
 }

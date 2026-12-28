@@ -38,10 +38,10 @@ use tutti_units::{Db, Frame, Latency, Samples, Seconds, Tail};
 /// Leaving room for a response of two seconds, and changing over half a second:
 ///
 /// ```
-/// use tutti_nodes_convolution::Swap;
+/// use tutti_nodes_convolution::SwapSettings;
 /// use tutti_units::{Samples, Seconds};
 ///
-/// let mut swap = Swap::default();
+/// let mut swap = SwapSettings::default();
 /// assert_eq!(swap.fade, Seconds::new(0.05));
 /// swap.longest = Samples::new(96_000);
 /// swap.fade = Seconds::new(0.5);
@@ -49,7 +49,7 @@ use tutti_units::{Db, Frame, Latency, Samples, Seconds, Tail};
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
-pub struct Swap {
+pub struct SwapSettings {
     /// The length of the longest response that can be set later.
     ///
     /// The node keeps that much of its past input, rounded up to whole pieces. A value under the
@@ -59,7 +59,7 @@ pub struct Swap {
     pub fade: Seconds,
 }
 
-impl Default for Swap {
+impl Default for SwapSettings {
     fn default() -> Self {
         Self {
             longest: Samples::ZERO,
@@ -163,7 +163,7 @@ impl<R> PublishedResponses<R> {
 /// A response the node cannot take, given back to you.
 ///
 /// Its sample rate, width, piece size, head or latency differs from the node's, or it needs more
-/// pieces than the node has room for (see [`Swap::longest`]).
+/// pieces than the node has room for (see [`SwapSettings::longest`]).
 #[derive(Debug, thiserror::Error)]
 #[error("the node does not take the response: {reason}")]
 pub struct RefusedResponse<R: fmt::Debug> {
@@ -175,8 +175,8 @@ pub struct RefusedResponse<R: fmt::Debug> {
 
 /// Replaces a node's response while the node plays. Clones replace the same one, from any thread.
 ///
-/// The node takes a new response at its next block and crossfades to it over [`Swap::fade`]. It
-/// counts as *applied* when the fade has ended.
+/// The node takes a new response at its next block and crossfades to it over
+/// [`SwapSettings::fade`]. It counts as *applied* when the fade has ended.
 ///
 /// # Examples
 ///
@@ -184,14 +184,14 @@ pub struct RefusedResponse<R: fmt::Debug> {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+/// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
 /// use tutti_units::SampleRate;
 ///
 /// let response = |taps: &[f32]| {
 ///     ImpulseResponse::new(&Planes::mono(taps), SampleRate::HZ_48000, Partitioning::default())
 /// };
 /// let (_node, controls) =
-///     Convolver::<f32>::new(ChannelMap::MONO, response(&[1.0, 0.5])?, Swap::default())?;
+///     Convolver::<f32>::new(ChannelMap::MONO, response(&[1.0, 0.5])?, SwapSettings::default())?;
 ///
 /// let set = controls.response.set(response(&[0.5])?)?;
 /// assert!(!controls.response.running().generation.has_reached(set)); // no node has played it yet
@@ -346,7 +346,7 @@ impl<R: Response> ResponseHandle<R> {
     ///
     /// ```
     /// use tutti_buffers::{ChannelMap, Planes};
-    /// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+    /// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
     /// use tutti_units::{SampleRate, Samples};
     ///
     /// let taps = [1.0f32, 0.5];
@@ -355,7 +355,8 @@ impl<R: Response> ResponseHandle<R> {
     ///     SampleRate::HZ_48000,
     ///     Partitioning::default(),
     /// )?;
-    /// let (_node, controls) = Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+    /// let settings = SwapSettings::default();
+    /// let (_node, controls) = Convolver::<f32>::new(ChannelMap::MONO, response, settings)?;
     /// assert_eq!(controls.response.current().len(), Samples::new(2));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -380,7 +381,7 @@ impl<R: Response> ResponseHandle<R> {
 ///     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 /// };
 /// use tutti_nodes_convolution::{
-///     ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, Swap,
+///     ImpulseResponse, Partitioning, ResponseRunner, ResponseSlot, SwapSettings,
 /// };
 /// use tutti_units::{Frame, SampleRate, Samples};
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -432,7 +433,7 @@ impl<R: Response> ResponseHandle<R> {
 ///     SampleRate::HZ_48000,
 ///     Partitioning::default(),
 /// )?;
-/// let (slot, _handle) = ResponseSlot::new(ChannelCount::MONO, response, Swap::default())?;
+/// let (slot, _handle) = ResponseSlot::new(ChannelCount::MONO, response, SwapSettings::default())?;
 /// assert!(slot.latency().is_zero());
 ///
 /// let mut node = Cabinet(slot);
@@ -450,7 +451,7 @@ pub struct ResponseSlot<R: Response> {
     applied: Gauge<Generation>,
     slot_running: Arc<Mutex<SlotRunning>>,
     limits: Limits,
-    swap: Swap,
+    swap: SwapSettings,
 }
 
 impl<R: Response> fmt::Debug for ResponseSlot<R> {
@@ -473,7 +474,7 @@ impl<R: Response> ResponseSlot<R> {
     pub fn new(
         width: ChannelCount,
         response: R,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ResponseHandle<R>), ResponseError> {
         // The shape is the dsp's to say, for a runner of the response's own rate; `prepare`
         // makes the one that runs, at the graph's.
@@ -657,7 +658,7 @@ impl<R: Response> ResponseRunner<R> {
         &mut self,
         first: Frame,
         skipped: Samples,
-        block: impl FnOnce(&mut Lent<'_, R>) -> T,
+        block: impl FnOnce(&mut BorrowedRunner<'_, R>) -> T,
     ) -> T {
         let loan = self.reader.lend();
         let published: &PublishedResponses<R> = &loan;
@@ -695,7 +696,7 @@ impl<R: Response> ResponseRunner<R> {
                 debug_assert!(taken.is_ok());
             }
         }
-        let out = block(&mut Lent {
+        let out = block(&mut BorrowedRunner {
             current,
             outgoing,
             state: &mut self.state,
@@ -739,20 +740,20 @@ fn ring_out<R: Response>(state: &R::Runner, current: &R, outgoing: &R, floor: Db
 /// The response borrowed for one block, inside [`ResponseRunner::process_block`].
 ///
 /// See [`ResponseSlot`] for an example.
-pub struct Lent<'a, R: Response> {
+pub struct BorrowedRunner<'a, R: Response> {
     current: &'a R,
     outgoing: &'a R,
     state: &'a mut R::Runner,
     quiet: &'a mut usize,
 }
 
-impl<R: Response> fmt::Debug for Lent<'_, R> {
+impl<R: Response> fmt::Debug for BorrowedRunner<'_, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Lent").finish_non_exhaustive()
+        f.debug_struct("BorrowedRunner").finish_non_exhaustive()
     }
 }
 
-impl<R: Response> Lent<'_, R> {
+impl<R: Response> BorrowedRunner<'_, R> {
     /// Convolves the next frames. It may be called several times for one block.
     ///
     /// See [`ResponseSlot`] for an example.

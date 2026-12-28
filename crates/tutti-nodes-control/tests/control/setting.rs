@@ -10,20 +10,20 @@ use arc_lend::Collector;
 use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_graph_node::{PrepareContext, RenderConfig};
-use tutti_nodes_control::{Published, SetError, Setting};
+use tutti_nodes_control::{PublishedValueReader, SetError, Setting};
 use tutti_rt_seqlock::Generation;
 use tutti_units::Frame;
 
 /// What `prepare` of a node does: a new processor's side of `setting`.
-fn prepare(setting: &Setting<u32>, collector: &mut Collector) -> Published<u32> {
+fn prepare(setting: &Setting<u32>, collector: &mut Collector) -> PublishedValueReader<u32> {
     let config = RenderConfig::default();
     setting.reader(&mut PrepareContext::new(&config, collector))
 }
 
 /// One block: the value the processor plays.
-fn block(reader: &mut Published<u32>) -> u32 {
+fn block(reader: &mut PublishedValueReader<u32>) -> u32 {
     assert_no_alloc(|| {
-        reader.written();
+        reader.has_new_value();
         reader.read(Frame::ZERO, |value| *value)
     })
 }
@@ -44,20 +44,20 @@ fn a_value_set_and_not_taken_is_pending_and_get_answers_it() {
         !setting.running().generation.has_reached(number),
         "no block"
     );
-    assert!(reader.written(), "set before the processor was made");
+    assert!(reader.has_new_value(), "set before the processor was made");
 
     assert_eq!(block(&mut reader), 2);
     assert!(setting.running().generation.has_reached(number));
-    assert!(!reader.written());
+    assert!(!reader.has_new_value());
 }
 
 #[test]
 fn running_moves_after_the_value_is_used() {
     let (setting, mut collector) = (Setting::new(1), Collector::new());
     let mut reader = prepare(&setting, &mut collector);
-    assert!(!reader.written(), "the value it started with");
+    assert!(!reader.has_new_value(), "the value it started with");
     let number = setting.set(2);
-    assert!(reader.written());
+    assert!(reader.has_new_value());
     reader.read(Frame::ZERO, |_| {
         assert!(
             !setting.running().generation.has_reached(number),
@@ -134,7 +134,9 @@ fn two_threads_that_set_agree_on_the_value_and_its_number() {
 fn running_says_the_first_frame_the_value_was_used_on() {
     let (setting, mut collector) = (Setting::new(1), Collector::new());
     let mut first = prepare(&setting, &mut collector);
-    let at = |reader: &mut Published<u32>, frame| reader.read(Frame::new(frame), |value| *value);
+    let at = |reader: &mut PublishedValueReader<u32>, frame| {
+        reader.read(Frame::new(frame), |value| *value)
+    };
     let since = || setting.running().since.get();
     at(&mut first, 64);
     assert_eq!(since(), 0, "the value it started with");
@@ -167,7 +169,7 @@ fn a_checked_setting_gives_back_what_it_refuses() {
     let number = setting.try_set(vec![3, 4]).unwrap();
     assert_eq!(
         setting.try_set(vec![5]),
-        Err(SetError::Refused {
+        Err(SetError::RefusedByCheck {
             value: vec![5],
             reason: 2
         })
@@ -175,7 +177,7 @@ fn a_checked_setting_gives_back_what_it_refuses() {
     assert_eq!((setting.get(), setting.generation()), (vec![3, 4], number));
     assert_eq!(
         setting.set_if_unchanged(number, vec![6]),
-        Err(SetError::Refused {
+        Err(SetError::RefusedByCheck {
             value: vec![6],
             reason: 2
         })
@@ -201,7 +203,7 @@ fn a_value_written_meanwhile_wins() {
 fn prepare_with_work<E>(
     setting: &Setting<u32, E>,
     collector: &mut Collector,
-) -> (Published<u32>, impl FnMut() -> bool + use<E>) {
+) -> (PublishedValueReader<u32>, impl FnMut() -> bool + use<E>) {
     let (notifiers, tick): (Notifiers, Option<Tick>) = Notifiers::new();
     let mut tick = tick.expect("a thread can wait here");
     let handle = notifiers.handle();

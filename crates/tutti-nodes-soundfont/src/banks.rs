@@ -407,7 +407,7 @@ impl PatchReader<SoundFontVoice> for BankReader {
     fn report<'a>(&mut self, voices: impl Iterator<Item = &'a SoundFontVoice>) {
         let paging = &mut self.paging;
         paging.start_report();
-        self.places.report(voices.map(|voice| {
+        self.places.report_sounding_places(voices.map(|voice| {
             paging.report_voice(voice);
             voice.place()
         }));
@@ -416,6 +416,6 @@ impl PatchReader<SoundFontVoice> for BankReader {
     }
 
     fn wakes(&mut self) -> bool {
-        self.places.written() || self.paging.has_swaps()
+        self.places.has_new_value() || self.paging.has_swaps()
     }
 }

@@ -106,7 +106,7 @@ impl Processor<f32> for InstrumentProcessor {
         });
         // Every ringing note, on every block: a sound no note rings on may be dropped.
         let places = self.voices.iter().flatten().map(|voice| voice.sound_place);
-        self.sounds.report(places);
+        self.sounds.report_sounding_places(places);
     }
 }
 

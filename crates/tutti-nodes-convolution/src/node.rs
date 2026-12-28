@@ -2,7 +2,7 @@
 
 use crate::ResponseRefused;
 use crate::response::Response;
-use crate::swap::{ResponseHandle, ResponseRunner, ResponseSlot, Swap};
+use crate::swap::{ResponseHandle, ResponseRunner, ResponseSlot, SwapSettings};
 use crate::{ImpulseResponse, MatrixImpulseResponse, ResponseError};
 use tutti_buffers::{Block, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
@@ -48,7 +48,7 @@ impl<R: Response> Clone for ConvolverControls<R> {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+/// use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
 /// use tutti_units::SampleRate;
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
 /// # use tutti_units::{Frame, Samples};
@@ -60,7 +60,7 @@ impl<R: Response> Clone for ConvolverControls<R> {
 ///     Partitioning::default(),
 /// )?;
 /// let (mut node, _controls) =
-///     Convolver::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+///     Convolver::<f32>::new(ChannelMap::MONO, response, SwapSettings::default())?;
 ///
 /// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
 /// let [signal] = rig.declaration().audio_inputs().indices()?;
@@ -111,7 +111,7 @@ impl<F: Float + FftFloat> Convolver<F> {
     pub fn new(
         map: ChannelMap,
         response: ImpulseResponse<F>,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ConvolverControls<ImpulseResponse<F>>), ResponseError> {
         let (slot, response) = ResponseSlot::new(map.channels(), response, swap)?;
         let node = Self {
@@ -141,7 +141,7 @@ impl<F: Float + FftFloat> Convolver<F, MatrixImpulseResponse<F>> {
     ///
     /// ```
     /// use tutti_buffers::{ChannelCount, ChannelMap, Planes};
-    /// use tutti_nodes_convolution::{Convolver, MatrixImpulseResponse, Partitioning, Swap};
+    /// use tutti_nodes_convolution::{Convolver, MatrixImpulseResponse, Partitioning, SwapSettings};
     /// use tutti_units::SampleRate;
     /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
     /// # use tutti_units::{Frame, Samples};
@@ -159,7 +159,7 @@ impl<F: Float + FftFloat> Convolver<F, MatrixImpulseResponse<F>> {
     ///     ChannelMap::STEREO,
     ///     ChannelMap::STEREO,
     ///     response,
-    ///     Swap::default(),
+    ///     SwapSettings::default(),
     /// )?;
     ///
     /// let mut rig = NodeRig::prepare(&mut node, RenderConfig::default())?;
@@ -178,7 +178,7 @@ impl<F: Float + FftFloat> Convolver<F, MatrixImpulseResponse<F>> {
         input: ChannelMap,
         output: ChannelMap,
         response: MatrixImpulseResponse<F>,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ConvolverControls<MatrixImpulseResponse<F>>), ResponseError> {
         if response.inputs() != input.channels() || response.outputs() != output.channels() {
             return Err(ResponseRefused::Channels {

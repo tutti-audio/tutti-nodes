@@ -18,7 +18,7 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::song::{self, Song};
 use tutti_nodes_convolution::{
-    Convolver, ImpulseResponse, MatrixImpulseResponse, Partitioning, Swap,
+    Convolver, ImpulseResponse, MatrixImpulseResponse, Partitioning, SwapSettings,
 };
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal as CvSignal};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, SyncedSweep, Vibrato};
@@ -104,9 +104,13 @@ fn convolvers() {
     assert_honest(vec![
         one("convolver", || {
             plain(
-                Convolver::<f32>::new(stereo(), response(&[1.0, 0.5, 0.25]), Swap::default())
-                    .expect("a convolver")
-                    .0,
+                Convolver::<f32>::new(
+                    stereo(),
+                    response(&[1.0, 0.5, 0.25]),
+                    SwapSettings::default(),
+                )
+                .expect("a convolver")
+                .0,
             )
         }),
         one("matrix convolver", || {
@@ -120,7 +124,7 @@ fn convolvers() {
             )
             .expect("a response");
             plain(
-                Convolver::from_matrix(stereo(), stereo(), response, Swap::default())
+                Convolver::from_matrix(stereo(), stereo(), response, SwapSettings::default())
                     .expect("a convolver")
                     .0,
             )
@@ -537,7 +541,8 @@ fn convolution_reverb() {
     assert_honest(vec![one("convolution reverb", || {
         let room = response(&[0.0, 0.6, 0.0, 0.3]);
         let (node, controls) =
-            ConvolutionReverb::<f32, _>::new(stereo(), room, Swap::default()).expect("a reverb");
+            ConvolutionReverb::<f32, _>::new(stereo(), room, SwapSettings::default())
+                .expect("a reverb");
         controls.pre_delay.store(Seconds::new(0.02));
         controls.dry.store(Db::new(0.0));
         plain(node)

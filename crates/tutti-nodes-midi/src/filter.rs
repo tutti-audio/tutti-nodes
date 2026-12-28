@@ -9,7 +9,7 @@ use tutti_units::Frame;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use tutti_nodes_control::{Published, Setting};
+use tutti_nodes_control::{PublishedValueReader, Setting};
 
 /// Keeps the messages that a [`Pass`] names and drops the rest.
 ///
@@ -153,14 +153,14 @@ impl<F: Float> Node<F> for MidiFilter {
     }
 }
 
-impl Settings for Published<Pass> {
+impl Settings for PublishedValueReader<Pass> {
     type Map = Pass;
 
     fn read(&mut self, first: Frame, with: impl FnOnce(&Pass)) {
-        Published::read(self, first, with);
+        PublishedValueReader::read(self, first, with);
     }
 
     fn written(&mut self) -> bool {
-        Published::written(self)
+        PublishedValueReader::has_new_value(self)
     }
 }

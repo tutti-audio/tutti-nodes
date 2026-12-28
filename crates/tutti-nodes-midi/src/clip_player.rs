@@ -14,7 +14,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::clock::stopped_transport;
 use crate::stepped::{final_call_rate, write};
 use crate::{CLIP_EVENTS, NOTES};
-use tutti_nodes_control::{Published, Setting, SyncedTransport, TransportSource};
+use tutti_nodes_control::{PublishedValueReader, Setting, SyncedTransport, TransportSource};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_timeline::Transport;
 
@@ -348,7 +348,7 @@ struct ClipPlayerProcessor {
     transport: SyncedTransport,
     /// What the effect reads while the transport is at another rate than the graph's.
     stopped: Box<Transport>,
-    clip: Published<ClipTimeline>,
+    clip: PublishedValueReader<ClipTimeline>,
     readings: NoteCounters,
     seen: Counts,
 }
@@ -396,6 +396,6 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        self.transport.wakes(first, frames) || self.clip.written()
+        self.transport.wakes(first, frames) || self.clip.has_new_value()
     }
 }

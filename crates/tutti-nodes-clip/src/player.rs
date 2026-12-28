@@ -14,7 +14,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RenderConfig, Running,
 };
-use tutti_nodes_control::{Control, Ports, Published, Setting};
+use tutti_nodes_control::{Control, Ports, PublishedValueReader, Setting};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;
@@ -568,7 +568,7 @@ struct PlayerProcessor<F: Float> {
     release: AudioInput,
     speed: Control<PlaybackRate>,
     output: AudioOutput,
-    values: Published<Option<LoadedSound<F>>>,
+    values: PublishedValueReader<Option<LoadedSound<F>>>,
     sound: PlayingVoice<F>,
     trigger_high: bool,
     release_high: bool,
@@ -670,6 +670,6 @@ impl<F: Float + SamplePoint<F>> Processor<F> for PlayerProcessor<F> {
     }
 
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.values.written()
+        self.values.has_new_value()
     }
 }

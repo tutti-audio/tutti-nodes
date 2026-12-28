@@ -31,7 +31,7 @@ tutti-units = { workspace = true, features = ["metrics"] }
 tutti-param.workspace = true
 # `Transport` and `GridPosition`, which `transport_grid_position` has in its public API.
 tutti-timeline.workspace = true
-# The reader `Published` wraps, which is in its public API.
+# The reader `PublishedValueReader` wraps, which is in its public API.
 arc-lend.workspace = true
 # `Gauge`: the table a processor has read and the voices that sound at each place. `SharedCounter`:
 # the count of what of a transport a synced node did not follow.

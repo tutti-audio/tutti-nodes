@@ -9,7 +9,7 @@ use tutti_graph_node::{PrepareContext, Running, RunningReader, running_gauge};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 
-use crate::Published;
+use crate::PublishedValueReader;
 use crate::notifier_list::NotifierList;
 use crate::published::generation_of_seq;
 use crate::running::{NOTHING_RUN_YET, later_running};
@@ -86,7 +86,7 @@ impl RunningReaders {
 pub enum SetError<T, E = Infallible> {
     /// The setting's rule refused it.
     #[error("the value was refused")]
-    Refused {
+    RefusedByCheck {
         /// The value that was not set.
         value: T,
         /// What the rule said.
@@ -95,7 +95,7 @@ pub enum SetError<T, E = Infallible> {
     },
     /// Another value was set since the one you named.
     #[error("another value was set meanwhile")]
-    Changed {
+    ChangedMeanwhile {
         /// The value that was not set.
         value: T,
     },
@@ -105,7 +105,7 @@ impl<T, E> SetError<T, E> {
     /// Returns the value that was not set.
     pub fn into_value(self) -> T {
         match self {
-            Self::Refused { value, .. } | Self::Changed { value } => value,
+            Self::RefusedByCheck { value, .. } | Self::ChangedMeanwhile { value } => value,
         }
     }
 }
@@ -198,7 +198,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// assert!(table.try_set(vec![1.0; 4]).is_ok());
     ///
     /// let refused = table.try_set(vec![1.0; 8]).unwrap_err();
-    /// assert!(matches!(refused, SetError::Refused { reason: "another length", .. }));
+    /// assert!(matches!(refused, SetError::RefusedByCheck { reason: "another length", .. }));
     /// assert_eq!(refused.into_value().len(), 8);
     /// ```
     #[must_use]
@@ -213,7 +213,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     ///
     /// # Errors
     ///
-    /// Returns [`SetError::Refused`] with the value if the rule refuses it.
+    /// Returns [`SetError::RefusedByCheck`] with the value if the rule refuses it.
     ///
     /// See [`with_check`](Self::with_check) for an example.
     pub fn try_set(&self, value: T) -> Result<Generation, SetError<T, E>> {
@@ -228,8 +228,8 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     ///
     /// # Errors
     ///
-    /// Returns [`SetError::Changed`] if another value was set since, and [`SetError::Refused`] if
-    /// the rule refuses the value. Both give the value back.
+    /// Returns [`SetError::ChangedMeanwhile`] if another value was set since, and
+    /// [`SetError::RefusedByCheck`] if the rule refuses the value. Both give the value back.
     ///
     /// # Examples
     ///
@@ -239,7 +239,7 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// let setting = Setting::new(1);
     /// let seen = setting.generation();
     /// setting.set(2); // the app writes while the file loads
-    /// assert_eq!(setting.set_if_unchanged(seen, 3), Err(SetError::Changed { value: 3 }));
+    /// assert_eq!(setting.set_if_unchanged(seen, 3), Err(SetError::ChangedMeanwhile { value: 3 }));
     /// assert_eq!(setting.get(), 2);
     /// ```
     pub fn set_if_unchanged(
@@ -267,8 +267,8 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
                 // Nothing else has this `Arc`, as it was not published.
                 let value = Arc::into_inner(value).expect("a value that was not published");
                 return Err(match refusal {
-                    Some(reason) => SetError::Refused { value, reason },
-                    None => SetError::Changed { value },
+                    Some(reason) => SetError::RefusedByCheck { value, reason },
+                    None => SetError::ChangedMeanwhile { value },
                 });
             }
             // It fails if another value came in since the check, which is then made again.
@@ -341,22 +341,22 @@ impl<T: Send + Sync + 'static, E> Setting<T, E> {
     /// Returns a processor's side of the setting.
     ///
     /// For a node's `prepare`, since it allocates. What the processor then
-    /// [reads](Published::read) counts as running.
+    /// [reads](PublishedValueReader::read) counts as running.
     ///
     /// The node's background work is notified of every change from now on, by whichever clone
     /// and method it was made. Work that looks at the value takes a reader too and only
-    /// [peeks](Published::peek_with_generation), so that
+    /// [peeks](PublishedValueReader::peek_with_generation), so that
     /// [`running`](Self::running) says what the processor uses.
     ///
     /// See [`Setting`] for an example.
     #[must_use]
-    pub fn reader(&self, cx: &mut PrepareContext<'_>) -> Published<T> {
+    pub fn reader(&self, cx: &mut PrepareContext<'_>) -> PublishedValueReader<T> {
         let (writer, reader) = running_gauge();
         let mut readers = self.running_readers.lock();
         readers.drop_closed_readers();
         readers.live_readers.push(reader);
         self.notifiers.add(cx.notifier());
-        Published::with_running_record(&self.publisher, cx, writer)
+        PublishedValueReader::with_running_record(&self.publisher, cx, writer)
     }
 }
 

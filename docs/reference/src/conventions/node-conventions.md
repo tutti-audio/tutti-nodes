@@ -549,19 +549,20 @@ NaN or infinity on a control input is no offset (N4).
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
 <a id="n110"></a>**N110.** A node shall build every reader of an `arc_lend` cell (a published transport, a
-published setting, a response, a noise profile) in `Node::prepare`. It uses `Published::new` or
-`Setting::reader` of `tutti-nodes-control`, or `PrepareContext::reader` where it needs a bare reader. Each names the reader's
-cell to the graph, so that `Graph::reclaim` of `tutti-graph` frees its old values (R17 of the graph's
-reference). A reader built with `Publisher::reader` names no cell, and `docs/check-readers.sh` refuses the
-call in the source of every crate.
+published setting, a response, a noise profile) in `Node::prepare`. It uses
+`PublishedValueReader::new` or `Setting::reader` of `tutti-nodes-control`, or
+`PrepareContext::reader` where it needs a bare reader. Each names the reader's cell to the graph, so
+that `Graph::reclaim` of `tutti-graph` frees its old values (R17 of the graph's reference). A reader
+built with `Publisher::reader` names no cell, and `docs/check-readers.sh` refuses the call in the
+source of every crate.
 
 *Test* (`tutti-nodes-control`): `a_published_value_names_its_cell`; (`tutti-nodes-convolution`):
 `reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`.
 
 <a id="n131"></a>**N131.** A value the app changes while a node plays, and that no cell holds, shall be a
 `tutti_nodes_control::Setting`. A value set is pending until a processor has used it, and the number
-`running` answers never goes back. `prepare` may look at a setting (`Published::peek`) but takes
-nothing.
+`running` answers never goes back. `prepare` may look at a setting (`PublishedValueReader::peek`)
+but takes nothing.
 
 *Test* (`tutti-nodes-control`): `a_value_set_and_not_taken_is_pending_and_get_answers_it`;
 `running_moves_after_the_value_is_used`; `a_second_processor_neither_takes_running_back_nor_moves_it_early`;

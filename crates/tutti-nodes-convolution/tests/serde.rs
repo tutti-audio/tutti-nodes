@@ -7,7 +7,7 @@ use core::fmt::Debug;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tutti_nodes_convolution::{Head, Partitioning, Swap};
+use tutti_nodes_convolution::{Head, Partitioning, SwapSettings};
 use tutti_units::{Samples, Seconds};
 
 /// `value` writes `json`, and `json` reads back as `value`.
@@ -27,7 +27,7 @@ fn a_partitioning_and_a_swap_save_by_name() {
         r#"{"partition":128,"head":"Latent"}"#,
     );
     saves_as(
-        &Swap {
+        &SwapSettings {
             longest: Samples::new(9),
             fade: Seconds::new(0.25),
         },
@@ -35,6 +35,6 @@ fn a_partitioning_and_a_swap_save_by_name() {
     );
     let empty: Partitioning = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, Partitioning::default());
-    let empty: Swap = serde_json::from_str("{}").unwrap();
-    assert_eq!(empty, Swap::default());
+    let empty: SwapSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, SwapSettings::default());
 }

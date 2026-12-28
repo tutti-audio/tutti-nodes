@@ -12,7 +12,7 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_convolution::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, ResponseError, ResponseRefused,
-    Swap,
+    SwapSettings,
 };
 use tutti_nodes_reverb::{ConvolutionReverb, ConvolutionReverbControls};
 use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth};
@@ -45,8 +45,8 @@ fn mono_response(h: &[f64]) -> ImpulseResponse<f64> {
     ImpulseResponse::new(&Planes::mono(h), SampleRate::HZ_48000, cut(Head::Direct)).unwrap()
 }
 
-fn swap(fade: usize) -> Swap {
-    Swap {
+fn swap(fade: usize) -> SwapSettings {
+    SwapSettings {
         longest: Samples::new(200),
         fade: Seconds::new(fade as f64 / RATE),
     }

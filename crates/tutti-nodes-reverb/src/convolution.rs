@@ -9,7 +9,7 @@ use tutti_graph_node::{
 use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_convolution::{
     FftFloat, ImpulseResponse, MatrixImpulseResponse, Response, ResponseError, ResponseHandle,
-    ResponseRefused, ResponseRunner, ResponseSlot, Swap,
+    ResponseRefused, ResponseRunner, ResponseSlot, SwapSettings,
 };
 use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
@@ -78,7 +78,7 @@ impl<R: Response> Clone for ConvolutionReverbControls<R> {
 ///
 /// ```
 /// use tutti_buffers::{ChannelMap, Planes};
-/// use tutti_nodes_convolution::{ImpulseResponse, Partitioning, Swap};
+/// use tutti_nodes_convolution::{ImpulseResponse, Partitioning, SwapSettings};
 /// use tutti_nodes_reverb::ConvolutionReverb;
 /// use tutti_units::SampleRate;
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -91,7 +91,7 @@ impl<R: Response> Clone for ConvolutionReverbControls<R> {
 ///     Partitioning::default(),
 /// )?;
 /// let (mut reverb, _knobs) =
-///     ConvolutionReverb::<f32>::new(ChannelMap::MONO, response, Swap::default())?;
+///     ConvolutionReverb::<f32>::new(ChannelMap::MONO, response, SwapSettings::default())?;
 ///
 /// let mut rig = NodeRig::prepare(&mut reverb, RenderConfig::default())?;
 /// let [signal, ..] = rig.declaration().audio_inputs().indices::<4>()?;
@@ -148,7 +148,7 @@ impl<F: Float + FftFloat> ConvolutionReverb<F> {
     pub fn new(
         map: ChannelMap,
         response: ImpulseResponse<F>,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ConvolutionReverbControls<ImpulseResponse<F>>), ResponseError> {
         let latency = response.latency();
         Self::build(map, map, latency, response, swap)
@@ -171,7 +171,7 @@ impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
     ///
     /// ```
     /// use tutti_buffers::{ChannelCount, ChannelMap, Planes};
-    /// use tutti_nodes_convolution::{MatrixImpulseResponse, Partitioning, Swap};
+    /// use tutti_nodes_convolution::{MatrixImpulseResponse, Partitioning, SwapSettings};
     /// use tutti_nodes_reverb::ConvolutionReverb;
     /// use tutti_units::SampleRate;
     ///
@@ -188,7 +188,7 @@ impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
     ///     ChannelMap::MONO,
     ///     ChannelMap::STEREO,
     ///     response,
-    ///     Swap::default(),
+    ///     SwapSettings::default(),
     /// );
     /// assert!(room.is_ok());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -197,7 +197,7 @@ impl<F: Float + FftFloat> ConvolutionReverb<F, MatrixImpulseResponse<F>> {
         input: ChannelMap,
         output: ChannelMap,
         response: MatrixImpulseResponse<F>,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ConvolutionReverbControls<MatrixImpulseResponse<F>>), ResponseError> {
         if response.inputs() != input.channels() || response.outputs() != output.channels() {
             return Err(ResponseRefused::Channels {
@@ -219,7 +219,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> ConvolutionReverb<F, R> {
         output: ChannelMap,
         latency: Latency,
         response: R,
-        swap: Swap,
+        swap: SwapSettings,
     ) -> Result<(Self, ConvolutionReverbControls<R>), ResponseError> {
         // The dry signal is not delayed, so the wet one must not be either.
         if latency != Latency::ZERO {

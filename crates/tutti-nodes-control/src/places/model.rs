@@ -40,7 +40,7 @@ fn block(reader: &mut PlaceReader<u32>, note: &mut Option<Note>) {
             "the note's value has left its place"
         );
     });
-    reader.report(note.iter().map(|&(place, _)| place));
+    reader.report_sounding_places(note.iter().map(|&(place, _)| place));
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn no_voice_finds_its_value_gone_or_replaced() {
             let sounds = table.get(table.current());
             assert!(sounds.is_some_and(|value| Arc::ptr_eq(value, &third)));
         });
-        reader.report(note.iter().map(|&(place, _)| place));
+        reader.report_sounding_places(note.iter().map(|&(place, _)| place));
         assert!(replacer.running().generation.has_reached(newest));
     });
 }

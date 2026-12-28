@@ -539,7 +539,7 @@ fn set_refuses_what_needs_a_new_node() {
     assert!(
         matches!(
             refused,
-            tutti_nodes_clip::SetError::Refused {
+            tutti_nodes_clip::SetError::RefusedByCheck {
                 reason: ClipError::NeedsNewNode,
                 ..
             }

@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
 };
-use tutti_nodes_control::{Control, Ports, Published, SyncedTransport, TransportSource};
+use tutti_nodes_control::{Control, Ports, PublishedValueReader, SyncedTransport, TransportSource};
 use tutti_param::Param;
 use tutti_plugin::param::ParamId;
 use tutti_plugin::{ProcessMode, PushErrorKind};
@@ -384,7 +384,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
                 told,
                 recording,
             },
-            tail: Published::new(&shared.tail_publisher.lock(), cx),
+            tail: PublishedValueReader::new(&shared.tail_publisher.lock(), cx),
             controlled_cells: self.controlled_cells.clone(),
             sounding_notes: Vec::with_capacity(notes),
             written_indices: Vec::with_capacity(shared.cells.len()),

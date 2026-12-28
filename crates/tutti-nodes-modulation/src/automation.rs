@@ -7,7 +7,7 @@ use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_nodes_control::{
-    Ports, Published, Setting, SyncedTransport, TransportReadings, TransportSource,
+    Ports, PublishedValueReader, Setting, SyncedTransport, TransportReadings, TransportSource,
 };
 use tutti_param::Controls;
 use tutti_rt_metrics::SharedCounterWriter;
@@ -192,7 +192,7 @@ impl<F: Float> Node<F> for Automation<F> {
 
 struct AutomationProcessor {
     transport: SyncedTransport,
-    curve: Published<BreakpointCurve>,
+    curve: PublishedValueReader<BreakpointCurve>,
     /// The last value written.
     last: f64,
     /// Where the last read of the curve was. The curve checks it, so it holds through a seek, a
@@ -270,6 +270,6 @@ impl<F: Float> Processor<F> for AutomationProcessor {
     }
 
     fn wakes(&mut self, first: Frame, frames: Samples) -> bool {
-        self.transport.wakes(first, frames) || self.curve.written()
+        self.transport.wakes(first, frames) || self.curve.has_new_value()
     }
 }

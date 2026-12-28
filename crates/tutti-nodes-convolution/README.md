@@ -28,7 +28,7 @@ A tone goes through a tiny response that halves it, which is then replaced:
 use tutti_graph::{Graph, NodeKey, Samples};
 use tutti_nodes_convolution::tutti_buffers::{ChannelMap, Planes};
 use tutti_nodes_convolution::tutti_units::{Amplitude, Hz, SampleRate};
-use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, Swap};
+use tutti_nodes_convolution::{Convolver, ImpulseResponse, Partitioning, SwapSettings};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The node goes into the graph, and you keep its controls.
     let (tone, _) = Oscillator::<f32>::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::UNITY);
     let (convolver, controls) =
-        Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, Swap::default())?;
+        Convolver::<f32>::new(ChannelMap::MONO, response(&[0.5])?, SwapSettings::default())?;
 
     let (tone_key, conv_key) = (NodeKey::new(1), NodeKey::new(2));
     graph.add(tone_key, tone)?;

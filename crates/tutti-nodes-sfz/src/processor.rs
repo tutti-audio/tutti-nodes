@@ -1154,14 +1154,14 @@ impl<F: Float + SamplePoint<F>> Processor<F> for SfzProcessor<F> {
             .read(io.output_frame(), |table| engine.block(table, io));
         let slots = engine.voices.pool.slots.iter();
         self.places
-            .report(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));
+            .report_sounding_places(slots.filter_map(|slot| slot.sounding.map(|s| s.place)));
         engine.paging.wake_reader();
     }
 
     /// Another file may be waiting, an own controller set, or pages arrived, which the feeder
     /// waits for an answer to, while the node sleeps.
     fn wakes(&mut self, _: Frame, _: Samples) -> bool {
-        self.places.written()
+        self.places.has_new_value()
             || self.engine.set.get() != self.engine.taken
             || self.engine.paging.pages().has_swaps()
     }

@@ -264,10 +264,10 @@ impl<F: ClipFloat> ClipControls<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`SetError::Refused`] with the config and why, and changes nothing. The reason is
-    /// [`ClipError::NeedsNewNode`] for a config that this node cannot play at all: a sound with
-    /// other channels, another streamed sound, another kind of pitch or another vocoder. Make a
-    /// new [`Clip`] for it.
+    /// Returns [`SetError::RefusedByCheck`] with the config and why, and changes nothing. The
+    /// reason is [`ClipError::NeedsNewNode`] for a config that this node cannot play at all: a
+    /// sound with other channels, another streamed sound, another kind of pitch or another vocoder.
+    /// Make a new [`Clip`] for it.
     #[expect(
         clippy::result_large_err,
         reason = "the config is given back, as `SendError` gives back its value"
@@ -281,7 +281,7 @@ impl<F: ClipFloat> ClipControls<F> {
         let checked = match controls.check_for_node(&current, &config) {
             Ok(checked) => checked,
             Err(reason) => {
-                return Err(SetError::Refused {
+                return Err(SetError::RefusedByCheck {
                     value: config,
                     reason,
                 });
