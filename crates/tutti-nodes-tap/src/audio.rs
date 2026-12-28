@@ -331,7 +331,7 @@ impl<F: Float> AudioTapReader<F> {
 
     /// Returns how many frames were lost to a full queue since the tap was made.
     ///
-    /// The count is in the `lost` field, only grows, and is not reset by reading it.
+    /// The count only grows, and is not reset by reading it.
     #[must_use]
     pub fn losses(&self) -> Samples {
         self.losses.get()
