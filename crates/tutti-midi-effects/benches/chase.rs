@@ -361,5 +361,32 @@ fn paced(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, chase, paced);
+/// Blocks of playing with no jump: all of the common clip's 8 beats, and as many of a clip with
+/// no packet left to send, which is the cost of a call by itself.
+fn playing(c: &mut Criterion) {
+    let cases = [("a common clip", common()), ("no packet", clip(Vec::new()))];
+    for (name, clip) in cases {
+        let transport = rolling();
+        c.bench_function(&format!("playing 8 beats, {name}"), |bencher| {
+            bencher.iter_batched(
+                || {
+                    let mut player = ClipPlayer::new(128);
+                    for from in [0, BLOCK] {
+                        call(&mut player, &clip, &transport, from);
+                    }
+                    player
+                },
+                |mut player| {
+                    for from in (2 * BLOCK..8 * BEAT).step_by(BLOCK as usize) {
+                        call(&mut player, &clip, &transport, from);
+                    }
+                    player
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
+}
+
+criterion_group!(benches, chase, paced, playing);
 criterion_main!(benches);

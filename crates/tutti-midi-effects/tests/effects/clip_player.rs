@@ -1813,3 +1813,10 @@ fn a_program_change_refused_at_a_stop_is_sent_by_a_later_call_and_the_player_is_
     let drums = MidiChannel::new(9).unwrap();
     assert_eq!(told(out).role(drums), Role::Rhythm);
 }
+
+#[test]
+fn a_clone_of_a_clip_timeline_shares_its_packets() {
+    let first = clip(&[(0.0, on(60)), (1.0, off(60))]);
+    let second = first.clone();
+    assert!(core::ptr::eq(first.packets(), second.packets()));
+}

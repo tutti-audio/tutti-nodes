@@ -1,6 +1,5 @@
 //! [`ClipTimeline`]: a clip's timeline as a [`ClipPlayer`](crate::ClipPlayer) reads it.
 
-use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::error::Error;
@@ -20,8 +19,8 @@ use crate::reading::default_modes;
 ///
 /// A *clip* is a part of a song, with each packet placed on a beat. Make one from the timeline of a
 /// [`Clip`](tutti_midi_file::Clip) ([`clip::Timeline`]) or of a Standard MIDI File's sequence
-/// ([`smf::timeline::Timeline`]). Nothing in it changes. Its `unknown` and `dropped` events are not
-/// played.
+/// ([`smf::timeline::Timeline`]). Nothing in it changes, and a clone shares its packets and copies
+/// none. Its `unknown` and `dropped` events are not played.
 ///
 /// A file's timeline is not played as it is, because its packets are a public `Vec`. Nothing keeps
 /// them in the order of their beats, which the player searches, or finite, or few enough to read on
@@ -57,10 +56,10 @@ use crate::reading::default_modes;
 /// ```
 #[derive(Clone, Default)]
 pub struct ClipTimeline {
-    packets: Box<[(Beat, Ump)]>,
+    packets: Arc<[(Beat, Ump)]>,
     /// The places in `packets` of those a chase reads, all but the notes' own: a seek finds
     /// where to read to by a search of these.
-    chased: Box<[u32]>,
+    chased: Arc<[u32]>,
     /// Whether its Channel Voice messages are of the MIDI 1.0 Protocol, none of 2.0.
     midi1: bool,
     /// Worked out of the packets.
@@ -175,7 +174,7 @@ impl ClipTimeline {
         if let Some(&(beat, _)) = packets.iter().find(|e| !e.0.get().is_finite()) {
             return Err(ClipTimelineError::NotFinite(beat));
         }
-        let mut packets: Box<[(Beat, Ump)]> = packets.into();
+        let mut packets: Vec<(Beat, Ump)> = packets.into();
         packets.sort_by(|a, b| a.0.get().total_cmp(&b.0.get()));
         let protocol = |packet: &Ump| match packet.decode() {
             Ok(Message::Midi1ChannelVoice(..)) => Some(true),
@@ -184,7 +183,7 @@ impl ClipTimeline {
         };
         let midi1 = packets.iter().any(|e| protocol(&e.1) == Some(true))
             && !packets.iter().any(|e| protocol(&e.1) == Some(false));
-        let chased: Box<[u32]> = (0..)
+        let chased: Arc<[u32]> = (0..)
             .zip(&packets)
             .filter(|(_, e)| !is_of_a_note(&e.1))
             .map(|(place, _)| place)
@@ -194,7 +193,7 @@ impl ClipTimeline {
             .map(|&place| packets[place as usize].1)
             .collect();
         Ok(Self {
-            packets,
+            packets: packets.into(),
             chased,
             midi1,
             index: Arc::new(Index::new(&read, default_modes())),
