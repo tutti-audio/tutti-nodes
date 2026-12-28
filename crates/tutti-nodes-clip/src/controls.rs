@@ -102,6 +102,46 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         Ok(())
     }
 
+    /// Checks `config` and puts it in force.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the config is given back, as `SendError` gives back its value"
+    )]
+    fn set_under_lock(
+        &self,
+        current: &mut CurrentConfig<F>,
+        config: ClipConfig<F>,
+    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
+        let checked = match self.check_for_node(current, &config) {
+            Ok(checked) => checked,
+            Err(reason) => {
+                return Err(SetError::RefusedByCheck {
+                    value: config,
+                    reason,
+                });
+            }
+        };
+        let old = &current.config;
+        let is_other =
+            old.sound != config.sound || old.layout != config.layout || old.pitch != config.pitch;
+        current.audio_version += u64::from(is_other);
+        current.placement_version += u64::from(is_clip_moved(&current.config, &config));
+        current.config_version += 1;
+        let numbers = (
+            current.config_version,
+            current.audio_version,
+            current.placement_version,
+        );
+        let stored = ClipControlsCell::published_config(&config, &checked, self.session, numbers);
+        current.last_band_limit = checked.band_limit;
+        // Before the config, so that the work that reads the config has its cues.
+        if current.config.cues != config.cues {
+            self.cues.set(Arc::clone(&config.cues));
+        }
+        current.config = config;
+        Ok(self.published_configs.set(stored))
+    }
+
     fn check_for_node(
         &self,
         current: &CurrentConfig<F>,
@@ -287,36 +327,59 @@ impl<F: ClipFloat> ClipControls<F> {
         config: ClipConfig<F>,
     ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
         let controls = &*self.controls;
+        controls.set_under_lock(&mut controls.current_config.lock(), config)
+    }
+
+    /// Sets what `to` changes of `from`, and leaves the rest of the config as it is, in one step:
+    /// a [`set`](Self::set) from another thread comes before or after all of it. See
+    /// [`ClipConfig::apply_changes`].
+    ///
+    /// # Errors
+    ///
+    /// As [`set`](Self::set). The error gives back the config that was refused: the one in force
+    /// with the changes applied.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_nodes_clip::tutti_timeline::Transport;
+    /// use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
+    /// use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
+    /// use tutti_units::{Beat, Bpm, Gain, SampleRate, Samples};
+    ///
+    /// let transport = TransportPublisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
+    /// let described = ClipConfig::new(audio, Beat::ZERO);
+    /// let (_clip, controls) = Clip::new(&transport, described.clone())?;
+    /// controls.set(controls.config().with_gain(Gain::new(0.5)))?;
+    ///
+    /// let mut later = described.clone();
+    /// later.start = Beat::new(4.0);
+    /// controls.set_changes(&described, &later)?;
+    /// assert_eq!(controls.config().start, Beat::new(4.0));
+    /// assert_eq!(controls.config().gain, Gain::new(0.5));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[expect(
+        clippy::result_large_err,
+        reason = "the config is given back, as `SendError` gives back its value"
+    )]
+    pub fn set_changes(
+        &self,
+        from: &ClipConfig<F>,
+        to: &ClipConfig<F>,
+    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
+        let controls = &*self.controls;
         let mut current = controls.current_config.lock();
-        let checked = match controls.check_for_node(&current, &config) {
-            Ok(checked) => checked,
-            Err(reason) => {
-                return Err(SetError::RefusedByCheck {
-                    value: config,
-                    reason,
-                });
-            }
-        };
-        let old = &current.config;
-        let is_other =
-            old.sound != config.sound || old.layout != config.layout || old.pitch != config.pitch;
-        current.audio_version += u64::from(is_other);
-        current.placement_version += u64::from(is_clip_moved(&current.config, &config));
-        current.config_version += 1;
-        let numbers = (
-            current.config_version,
-            current.audio_version,
-            current.placement_version,
-        );
-        let stored =
-            ClipControlsCell::published_config(&config, &checked, controls.session, numbers);
-        current.last_band_limit = checked.band_limit;
-        // Before the config, so that the work that reads the config has its cues.
-        if current.config.cues != config.cues {
-            controls.cues.set(Arc::clone(&config.cues));
-        }
-        current.config = config;
-        Ok(controls.published_configs.set(stored))
+        let mut config = current.config.clone();
+        config.apply_changes(from, to);
+        controls.set_under_lock(&mut current, config)
     }
 
     /// Returns whether [`set`](Self::set) would take `config`.

@@ -364,6 +364,76 @@ impl<F: Float> ClipConfig<F> {
         }
     }
 
+    /// Takes from `to` each field in which it differs from `from`, and leaves the others as they
+    /// are.
+    ///
+    /// It is for a program that describes its clips and changes them through their controls too:
+    /// applying what the description changed keeps what was set beside it. See
+    /// [`ClipControls::set_changes`](crate::ClipControls::set_changes).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_clip::{ClipConfig, ClipSound};
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::{Beat, BeatDuration, Gain, SampleRate};
+    ///
+    /// let sound = ClipSound::from(AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 48]));
+    /// let described = ClipConfig::new(sound, Beat::ZERO);
+    /// let longer = described.clone().with_length(BeatDuration::new(2.0));
+    ///
+    /// // The gain was set through the controls.
+    /// let mut config = described.clone().with_gain(Gain::new(0.5));
+    /// config.apply_changes(&described, &longer);
+    /// assert_eq!(config.gain, Gain::new(0.5));
+    /// assert_eq!(config.length, longer.length);
+    /// ```
+    pub fn apply_changes(&mut self, from: &Self, to: &Self) {
+        // Every field by name, so that a new one does not compile until it is applied here.
+        let Self {
+            sound,
+            start,
+            length,
+            layout,
+            gain,
+            fade_in,
+            fade_out,
+            map,
+            pitch,
+            cues,
+        } = to;
+        if *sound != from.sound {
+            self.sound = sound.clone();
+        }
+        if *start != from.start {
+            self.start = *start;
+        }
+        if *length != from.length {
+            self.length = *length;
+        }
+        if *layout != from.layout {
+            self.layout = *layout;
+        }
+        if *gain != from.gain {
+            self.gain = *gain;
+        }
+        if *fade_in != from.fade_in {
+            self.fade_in = *fade_in;
+        }
+        if *fade_out != from.fade_out {
+            self.fade_out = *fade_out;
+        }
+        if *map != from.map {
+            self.map.clone_from(map);
+        }
+        if *pitch != from.pitch {
+            self.pitch = *pitch;
+        }
+        if *cues != from.cues {
+            self.cues = Arc::clone(cues);
+        }
+    }
+
     /// Sets [`length`](Self::length).
     #[must_use]
     pub fn with_length(mut self, length: BeatDuration) -> Self {
