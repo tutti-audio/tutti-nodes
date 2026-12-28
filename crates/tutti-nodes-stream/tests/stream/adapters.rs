@@ -192,14 +192,43 @@ fn vorbis_file() -> Vec<u8> {
 #[test]
 fn a_seek_in_a_lossy_file_reads_what_a_whole_read_does() {
     for file in [STEREO_MP3, VARIABLE_RATE_MP3] {
-        let whole = read_all(Mp3Source::new(Cursor::new(file)).unwrap());
+        let whole = read_all::<f32, _>(Mp3Source::new(Cursor::new(file)).unwrap());
         assert!(whole.iter().any(|&x| x != 0.0));
         reads_exactly(Mp3Source::new(Cursor::new(file)).unwrap(), &whole, 777);
     }
     let file = vorbis_file();
-    let whole = read_all(VorbisSource::new(Cursor::new(&file)).unwrap());
+    let whole = read_all::<f32, _>(VorbisSource::new(Cursor::new(&file)).unwrap());
     assert_eq!(whole.len(), FRAMES * 2);
     reads_exactly(VorbisSource::new(Cursor::new(&file)).unwrap(), &whole, 777);
+}
+
+/// The decoders of the lossy formats compute in `f32`: a source of `f64` gives the same values,
+/// from any place, also between reads of `f32`.
+#[test]
+fn a_lossy_file_reads_the_same_in_both_floats() {
+    fn one<T: ClipSource<f32> + ClipSource<f64>>(open: impl Fn() -> T) {
+        let narrow = read_all::<f32, _>(open());
+        assert!(narrow.iter().any(|&x| x != 0.0));
+        let wide: Vec<f64> = narrow.iter().copied().map(f64::from).collect();
+        assert!(read_all::<f64, _>(open()) == wide, "one read");
+        // In pieces shorter and longer than what is decoded at a time, then from places forwards
+        // and backwards.
+        reads_exactly::<f64, _>(open(), &wide, 777);
+        reads_exactly::<f64, _>(open(), &wide, 5_000);
+
+        let mut source = open();
+        let (first, _) = take::<f64, _>(&mut source, 700);
+        let (second, _) = take::<f32, _>(&mut source, 700);
+        let (third, _) = take::<f64, _>(&mut source, 700);
+        let piece = 700 * ClipSource::<f32>::spec(&source).channels.channels().count();
+        assert!(first == wide[..piece]);
+        assert!(second == narrow[piece..2 * piece]);
+        assert!(third == wide[2 * piece..3 * piece]);
+    }
+    one(|| Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
+    one(|| Mp3Source::new(Cursor::new(VARIABLE_RATE_MP3)).unwrap());
+    let file = vorbis_file();
+    one(|| VorbisSource::new(Cursor::new(&file)).unwrap());
 }
 
 #[test]
@@ -220,42 +249,60 @@ fn another_reader_of_a_file_reads_the_same() {
     let second = first.with_reader(Cursor::new(&file)).unwrap();
     assert!(read_all::<f32, _>(second) == expected::<i16, f32>());
 
-    let whole = read_all(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
+    let whole = read_all::<f32, _>(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
     let first = Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap();
-    assert!(read_all(first.with_reader(Cursor::new(STEREO_MP3)).unwrap()) == whole);
+    assert!(read_all::<f32, _>(first.with_reader(Cursor::new(STEREO_MP3)).unwrap()) == whole);
 
     let file = vorbis_file();
-    let whole = read_all(VorbisSource::new(Cursor::new(&file)).unwrap());
+    let whole = read_all::<f32, _>(VorbisSource::new(Cursor::new(&file)).unwrap());
     let first = VorbisSource::new(Cursor::new(&file)).unwrap();
-    assert!(read_all(first.with_reader(Cursor::new(&file)).unwrap()) == whole);
+    assert!(read_all::<f32, _>(first.with_reader(Cursor::new(&file)).unwrap()) == whole);
 }
 
 #[test]
-fn a_float_file_of_the_other_width_is_refused_by_name() {
-    let narrow = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
-    let wide = tutti_nodes_stream::tutti_wav::encode(&audio::<f64>()).unwrap();
-    let refused = WavSource::<f64, _>::new(Cursor::new(&narrow)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F32
-        }
-    ));
-    let refused = WavSource::<f32, _>::new(Cursor::new(&wide)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F64
-        }
-    ));
-    let narrow = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
-    let refused = AiffSource::<f64, _>::new(Cursor::new(&narrow)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F32
-        }
-    ));
+fn a_64_bit_float_file_is_refused_as_f32_by_name() {
+    let wav = tutti_nodes_stream::tutti_wav::encode(&audio::<f64>()).unwrap();
+    let aiff = tutti_nodes_stream::tutti_aiff::encode(&audio::<f64>()).unwrap();
+    let refused = WavSource::<f32, _>::new(Cursor::new(&wav)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            OpenError::Format {
+                found: SampleFormat::F64
+            }
+        ),
+        "{refused:?}"
+    );
+    let refused = AiffSource::<f32, _>::new(Cursor::new(&aiff)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            OpenError::Format {
+                found: SampleFormat::F64
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A 32-bit float file is read as `f64` with every value kept, from any place, and by another
+/// reader of the file.
+#[test]
+fn a_32_bit_float_file_reads_widened_as_f64() {
+    let want = expected::<f32, f64>();
+    let file = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    let open = || WavSource::<f64, _>::new(Cursor::new(&file)).unwrap();
+    reads_exactly(open(), &want, 777);
+    reads_exactly(open(), &want, 5_000);
+    assert!(read_all(open()) == want, "one read");
+    assert!(read_all(open().with_reader(Cursor::new(&file)).unwrap()) == want);
+
+    let file = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    let open = || AiffSource::<f64, _>::new(Cursor::new(&file)).unwrap();
+    reads_exactly(open(), &want, 777);
+    reads_exactly(open(), &want, 5_000);
+    assert!(read_all(open()) == want, "one read");
+    assert!(read_all(open().with_reader(Cursor::new(&file)).unwrap()) == want);
 }
 
 #[test]
@@ -351,6 +398,19 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
         WavSource::<f32, _>::new(reader).unwrap()
     });
     let file = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    one(
+        "wav f32 as f64",
+        file.clone(),
+        &expected::<f32, f64>(),
+        |reader| WavSource::<f64, _>::new(reader).unwrap(),
+    );
+    let file_aiff = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    one(
+        "aiff f32 as f64",
+        file_aiff,
+        &expected::<f32, f64>(),
+        |reader| AiffSource::<f64, _>::new(reader).unwrap(),
+    );
     one("wav f32", file, &expected::<f32, f32>(), |reader| {
         WavSource::<f32, _>::new(reader).unwrap()
     });
@@ -371,14 +431,22 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
     let quality = tutti_nodes_stream::tutti_vorbis::Quality::MAX;
     let long = audio_of::<f32>(20 * FRAMES);
     let file = tutti_nodes_stream::tutti_vorbis::encode(&long, quality).unwrap();
-    let whole = read_all(VorbisSource::new(Cursor::new(&file)).unwrap());
+    let whole = read_all::<f32, _>(VorbisSource::new(Cursor::new(&file)).unwrap());
+    let wide: Vec<f64> = whole.iter().copied().map(f64::from).collect();
+    one("vorbis f64", file.clone(), &wide, |reader| {
+        VorbisSource::new(reader).unwrap()
+    });
     one("vorbis", file, &whole, |reader| {
         VorbisSource::new(reader).unwrap()
     });
     // Longer than what the MP3 decoder reads at once: the audio frames of the file, which follow
     // the frame of 417 bytes that states its length, several times over.
     let file = STEREO_MP3[417..].repeat(12);
-    let whole = read_all(Mp3Source::new(Cursor::new(&file)).unwrap());
+    let whole = read_all::<f32, _>(Mp3Source::new(Cursor::new(&file)).unwrap());
+    let wide: Vec<f64> = whole.iter().copied().map(f64::from).collect();
+    one("mp3 f64", file.clone(), &wide, |reader| {
+        Mp3Source::new(reader).unwrap()
+    });
     one("mp3", file, &whole, |reader| {
         Mp3Source::new(reader).unwrap()
     });
@@ -454,6 +522,24 @@ fn a_view_of_another_width_is_refused_and_nothing_is_read() {
     one(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
     let file = vorbis_file();
     one(VorbisSource::new(Cursor::new(&file)).unwrap());
+
+    // And in `f64`, where the samples are decoded elsewhere first.
+    fn wide<T: ClipSource<f64>>(mut source: T) {
+        for width in [1, 6, 10_000] {
+            let mut out = vec![0.0f64; width * 4];
+            let channels = ChannelCount::clamped(width);
+            source
+                .read(InterleavedMut::new(&mut out, channels).unwrap())
+                .expect_err("a stereo file into a view of another width");
+            assert_eq!(source.position(), Frame::new(0));
+        }
+    }
+    let float = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    wide(WavSource::<f64, _>::new(Cursor::new(&float)).unwrap());
+    let float = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    wide(AiffSource::<f64, _>::new(Cursor::new(&float)).unwrap());
+    wide(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
+    wide(VorbisSource::new(Cursor::new(&file)).unwrap());
 }
 
 /// The frame of 417 bytes that states the length of `STEREO_MP3`, which its audio frames follow.
@@ -490,7 +576,7 @@ fn mp3_files_joined_without_a_tag_are_one_source() {
     let source = Mp3Source::new(Cursor::new(&joined)).unwrap();
     assert_eq!(source.frames().get(), 2 * once);
     assert_eq!(source.position(), Frame::new(0));
-    assert_eq!(read_all(source).len(), 4 * once);
+    assert_eq!(read_all::<f32, _>(source).len(), 4 * once);
 }
 
 #[test]
@@ -512,8 +598,8 @@ fn a_read_at_or_past_the_end_writes_none() {
     );
     let file = tutti_nodes_stream::tutti_flac::encode(&audio::<i16>()).unwrap();
     one::<f32, _>("flac", FlacSource::new(Cursor::new(&file)).unwrap());
-    one("mp3", Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
+    one::<f32, _>("mp3", Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
     let file = vorbis_file();
-    one("vorbis", VorbisSource::new(Cursor::new(&file)).unwrap());
+    one::<f32, _>("vorbis", VorbisSource::new(Cursor::new(&file)).unwrap());
     one::<f32, _>("memory", MemorySource::new(audio::<f32>()));
 }

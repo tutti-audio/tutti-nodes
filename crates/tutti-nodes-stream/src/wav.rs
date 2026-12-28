@@ -15,8 +15,9 @@ use crate::{ClipSource, OpenError};
 /// It reads from any seekable reader, such as a file. Integer samples are read by full scale, and
 /// `F` floats as they are.
 ///
-/// A file of the other float width is refused when it is opened. So is one that states no length,
-/// such as a truncated file.
+/// A 32-bit float file is read as `f64` too, widened, which changes no value. A 64-bit float file
+/// is refused as `f32` when it is opened. So is a file that states no length, such as a truncated
+/// one.
 ///
 /// For an example that writes a WAV file and reads it back, see
 /// [`WavSink`](crate::WavSink#examples).
@@ -63,6 +64,8 @@ enum Scratch {
     I16(Box<[i16]>),
     I24(Box<[I24]>),
     I32(Box<[i32]>),
+    /// A 32-bit float file read as `f64`.
+    F32(Box<[f32]>),
 }
 
 impl<F: Float + WavSample, R: Read + Seek> WavSource<F, R> {
@@ -88,6 +91,8 @@ impl<F: Float + WavSample, R: Read + Seek> WavSource<F, R> {
             SampleFormat::I24 => Scratch::I24(scratch(length)),
             SampleFormat::I32 => Scratch::I32(scratch(length)),
             found if found == <F as Sample>::FORMAT => Scratch::Direct,
+            // Not the file's own float, so `F` is the wider one.
+            SampleFormat::F32 => Scratch::F32(scratch(length)),
             found => return Err(OpenError::Format { found }),
         };
         Ok(Self {
@@ -118,6 +123,7 @@ impl<F: Float + WavSample, R: Read + Seek> WavSource<F, R> {
             Scratch::I16(_) => Scratch::I16(scratch(length)),
             Scratch::I24(_) => Scratch::I24(scratch(length)),
             Scratch::I32(_) => Scratch::I32(scratch(length)),
+            Scratch::F32(_) => Scratch::F32(scratch(length)),
         };
         Ok(WavSource {
             reader,
@@ -167,6 +173,31 @@ impl<F: Float + WavSample, R: Read + Seek> ClipSource<F> for WavSource<F, R> {
             Scratch::I16(scratch) => converted(scratch, out, |block| step(reader, block)),
             Scratch::I24(scratch) => converted(scratch, out, |block| step(reader, block)),
             Scratch::I32(scratch) => converted(scratch, out, |block| step(reader, block)),
+            Scratch::F32(scratch) => converted(scratch, out, |block| step(reader, block)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use tutti_buffers::AudioBuf;
+    use tutti_units::SampleRate;
+
+    use super::*;
+
+    /// Only a 32-bit float file read as `f64` has a buffer between it and the caller's.
+    #[test]
+    fn a_file_of_the_sources_own_float_is_decoded_into_the_callers_buffer() {
+        let narrow = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32]));
+        let wide = tutti_wav::encode(&AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f64]));
+        let (narrow, wide) = (narrow.unwrap(), wide.unwrap());
+        let source = WavSource::<f32, _>::new(Cursor::new(&narrow)).unwrap();
+        assert!(matches!(source.scratch, Scratch::Direct));
+        let source = WavSource::<f64, _>::new(Cursor::new(&wide)).unwrap();
+        assert!(matches!(source.scratch, Scratch::Direct));
+        let source = WavSource::<f64, _>::new(Cursor::new(&narrow)).unwrap();
+        assert!(matches!(source.scratch, Scratch::F32(_)));
     }
 }

@@ -103,6 +103,36 @@ impl<R: Read + Seek> FlacSource<R> {
         Ok(source)
     }
 
+    // The trait's methods that are alike for both floats are here too, so that a call of one
+    // does not have to say which float.
+
+    /// Returns the channels and the sample rate of the audio, as [`ClipSource::spec`] does.
+    #[must_use]
+    pub fn spec(&self) -> SignalSpec {
+        self.decoder.spec()
+    }
+
+    /// Returns the length in frames, as [`ClipSource::frames`] does.
+    #[must_use]
+    pub fn frames(&self) -> Samples {
+        self.frames
+    }
+
+    /// Returns the frame the next read starts at, as [`ClipSource::position`] does.
+    #[must_use]
+    pub fn position(&self) -> Frame {
+        self.decoder.position()
+    }
+
+    /// Moves the next read to `frame`, as [`ClipSource::seek`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoder's error if it cannot read the file.
+    pub fn seek(&mut self, frame: Frame) -> Result<(), DecodeError> {
+        self.decoder.seek(frame)
+    }
+
     fn over(decoder: Decoder<R>) -> Result<Self, OpenError<DecodeError>> {
         let frames = decoder.frames().ok_or(OpenError::NoLength)?;
         let found = decoder.sample_format();
@@ -153,19 +183,19 @@ impl<F: Float, R: Read + Seek> ClipSource<F> for FlacSource<R> {
     type Error = DecodeError;
 
     fn spec(&self) -> SignalSpec {
-        self.decoder.spec()
+        Self::spec(self)
     }
 
     fn frames(&self) -> Samples {
-        self.frames
+        Self::frames(self)
     }
 
     fn position(&self) -> Frame {
-        self.decoder.position()
+        Self::position(self)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), DecodeError> {
-        self.decoder.seek(frame)
+        Self::seek(self, frame)
     }
 
     fn read(&mut self, out: InterleavedMut<'_, F>) -> Result<Samples, DecodeError> {

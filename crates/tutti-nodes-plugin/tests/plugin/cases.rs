@@ -38,7 +38,7 @@ use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 
 #[cfg(target_os = "linux")]
 use crate::app::send_signal;
-use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf, normalized};
+use crate::app::{self, App, Case, Hosting, LIMIT, Made, PluginNodeOf, Runs, normalized};
 
 /// The test plugin's scripts, as its `core::script` documents them.
 pub(crate) mod word {
@@ -148,8 +148,12 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     ];
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     #[cfg(target_os = "linux")]
-    let of_linux = cases![
-        the_work_rests_once_the_server_ended,
+    let of_linux = cases![the_work_rests_once_the_server_ended];
+    #[cfg(not(target_os = "linux"))]
+    let of_linux: [(&str, Run); 0] = [];
+    // These stop the process of their server, so each runs alone.
+    #[cfg(target_os = "linux")]
+    let that_stop_their_server = cases![
         a_plugin_that_does_not_answer_holds_up_no_call,
         the_silent_blocks_of_a_restart_are_counted,
         an_export_counts_the_silent_blocks_of_a_restart,
@@ -161,7 +165,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_kept_events_of_a_server_that_ended_are_counted
     ];
     #[cfg(not(target_os = "linux"))]
-    let of_linux: [(&str, Run); 0] = [];
+    let that_stop_their_server: [(&str, Run); 0] = [];
     // A VST 3 plugin records no call for a flush that has nothing for it.
     let of_clap_in_a_server = cases![a_value_set_with_no_node_is_flushed];
     let in_a_server = cases![
@@ -198,6 +202,12 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
                 .chain(more)
                 .map(|&(name, run)| trial(app, hosting, name, run)),
         );
+        trials.extend(
+            that_stop_their_server
+                .iter()
+                .filter(|_| hosting.in_server)
+                .map(|&(name, run)| trial_of(app, hosting, name, Runs::Alone, run)),
+        );
     }
     trials
 }
@@ -208,10 +218,19 @@ pub(crate) fn trial(
     name: &str,
     run: impl FnOnce(&App, Hosting) + Send + 'static,
 ) -> Trial {
+    trial_of(app, hosting, name, Runs::Beside, run)
+}
+
+fn trial_of(
+    app: &App,
+    hosting: Hosting,
+    name: &str,
+    runs: Runs,
+    run: impl FnOnce(&App, Hosting) + Send + 'static,
+) -> Trial {
     let app = app.clone();
-    Trial::test(format!("{hosting}::{name}"), move || {
-        run(&app, hosting);
-        Ok(())
+    app::trial(format!("{hosting}::{name}"), runs, move || {
+        run(&app, hosting)
     })
 }
 
