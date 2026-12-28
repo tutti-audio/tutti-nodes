@@ -33,6 +33,11 @@ use tutti_timeline::Transport;
 /// start of the next call. One with another content, or with its content elsewhere in the song,
 /// ends the notes sounding; one that only moves the edges around the position does not.
 ///
+/// Where playback starts from a stop inside the clip, what is on the first frame goes out on it.
+/// A node that comes into its clip while the song plays without having known of it (a seek, a
+/// config set, a node added) does so one frame later, so that another clip on the same output has
+/// ended its notes first.
+///
 /// While the transport is at another rate than the graph (see
 /// [Following a transport](crate#following-a-transport)), the node ends what it sounds, and finds
 /// its place in the clip again when a transport at the graph's rate plays.

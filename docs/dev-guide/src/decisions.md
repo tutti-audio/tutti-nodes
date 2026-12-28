@@ -409,8 +409,9 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 - A clip is one config: content that is shared, a start, a content start and a length. Trimming and splitting make
   configs over one content.
-- An end that is foreseen goes one frame early, and an entry that nobody could foresee one frame late, so that of two
-  clips on one port the ending comes first in any order of the nodes.
+- An end that is foreseen goes one frame early, and an entry that nobody could foresee while the song plays one frame
+  late, so that of two clips on one port the ending comes first in any order of the nodes. Where playback starts from a
+  stop no clip sounds, so the entry is on its frame: an export that starts on a note is as the same bar played through.
 - A System Exclusive message is put whole on the beat of its first packet, as a player cannot finish a message once
   its content is replaced.
 - A clip is a `tutti-midi-file` timeline, checked and in order, published as a `ClipTimeline`. `deny.toml` allows

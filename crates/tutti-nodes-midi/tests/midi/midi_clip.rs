@@ -13,7 +13,7 @@ use tutti_nodes_contract::{
 use tutti_nodes_midi::tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_nodes_midi::tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
-use tutti_nodes_midi::tutti_timeline::{Command, Machine, Playback, Transport};
+use tutti_nodes_midi::tutti_timeline::{Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_midi::{
     Capacity, ClipTimeline, Count, MidiClip, MidiClipConfig, MidiClipError, SetError,
 };
@@ -102,7 +102,7 @@ fn a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes() {
     let first = at_beats([(0.0, on(60))]);
     let (node, controls) = node(&session, first);
     let mut chain = Chain::new(vec![Box::new(node)], 16);
-    assert_eq!(chain.render(4), [(1, on(60))]);
+    assert_eq!(chain.render(4), [(0, on(60))]);
     // Frame 2 048: the note of the first clip ends, and the second one plays from here.
     let second = at_beats([(0.125, on(64))]);
     controls.set(placed(second)).unwrap();
@@ -131,12 +131,9 @@ fn a_midi_clip_counts_what_is_past_its_rate_and_sends_the_note_offs_later() {
     let session = session();
     let (node, controls) = node(&session, at_beats(events));
     let mut chain = Chain::new(vec![Box::new(node.with_events(8))], 16);
-    // The play is not known before frame 0, so the notes start on frame 1. The port takes 8
-    // events in any 512 frames, so the Note Offs go with the call that starts past frame 512.
-    let heard = chain.render(3);
+    let heard = chain.render(2);
     assert_eq!(heard.len(), 16);
-    assert!(heard[..8].iter().all(|e| e.0 == 1), "{heard:?}");
-    assert!(heard[8..].iter().all(|e| e.0 == 1_024), "{heard:?}");
+    assert!(heard[8..].iter().all(|e| e.0 == 512), "{heard:?}");
     assert_eq!(controls.losses().notes.total(), 8);
 }
 
@@ -289,7 +286,7 @@ fn a_clip_that_ends_where_another_starts_leaves_its_note_of_the_same_key() {
         let heard = merged(clips, keys, 48, |_| {});
         assert_eq!(
             heard,
-            [(1, on(60)), (23_999, off(60)), (24_000, on(60))],
+            [(0, on(60)), (23_999, off(60)), (24_000, on(60))],
             "{keys:?}"
         );
     }
@@ -318,7 +315,7 @@ fn a_seek_from_one_clip_into_another_leaves_the_note_of_the_one_it_comes_into() 
         });
         assert_eq!(
             heard,
-            [(1, on(60)), (seek, off(60)), (seek + 1, on(60))],
+            [(0, on(60)), (seek, off(60)), (seek + 1, on(60))],
             "{keys:?}"
         );
     }
@@ -407,4 +404,165 @@ fn a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_control
         })
     );
     assert_eq!(controls.config(), config);
+}
+
+/// [`straight`] before it plays.
+fn halted() -> Transport {
+    let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    Transport::new(
+        tempo,
+        Default::default(),
+        SampleRate::HZ_48000,
+        Samples::new(BLOCK),
+    )
+}
+
+/// Gives `machine` the `commands` of frame `at`, and publishes what is then in force.
+fn command(
+    machine: &mut Machine,
+    session: &Publisher<Transport>,
+    at: u64,
+    commands: impl IntoIterator<Item = Command>,
+) {
+    for command in commands {
+        machine.command(command, Frame::new(at)).unwrap();
+    }
+    session.publish(machine.advance(Frame::new(at)).unwrap().clone());
+}
+
+fn stop(at: u64) -> Command {
+    Command::Stop {
+        mode: StopMode::Pause,
+        at: Frame::new(at).into(),
+    }
+}
+
+fn seek(at: u64, to: f64) -> Command {
+    Command::Seek {
+        to: Beat::new(to),
+        at: Frame::new(at).into(),
+    }
+}
+
+fn play(at: u64) -> Command {
+    Command::Play {
+        at: Frame::new(at).into(),
+    }
+}
+
+/// A clip on the first beat of the song and one after it, both with a note of the same key.
+fn two_clips(session: &Publisher<Transport>) -> [MidiClip; 2] {
+    let first = placed(at_beats([(0.0, on(60))])).with_length(BeatDuration::new(1.0));
+    let second = MidiClipConfig::new(at_beats([(0.0, on(60))]), Beat::new(1.0));
+    [first, second].map(|config| MidiClip::new(session, config).unwrap().0)
+}
+
+#[test]
+fn a_play_after_a_stop_strikes_the_first_note_of_a_clip_on_its_frame() {
+    let (stopped_at, played_at) = (47 * BLOCK as u64, 48 * BLOCK as u64);
+    for keys in ORDERS {
+        let session = Publisher::new(straight());
+        let mut machine = Machine::new(straight());
+        let heard = merged(two_clips(&session), keys, 49, |start| {
+            if start == stopped_at {
+                let commands = [stop(start), seek(start, 0.0)];
+                command(&mut machine, &session, start, commands);
+            } else if start == played_at {
+                command(&mut machine, &session, start, [play(start)]);
+            }
+        });
+        assert_eq!(
+            heard,
+            [
+                (0, on(60)),
+                (23_999, off(60)),
+                (24_000, on(60)),
+                (stopped_at, off(60)),
+                (played_at, on(60)),
+            ],
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stop_and_a_play_on_one_frame_leave_the_note_of_the_clip_they_come_into() {
+    let at = 4 * BLOCK as u64;
+    for keys in ORDERS {
+        let session = Publisher::new(straight());
+        let mut machine = Machine::new(straight());
+        let first = placed(at_beats([(0.0, on(60))])).with_length(BeatDuration::new(4.0));
+        let second = MidiClipConfig::new(at_beats([(1.0, on(60))]), Beat::new(4.0));
+        let clips = [first, second].map(|config| MidiClip::new(&session, config).unwrap().0);
+        let heard = merged(clips, keys, 5, |start| {
+            if start == at {
+                let commands = [stop(at), seek(at, 5.0), play(at)];
+                command(&mut machine, &session, start, commands);
+            }
+        });
+        assert_eq!(
+            heard,
+            [(0, on(60)), (at, off(60)), (at + 1, on(60))],
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn a_play_queued_for_a_frame_inside_a_block_strikes_a_note_there() {
+    // In the second block, and in a later one that the node may sleep up to.
+    for on_frame in [700, 5_000] {
+        let session = Publisher::new(halted());
+        let mut machine = Machine::new(halted());
+        let (clip, _) = node(&session, at_beats([(0.0, on(60))]));
+        let mut chain = Chain::new(vec![Box::new(clip)], 16);
+        assert_eq!(chain.render(1), []);
+        machine.command(play(on_frame), Frame::new(512)).unwrap();
+        session.publish(machine.transport().clone());
+        assert_eq!(chain.render(12), [(on_frame, on(60))]);
+    }
+}
+
+#[test]
+fn an_export_from_the_middle_of_a_clip_is_as_the_same_bar_played_through() {
+    let content = || {
+        at_beats([
+            (1.0, on(50)),
+            (2.0, off(50)),
+            (4.0, cc(7, 90)),
+            (4.0, on(60)),
+            (5.0, off(60)),
+            (7.5, on(62)),
+            (7.75, off(62)),
+        ])
+    };
+    let render = |transport: Transport, blocks| {
+        let session = Publisher::new(transport);
+        let (clip, _) = node(&session, content());
+        Chain::new(vec![Box::new(clip)], 16).render(blocks)
+    };
+    // Beats 4 to 8 are frames 96 000 to 192 000 of the song.
+    let through = render(straight(), 375);
+    let bar: Vec<_> = through
+        .into_iter()
+        .filter_map(|(frame, packet)| frame.checked_sub(96_000).map(|frame| (frame, packet)))
+        .collect();
+    let from_beat_4 = halted()
+        .with_playback(Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::new(4.0),
+        })
+        .unwrap();
+    let export = render(from_beat_4, 187);
+    assert_eq!(
+        export,
+        [
+            (0, cc(7, 90)),
+            (0, on(60)),
+            (24_000, off(60)),
+            (84_000, on(62)),
+            (90_000, off(62)),
+        ]
+    );
+    assert_eq!(export, bar);
 }

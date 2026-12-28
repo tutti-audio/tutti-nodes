@@ -32,10 +32,18 @@ use tutti_ump::sender::{Counts, Relay};
 /// until the one it ends on. Outside it sends no event and no chase.
 ///
 /// *Entering.* Where playback reaches the start, or a loop wraps into the clip, the player chases
-/// (see below) and plays on the frame of that. A play, a seek, or a change of the clip that puts
-/// the position inside it is not known before its frame. There the chase and the events of that
-/// frame go out one frame later, so that whatever else sends to the same output has ended its
-/// notes first, in whatever order the two are merged.
+/// (see below) and plays on the frame of that. So it does where playback starts from a stop
+/// inside the clip: no clip sounds then. A player knows that from having seen the transport
+/// stopped in its last call, and a new one from
+/// [`roll_frame`](Transport::roll_frame) being the frame. A seek or a change of the clip that
+/// puts the position inside it while the song plays is not known before its frame, nor is a stop
+/// and a play on one frame, which no call sees as stopped. There the chase and the events of
+/// that frame go out one frame later, so that whatever else sends to the same output has ended
+/// its notes first, in whatever order the two are merged.
+///
+/// A Note Off that the output refused goes when the output takes it. After a stop and a play,
+/// that may be on the frame on which another clip strikes the same key again, or later, and then
+/// the order in which the two are merged, or the delay, can have it end that note.
 ///
 /// *Leaving.* Every sounding note ends with its Note Off, and the pedals and switches that keep
 /// notes sounding are lifted. Controllers, programs and bend stay as they are, as another clip may
@@ -172,6 +180,8 @@ pub struct ClipPlayer {
     chase: Chase,
     /// The next event of the clip.
     cursor: usize,
+    /// What the transport did in the last call.
+    seen: Seen,
     /// Where the player is with the clip.
     place: Place,
     /// Whether the clip inside of which the player is was replaced or moved.
@@ -236,6 +246,7 @@ impl ClipPlayer {
             jumps: RunCursor::default(),
             chase: Chase::new(Capacity::DEFAULT, default_modes()),
             cursor: 0,
+            seen: Seen::Nothing,
             place: Place::Outside,
             relocate: false,
             left: false,
@@ -437,6 +448,7 @@ impl ClipPlayer {
         self.budget = Budget::for_call(Self::CHASE_STEPS);
         self.sender.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
+            self.seen = Seen::Stopped;
             self.place = Place::Outside;
             self.relocate = false;
             self.entry_ahead = None;
@@ -453,6 +465,10 @@ impl ClipPlayer {
             self.count_losses();
             return;
         }
+        let seen = self.seen;
+        if !span.is_empty() {
+            self.seen = Seen::Playing;
+        }
         // Nothing may cut a System Exclusive message, so the rest of one goes first.
         if !self.finish_chased_message(start, &mut emit) || span.is_empty() {
             return;
@@ -460,7 +476,14 @@ impl ClipPlayer {
         self.midi1 = content.is_midi1();
         let window = Window::new(clip);
         for (nth, run) in self.jumps.runs(transport, span).enumerate() {
-            if !self.play_run(content, window, transport, &run, (nth == 0, end), &mut emit) {
+            if !self.play_run(
+                content,
+                window,
+                transport,
+                &run,
+                (nth == 0, end, seen),
+                &mut emit,
+            ) {
                 return;
             }
         }
@@ -480,15 +503,16 @@ impl ClipPlayer {
     }
 
     /// Plays one run of a span, in which the position moves evenly; `first` for the run that
-    /// starts the span, which ends on `span_end`. Returns `false` if the output left a System Exclusive message of a chase
-    /// part way, so that nothing more may go in this call.
+    /// starts the span, which ends on `span_end`, and `seen` for what the call before saw.
+    /// Returns `false` if the output left a System Exclusive message of a chase part way, so
+    /// that nothing more may go in this call.
     fn play_run(
         &mut self,
         clip: &ClipTimeline,
         window: Option<Window>,
         transport: &Transport,
         run: &Run,
-        (first, span_end): (bool, Frame),
+        (first, span_end, seen): (bool, Frame, Seen),
         emit: &mut dyn FnMut(Frame, Ump) -> bool,
     ) -> bool {
         let Range { start, end } = run.frames();
@@ -526,8 +550,15 @@ impl ClipPlayer {
             };
             if let Some(at) = reached {
                 let cursor = window.cursor(clip, transport, at);
+                // Where playback starts from a stop, no clip sounds that would have to end
+                // its notes first.
+                let starts = match seen {
+                    Seen::Nothing => transport.roll_frame() == Some(at),
+                    Seen::Stopped => true,
+                    Seen::Playing => false,
+                };
                 let foreseen =
-                    !first || at > start || (!unforeseen && self.entry_ahead == Some(at));
+                    !first || at > start || starts || (!unforeseen && self.entry_ahead == Some(at));
                 if foreseen {
                     self.enter(clip, cursor, at, emit);
                     from = at;
@@ -724,6 +755,15 @@ impl ClipPlayer {
         }
         self.chase.played_to(clip, self.cursor);
     }
+}
+
+/// What the transport did in the call before, as far as the player knows.
+#[derive(Clone, Copy, Debug)]
+enum Seen {
+    /// There was no call before.
+    Nothing,
+    Stopped,
+    Playing,
 }
 
 /// Where a player is with its clip.

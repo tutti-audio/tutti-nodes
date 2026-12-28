@@ -1,7 +1,4 @@
 //! [`ClipPlayer`]: the frames of a clip's events, and what a jump, a stop and another clip send.
-//!
-//! A play is not known before its frame, so a player comes into its clip one frame after it: what
-//! is on the first frame of a play goes out on the next one.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -212,7 +209,7 @@ fn events_go_out_on_the_frames_of_their_beats_under_a_tempo_change() {
         assert_eq!(
             out,
             [
-                (1, on(60)),
+                (0, on(60)),
                 (36_000, off(60)),
                 (48_000, on(62)),
                 (72_000, off(62)),
@@ -278,7 +275,7 @@ fn an_event_on_the_loop_start_plays_on_the_frame_of_each_wrap() {
     // A lap is 11 076.92 frames: each wrap is on the first frame past its time.
     assert_eq!(
         ons(&out),
-        [(1, 60), (11_077, 60), (22_154, 60), (33_231, 60)]
+        [(0, 60), (11_077, 60), (22_154, 60), (33_231, 60)]
     );
     // A quarter of a beat is 5 538.46 frames.
     assert_eq!(
@@ -300,7 +297,7 @@ fn a_seek_ends_every_sounding_note_and_goes_on_from_the_new_position() {
     ]);
     let mut player = player();
     let out = play(&mut player, &clip, &seek(30_000, 10.0), 50_000);
-    assert_eq!(ons(&out), [(1, 60), (12_000, 64), (30_000, 67)]);
+    assert_eq!(ons(&out), [(0, 60), (12_000, 64), (30_000, 67)]);
     assert_eq!(offs(&out), [(30_000, 60), (30_000, 64), (42_000, 67)]);
     no_stuck_note(&out);
     // The Note Offs come before the note at the new position.
@@ -456,7 +453,7 @@ fn releases_lift_a_pedal_only_a_chase_pressed() {
     let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
     let mut player = player();
     let out = play(&mut player, &clip, &[(0, transport)], 1_024);
-    assert_eq!(out, [(1, control(64, 127))]);
+    assert_eq!(out, [(0, control(64, 127))]);
     let mut ends = Vec::new();
     player.for_each_release(|packet| {
         ends.push(packet);
@@ -484,7 +481,7 @@ fn a_midi2_clip_is_chased_in_midi2() {
     assert_eq!(at_frame(&out, 30_000), []);
     // A fresh output is told it, in MIDI 2.0.
     let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
-    assert_eq!(at_frame(&out, 1), [volume]);
+    assert_eq!(at_frame(&out, 0), [volume]);
 }
 
 #[test]
@@ -500,7 +497,7 @@ fn the_chase_carries_a_system_exclusive() {
     // The output has it: nothing goes again.
     assert_eq!(at_frame(&out, 30_000), []);
     let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
-    assert_eq!(at_frame(&out, 1), system_on);
+    assert_eq!(at_frame(&out, 0), system_on);
 }
 
 #[test]
@@ -683,8 +680,7 @@ fn every_wrap_inside_a_block_plays_the_loop_again() {
         6_000,
         6_000,
     );
-    // The play is not known before frame 0, so the first lap's note goes out on frame 1.
-    let ons_at: Vec<_> = (0..8).map(|lap| ((750 * lap).max(1), 60)).collect();
+    let ons_at: Vec<_> = (0..8).map(|lap| (750 * lap, 60)).collect();
     let offs_at: Vec<_> = (1..8).map(|lap| (750 * lap, 60)).collect();
     assert_eq!(ons(&out), ons_at);
     assert_eq!(offs(&out), offs_at);

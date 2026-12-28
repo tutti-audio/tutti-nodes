@@ -126,7 +126,7 @@ fn a_clip_ends_its_notes_and_lifts_its_pedals_one_frame_before_its_end() {
     assert_eq!(
         out,
         [
-            (1, control(7, 30)),
+            (0, control(7, 30)),
             (24_000, control(64, 127)),
             (24_000, on(60)),
             (47_999, off_as_the_player_ends(60)),
@@ -158,7 +158,7 @@ fn a_loop_that_wraps_out_of_a_clip_ends_its_notes_one_frame_before() {
 fn a_loop_that_wraps_into_a_clip_comes_in_on_the_frame_of_the_wrap() {
     let config = long(placed(&[(0.0, on(60)), (3.0, off(60))], 0.0), 1.0);
     let out = heard(&config, &[(0, looped(rolling(), 0.0, 2.0))], 80_000);
-    assert_eq!(ons(&out), [(1, 60), (48_000, 60)]);
+    assert_eq!(ons(&out), [(0, 60), (48_000, 60)]);
     assert_eq!(offs(&out), [(23_999, 60), (71_999, 60)]);
 }
 
@@ -170,7 +170,7 @@ fn a_clip_entered_again_sends_all_that_it_states() {
         1.0,
     );
     let out = heard(&config, &[(0, looped(rolling(), 0.0, 2.0))], 50_000);
-    assert_eq!(out, [(1, control(7, 40)), (48_000, control(7, 40))]);
+    assert_eq!(out, [(0, control(7, 40)), (48_000, control(7, 40))]);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn a_stop_after_a_clip_has_ended_returns_what_it_sent() {
     assert_eq!(
         out,
         [
-            (1, control(7, 30)),
+            (0, control(7, 30)),
             (30_000, control(7, 100)),
             (30_000, control(39, 0)),
         ]
@@ -232,10 +232,11 @@ fn a_seek_into_a_clip_comes_in_one_frame_later_and_a_seek_out_chases_nothing() {
 }
 
 #[test]
-fn a_play_inside_a_clip_that_is_stopped_before_its_next_frame_sends_nothing() {
+fn a_seek_into_a_clip_that_is_stopped_before_its_next_frame_sends_nothing() {
     let halted = stopped(tempo(120.0), MeterMap::default());
-    let transports = [(0, rolling()), (1, halted)];
-    let out = heard(&placed(&[(0.0, on(60))], 0.0), &transports, 1_000);
+    let [before, (_, sought)] = seek(512, 10.0);
+    let transports = [before, (512, sought), (513, halted)];
+    let out = heard(&placed(&[(0.0, on(60))], 10.0), &transports, 1_000);
     assert_eq!(out, []);
 }
 
@@ -267,7 +268,7 @@ fn edges_moved_around_the_position_leave_a_note_sounding() {
         ],
         80_000,
     );
-    assert_eq!(out, [(1, on(60)), (72_000, off(60))]);
+    assert_eq!(out, [(0, on(60)), (72_000, off(60))]);
 }
 
 #[test]
@@ -285,7 +286,7 @@ fn an_edge_moved_past_the_position_leaves_or_comes_into_the_clip() {
         ],
         80_000,
     );
-    assert_eq!(ons(&out), [(1, 60), (12_000, 62)]);
+    assert_eq!(ons(&out), [(0, 60), (12_000, 62)]);
     assert_eq!(offs(&out), [(12_800, 60), (12_800, 62)]);
 }
 
@@ -297,7 +298,7 @@ fn a_clip_moved_under_a_sounding_note_ends_it_and_chases_the_new_position() {
     // At frame 12 800, content beat 0.283 of the moved clip: the volume is before it.
     let out = edited(&[(0, &first, false), (12_800, &moved, true)], 30_000);
     assert_eq!(offs(&out), [(12_800, 60)]);
-    assert_eq!(ons(&out), [(1, 60), (24_000, 62)]);
+    assert_eq!(ons(&out), [(0, 60), (24_000, 62)]);
 }
 
 #[test]
@@ -345,7 +346,7 @@ fn an_end_beat_between_two_frames_or_on_one_parts_two_clips_exactly() {
     let transport = playing(stopped(tempo(130.0), MeterMap::default()), 0, 0.0);
     let one = long(placed(&[(0.0, on(60)), (2.0, off(60))], 0.0), 1.0);
     let out = heard(&one, &[(0, transport.clone())], 50_000);
-    assert_eq!(ons(&out), [(1, 60)]);
+    assert_eq!(ons(&out), [(0, 60)]);
     assert_eq!(offs(&out), [(22_153, 60)]);
 
     let notes = [(0.0, control(7, 40)), (12.0, on(60)), (14.0, off(60))];
@@ -479,4 +480,61 @@ fn only_the_fields_that_changed_are_taken_over() {
     let mut taken = mine.clone();
     taken.apply_changes(&from, &to);
     assert_eq!(taken, to);
+}
+
+#[test]
+fn a_player_new_while_the_song_plays_comes_into_its_clip_one_frame_later() {
+    // The song has played from frame 0, and the player is first called where the clip starts.
+    let config = placed(&[(0.0, on(60))], 1.0);
+    let out = play_placed(
+        &mut player(),
+        &config,
+        &[(0, rolling())],
+        24_000,
+        25_000,
+        64,
+    );
+    assert_eq!(out, [(24_001, on(60))]);
+}
+
+#[test]
+fn a_play_from_a_stop_comes_into_a_clip_on_its_frame() {
+    // A player that saw the stop, and one that is first called on the frame of the play.
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    let config = placed(&[(0.0, on(60))], 0.0);
+    let rolls = playing(halted.clone(), 700, 0.0);
+    let seen = heard(&config, &[(0, halted), (700, rolls.clone())], 1_000);
+    let new = play_placed(&mut player(), &config, &[(700, rolls)], 700, 1_000, 64);
+    assert_eq!(seen, [(700, on(60))]);
+    assert_eq!(new, seen);
+}
+
+#[test]
+fn a_note_off_refused_at_a_stop_goes_on_the_first_frame_of_the_play_after_it() {
+    let config = placed(&[(0.0, on(60)), (4.0, off(60))], 0.0);
+    let halted = stopped(tempo(120.0), MeterMap::default());
+    let mut player = player();
+    play_placed(&mut player, &config, &[(0, rolling())], 0, 512, 256);
+    player.process(
+        &config,
+        &halted,
+        Frame::new(512)..Frame::new(768),
+        |_, _| false,
+    );
+    let rolls = playing(halted, 768, 8.0);
+    let mut out = Vec::new();
+    player.process(
+        &config,
+        &rolls,
+        Frame::new(768)..Frame::new(1_024),
+        |at, packet| {
+            out.push((at.get(), packet));
+            true
+        },
+    );
+    assert_eq!(
+        out.first(),
+        Some(&(768, off_as_the_player_ends(60))),
+        "{out:?}"
+    );
 }

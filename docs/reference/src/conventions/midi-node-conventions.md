@@ -1000,7 +1000,9 @@ and more than `ClipTimeline::CAPACITY` events.
 <a id="m54a"></a>**M54a.** A player shall send from a clip only between its start and its end. It shall end the
 clip's notes and lift its pedals one frame before an end it knows of (the end of the clip, or a loop that wraps out
 of it). It shall come into a clip on the frame of its start where it knows of the entry ahead (the song reaches the
-start, or a loop wraps into the clip), and one frame after a play, a seek or an edit that puts the position inside.
+start, or a loop wraps into the clip), and where playback starts from a stop inside it, as no clip sounds then. It
+shall come in one frame after a seek or an edit that puts the position inside while the song plays, and after a stop
+and a play on one frame.
 So of two clips on one port, the ending of one comes before the notes of the other in any merge order. What the
 content has before its start shall be chased, and no note of it struck. A config that cannot be played shall be
 refused, and a player given one shall send nothing of it.
@@ -1013,8 +1015,15 @@ refused, and a player given one shall send nothing of it.
 `a_seek_into_a_clip_comes_in_one_frame_later_and_a_seek_out_chases_nothing`; `a_clip_entered_again_sends_all_that_it_states`;
 `an_edge_moved_past_the_position_leaves_or_comes_into_the_clip`; `edges_moved_around_the_position_leave_a_note_sounding`;
 `a_frame_a_rounding_short_of_a_beat_is_on_it`; `a_clip_that_cannot_be_played_is_refused_and_plays_nothing`;
+`a_play_from_a_stop_comes_into_a_clip_on_its_frame`;
+`a_player_new_while_the_song_plays_comes_into_its_clip_one_frame_later`;
+`a_note_off_refused_at_a_stop_goes_on_the_first_frame_of_the_play_after_it`;
 (`tutti-nodes-midi`): `a_clip_that_ends_where_another_starts_leaves_its_note_of_the_same_key`;
-`a_seek_from_one_clip_into_another_leaves_the_note_of_the_one_it_comes_into`.
+`a_seek_from_one_clip_into_another_leaves_the_note_of_the_one_it_comes_into`;
+`a_play_after_a_stop_strikes_the_first_note_of_a_clip_on_its_frame`;
+`a_stop_and_a_play_on_one_frame_leave_the_note_of_the_clip_they_come_into`;
+`a_play_queued_for_a_frame_inside_a_block_strikes_a_note_there`;
+`an_export_from_the_middle_of_a_clip_is_as_the_same_bar_played_through`.
 
 <a id="m55"></a>**M55.** A seek, a loop wrap or another content or place of the clip shall end every sounding note
 on its frame, and a stop shall end all notes. A Note Off of a note ended so shall not be sent again.
