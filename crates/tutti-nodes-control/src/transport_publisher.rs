@@ -8,7 +8,8 @@ use arc_lend::Publisher;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_rt_lock::Mutex;
 use tutti_timeline::{
-    Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
+    Command, CommandError, CommandId, FinishedCommand, Machine, Playback, Position, Transport,
+    WaitingCommand,
 };
 use tutti_units::{Frame, Samples};
 
@@ -140,6 +141,11 @@ impl TransportPublisher {
     #[must_use]
     pub fn new(transport: Transport) -> Self {
         let history = transport.sample_rate().get() as usize * DEFAULT_HISTORY_SECONDS;
+        // The machine gives no command a frame before this one.
+        let no_command_before = match transport.playback() {
+            Playback::Stopped { .. } => Frame::ZERO,
+            Playback::Playing { since, .. } => since,
+        };
         let mut machine = Machine::new(transport);
         machine.set_history_length(Samples::new(history));
         let publisher = Publisher::new(machine.transport().clone());
@@ -148,7 +154,7 @@ impl TransportPublisher {
             publisher,
             latency: Samples::ZERO,
             pending_latency_drop: None,
-            no_command_before: Frame::ZERO,
+            no_command_before,
             notifiers: NotifierList::default(),
             held_back_locates: Arc::default(),
         }
@@ -266,14 +272,18 @@ impl TransportPublisher {
     /// Use it to read the song as a command given now would find it, such as the tempo after the
     /// commands that wait for that frame.
     ///
-    /// Before the first block, give [`Frame::ZERO`], as `command` does then: the answer is the
-    /// [latency](Self::latency), unless a command was given a later frame, and a commit made then
-    /// adds no blocks. While nothing renders, such as without a sound card, `reachable` stands
-    /// still and so does the answer, which only a command or a
-    /// [commit](Self::change_latency) moves.
+    /// Before the first block, give [`Frame::ZERO`], as `command` does then. With a transport that
+    /// starts stopped the answer is the [latency](Self::latency), unless something was given a
+    /// later frame, and a commit made then adds no blocks. While nothing renders, such as without
+    /// a sound card, `reachable` stands still and so does the answer, until the next
+    /// [commit](Self::change_latency).
     ///
-    /// As long as `reachable` does not go back, a later call never returns an earlier frame. A
-    /// command that waits can still be moved later, by a commit of a longer latency.
+    /// A later call never returns an earlier frame, as long as no method of the publisher is given
+    /// an earlier `reachable` than before. A command that waits can still be moved later, by a
+    /// commit of a longer latency.
+    ///
+    /// The answer does not know of an [`advance`](Machine::advance) of the machine itself, inside
+    /// [`update`](Self::update).
     ///
     /// # Examples
     ///

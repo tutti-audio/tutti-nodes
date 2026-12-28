@@ -1305,6 +1305,26 @@ fn the_earliest_command_frame_is_that_of_a_command_given_then() {
     assert_eq!(frame, 1_000 + 3 * BLOCK + 600);
 }
 
+/// A transport that plays from a frame on takes no command before it, and the answer knows.
+#[test]
+fn the_earliest_command_frame_is_not_before_a_transport_that_plays() {
+    let mut first = TransportPublisher::new(stopped());
+    let play = Command::Play { at: At::NextBlock };
+    first.command(play, Frame::new(5_000)).unwrap();
+    first.advance(Frame::new(5_001));
+    let mut transport = TransportPublisher::new(first.machine().transport().clone());
+
+    let frame = transport.earliest_command_frame(Frame::new(1_000));
+    assert_eq!(frame, Frame::new(5_000));
+    let map = TempoMap::constant(Bpm::new(60.0).unwrap());
+    let tempo = Command::Tempo {
+        map: map.clone(),
+        at: At::NextBlock,
+    };
+    transport.command(tempo, Frame::new(1_000)).unwrap();
+    assert_eq!(transport.machine().transport().at(frame).tempo_map(), &map);
+}
+
 /// A lower latency counts for the answer as it does for a command, without one having been given
 /// since its frame was rendered.
 #[test]
