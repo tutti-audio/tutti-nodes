@@ -45,7 +45,15 @@ serde = { workspace = true, optional = true }
 # `Hrtf`, the binaural renderer; it runs on a partitioned convolver whose FFT needs std.
 fft = ["dep:tutti-dsp-fir", "tutti-dsp-spatial/fft"]
 # `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
-serde = ["dep:serde", "tutti-dsp-spatial/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-dsp-spatial/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-fir?/serde",
+    "tutti-param/serde",
+    "tutti-units/serde",
+]
 
 [dev-dependencies]
 # The `serde` feature's tests.

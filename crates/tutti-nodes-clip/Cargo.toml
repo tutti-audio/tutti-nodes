@@ -22,6 +22,7 @@ workspace = true
 # `ClipPitch::Kept`: a clip whose pitch is kept at any speed, over a phase vocoder. It needs `std`.
 fft = ["dep:tutti-dsp-stft", "tutti-dsp-stft/fft"]
 # `Serialize` and `Deserialize` of what a project saves of a clip.
+# It turns on that of each crate re-exported here.
 serde = [
     "dep:serde",
     "tutti-units/serde",
@@ -29,6 +30,10 @@ serde = [
     "tutti-dsp-interpolation/serde",
     "tutti-dsp-stft?/serde",
     "tutti-timeline/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-window/serde",
+    "tutti-nodes-stream/serde",
+    "tutti-param/serde",
 ]
 
 [dependencies]

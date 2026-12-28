@@ -23,7 +23,18 @@ workspace = true
 # design of `tutti-dsp-fir`, behind that crate's `fft` feature.
 min-blep-design = ["dep:tutti-dsp-fir", "dep:thiserror", "tutti-dsp-fir/fft"]
 # `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
-serde = ["dep:serde", "tutti-dsp-chaos/serde", "tutti-dsp-noise/serde", "tutti-dsp-oscillator/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-dsp-chaos/serde",
+    "tutti-dsp-noise/serde",
+    "tutti-dsp-oscillator/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-fir?/serde",
+    "tutti-dsp-synthesis/serde",
+    "tutti-param/serde",
+    "tutti-units/serde",
+]
 
 [dependencies]
 # The count of refused coefficient changes and of orbits put back, which `ChaosReadings` holds.

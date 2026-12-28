@@ -17,7 +17,14 @@ std-only = true
 
 [features]
 # `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
-serde = ["dep:serde", "tutti-ump/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-ump/serde",
+    "tutti-buffers/serde",
+    "tutti-universal-sysex/serde",
+    "tutti-voice-allocation/serde",
+]
 
 [lints]
 workspace = true

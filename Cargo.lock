@@ -1852,6 +1852,7 @@ name = "tutti-dsp-paging"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=252d688411a5de76ee0277728d3f74afd301e9fe#252d688411a5de76ee0277728d3f74afd301e9fe"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-sample",
@@ -2052,6 +2053,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d#8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d"
 dependencies = [
  "md-5",
+ "serde",
  "thiserror",
  "tutti-audio-file",
  "tutti-buffers",
@@ -2064,6 +2066,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=50bb76e036cddb0a5a3313abb1f791898d92f24d#50bb76e036cddb0a5a3313abb1f791898d92f24d"
 dependencies = [
  "libm",
+ "serde",
  "tutti-midi-receiver",
  "tutti-midi-set",
  "tutti-midi1",
@@ -2331,6 +2334,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=50bb76e036cddb0a5a3313abb1f791898d92f24d#50bb76e036cddb0a5a3313abb1f791898d92f24d"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",
@@ -2366,6 +2370,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d#8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-audio-file",
  "tutti-buffers",
@@ -3593,6 +3598,7 @@ name = "tutti-sfz"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-sfz?rev=e153dd9909e151c5a45cc5924d28afaf156a4207#e153dd9909e151c5a45cc5924d28afaf156a4207"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-aiff",
  "tutti-audio-file",
@@ -3655,6 +3661,7 @@ name = "tutti-soundfont"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=35ad64f042660b8ecc1dc2daeb7909662d50b852#35ad64f042660b8ecc1dc2daeb7909662d50b852"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -3817,6 +3824,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d#8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-audio-file",
  "tutti-buffers",

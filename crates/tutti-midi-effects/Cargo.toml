@@ -17,6 +17,7 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` of the settings of the effects, and of the settings of other crates
 # that the effects take. It enables no `std`.
+# It turns on that of each crate re-exported here.
 serde = [
     "dep:serde",
     "tutti-units/serde",
@@ -25,6 +26,7 @@ serde = [
     "tutti-midi-set/serde",
     "tutti-timeline/serde",
     "tutti-universal-sysex/serde",
+    "tutti-general-midi/serde",
 ]
 
 [dependencies]

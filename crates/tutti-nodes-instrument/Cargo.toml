@@ -21,6 +21,7 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` of the choices a subtractive synth's preset names, of
 # `InstrumentConfig` and `EffectSettings`, and of tutti-voice-allocation's rules.
+# It turns on that of each crate re-exported here.
 serde = [
     "dep:serde",
     "tutti-dsp-analog-filter/serde",
@@ -30,6 +31,9 @@ serde = [
     "tutti-units/serde",
     "tutti-universal-sysex/serde",
     "tutti-voice-allocation/serde",
+    "tutti-buffers/serde",
+    "tutti-general-midi/serde",
+    "tutti-param/serde",
 ]
 
 [dependencies]

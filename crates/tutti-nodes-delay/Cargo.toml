@@ -17,7 +17,16 @@ std-only = true
 
 [features]
 # `Serialize` and `Deserialize` of the settings of this crate and of those below it that it takes.
-serde = ["dep:serde", "tutti-units/serde", "tutti-dsp-time-varying-delay/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-units/serde",
+    "tutti-dsp-time-varying-delay/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-delay-line/serde",
+    "tutti-param/serde",
+    "tutti-timeline/serde",
+]
 
 [lints]
 workspace = true

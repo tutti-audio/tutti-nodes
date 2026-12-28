@@ -28,7 +28,15 @@ fft = [
     "tutti-dsp-stft/fft",
 ]
 # `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
-serde = ["tutti-dsp-reverb/serde", "tutti-dsp-stft?/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "tutti-dsp-reverb/serde",
+    "tutti-dsp-stft?/serde",
+    "tutti-buffers/serde",
+    "tutti-nodes-convolution?/serde",
+    "tutti-param/serde",
+    "tutti-units/serde",
+]
 
 [dependencies]
 # `ResponseSlot` and its runner: the convolver of the convolution reverb and the swap of its response.

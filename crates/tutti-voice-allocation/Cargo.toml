@@ -17,11 +17,17 @@ workspace = true
 [features]
 # `Serialize` and `Deserialize` of `VoiceConfig` and the rules it names: `Mode`, `Retrigger`,
 # `Order` and `Steal`. It enables no `std`.
+# It turns on that of each crate re-exported here.
 serde = [
     "dep:serde",
     "tutti-midi-set/serde",
     "tutti-units/serde",
     "tutti-universal-sysex/serde",
+    "tutti-general-midi/serde",
+    "tutti-midi-receiver/serde",
+    "tutti-midi1/serde",
+    "tutti-mpe/serde",
+    "tutti-ump/serde",
 ]
 
 [dependencies]

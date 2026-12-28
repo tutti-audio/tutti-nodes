@@ -17,7 +17,16 @@ std-only = true
 
 [features]
 # `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
-serde = ["tutti-dsp-interpolation/serde", "tutti-dsp-oscillator/serde", "tutti-dsp-synthesis/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "tutti-dsp-interpolation/serde",
+    "tutti-dsp-oscillator/serde",
+    "tutti-dsp-synthesis/serde",
+    "tutti-buffers/serde",
+    "tutti-param/serde",
+    "tutti-timeline/serde",
+    "tutti-units/serde",
+]
 
 [lints]
 workspace = true

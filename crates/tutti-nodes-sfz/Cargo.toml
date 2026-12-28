@@ -23,12 +23,20 @@ decode-flac = ["tutti-sfz/decode-flac"]
 decode-vorbis = ["tutti-sfz/decode-vorbis"]
 decode-mp3 = ["tutti-sfz/decode-mp3"]
 # `Serialize` and `Deserialize` of `SfzConfig` and its `Outputs`.
+# It turns on that of each crate re-exported here.
 serde = [
     "dep:serde",
     "tutti-sfz-file/serde",
     "tutti-ump/serde",
     "tutti-universal-sysex/serde",
     "tutti-mpe/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-sample/serde",
+    "tutti-general-midi/serde",
+    "tutti-nodes-stream/serde",
+    "tutti-param/serde",
+    "tutti-sfz/serde",
+    "tutti-units/serde",
 ]
 
 [lints]

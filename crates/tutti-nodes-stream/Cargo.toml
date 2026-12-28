@@ -59,7 +59,16 @@ mp3 = ["dep:tutti-mp3"]
 vorbis = ["dep:tutti-vorbis"]
 wav = ["dep:tutti-wav"]
 # `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
-serde = ["tutti-dsp-sample/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "tutti-dsp-sample/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-paging/serde",
+    "tutti-flac?/serde",
+    "tutti-mp3?/serde",
+    "tutti-units/serde",
+    "tutti-vorbis?/serde",
+]
 
 [dev-dependencies]
 # The `serde` feature's tests.

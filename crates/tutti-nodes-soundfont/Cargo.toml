@@ -19,7 +19,19 @@ std-only = true
 # Decodes the compressed samples of version 3 (SF3) banks, stored as Ogg Vorbis.
 sf3 = ["tutti-soundfont/sf3"]
 # `Serialize` and `Deserialize` of `SoundFontConfig`.
-serde = ["dep:serde", "tutti-nodes-instrument/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-nodes-instrument/serde",
+    "tutti-buffers/serde",
+    "tutti-general-midi/serde",
+    "tutti-nodes-stream/serde",
+    "tutti-param/serde",
+    "tutti-soundfont/serde",
+    "tutti-ump/serde",
+    "tutti-units/serde",
+    "tutti-voice-allocation/serde",
+]
 
 [lints]
 workspace = true
