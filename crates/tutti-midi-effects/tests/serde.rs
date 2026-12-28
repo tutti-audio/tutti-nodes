@@ -8,14 +8,14 @@ use core::fmt::Debug;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tutti_midi_effects::{
-    ArpSettings, DelaySettings, Exponent, Kind, Pass, Pattern, RepeatSettings, Routes,
-    Transposition, VelocityLaw,
+    ArpSettings, DelaySettings, Exponent, Kind, MidiClipConfig, Pass, Pattern, RepeatSettings,
+    Routes, Transposition, VelocityLaw,
 };
 use tutti_midi_set::Set;
 use tutti_midi1::MidiChannel;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_ump::{Address, Group};
-use tutti_units::{Bipolar, Gain, Normalized, Velocity};
+use tutti_units::{Beat, BeatDuration, Bipolar, Gain, Normalized, Velocity};
 
 /// `value` writes `json`, and `json` reads back as `value`.
 fn saves_as<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, json: &str) {
@@ -137,4 +137,20 @@ fn a_value_out_of_range_is_refused() {
     refused::<DelaySettings>(r#"{"decay":-0.5}"#);
     refused::<Pass>(r#"{"kinds":2048}"#);
     refused::<Pass>(r#"{"low":128}"#);
+}
+
+#[test]
+fn a_midi_clip_saves_where_it_is_and_reads_back() {
+    saves_as(
+        &MidiClipConfig::new(Beat::new(16.0))
+            .with_content_start(Beat::new(4.0))
+            .with_length(BeatDuration::new(8.0)),
+        r#"{"start":16.0,"content_start":4.0,"length":8.0}"#,
+    );
+    saves_as(
+        &MidiClipConfig::new(Beat::new(-2.0)),
+        r#"{"start":-2.0,"content_start":0.0,"length":null}"#,
+    );
+    refused::<MidiClipConfig>(r#"{"content_start":0.0,"length":null}"#);
+    refused::<MidiClipConfig>(r#"{"start":0.0,"length":null}"#);
 }

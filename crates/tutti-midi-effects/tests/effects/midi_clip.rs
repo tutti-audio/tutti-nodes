@@ -16,17 +16,20 @@ use crate::clip_player::{clip, play_placed, player, seek};
 use crate::common::{control, midi1, off, on};
 use crate::player::*;
 
+/// A clip's notes and where it is in the song.
+type Placed = (ClipTimeline, MidiClipConfig);
+
 /// A clip of `packets` that starts on song beat `start`.
-fn placed(packets: &[(f64, Ump)], start: f64) -> MidiClipConfig {
-    MidiClipConfig::new(clip(packets), Beat::new(start))
+fn placed(packets: &[(f64, Ump)], start: f64) -> Placed {
+    (clip(packets), MidiClipConfig::new(Beat::new(start)))
 }
 
-fn long(config: MidiClipConfig, beats: f64) -> MidiClipConfig {
-    config.with_length(BeatDuration::new(beats))
+fn long((notes, config): Placed, beats: f64) -> Placed {
+    (notes, config.with_length(BeatDuration::new(beats)))
 }
 
-fn trimmed(config: MidiClipConfig, content_start: f64) -> MidiClipConfig {
-    config.with_content_start(Beat::new(content_start))
+fn trimmed((notes, config): Placed, content_start: f64) -> Placed {
+    (notes, config.with_content_start(Beat::new(content_start)))
 }
 
 fn program(number: u8) -> Ump {
@@ -36,7 +39,7 @@ fn program(number: u8) -> Ump {
 }
 
 /// What `config` plays under `transport` from frame 0 to `end`, the same at both block lengths.
-fn heard(config: &MidiClipConfig, transports: &[(u64, Transport)], end: u64) -> Out {
+fn heard(config: &Placed, transports: &[(u64, Transport)], end: u64) -> Out {
     let [small, odd] =
         [64, 513].map(|block| play_placed(&mut player(), config, transports, 0, end, block));
     assert_eq!(small, odd);
@@ -45,7 +48,7 @@ fn heard(config: &MidiClipConfig, transports: &[(u64, Transport)], end: u64) -> 
 
 /// Plays `edits`, each a clip from its frame on, under a transport rolling from frame 0, in
 /// blocks of 256, saying `clip_replaced` where the edit says so.
-fn edited(edits: &[(u64, &MidiClipConfig, bool)], end: u64) -> Out {
+fn edited(edits: &[(u64, &Placed, bool)], end: u64) -> Out {
     let mut player = player();
     let mut out = Vec::new();
     let ends = edits.iter().skip(1).map(|edit| edit.0).chain([end]);
@@ -196,7 +199,7 @@ fn a_stop_after_a_clip_has_ended_returns_what_it_sent() {
 }
 
 /// A clip on beats 4 to 8, with a volume before its content start and a note from there on.
-fn in_the_second_bar() -> MidiClipConfig {
+fn in_the_second_bar() -> Placed {
     long(
         trimmed(
             placed(&[(0.0, control(7, 40)), (1.0, on(60)), (9.0, off(60))], 4.0),
@@ -315,20 +318,20 @@ fn a_clip_moved_onto_the_position_comes_in_one_frame_later() {
 fn a_clip_that_cannot_be_played_is_refused_and_plays_nothing() {
     let notes = [(0.0, on(60))];
     let fine = placed(&notes, 0.0);
-    assert_eq!(fine.check(), Ok(()));
+    assert_eq!(fine.1.check(), Ok(()));
     let mut refused = Vec::new();
     for beat in [f64::NAN, f64::INFINITY] {
         refused.push((placed(&notes, beat), MidiClipError::Start));
         refused.push((trimmed(fine.clone(), beat), MidiClipError::ContentStart));
     }
     for (config, error) in &refused {
-        assert_eq!(config.check(), Err(*error));
+        assert_eq!(config.1.check(), Err(*error));
     }
     let lengths = [0.0, -1.0, f64::NAN, f64::INFINITY];
     for length in lengths {
         let config = long(fine.clone(), length);
         assert!(
-            matches!(config.check(), Err(MidiClipError::Length { .. })),
+            matches!(config.1.check(), Err(MidiClipError::Length { .. })),
             "{length}"
         );
         refused.push((config, MidiClipError::Start));
@@ -336,7 +339,7 @@ fn a_clip_that_cannot_be_played_is_refused_and_plays_nothing() {
     for (config, _) in &refused {
         let mut player = ClipPlayer::new(8);
         let out = play_placed(&mut player, config, &[(0, rolling())], 0, 1_024, 256);
-        assert_eq!(out, [], "{config:?}");
+        assert_eq!(out, [], "{:?}", config.1);
     }
 }
 
@@ -425,7 +428,7 @@ fn a_frame_a_rounding_short_of_a_beat_is_on_it() {
     // At 130 BPM beat 117 is frame 2 592 000, where the position reads 1.4e-14 beats short.
     let transport = playing(stopped(tempo(130.0), MeterMap::default()), 0, 0.0);
     let edge = 2_592_000;
-    let across = |config: &MidiClipConfig| {
+    let across = |config: &Placed| {
         let transports = [(0, transport.clone())];
         play_placed(&mut player(), config, &transports, edge - 64, edge + 64, 64)
     };
@@ -455,30 +458,19 @@ fn timelines_of_the_same_packets_made_for_other_modes_are_not_equal() {
 
 #[test]
 fn only_the_fields_that_changed_are_taken_over() {
-    let content = clip(&[(0.0, on(60))]);
-    let from = MidiClipConfig::new(content.clone(), Beat::ZERO);
-    let mut mine = from.clone().with_length(BeatDuration::new(2.0));
+    let from = MidiClipConfig::new(Beat::ZERO);
+    let mut mine = from.with_length(BeatDuration::new(2.0));
     mine.start = Beat::new(4.0);
     mine.content_start = Beat::new(1.0);
 
-    let mut kept = mine.clone();
-    kept.apply_changes(&from, &from.clone());
+    let mut kept = mine;
+    kept.apply_changes(&from, &from);
     assert_eq!(kept, mine);
 
-    let mut to = from.clone();
-    to.content = content.with_modes(plain());
-    let mut taken = mine.clone();
-    taken.apply_changes(&from, &to);
-    assert_eq!(taken.content, to.content);
-    assert_eq!(
-        (taken.start, taken.content_start, taken.length),
-        (mine.start, mine.content_start, mine.length)
-    );
-
-    let mut to = from.clone().with_content_start(Beat::new(3.0));
+    let mut to = from.with_content_start(Beat::new(3.0));
     to.start = Beat::new(8.0);
     to.length = Some(BeatDuration::new(5.0));
-    let mut taken = mine.clone();
+    let mut taken = mine;
     taken.apply_changes(&from, &to);
     assert_eq!(taken, to);
 }
@@ -516,8 +508,10 @@ fn a_note_off_refused_at_a_stop_goes_on_the_first_frame_of_the_play_after_it() {
     let halted = stopped(tempo(120.0), MeterMap::default());
     let mut player = player();
     play_placed(&mut player, &config, &[(0, rolling())], 0, 512, 256);
+    let (notes, placement) = &config;
     player.process(
-        &config,
+        notes,
+        placement,
         &halted,
         Frame::new(512)..Frame::new(768),
         |_, _| false,
@@ -525,7 +519,8 @@ fn a_note_off_refused_at_a_stop_goes_on_the_first_frame_of_the_play_after_it() {
     let rolls = playing(halted, 768, 8.0);
     let mut out = Vec::new();
     player.process(
-        &config,
+        notes,
+        placement,
         &rolls,
         Frame::new(768)..Frame::new(1_024),
         |at, packet| {

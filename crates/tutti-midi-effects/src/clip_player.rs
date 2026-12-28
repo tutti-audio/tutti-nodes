@@ -15,16 +15,17 @@ use crate::reading::default_modes;
 use tutti_general_midi::receiver::Modes;
 use tutti_ump::sender::{Counts, Relay};
 
-/// Plays a [`MidiClipConfig`] under a transport: each event of its content on the frame playback
-/// reaches the song beat it stands on.
+/// Plays a clip under a transport: its notes, a [`ClipTimeline`], at the place a
+/// [`MidiClipConfig`] gives them in the song, each event on the frame playback reaches the song beat
+/// it stands on.
 ///
 /// No specification says how a clip is played, so this follows the practice of audio workstations;
 /// the messages are those of MIDI 1.0 and M2-104. Each event goes out on the frame
 /// [`Transport::next_frame_at`] gives for its beat, as it is. A transport that loops plays the
 /// loop's events again each lap.
 ///
-/// Give [`process`](Self::process) the spans of frames in order, each with the clip and the
-/// transport.
+/// Give [`process`](Self::process) the spans of frames in order, each with the notes, the config
+/// and the transport.
 ///
 /// # A clip's edges
 ///
@@ -55,8 +56,7 @@ use tutti_ump::sender::{Counts, Relay};
 /// sends all that the clip states there.
 ///
 /// Changing the edges of a clip while the position stays inside it sends nothing. Say
-/// [`clip_replaced`](Self::clip_replaced) when the content changes, or the content moves in the
-/// song.
+/// [`clip_replaced`](Self::clip_replaced) when the notes change, or they move in the song.
 ///
 /// A System Exclusive message goes out whole on one frame ([`ClipTimeline`]).
 ///
@@ -163,10 +163,11 @@ use tutti_ump::sender::{Counts, Relay};
 ///
 /// let mut timeline = Timeline::default();
 /// timeline.packets = vec![(Beat::new(0.5), on(60))];
-/// let clip = MidiClipConfig::new(ClipTimeline::try_from(&timeline)?, Beat::ZERO);
+/// let notes = ClipTimeline::try_from(&timeline)?;
+/// let clip = MidiClipConfig::new(Beat::ZERO);
 /// let mut player = ClipPlayer::new(128);
 /// let mut out = Vec::new();
-/// player.process(&clip, &transport, Frame::ZERO..Frame::new(12_001), |at, packet| {
+/// player.process(&notes, &clip, &transport, Frame::ZERO..Frame::new(12_001), |at, packet| {
 ///     out.push((at.get(), packet));
 ///     true
 /// });
@@ -363,10 +364,10 @@ impl ClipPlayer {
         self.sender.max_releases()
     }
 
-    /// Says that [`process`](Self::process) gets a clip with another content, or one whose content
-    /// stands elsewhere in the song, from the next call on.
+    /// Says that [`process`](Self::process) gets a clip with other notes, or one whose notes stand
+    /// elsewhere in the song, from the next call on.
     ///
-    /// That is another [`content`](MidiClipConfig::content), or another difference of
+    /// That is another [`ClipTimeline`], or another difference of
     /// [`start`](MidiClipConfig::start) and [`content_start`](MidiClipConfig::content_start). That
     /// call ends the notes of the old clip and chases the new one. Another
     /// [`length`](MidiClipConfig::length) needs no call, nor does a trim that moves both beats by
@@ -386,12 +387,13 @@ impl ClipPlayer {
     /// # let transport = Transport::new(tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512))
     /// #     .with_playback(playing)?;
     ///
-    /// let first = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let moved = MidiClipConfig::new(ClipTimeline::default(), Beat::new(1.0));
+    /// let notes = ClipTimeline::default();
+    /// let first = MidiClipConfig::new(Beat::ZERO);
+    /// let moved = MidiClipConfig::new(Beat::new(1.0));
     /// let mut player = ClipPlayer::new(128);
-    /// player.process(&first, &transport, Frame::ZERO..Frame::new(64), |_, _: Ump| true);
+    /// player.process(&notes, &first, &transport, Frame::ZERO..Frame::new(64), |_, _: Ump| true);
     /// player.clip_replaced();
-    /// player.process(&moved, &transport, Frame::new(64)..Frame::new(128), |_, _| true);
+    /// player.process(&notes, &moved, &transport, Frame::new(64)..Frame::new(128), |_, _| true);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn clip_replaced(&mut self) {
@@ -430,7 +432,8 @@ impl ClipPlayer {
             && self.chase.is_idle()
     }
 
-    /// Gives `emit` what `clip` plays in the frames of `span` under `transport`, in order of frame.
+    /// Gives `emit` what `notes`, placed as `clip` says, play in the frames of `span` under
+    /// `transport`, in order of frame.
     ///
     /// `emit` returns whether it took the packet. A clip that
     /// [`MidiClipConfig::check`] refuses plays nothing.
@@ -438,13 +441,13 @@ impl ClipPlayer {
     /// See [`ClipPlayer`] for an example.
     pub fn process(
         &mut self,
+        notes: &ClipTimeline,
         clip: &MidiClipConfig,
         transport: &Transport,
         span: Range<Frame>,
         mut emit: impl FnMut(Frame, Ump) -> bool,
     ) {
         let (start, end) = (span.start, span.end);
-        let content = &clip.content;
         self.budget = Budget::for_call(Self::CHASE_STEPS);
         self.sender.flush(|packet| emit(start, packet));
         if matches!(transport.playback(), Playback::Stopped { .. }) {
@@ -461,7 +464,7 @@ impl ClipPlayer {
             self.chase.go_back();
             // The output is brought back to its start, so the record holds again.
             self.left = false;
-            self.catch_up(content, true, start, &mut emit);
+            self.catch_up(notes, true, start, &mut emit);
             self.count_losses();
             return;
         }
@@ -473,11 +476,11 @@ impl ClipPlayer {
         if !self.finish_chased_message(start, &mut emit) || span.is_empty() {
             return;
         }
-        self.midi1 = content.is_midi1();
+        self.midi1 = notes.is_midi1();
         let window = Window::new(clip);
         for (nth, run) in self.jumps.runs(transport, span).enumerate() {
             if !self.play_run(
-                content,
+                notes,
                 window,
                 transport,
                 &run,
@@ -489,7 +492,7 @@ impl ClipPlayer {
         }
         // The tuning programs nothing has selected go after the block's events.
         if self.place == Place::Inside && self.chase.progress() == Progress::Tunings {
-            self.catch_up(content, true, Frame::new(end.get() - 1), &mut emit);
+            self.catch_up(notes, true, Frame::new(end.get() - 1), &mut emit);
         }
         // Only a player that is not in the clip can come into it.
         if self.place != Place::Inside {

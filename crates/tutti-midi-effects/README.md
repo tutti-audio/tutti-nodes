@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-midi-effects/src/lib.rs) says which effect to use for what. Build it with `cargo doc --open -p tutti-midi-effects`.
 
-The `serde` feature saves the settings of the effects. The crate is `no_std` with `alloc`, and needs Rust 1.100 or later; that minimum is raised only in a minor release.
+The `serde` feature saves the settings of the effects and of a MIDI clip. The crate is `no_std` with `alloc`, and needs Rust 1.100 or later; that minimum is raised only in a minor release.
 
 ## License
 

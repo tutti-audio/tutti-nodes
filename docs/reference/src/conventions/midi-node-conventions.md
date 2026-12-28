@@ -982,14 +982,14 @@ the node are idle only while the transport is stopped and nothing is to be sent.
 ## 2.9 MidiClip
 
 A clip is a piece of recorded MIDI at a place in the song. `MidiClip` is the node of `tutti-nodes-midi` over
-`tutti-midi-effects`' `ClipPlayer`; what it plays is one `MidiClipConfig`: a `ClipTimeline` (the content), the
-song beat the clip starts on, the content beat heard there and a length. It has no event input. Jumping into the
+`tutti-midi-effects`' `ClipPlayer`; what it plays is its notes, a `ClipTimeline`, and one `MidiClipConfig`: the
+song beat the clip starts on, the beat of the notes heard there and a length. It has no event input. Jumping into the
 middle of a clip needs a *chase*: sending the receiver the settings it would have had by then.
 
 <a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its song
 beat, those of one beat in the order the timeline had them, and again on each lap of a loop. The packets of a System
 Exclusive message shall go on the beat of its first, so that none is sent in part at an edge of the clip. A clip's
-content shall be made from a `tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite,
+notes shall be made from a `tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite,
 and more than `ClipTimeline::CAPACITY` events.
 
 *Test* (`tutti-midi-effects`): `events_go_out_on_the_frames_of_their_beats_under_a_tempo_change`;
@@ -1004,7 +1004,7 @@ start, or a loop wraps into the clip), and where playback starts from a stop ins
 shall come in one frame after a seek or an edit that puts the position inside while the song plays, and after a stop
 and a play on one frame.
 So of two clips on one port, the ending of one comes before the notes of the other in any merge order. What the
-content has before its start shall be chased, and no note of it struck. A config that cannot be played shall be
+notes have before its start shall be chased, and no note of it struck. A config that cannot be played shall be
 refused, and a player given one shall send nothing of it.
 
 *Test* (`tutti-midi-effects`): `a_clip_plays_its_content_from_the_beat_it_starts_on`;
@@ -1025,7 +1025,7 @@ refused, and a player given one shall send nothing of it.
 `a_play_queued_for_a_frame_inside_a_block_strikes_a_note_there`;
 `an_export_from_the_middle_of_a_clip_is_as_the_same_bar_played_through`.
 
-<a id="m55"></a>**M55.** A seek, a loop wrap or another content or place of the clip shall end every sounding note
+<a id="m55"></a>**M55.** A seek, a loop wrap, other notes or another place of the clip shall end every sounding note
 on its frame, and a stop shall end all notes. A Note Off of a note ended so shall not be sent again.
 
 *Test*: `a_seek_ends_every_sounding_note_and_goes_on_from_the_new_position`;
@@ -1067,12 +1067,15 @@ whole, report idle only while the transport is stopped and nothing is to be retu
 `a_midi_clip_reads_the_transport_at_its_output_frame`; `a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes`;
 `a_midi_clip_sleeps_while_stopped_and_a_published_play_wakes_it`; `a_midi_clip_cuts_allocates_and_keeps_its_rate`.
 
-<a id="m58a"></a>**M58a.** A `MidiClip` shall be changed by one config. A config that cannot be played shall be given
-back and change nothing; a change of the fields that differ shall leave the others as they are; the controls shall
-tell from which frame a config plays. Content made for other modes than the node's shall be made once, and again
-only for another content. A fork shall play the config of its node under its own transport.
+<a id="m58a"></a>**M58a.** A `MidiClip` shall be changed by its config alone, or by its notes and config in one step. A
+config that cannot be played shall be given back and change nothing; a change of the fields that differ shall leave
+the others as they are, and a check of it shall answer as the change would and change nothing; the controls shall
+tell from which frame a change plays. Notes made for other modes than the node's shall be made once, and again only
+for other notes. A fork shall play the notes and the config of its node under its own transport.
 
 *Test* (`tutti-nodes-midi`): `a_refused_config_is_given_back_and_changes_nothing`;
 `a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_controls`;
 `a_config_that_only_moves_the_edges_leaves_the_note_and_a_move_ends_it`; `a_clip_is_pending_until_a_block`;
-`content_is_made_for_the_nodes_modes_once`; `a_fork_plays_the_clip_at_its_place_under_its_own_transport`.
+`a_config_set_alone_keeps_the_notes_set_before_it`;
+`a_change_is_checked_as_it_would_be_set_and_the_check_changes_nothing`;
+`notes_are_made_for_the_nodes_modes_once`; `a_fork_plays_the_clip_at_its_place_under_its_own_transport`.

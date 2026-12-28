@@ -16,6 +16,7 @@ use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_midi::{
     Capacity, ClipTimeline, Count, MidiClip, MidiClipConfig, MidiClipError, SetError,
+    TransportSource,
 };
 use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
@@ -49,16 +50,24 @@ pub(crate) fn at_beats(packets: impl IntoIterator<Item = (f64, Ump)>) -> ClipTim
     ClipTimeline::try_from(&timeline).unwrap()
 }
 
-/// `content` from the start of the song, with no end.
-pub(crate) fn placed(content: ClipTimeline) -> MidiClipConfig {
-    MidiClipConfig::new(content, Beat::ZERO)
+/// A clip from the start of the song, with no end.
+pub(crate) fn placed() -> MidiClipConfig {
+    MidiClipConfig::new(Beat::ZERO)
 }
 
 fn node(
     transport: &Publisher<Transport>,
     content: ClipTimeline,
 ) -> (MidiClip, tutti_nodes_midi::MidiClipControls) {
-    MidiClip::new(transport, placed(content)).unwrap()
+    MidiClip::new(transport, content, placed()).unwrap()
+}
+
+/// The node of the clip of `notes` at `config`.
+fn made(
+    transport: impl Into<TransportSource>,
+    (notes, config): (ClipTimeline, MidiClipConfig),
+) -> MidiClip {
+    MidiClip::new(transport, notes, config).unwrap().0
 }
 
 fn on(key: u8) -> Ump {
@@ -66,7 +75,7 @@ fn on(key: u8) -> Ump {
 }
 
 fn played<F: Float>() -> Instance<F> {
-    Instance::new(MidiClip::new(session(), placed(clip())).unwrap().0)
+    Instance::new(MidiClip::new(session(), clip(), placed()).unwrap().0)
 }
 
 #[test]
@@ -105,7 +114,7 @@ fn a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes() {
     assert_eq!(chain.render(4), [(0, on(60))]);
     // Frame 2 048: the note of the first clip ends, and the second one plays from here.
     let second = at_beats([(0.125, on(64))]);
-    controls.set(placed(second)).unwrap();
+    controls.set_notes(second, placed()).unwrap();
     let heard = chain.render(6);
     let ends: Vec<u64> = heard
         .iter()
@@ -140,7 +149,7 @@ fn a_midi_clip_counts_what_is_past_its_rate_and_sends_the_note_offs_later() {
 #[test]
 fn a_midi_clip_reads_the_transport_at_its_output_frame() {
     let clip = at_beats([(0.125, on(60))]);
-    let (mut node, _) = MidiClip::new(session(), placed(clip)).unwrap();
+    let (mut node, _) = MidiClip::new(session(), clip, placed()).unwrap();
     let mut rig = NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).unwrap();
     let [output] = rig.declaration().event_outputs().indices().unwrap();
     // The block starts at frame 2 000, and what the node writes comes out 900 frames on.
@@ -279,10 +288,15 @@ const ORDERS: [[u64; 2]; 2] = [[1, 2], [2, 1]];
 fn a_clip_that_ends_where_another_starts_leaves_its_note_of_the_same_key() {
     for keys in ORDERS {
         let session = Publisher::new(straight());
-        let first = placed(at_beats([(0.0, on(60)), (2.0, off(60))]));
-        let first = first.with_length(BeatDuration::new(1.0));
-        let second = MidiClipConfig::new(at_beats([(0.0, on(60))]), Beat::new(1.0));
-        let clips = [first, second].map(|config| MidiClip::new(&session, config).unwrap().0);
+        let first = (
+            at_beats([(0.0, on(60)), (2.0, off(60))]),
+            placed().with_length(BeatDuration::new(1.0)),
+        );
+        let second = (
+            at_beats([(0.0, on(60))]),
+            MidiClipConfig::new(Beat::new(1.0)),
+        );
+        let clips = [first, second].map(|clip| made(&session, clip));
         let heard = merged(clips, keys, 48, |_| {});
         assert_eq!(
             heard,
@@ -296,11 +310,16 @@ fn a_clip_that_ends_where_another_starts_leaves_its_note_of_the_same_key() {
 fn a_seek_from_one_clip_into_another_leaves_the_note_of_the_one_it_comes_into() {
     for keys in ORDERS {
         let session = Publisher::new(straight());
-        let first = placed(at_beats([(0.0, on(60)), (4.0, off(60))]));
-        let first = first.with_length(BeatDuration::new(4.0));
+        let first = (
+            at_beats([(0.0, on(60)), (4.0, off(60))]),
+            placed().with_length(BeatDuration::new(4.0)),
+        );
         // Its note is on beat 5 of the song, where the seek goes.
-        let second = MidiClipConfig::new(at_beats([(1.0, on(60))]), Beat::new(4.0));
-        let clips = [first, second].map(|config| MidiClip::new(&session, config).unwrap().0);
+        let second = (
+            at_beats([(1.0, on(60))]),
+            MidiClipConfig::new(Beat::new(4.0)),
+        );
+        let clips = [first, second].map(|clip| made(&session, clip));
         let seek = 47 * BLOCK as u64;
         let heard = merged(clips, keys, 48, |start| {
             if start == seek {
@@ -326,37 +345,46 @@ fn a_refused_config_is_given_back_and_changes_nothing() {
     let session = session();
     let (_clip, controls) = node(&session, clip());
     let before = controls.config();
-    let refused = before.clone().with_length(BeatDuration::new(-1.0));
+    let refused = before.with_length(BeatDuration::new(-1.0));
     let length = BeatDuration::new(-1.0);
     let error = MidiClipError::Length { length };
     assert_eq!(controls.check(&refused), Err(error));
     assert_eq!(
-        controls.set(refused.clone()),
+        controls.set(refused),
         Err(SetError::RefusedByCheck {
-            value: refused.clone(),
+            value: refused,
             reason: error,
         })
     );
     assert_eq!(controls.config(), before);
-    assert!(MidiClip::new(&session, refused).is_err());
+    let other = at_beats([(0.0, on(72))]);
+    assert_eq!(
+        controls.set_notes(other.clone(), refused),
+        Err(SetError::RefusedByCheck {
+            value: (other, refused),
+            reason: error,
+        })
+    );
+    assert_eq!((controls.notes(), controls.config()), (clip(), before));
+    assert!(MidiClip::new(&session, clip(), refused).is_err());
 }
 
 #[test]
 fn a_config_that_only_moves_the_edges_leaves_the_note_and_a_move_ends_it() {
     let session = Publisher::new(straight());
-    let content = at_beats([(0.0, on(60)), (3.0, off(60))]);
-    let config = MidiClipConfig::new(content, Beat::new(0.1));
-    let (clip, controls) = MidiClip::new(&session, config).unwrap();
+    let notes = at_beats([(0.0, on(60)), (3.0, off(60))]);
+    let config = MidiClipConfig::new(Beat::new(0.1));
+    let (clip, controls) = MidiClip::new(&session, notes, config).unwrap();
     let mut chain = Chain::new(vec![Box::new(clip)], 16);
     assert_eq!(chain.render(32), [(2_400, on(60))]);
     // The right edge, then the left one, trimmed behind the position by figures whose sums do
     // not give the start back to the last bit.
     let longer = controls.config().with_length(BeatDuration::new(8.0));
-    controls.set(longer.clone()).unwrap();
+    controls.set(longer).unwrap();
     assert_eq!(chain.render(4), []);
     let mut trimmed = longer.with_content_start(Beat::new(0.2));
     trimmed.start = Beat::new(0.1 + 0.2);
-    controls.set(trimmed.clone()).unwrap();
+    controls.set(trimmed).unwrap();
     assert_eq!(chain.render(4), []);
     trimmed.start = Beat::new(0.31);
     controls.set(trimmed).unwrap();
@@ -366,11 +394,13 @@ fn a_config_that_only_moves_the_edges_leaves_the_note_and_a_move_ends_it() {
 #[test]
 fn a_fork_plays_the_clip_at_its_place_under_its_own_transport() {
     let session = session();
-    let config = MidiClipConfig::new(at_beats([(0.0, on(60)), (0.5, off(60))]), Beat::new(1.0));
-    let (_clip, controls) = MidiClip::new(&session, config).unwrap();
+    let notes = at_beats([(0.0, on(60)), (0.5, off(60))]);
+    let config = MidiClipConfig::new(Beat::new(1.0));
+    let (_clip, controls) = MidiClip::new(&session, notes, config).unwrap();
     let other = Publisher::new(straight());
     let (fork, others) = controls.fork(&other).unwrap();
     assert_eq!(others.config(), controls.config());
+    assert_eq!(others.notes(), controls.notes());
     let mut chain = Chain::new(vec![Box::new(fork)], 16);
     assert_eq!(chain.render(71), [(24_000, on(60)), (36_000, off(60))]);
 }
@@ -378,12 +408,16 @@ fn a_fork_plays_the_clip_at_its_place_under_its_own_transport() {
 #[test]
 fn a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_controls() {
     let session = Publisher::new(straight());
-    let described = placed(at_beats([(0.0, on(60)), (2.0, off(60))]));
-    let (clip, controls) = node(&session, described.content.clone());
+    let described = (at_beats([(0.0, on(60)), (2.0, off(60))]), placed());
+    let (clip, controls) = node(&session, described.0.clone());
     let mut moved = controls.config();
     moved.start = Beat::new(1.0);
     controls.set(moved).unwrap();
-    let shorter = described.clone().with_length(BeatDuration::new(1.0));
+    let with_length = |beats| {
+        let config = described.1.with_length(BeatDuration::new(beats));
+        (described.0.clone(), config)
+    };
+    let shorter = with_length(1.0);
     controls.set_changes(&described, &shorter).unwrap();
     let config = controls.config();
     assert_eq!(
@@ -394,16 +428,82 @@ fn a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_control
     assert_eq!(chain.render(96), [(24_000, on(60)), (47_999, off(60))]);
 
     // A change that cannot be played gives back the config in force with it applied.
-    let none = described.clone().with_length(BeatDuration::new(0.0));
+    let none = with_length(0.0);
     let length = BeatDuration::new(0.0);
     assert_eq!(
         controls.set_changes(&described, &none),
         Err(SetError::RefusedByCheck {
-            value: config.clone().with_length(length),
+            value: (described.0.clone(), config.with_length(length)),
             reason: MidiClipError::Length { length },
         })
     );
     assert_eq!(controls.config(), config);
+}
+
+#[test]
+fn a_config_set_alone_keeps_the_notes_set_before_it() {
+    let session = Publisher::new(straight());
+    let (clip, controls) = node(&session, at_beats([(0.0, on(60))]));
+    let other = at_beats([(0.0, on(64))]);
+    controls.set_notes(other.clone(), placed()).unwrap();
+    let later = MidiClipConfig::new(Beat::new(1.0));
+    controls.set(later).unwrap();
+    assert_eq!(
+        (controls.notes(), controls.config()),
+        (other.clone(), later)
+    );
+    // A change whose two sides have the same notes leaves those in force, whatever they are.
+    let described = (at_beats([(0.0, on(72))]), placed());
+    let longer = (
+        described.0.clone(),
+        placed().with_length(BeatDuration::new(2.0)),
+    );
+    controls.set_changes(&described, &longer).unwrap();
+    assert_eq!(controls.notes(), other);
+    let mut chain = Chain::new(vec![Box::new(clip)], 16);
+    assert_eq!(chain.render(48), [(24_000, on(64))]);
+}
+
+#[test]
+fn a_change_is_checked_as_it_would_be_set_and_the_check_changes_nothing() {
+    let session = Publisher::new(straight());
+    let before = (at_beats([(0.0, on(60))]), placed());
+    let (clip, controls) = node(&session, before.0.clone());
+    let moved = MidiClipConfig::new(Beat::new(2.0));
+    controls.set(moved).unwrap();
+
+    let none = (
+        at_beats([(0.0, on(64))]),
+        placed().with_length(BeatDuration::new(0.0)),
+    );
+    let refused = controls.check_changes(&before, &none);
+    assert_eq!(
+        refused,
+        Err(SetError::RefusedByCheck {
+            value: (none.0.clone(), moved.with_length(BeatDuration::new(0.0))),
+            reason: MidiClipError::Length {
+                length: BeatDuration::new(0.0)
+            },
+        })
+    );
+    assert_eq!(controls.set_changes(&before, &none).map(drop), refused);
+    assert_eq!(
+        (controls.notes(), controls.config()),
+        (before.0.clone(), moved)
+    );
+
+    let other = (at_beats([(0.0, on(64))]), placed());
+    assert_eq!(controls.check_changes(&before, &other), Ok(()));
+    assert_eq!(
+        (controls.notes(), controls.config()),
+        (before.0.clone(), moved)
+    );
+    let mut chain = Chain::new(vec![Box::new(clip)], 16);
+    // Beat 2 is frame 48 000: the checks left the clip where and as it was.
+    assert_eq!(chain.render(96), [(48_000, on(60))]);
+
+    assert!(controls.set_changes(&before, &other).is_ok());
+    assert_eq!((controls.notes(), controls.config()), (other.0, moved));
 }
 
 /// [`straight`] before it plays.
@@ -452,9 +552,15 @@ fn play(at: u64) -> Command {
 
 /// A clip on the first beat of the song and one after it, both with a note of the same key.
 fn two_clips(session: &Publisher<Transport>) -> [MidiClip; 2] {
-    let first = placed(at_beats([(0.0, on(60))])).with_length(BeatDuration::new(1.0));
-    let second = MidiClipConfig::new(at_beats([(0.0, on(60))]), Beat::new(1.0));
-    [first, second].map(|config| MidiClip::new(session, config).unwrap().0)
+    let first = (
+        at_beats([(0.0, on(60))]),
+        placed().with_length(BeatDuration::new(1.0)),
+    );
+    let second = (
+        at_beats([(0.0, on(60))]),
+        MidiClipConfig::new(Beat::new(1.0)),
+    );
+    [first, second].map(|clip| made(session, clip))
 }
 
 #[test]
@@ -491,9 +597,15 @@ fn a_stop_and_a_play_on_one_frame_leave_the_note_of_the_clip_they_come_into() {
     for keys in ORDERS {
         let session = Publisher::new(straight());
         let mut machine = Machine::new(straight());
-        let first = placed(at_beats([(0.0, on(60))])).with_length(BeatDuration::new(4.0));
-        let second = MidiClipConfig::new(at_beats([(1.0, on(60))]), Beat::new(4.0));
-        let clips = [first, second].map(|config| MidiClip::new(&session, config).unwrap().0);
+        let first = (
+            at_beats([(0.0, on(60))]),
+            placed().with_length(BeatDuration::new(4.0)),
+        );
+        let second = (
+            at_beats([(1.0, on(60))]),
+            MidiClipConfig::new(Beat::new(4.0)),
+        );
+        let clips = [first, second].map(|clip| made(&session, clip));
         let heard = merged(clips, keys, 5, |start| {
             if start == at {
                 let commands = [stop(at), seek(at, 5.0), play(at)];

@@ -37,14 +37,13 @@ const BLOCK: u64 = 256;
 const BEAT: u64 = 24_000;
 const ROOM: usize = 1_024;
 
-fn clip(packets: Vec<(f64, Ump)>) -> MidiClipConfig {
+fn clip(packets: Vec<(f64, Ump)>) -> ClipTimeline {
     let mut timeline = Timeline::default();
     timeline.packets = packets
         .into_iter()
         .map(|(beat, packet)| (Beat::new(beat), packet))
         .collect();
-    let content = ClipTimeline::try_from(&timeline).expect("a clip");
-    MidiClipConfig::new(content, Beat::ZERO)
+    ClipTimeline::try_from(&timeline).expect("a clip")
 }
 
 fn voice(group: u8, channel: u8, message: channel_voice::Message) -> Ump {
@@ -75,7 +74,7 @@ fn note() -> Ump {
 
 /// 16 Channels, each with a bank, a program, a pitch bend range and the controllers a General
 /// MIDI file sets, and 4 000 changes of expression and the wheel after.
-fn common() -> MidiClipConfig {
+fn common() -> ClipTimeline {
     let mut packets = Vec::new();
     for channel in 0..16 {
         let start = [
@@ -113,7 +112,7 @@ fn common() -> MidiClipConfig {
     clip(packets)
 }
 
-fn many_groups() -> MidiClipConfig {
+fn many_groups() -> ClipTimeline {
     let mut packets: Vec<(f64, Ump)> = (0..60_000_u32)
         .map(|i| {
             let controller = [1, 7, 10, 11, 64, 71, 74, 91][(i / 32 % 8) as usize];
@@ -130,7 +129,7 @@ fn many_groups() -> MidiClipConfig {
     clip(packets)
 }
 
-fn tunings() -> MidiClipConfig {
+fn tunings() -> ClipTimeline {
     let mut packets = Vec::new();
     for program in 1..=127_u8 {
         let mut payload = vec![0x7F, 0x7F, 0x08, 0x02, program, 127];
@@ -165,27 +164,33 @@ fn rolling() -> Transport {
 /// One block from frame `from`; how long the call took.
 fn call(
     player: &mut ClipPlayer,
-    clip: &MidiClipConfig,
+    clip: &ClipTimeline,
     transport: &Transport,
     from: u64,
 ) -> Duration {
     let mut room = ROOM;
     let frames = Frame::new(from)..Frame::new(from + BLOCK);
     let start = Instant::now();
-    player.process(clip, transport, frames, |at, packet| {
-        let taken = room > 0;
-        if taken {
-            room -= 1;
-            black_box((at, packet));
-        }
-        taken
-    });
+    player.process(
+        clip,
+        &MidiClipConfig::new(Beat::ZERO),
+        transport,
+        frames,
+        |at, packet| {
+            let taken = room > 0;
+            if taken {
+                room -= 1;
+                black_box((at, packet));
+            }
+            taken
+        },
+    );
     start.elapsed()
 }
 
 /// A player that played `clip` through, and the transport and the frame of its jump back to the
 /// note.
-fn played(clip: &MidiClipConfig) -> (ClipPlayer, Transport, u64) {
+fn played(clip: &ClipTimeline) -> (ClipPlayer, Transport, u64) {
     let mut player = ClipPlayer::new(128);
     let transport = rolling();
     let jump = 8 * BEAT;
@@ -206,7 +211,7 @@ fn played(clip: &MidiClipConfig) -> (ClipPlayer, Transport, u64) {
 }
 
 /// The call of the jump that takes longest, of its first `calls`.
-fn longest(clip: &MidiClipConfig, calls: u64) -> u64 {
+fn longest(clip: &ClipTimeline, calls: u64) -> u64 {
     let mut least = vec![Duration::MAX; calls as usize];
     for _ in 0..20 {
         let (mut player, transport, jump) = played(clip);

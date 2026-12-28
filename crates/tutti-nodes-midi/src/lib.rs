@@ -78,7 +78,8 @@
 //! A node's `new` returns the node and its controls (or its counts). Store a value in a control
 //! from any thread. A setting that is not a number is a [`Setting`]: setting it allocates, so do
 //! it off the audio thread. Every node reads its settings at the start of each call. No node has a
-//! control input. A [`MidiClip`] takes one config for all it plays: [`MidiClipControls::set`].
+//! control input. A [`MidiClip`] takes its notes and one config for where they are:
+//! [`MidiClipControls::set_notes`], or [`MidiClipControls::set`] for the config alone.
 //!
 //! Every node but [`ToMidi1`] and [`ToMidi2`] keeps each packet in its version of MIDI.
 //!

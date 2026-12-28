@@ -58,7 +58,7 @@ fn midi_clip(transport: &Publisher<Transport>) -> Made {
         (5.3, on(76, 100)),
         (5.4, off(76)),
     ]);
-    let (node, controls) = MidiClip::new(transport, placed(clip)).expect("a clip");
+    let (node, controls) = MidiClip::new(transport, clip, placed()).expect("a clip");
     let losses = Box::new(move || controls.losses().transport);
     (Box::new(node), losses)
 }

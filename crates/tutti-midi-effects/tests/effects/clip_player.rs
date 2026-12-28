@@ -77,9 +77,9 @@ fn bend(value: u16) -> Ump {
     midi1(channel_voice::Message::PitchBend(U14::new(value).unwrap()))
 }
 
-/// `content` from the start of the song, with no end.
-pub(crate) fn placed(content: &ClipTimeline) -> MidiClipConfig {
-    MidiClipConfig::new(content.clone(), Beat::ZERO)
+/// A clip from the start of the song, with no end.
+pub(crate) fn at_the_start() -> MidiClipConfig {
+    MidiClipConfig::new(Beat::ZERO)
 }
 
 /// What `player` plays of `clip` up to `end` from `start`, in blocks of `block`, each of
@@ -92,13 +92,14 @@ pub(crate) fn play_from(
     end: u64,
     block: u64,
 ) -> Out {
-    play_placed(player, &placed(clip), transports, start, end, block)
+    let placed = (clip.clone(), at_the_start());
+    play_placed(player, &placed, transports, start, end, block)
 }
 
 /// [`play_from`] of a clip with a place of its own.
 pub(crate) fn play_placed(
     player: &mut ClipPlayer,
-    clip: &MidiClipConfig,
+    (notes, config): &(ClipTimeline, MidiClipConfig),
     transports: &[(u64, Transport)],
     start: u64,
     end: u64,
@@ -112,7 +113,8 @@ pub(crate) fn play_placed(
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         assert_no_alloc(|| {
             player.process(
-                clip,
+                notes,
+                config,
                 transport,
                 Frame::new(from)..Frame::new(to),
                 |at, p| {
@@ -341,7 +343,8 @@ fn a_return_refused_on_a_stop_is_sent_again() {
     play(&mut player, &clip, &[(0, rolling())], 512);
     let halted = stopped(tempo(120.0), MeterMap::default());
     player.process(
-        &placed(&clip),
+        &clip,
+        &at_the_start(),
         &halted,
         Frame::new(512)..Frame::new(768),
         |_, _| false,
@@ -960,7 +963,8 @@ fn goes_on_after_jumps(least: usize) {
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         let mut room = 1_000;
         player.process(
-            &placed(&clip),
+            &clip,
+            &at_the_start(),
             transport,
             Frame::new(from)..Frame::new(from + BLOCK),
             |at, packet| {
@@ -1046,7 +1050,8 @@ fn narrow(clip: &ClipTimeline, most: usize, transports: &[(u64, Transport)]) -> 
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         let mut room = most;
         player.process(
-            &placed(clip),
+            clip,
+            &at_the_start(),
             transport,
             Frame::new(from)..Frame::new(from + BLOCK),
             |at, packet| {
@@ -1696,7 +1701,8 @@ fn stopped_part_way(clip: &ClipTimeline, room: usize, refusing: u64) -> (Vec<Ump
             _ => usize::MAX,
         };
         player.process(
-            &placed(clip),
+            clip,
+            &at_the_start(),
             transport,
             Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
             |_, packet| {
@@ -1809,7 +1815,8 @@ fn a_program_change_refused_at_a_stop_is_sent_by_a_later_call_and_the_player_is_
         let transport = if n == 0 { &rolling } else { &after };
         let mut room = if n == 0 { 30 } else { usize::MAX };
         player.process(
-            &placed(&clip),
+            &clip,
+            &at_the_start(),
             transport,
             Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
             |_, packet| {

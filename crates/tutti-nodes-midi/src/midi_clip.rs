@@ -28,10 +28,14 @@ use tutti_timeline::Transport;
 /// and in time with a transport.
 ///
 /// This is [`tutti_midi_effects::ClipPlayer`] as a node; see there for what an event, a seek, a
-/// loop wrap, an edge of the clip and a stop send. What it plays is one [`MidiClipConfig`], which
-/// [`MidiClipControls::set`] changes. A config set over the one playing is swapped whole at the
-/// start of the next call. One with another content, or with its content elsewhere in the song,
-/// ends the notes sounding; one that only moves the edges around the position does not.
+/// loop wrap, an edge of the clip and a stop send. What it plays is its notes, a [`ClipTimeline`],
+/// where one [`MidiClipConfig`] places them. [`MidiClipControls::set`] changes the config and
+/// [`MidiClipControls::set_notes`] both, and what is set over what plays is swapped whole at the
+/// start of the next call. Other notes, or notes elsewhere in the song, end the notes sounding; a
+/// config that only moves the edges around the position does not.
+///
+/// How a clip is saved, its notes as a MIDI Clip File beside its config, is in
+/// [`MidiClipConfig`].
 ///
 /// Where playback starts from a stop inside the clip, what is on the first frame goes out on it.
 /// A node that comes into its clip while the song plays without having known of it (a seek, a
@@ -110,10 +114,10 @@ use tutti_timeline::Transport;
 ///
 /// let mut timeline = Timeline::default();
 /// timeline.packets = vec![(Beat::new(0.5), note_on(60))];
-/// let content = ClipTimeline::try_from(&timeline)?;
+/// let notes = ClipTimeline::try_from(&timeline)?;
 ///
-/// let config = MidiClipConfig::new(content, Beat::new(1.0));
-/// let (mut node, _controls) = MidiClip::new(&session, config)?;
+/// let config = MidiClipConfig::new(Beat::new(1.0));
+/// let (mut node, _controls) = MidiClip::new(&session, notes, config)?;
 /// let heard = play(&mut node, &[], 71)?;
 /// assert_eq!(started(&heard), [(36_000, 60)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -140,22 +144,25 @@ impl std::fmt::Debug for Cell {
     }
 }
 
-/// The config as a processor takes it.
+/// The clip as a processor takes it.
 #[derive(Clone)]
 struct Published {
+    /// Made for the node's modes.
+    notes: ClipTimeline,
     config: MidiClipConfig,
-    /// Counts the configs whose content is another one, or stands elsewhere in the song.
-    content_version: u64,
+    /// Counts the clips whose notes are other ones, or stand elsewhere in the song.
+    notes_version: u64,
 }
 
-/// The config set last, and what the node was made with.
+/// The clip set last, and what the node was made with.
 struct Current {
-    /// As it was given.
+    /// As they were given.
+    notes: ClipTimeline,
     config: MidiClipConfig,
-    /// The content of `config`, made for the node's modes. Kept, so that the same content given
-    /// again is not made anew.
+    /// `notes` made for the node's modes. Kept, so that the same notes given again are not made
+    /// anew.
     made: Arc<ClipTimeline>,
-    content_version: u64,
+    notes_version: u64,
     settings: Settings,
 }
 
@@ -168,29 +175,26 @@ struct Settings {
     events: u32,
 }
 
-/// Makes `content` one for players of `modes`, so that a jump in it reads a bounded part of it.
-fn made_for(content: &ClipTimeline, modes: Modes) -> Arc<ClipTimeline> {
-    let content = content.clone();
-    Arc::new(if content.modes() == modes {
-        content
+/// Makes `notes` ones for players of `modes`, so that a jump in them reads a bounded part of them.
+fn made_for(notes: &ClipTimeline, modes: Modes) -> Arc<ClipTimeline> {
+    let notes = notes.clone();
+    Arc::new(if notes.modes() == modes {
+        notes
     } else {
-        content.with_modes(modes)
+        notes.with_modes(modes)
     })
 }
 
-/// `config` as a processor plays it, with the content made for the node's modes.
-fn as_played(config: &MidiClipConfig, made: &ClipTimeline) -> MidiClipConfig {
-    let mut config = config.clone();
-    config.content = made.clone();
-    config
-}
-
-/// Whether a player of `old` has to chase anew to play `new`.
-fn is_other_content_or_place(old: &MidiClipConfig, new: &MidiClipConfig) -> bool {
+/// Whether a player of `old` has to chase anew to play `new`, each the notes as a processor plays
+/// them and their config.
+fn is_other_notes_or_place(
+    old: (&ClipTimeline, MidiClipConfig),
+    new: (&ClipTimeline, MidiClipConfig),
+) -> bool {
     // Trimming the left edge moves both beats by as much, which a sum of beats does not keep to
     // the last bit.
-    let shift = |clip: &MidiClipConfig| clip.start.get() - clip.content_start.get();
-    (shift(old) - shift(new)).abs() > 1e-9 || old.content != new.content
+    let shift = |config: MidiClipConfig| config.start.get() - config.content_start.get();
+    (shift(old.1) - shift(new.1)).abs() > 1e-9 || old.0 != new.0
 }
 
 /// What a [`MidiClip`] did not send as the clip had it.
@@ -212,7 +216,7 @@ pub struct MidiClipLosses {
 /// The controls of a [`MidiClip`]: sets what it plays, and tells how it is doing.
 ///
 /// A clip has no parameter cells, so [`params`](tutti_param::Controls::params) lists none: what
-/// it plays is one [`MidiClipConfig`].
+/// it plays is its notes and one [`MidiClipConfig`].
 ///
 /// Clones are of the same node, and any of them can be used from any thread but the audio thread.
 ///
@@ -228,8 +232,8 @@ pub struct MidiClipLosses {
 /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
 /// # ));
 ///
-/// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-/// let (node, controls) = MidiClip::new(&transport, config)?;
+/// let config = MidiClipConfig::new(Beat::ZERO);
+/// let (node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
 ///
 /// let generation = controls.set(controls.config().with_length(BeatDuration::new(4.0)))?;
 /// // The node is in no graph yet, so the change does not run.
@@ -245,14 +249,9 @@ pub struct MidiClipControls {
 }
 
 impl MidiClipControls {
-    /// Gives the node another config, and returns its generation.
+    /// Gives the node another config, keeps its notes, and returns the generation of the change.
     ///
     /// [`running`](Self::running) reaches the generation once the node plays it.
-    ///
-    /// A content made for other modes than the node's ([`ClipTimeline::modes`]) gets its index
-    /// made anew for them, on the caller's thread, which can take long for a long content. Content
-    /// made with the node's modes ([`ClipTimeline::with_modes`]) avoids it. A content equal to
-    /// that of the config set last is not made again.
     ///
     /// It allocates and frees, so do not call it on the audio thread.
     ///
@@ -271,10 +270,10 @@ impl MidiClipControls {
     /// # let transport = TransportPublisher::new(Transport::new(
     /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
     /// # ));
-    /// # let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// # let (_node, controls) = MidiClip::new(&transport, config)?;
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
     /// let none = controls.config().with_length(BeatDuration::new(0.0));
-    /// let refused = controls.set(none.clone()).unwrap_err();
+    /// let refused = controls.set(none).unwrap_err();
     /// assert_eq!(refused.into_value(), none);
     /// assert_eq!(controls.config().length, None);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -283,73 +282,18 @@ impl MidiClipControls {
         &self,
         config: MidiClipConfig,
     ) -> Result<Generation, SetError<MidiClipConfig, MidiClipError>> {
-        self.set_under_lock(&mut self.cell.current.lock(), config)
-    }
-
-    /// Sets what `to` changes of `from`, and leaves the rest of the config as it is, in one step:
-    /// a [`set`](Self::set) from another thread comes before or after all of it. See
-    /// [`MidiClipConfig::apply_changes`].
-    ///
-    /// A content taken from `to` that is made for other modes than the node's
-    /// ([`ClipTimeline::modes`]) gets its index made anew for them, on the caller's thread, which
-    /// can take long for a long content. Content made with the node's modes
-    /// ([`ClipTimeline::with_modes`]) avoids it.
-    ///
-    /// # Errors
-    ///
-    /// As [`set`](Self::set). The error gives back the config that was refused: the one in force
-    /// with the changes applied.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
-    /// # use tutti_nodes_midi::tutti_timeline::Transport;
-    /// # use tutti_tempo::TempoMap;
-    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
-    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
-    /// # let transport = TransportPublisher::new(Transport::new(
-    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
-    /// # ));
-    /// let described = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (_node, controls) = MidiClip::new(&transport, described.clone())?;
-    /// controls.set(controls.config().with_length(BeatDuration::new(8.0)))?;
-    ///
-    /// let mut later = described.clone();
-    /// later.start = Beat::new(4.0);
-    /// controls.set_changes(&described, &later)?;
-    /// assert_eq!(controls.config().start, Beat::new(4.0));
-    /// assert_eq!(controls.config().length, Some(BeatDuration::new(8.0)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn set_changes(
-        &self,
-        from: &MidiClipConfig,
-        to: &MidiClipConfig,
-    ) -> Result<Generation, SetError<MidiClipConfig, MidiClipError>> {
         let mut current = self.cell.current.lock();
-        let mut config = current.config.clone();
-        config.apply_changes(from, to);
-        self.set_under_lock(&mut current, config)
-    }
-
-    fn set_under_lock(
-        &self,
-        current: &mut Current,
-        config: MidiClipConfig,
-    ) -> Result<Generation, SetError<MidiClipConfig, MidiClipError>> {
-        if let Err(reason) = config.check() {
-            return Err(SetError::RefusedByCheck {
-                value: config,
-                reason,
-            });
-        }
-        let made = if config.content == current.config.content {
-            Arc::clone(&current.made)
-        } else {
-            made_for(&config.content, current.settings.modes)
-        };
-        Ok(self.cell.publish(current, config, made))
+        let notes = current.notes.clone();
+        self.set_under_lock(&mut current, notes, config)
+            .map_err(|error| match error {
+                SetError::RefusedByCheck {
+                    value: (_, value),
+                    reason,
+                } => SetError::RefusedByCheck { value, reason },
+                SetError::ChangedMeanwhile { value: (_, value) } => {
+                    SetError::ChangedMeanwhile { value }
+                }
+            })
     }
 
     /// Returns whether [`set`](Self::set) would take `config`.
@@ -370,8 +314,8 @@ impl MidiClipControls {
     /// # let transport = TransportPublisher::new(Transport::new(
     /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
     /// # ));
-    /// # let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// # let (_node, controls) = MidiClip::new(&transport, config)?;
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
     /// let mut config = controls.config();
     /// config.start = Beat::new(f64::NAN);
     /// assert_eq!(controls.check(&config), Err(MidiClipError::Start));
@@ -379,6 +323,154 @@ impl MidiClipControls {
     /// ```
     pub fn check(&self, config: &MidiClipConfig) -> Result<(), MidiClipError> {
         config.check()
+    }
+
+    /// Gives the node other notes and another config, in one step, and returns the generation of
+    /// the change.
+    ///
+    /// Notes made for other modes than the node's ([`ClipTimeline::modes`]) get their index made
+    /// anew for them, on the caller's thread, which can take long for long notes. Notes made with
+    /// the node's modes ([`ClipTimeline::with_modes`]) avoid it. Notes equal to those set last are
+    /// not made again.
+    ///
+    /// It allocates and frees, so do not call it on the audio thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SetError::RefusedByCheck`] with the notes, the config and why, and changes
+    /// nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
+    /// # use tutti_nodes_midi::tutti_timeline::Transport;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let transport = TransportPublisher::new(Transport::new(
+    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
+    /// # ));
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
+    /// # use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
+    /// # // A MIDI 1.0 Note On of middle C on beat 0.
+    /// # let mut timeline = Timeline::default();
+    /// # timeline.packets = vec![(Beat::ZERO, tutti_ump::Ump::masked([0x2090_3C64, 0, 0, 0]))];
+    /// # let middle_c = ClipTimeline::try_from(&timeline)?;
+    /// let longer = controls.config().with_length(BeatDuration::new(4.0));
+    /// controls.set_notes(middle_c.clone(), longer)?;
+    /// assert_eq!((controls.notes(), controls.config()), (middle_c, longer));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_notes(
+        &self,
+        notes: ClipTimeline,
+        config: MidiClipConfig,
+    ) -> Result<Generation, SetError<(ClipTimeline, MidiClipConfig), MidiClipError>> {
+        self.set_under_lock(&mut self.cell.current.lock(), notes, config)
+    }
+
+    /// Sets what `to` changes of `from`, and leaves the rest of the clip as it is, in one step:
+    /// a [`set`](Self::set) from another thread comes before or after all of it. The notes are
+    /// taken from `to` if they differ from those of `from`, in their packets or their
+    /// [modes](ClipTimeline::modes); the config as [`MidiClipConfig::apply_changes`] takes it.
+    ///
+    /// Notes taken from `to` that are made for other modes than the node's get their index made
+    /// anew, as in [`set_notes`](Self::set_notes).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_notes`](Self::set_notes). The error gives back what was refused: the clip in force
+    /// with the changes applied.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
+    /// # use tutti_nodes_midi::tutti_timeline::Transport;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let transport = TransportPublisher::new(Transport::new(
+    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
+    /// # ));
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
+    /// # use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
+    /// # // A MIDI 1.0 Note On of middle C on beat 0.
+    /// # let mut timeline = Timeline::default();
+    /// # timeline.packets = vec![(Beat::ZERO, tutti_ump::Ump::masked([0x2090_3C64, 0, 0, 0]))];
+    /// # let middle_c = ClipTimeline::try_from(&timeline)?;
+    /// let described = (ClipTimeline::default(), MidiClipConfig::new(Beat::ZERO));
+    /// controls.set(controls.config().with_length(BeatDuration::new(8.0)))?;
+    ///
+    /// let mut later = (middle_c.clone(), described.1);
+    /// later.1.start = Beat::new(4.0);
+    /// controls.set_changes(&described, &later)?;
+    /// assert_eq!(controls.notes(), middle_c);
+    /// assert_eq!(controls.config().start, Beat::new(4.0));
+    /// assert_eq!(controls.config().length, Some(BeatDuration::new(8.0)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_changes(
+        &self,
+        from: &(ClipTimeline, MidiClipConfig),
+        to: &(ClipTimeline, MidiClipConfig),
+    ) -> Result<Generation, SetError<(ClipTimeline, MidiClipConfig), MidiClipError>> {
+        let mut current = self.cell.current.lock();
+        let (notes, config) = current.changed(from, to);
+        self.set_under_lock(&mut current, notes, config)
+    }
+
+    /// Returns what [`set_changes`](Self::set_changes) would answer now, and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `set_changes` would.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
+    /// # use tutti_nodes_midi::tutti_timeline::Transport;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let transport = TransportPublisher::new(Transport::new(
+    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
+    /// # ));
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
+    /// let from = (controls.notes(), controls.config());
+    /// let to = (controls.notes(), from.1.with_length(BeatDuration::new(0.0)));
+    /// assert!(controls.check_changes(&from, &to).is_err());
+    /// assert_eq!(controls.config().length, None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn check_changes(
+        &self,
+        from: &(ClipTimeline, MidiClipConfig),
+        to: &(ClipTimeline, MidiClipConfig),
+    ) -> Result<(), SetError<(ClipTimeline, MidiClipConfig), MidiClipError>> {
+        let (notes, config) = self.cell.current.lock().changed(from, to);
+        checked(notes, config).map(drop)
+    }
+
+    /// Makes `notes` and `config` the clip in force, or changes nothing.
+    fn set_under_lock(
+        &self,
+        current: &mut Current,
+        notes: ClipTimeline,
+        config: MidiClipConfig,
+    ) -> Result<Generation, SetError<(ClipTimeline, MidiClipConfig), MidiClipError>> {
+        let (notes, config) = checked(notes, config)?;
+        let made = if notes == current.notes {
+            Arc::clone(&current.made)
+        } else {
+            made_for(&notes, current.settings.modes)
+        };
+        Ok(self.cell.publish(current, notes, config, made))
     }
 
     /// Returns the config set last.
@@ -389,19 +481,42 @@ impl MidiClipControls {
     /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
     /// # use tutti_nodes_midi::tutti_timeline::Transport;
     /// # use tutti_tempo::TempoMap;
-    /// # use tutti_units::{Beat, Bpm, SampleRate, Samples};
+    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
     /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
     /// # let transport = TransportPublisher::new(Transport::new(
     /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
     /// # ));
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::new(4.0));
-    /// let (_node, controls) = MidiClip::new(&transport, config.clone())?;
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
     /// assert_eq!(controls.config(), config);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn config(&self) -> MidiClipConfig {
-        self.cell.current.lock().config.clone()
+        self.cell.current.lock().config
+    }
+
+    /// Returns the notes set last, as they were given. A clone shares its packets.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_nodes_midi::{ClipTimeline, MidiClip, MidiClipConfig, TransportPublisher};
+    /// # use tutti_nodes_midi::tutti_timeline::Transport;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let transport = TransportPublisher::new(Transport::new(
+    /// #     tempo, Default::default(), SampleRate::HZ_48000, Samples::new(512),
+    /// # ));
+    /// # let config = MidiClipConfig::new(Beat::ZERO);
+    /// # let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
+    /// assert_eq!(controls.notes(), ClipTimeline::default());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn notes(&self) -> ClipTimeline {
+        self.cell.current.lock().notes.clone()
     }
 
     /// Returns the config the node plays, by its generation, and the first frame it played it.
@@ -428,7 +543,7 @@ impl MidiClipControls {
         }
     }
 
-    /// Makes a second node with the config of this one and what its builder methods set, which
+    /// Makes a second node with the notes and the config of this one and what its builder methods set, which
     /// follows `transport`. Use it for an offline render beside the one that plays.
     ///
     /// # Errors
@@ -450,8 +565,8 @@ impl MidiClipControls {
     /// #     TempoMap::constant(Bpm::new(120.0).unwrap()), Default::default(),
     /// #     SampleRate::HZ_48000, Samples::new(512),
     /// # ));
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (_node, controls) = MidiClip::new(&transport, config)?;
+    /// let config = MidiClipConfig::new(Beat::ZERO);
+    /// let (_node, controls) = MidiClip::new(&transport, ClipTimeline::default(), config)?;
     /// let (_second, others) = controls.fork(&offline)?;
     /// assert_eq!(others.config(), controls.config());
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -460,48 +575,84 @@ impl MidiClipControls {
         &self,
         transport: impl Into<TransportSource>,
     ) -> Result<(MidiClip, MidiClipControls), MidiClipError> {
-        let (config, made, settings) = {
+        let (notes, config, made, settings) = {
             let current = self.cell.current.lock();
             let made = Arc::clone(&current.made);
-            (current.config.clone(), made, current.settings)
+            let notes = current.notes.clone();
+            (notes, current.config, made, current.settings)
         };
-        MidiClip::with_settings(transport.into(), config, made, settings)
+        MidiClip::with_settings(transport.into(), notes, config, made, settings)
+    }
+}
+
+/// `notes` and `config` as a clip a node can play, or the refusal that gives them back.
+fn checked(
+    notes: ClipTimeline,
+    config: MidiClipConfig,
+) -> Result<(ClipTimeline, MidiClipConfig), SetError<(ClipTimeline, MidiClipConfig), MidiClipError>>
+{
+    match config.check() {
+        Ok(()) => Ok((notes, config)),
+        Err(reason) => Err(SetError::RefusedByCheck {
+            value: (notes, config),
+            reason,
+        }),
+    }
+}
+
+impl Current {
+    /// The clip in force with what `to` changes of `from`.
+    fn changed(
+        &self,
+        from: &(ClipTimeline, MidiClipConfig),
+        to: &(ClipTimeline, MidiClipConfig),
+    ) -> (ClipTimeline, MidiClipConfig) {
+        let notes = if to.0 == from.0 { &self.notes } else { &to.0 };
+        let mut config = self.config;
+        config.apply_changes(&from.1, &to.1);
+        (notes.clone(), config)
     }
 }
 
 impl Cell {
-    /// Makes `config`, which the caller checked, the one in force, with `made` as its content.
+    /// Makes `notes` and `config`, which the caller checked, the clip in force, with `made` as the
+    /// notes a processor plays.
     fn publish(
         &self,
         current: &mut Current,
+        notes: ClipTimeline,
         config: MidiClipConfig,
         made: Arc<ClipTimeline>,
     ) -> Generation {
-        let played = as_played(&config, &made);
-        let before = as_played(&current.config, &current.made);
-        current.content_version += u64::from(is_other_content_or_place(&before, &played));
+        let before = (&*current.made, current.config);
+        current.notes_version += u64::from(is_other_notes_or_place(before, (&made, config)));
+        let played = ClipTimeline::clone(&made);
+        current.notes = notes;
         current.config = config;
         current.made = made;
         self.published.set(Published {
-            config: played,
-            content_version: current.content_version,
+            notes: played,
+            config,
+            notes_version: current.notes_version,
         })
     }
 }
 
 impl MidiClip {
-    /// Creates a node that plays `config` by what `transport` publishes, and its controls.
+    /// Creates a node that plays `notes` where `config` places them, by what `transport`
+    /// publishes, and its controls.
     ///
-    /// See [`MidiClip`] for an example. A content made for other modes than General MIDI 2's
-    /// ([`ClipTimeline::modes`]) gets its index made anew, on the caller's thread, which can take
-    /// long for a long content. Content made with the node's modes
-    /// ([`ClipTimeline::with_modes`]) avoids it, here and in [`with_modes`](Self::with_modes).
+    /// See [`MidiClip`] for an example. Notes made for other modes than General MIDI 2's
+    /// ([`ClipTimeline::modes`]) get their index made anew, on the caller's thread, which can take
+    /// long for long notes. Notes made with the node's modes ([`ClipTimeline::with_modes`]) avoid
+    /// it, here and in [`with_modes`](Self::with_modes).
     ///
     /// # Errors
     ///
     /// Returns the [`MidiClipError`] of [`MidiClipConfig::check`].
     pub fn new(
         transport: impl Into<TransportSource>,
+        notes: ClipTimeline,
         config: MidiClipConfig,
     ) -> Result<(Self, MidiClipControls), MidiClipError> {
         let settings = Settings {
@@ -511,31 +662,34 @@ impl MidiClip {
             events: CLIP_EVENTS,
         };
         config.check()?;
-        let made = made_for(&config.content, settings.modes);
-        Self::with_settings(transport.into(), config, made, settings)
+        let made = made_for(&notes, settings.modes);
+        Self::with_settings(transport.into(), notes, config, made, settings)
     }
 
     fn with_settings(
         transport: TransportSource,
+        notes: ClipTimeline,
         config: MidiClipConfig,
         made: Arc<ClipTimeline>,
         settings: Settings,
     ) -> Result<(Self, MidiClipControls), MidiClipError> {
         config.check()?;
-        let (counters, notes) = NoteReadings::new();
+        let (counters, readings) = NoteReadings::new();
         let (transport_losses, transport_count) = shared_counter();
         let cell = Arc::new(Cell {
             published: Setting::new(Published {
-                config: as_played(&config, &made),
-                content_version: 0,
+                notes: ClipTimeline::clone(&made),
+                config,
+                notes_version: 0,
             }),
             current: Mutex::new(Current {
+                notes,
                 config,
                 made,
-                content_version: 0,
+                notes_version: 0,
                 settings,
             }),
-            notes,
+            notes: readings,
             transport_losses: transport_count,
         });
         let node = Self {
@@ -555,10 +709,10 @@ impl MidiClip {
     /// `tutti-voice-allocation`, for the synthesizers, the SoundFont and the CV instruments, and
     /// `SfzConfig::MODES` of `tutti-nodes-sfz`.
     ///
-    /// The content of the config in force is worked out for `modes` in this call, and that of
-    /// each config [set](MidiClipControls::set) later in its call, unless it was made with them
+    /// The notes in force are worked out for `modes` in this call, and those
+    /// [set](MidiClipControls::set_notes) later in their call, unless they were made with them
     /// ([`ClipTimeline::with_modes`]). That is done on the caller's thread, and can take long for
-    /// a long content.
+    /// long notes.
     ///
     /// # Examples
     ///
@@ -576,8 +730,8 @@ impl MidiClip {
     /// # ));
     /// // An SFZ instrument plays the output.
     /// let sfz = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (node, controls) = MidiClip::new(&session, config)?;
+    /// let config = MidiClipConfig::new(Beat::ZERO);
+    /// let (node, controls) = MidiClip::new(&session, ClipTimeline::default(), config)?;
     /// let node = node.with_modes(sfz);
     /// # let _ = (node, controls);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -588,9 +742,9 @@ impl MidiClip {
             let mut current = self.cell.current.lock();
             current.settings.modes = modes;
             if current.made.modes() != modes {
-                let config = current.config.clone();
-                let made = made_for(&config.content, modes);
-                self.cell.publish(&mut current, config, made);
+                let (notes, config) = (current.notes.clone(), current.config);
+                let made = made_for(&notes, modes);
+                self.cell.publish(&mut current, notes, config, made);
             }
         }
         self
@@ -618,8 +772,8 @@ impl MidiClip {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (node, _controls) = MidiClip::new(&session, config)?;
+    /// let config = MidiClipConfig::new(Beat::ZERO);
+    /// let (node, _controls) = MidiClip::new(&session, ClipTimeline::default(), config)?;
     /// let room = Capacity::new(Count::new(2).unwrap(), Count::new(128).unwrap());
     /// let node = node.with_tuning(room);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -648,8 +802,8 @@ impl MidiClip {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (node, _controls) = MidiClip::new(&session, config)?;
+    /// let config = MidiClipConfig::new(Beat::ZERO);
+    /// let (node, _controls) = MidiClip::new(&session, ClipTimeline::default(), config)?;
     /// let node = node.with_capacity(32);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -678,8 +832,8 @@ impl MidiClip {
     ///     .unwrap();
     /// let session = TransportPublisher::new(transport);
     ///
-    /// let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-    /// let (node, _controls) = MidiClip::new(&session, config)?;
+    /// let config = MidiClipConfig::new(Beat::ZERO);
+    /// let (node, _controls) = MidiClip::new(&session, ClipTimeline::default(), config)?;
     /// let node = node.with_events(4096);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -695,9 +849,9 @@ impl<F: Float> Node<F> for MidiClip {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let (settings, content_version) = {
+        let (settings, notes_version) = {
             let current = self.cell.current.lock();
-            (current.settings, current.content_version)
+            (current.settings, current.notes_version)
         };
         let rate = FixedRate::new(settings.events).unwrap_or(FixedRate::MAX);
         let mut ports = Declaration::new();
@@ -716,7 +870,7 @@ impl<F: Float> Node<F> for MidiClip {
                 .map_err(PrepareError::failed)?,
             stopped: Box::new(stopped_transport(cx)),
             clip: self.cell.published.reader(cx),
-            content_version,
+            notes_version,
             readings: self.counters.clone(),
             seen: Counts::default(),
         };
@@ -731,8 +885,8 @@ struct MidiClipProcessor {
     /// What the effect reads while the transport is at another rate than the graph's.
     stopped: Box<Transport>,
     clip: PublishedValueReader<Published>,
-    /// The version of the content the effect last read.
-    content_version: u64,
+    /// The version of the notes the effect last read.
+    notes_version: u64,
     readings: NoteCounters,
     seen: Counts,
 }
@@ -747,19 +901,25 @@ impl<F: Float> Processor<F> for MidiClipProcessor {
             transport,
             stopped,
             clip,
-            content_version,
+            notes_version,
             ..
         } = self;
         let idle = clip.read_new(start, |published, _| {
-            if published.content_version != *content_version {
-                *content_version = published.content_version;
+            if published.notes_version != *notes_version {
+                *notes_version = published.notes_version;
                 effect.clip_replaced();
             }
             transport.read(block.clone(), |transport| {
                 let transport = transport.unwrap_or(stopped);
                 let mut out = io.event_output(*output);
                 for (span, transport) in transport.spans(block.clone()) {
-                    effect.process(&published.config, transport, span, write(&mut out, start));
+                    effect.process(
+                        &published.notes,
+                        &published.config,
+                        transport,
+                        span,
+                        write(&mut out, start),
+                    );
                 }
                 effect.is_idle(transport.at(block.end))
             })
@@ -801,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn content_is_made_for_the_nodes_modes_once() {
+    fn notes_are_made_for_the_nodes_modes_once() {
         let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
         let transport = TransportPublisher::new(Transport::new(
             tempo,
@@ -810,30 +970,38 @@ mod tests {
             Samples::new(512),
         ));
         let own = Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep);
-        let config = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
-        let (node, controls) = MidiClip::new(&transport, config.clone()).unwrap();
+        let notes = ClipTimeline::default();
+        let config = MidiClipConfig::new(Beat::ZERO);
+        let (node, controls) = MidiClip::new(&transport, notes.clone(), config).unwrap();
         let _node = node.with_modes(own);
         let first = made(&controls);
         assert_eq!(first.modes(), own);
+        // The notes given back are as they were given.
+        assert_eq!(controls.notes(), notes);
 
-        // The same content again, a move, and a change of the length from elsewhere.
-        controls.set(config.clone()).unwrap();
-        let mut moved = config.clone();
+        // The same notes again, a move, and a change of the length from elsewhere.
+        controls.set_notes(notes.clone(), config).unwrap();
+        let mut moved = config;
         moved.start = Beat::new(4.0);
         controls.set(moved).unwrap();
-        let longer = config.clone().with_length(BeatDuration::new(8.0));
-        controls.set_changes(&config, &longer).unwrap();
+        let longer = config.with_length(BeatDuration::new(8.0));
+        controls
+            .set_changes(&(notes.clone(), config), &(notes.clone(), longer))
+            .unwrap();
         assert!(Arc::ptr_eq(&made(&controls), &first));
         // And a fork of the node.
         let (_fork, forked) = controls.fork(&transport).unwrap();
         assert!(Arc::ptr_eq(&made(&forked), &first));
 
-        // Content of other modes is another one, and what is set is made for the node's.
-        let mut other = config.clone();
-        other.content = other.content.with_modes(own);
-        controls.set(other).unwrap();
+        // Notes of other modes are other ones, and what is set is made for the node's.
+        let other = notes.clone().with_modes(own);
+        controls
+            .set_changes(&(notes.clone(), config), &(other.clone(), config))
+            .unwrap();
+        assert_eq!(controls.notes(), other);
         assert!(!Arc::ptr_eq(&made(&controls), &first));
-        controls.set(config).unwrap();
+        controls.set_notes(notes.clone(), config).unwrap();
+        assert_eq!(controls.notes(), notes);
         assert_eq!(made(&controls).modes(), own);
     }
 }

@@ -14,7 +14,7 @@ use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Frame, Losses, Semitones};
 use tutti_universal_sysex::{DeviceId, universal};
 
-use crate::clip_player::{assert_reads_as, clip, placed, play_from, player, seek};
+use crate::clip_player::{assert_reads_as, at_the_start, clip, play_from, player, seek};
 use crate::common::{control, on};
 use crate::player::*;
 
@@ -414,7 +414,8 @@ fn with_room(
         let mut room = 1_024;
         assert_no_alloc(|| {
             player.process(
-                &placed(clip),
+                clip,
+                &at_the_start(),
                 transport,
                 Frame::new(from)..Frame::new(from + 256),
                 |at, packet| {

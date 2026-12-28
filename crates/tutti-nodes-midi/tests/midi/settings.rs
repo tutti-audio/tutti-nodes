@@ -74,8 +74,8 @@ fn a_pattern_is_pending_until_a_block() {
 
 #[test]
 fn a_clip_is_pending_until_a_block() {
-    let config = MidiClipConfig::new(Default::default(), Beat::ZERO);
-    let (node, controls) = MidiClip::new(session(), config).unwrap();
+    let config = MidiClipConfig::new(Beat::ZERO);
+    let (node, controls) = MidiClip::new(session(), Default::default(), config).unwrap();
     applied_by_the_next_block(
         node,
         || controls.set(controls.config()).unwrap(),

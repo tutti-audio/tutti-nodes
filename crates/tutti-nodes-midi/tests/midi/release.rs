@@ -189,7 +189,7 @@ fn a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
                 .map(|packet| (Beat::ZERO, packet))
                 .collect();
             let clip = ClipTimeline::try_from(&timeline).unwrap();
-            Box::new(MidiClip::new(playing(), placed(clip)).expect("a clip").0)
+            Box::new(MidiClip::new(playing(), clip, placed()).expect("a clip").0)
         },
         &[],
         2,

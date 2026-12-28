@@ -69,7 +69,9 @@
 //!
 //! - `serde`: `Serialize` and `Deserialize` for the settings an app saves: [`ArpSettings`] and its
 //!   [`Pattern`], [`DelaySettings`], [`RepeatSettings`], [`Routes`], [`Pass`] and its [`Kind`],
-//!   [`Transposition`], and [`VelocityLaw`] with its [`Exponent`]. It enables no `std`.
+//!   [`Transposition`], [`VelocityLaw`] with its [`Exponent`], and [`MidiClipConfig`]. It enables no
+//!   `std`. A [`ClipTimeline`] has none: notes are saved as a MIDI Clip File (see
+//!   [`MidiClipConfig`]).
 //!
 //! The crate is `no_std` with `alloc`. It also builds for `thumbv7em-none-eabihf`, a target with
 //! no 64-bit atomics.

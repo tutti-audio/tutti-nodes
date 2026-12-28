@@ -1239,10 +1239,10 @@ fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
     Arc::new(bank.expect("a sound bank"))
 }
 
-/// `content` from the start of the song, under `transport`.
-fn midi_clip(transport: impl Into<TransportSource>, content: ClipTimeline) -> MidiClip {
-    let config = MidiClipConfig::new(content, Beat::ZERO);
-    MidiClip::new(transport, config).expect("a clip").0
+/// `notes` from the start of the song, under `transport`.
+fn midi_clip(transport: impl Into<TransportSource>, notes: ClipTimeline) -> MidiClip {
+    let config = MidiClipConfig::new(Beat::ZERO);
+    MidiClip::new(transport, notes, config).expect("a clip").0
 }
 
 /// A note in the first hundredth of a beat, 222 frames.
