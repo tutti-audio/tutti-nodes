@@ -128,6 +128,44 @@ impl EventInletWriter {
         self.has_queued_since_end = self.producer.push((frame, Queued::EndNotes)).is_err();
     }
 
+    /// Gives up `refused`, an event that [`push`](Self::push) refused and that will not be sent
+    /// again, at output frame `frame`.
+    ///
+    /// If it can end a note or lift a pedal ([`Message::can_release`]), such as a *Note Off*,
+    /// this does what [`end_notes(frame)`](Self::end_notes) does, so that no note sticks. It ends
+    /// all of this writer's notes and pedals, since the full queue has no room to say which.
+    /// Any other event is given up with nothing done. `push` never does this by itself: an event
+    /// it gives back may still be sent later.
+    ///
+    /// Nothing counts the event given up. [`losses`](Self::losses) are of what was queued, so
+    /// count it yourself.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::mpsc::TrySendError;
+    /// use tutti_nodes_inlet::EventInlet;
+    /// use tutti_ump::Ump;
+    /// use tutti_units::Frame;
+    ///
+    /// let (_node, mut writer) = EventInlet::new(1);
+    /// // MIDI 1.0 note on and note off of note 60.
+    /// writer.push(Frame::new(0), Ump::masked([0x2090_3C64, 0, 0, 0]))?;
+    /// let off = Ump::masked([0x2080_3C40, 0, 0, 0]);
+    /// if let Err(TrySendError::Full((frame, event))) = writer.push(Frame::new(100), off) {
+    ///     // The queue is full. The note ends at frame 100 all the same.
+    ///     writer.give_up(frame, event);
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// [`Message::can_release`]: tutti_ump::Message::can_release
+    pub fn give_up(&mut self, frame: Frame, refused: Ump) {
+        if refused.decode().is_ok_and(|message| message.can_release()) {
+            self.end_notes(frame);
+        }
+    }
+
     /// Returns the number of events the queue holds when full.
     #[must_use]
     pub const fn capacity(&self) -> usize {

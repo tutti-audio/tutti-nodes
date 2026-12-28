@@ -330,3 +330,37 @@ fn several_writers_go_on_when_the_node_is_prepared_again() {
     push(&mut w[1], &[(2, note_on(64))]);
     assert_eq!(play(&mut rig, 0, 64), [(1, note_on(60)), (2, note_on(64))]);
 }
+
+/// A Note Off and the lift of a pedal that the full queue refused end the writer's notes and
+/// pedals when given up.
+#[test]
+fn giving_up_what_can_release_ends_the_writers_notes() {
+    for refused in [note_off(60), damper(0)] {
+        let (mut inlet, mut w) = writers(1, 2);
+        let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+        push(&mut w[0], &[(0, note_on(60)), (1, damper(127))]);
+        assert!(w[0].push(Frame::new(10), refused).is_err());
+        w[0].give_up(Frame::new(10), refused);
+        assert_eq!(
+            play(&mut rig, 0, 64),
+            [
+                (0, note_on(60)),
+                (1, damper(127)),
+                (10, note_off(60)),
+                (10, damper(0))
+            ]
+        );
+    }
+}
+
+#[test]
+fn giving_up_what_cannot_release_ends_nothing() {
+    for refused in [note_on(61), damper(127)] {
+        let (mut inlet, mut w) = writers(1, 1);
+        let mut rig = NodeRig::<f32>::prepare(&mut inlet, config(64)).unwrap();
+        push(&mut w[0], &[(0, note_on(60))]);
+        assert!(w[0].push(Frame::new(10), refused).is_err());
+        w[0].give_up(Frame::new(10), refused);
+        assert_eq!(play(&mut rig, 0, 64), [(0, note_on(60))]);
+    }
+}
