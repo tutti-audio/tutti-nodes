@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ClipTimeline::end`: the beat of the last packet.
 - `Transpose`, a shift of every note by semitones (`Transposition`), as a `NoteEffect`.
 - `ChannelMap` with `Routes`, and `MidiFilter` with `Pass` and `Kind`.
 - `VelocityLaw` and `Exponent`: the velocity of each Note On by a power, a factor, an offset or a fixed value.

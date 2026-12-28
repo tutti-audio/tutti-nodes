@@ -3,9 +3,10 @@
 
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi_effects::tutti_general_midi::receiver::{InitializedMode, Modes};
+use tutti_midi_effects::tutti_midi_file::clip::Timeline;
 use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
 use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
-use tutti_midi_effects::{ClipPlayer, MidiClipConfig, MidiClipError};
+use tutti_midi_effects::{ClipPlayer, ClipTimeline, MidiClipConfig, MidiClipError};
 use tutti_midi1::{U7, channel_voice};
 use tutti_music::MeterMap;
 use tutti_ump::{Group, Ump, sysex7, sysex8};
@@ -537,4 +538,14 @@ fn a_note_off_refused_at_a_stop_goes_on_the_first_frame_of_the_play_after_it() {
         Some(&(768, off_as_the_player_ends(60))),
         "{out:?}"
     );
+}
+
+/// The end of a clip is the beat of its last packet in time, wherever the timeline had it.
+#[test]
+fn a_clip_ends_at_the_beat_of_its_last_packet() {
+    let mut timeline = Timeline::default();
+    timeline.packets = vec![(Beat::new(2.5), off(60)), (Beat::new(1.0), on(60))];
+    let clip = ClipTimeline::try_from(&timeline).expect("a clip");
+    assert_eq!(clip.end(), Beat::new(2.5));
+    assert_eq!(ClipTimeline::default().end(), Beat::ZERO);
 }

@@ -162,6 +162,33 @@ impl ClipTimeline {
         &self.packets
     }
 
+    /// Returns the beat of the last packet, or [`Beat::ZERO`] if there is none.
+    ///
+    /// The file the clip was made from can end later, with a rest after its last packet. That is
+    /// its [`Sequence::end_of_track`](tutti_midi_file::smf::Sequence::end_of_track), which
+    /// [`Sequence::beat_at`](tutti_midi_file::smf::Sequence::beat_at) places on a beat.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::ClipTimeline;
+    /// use tutti_midi_effects::tutti_midi_file::clip::Timeline;
+    /// use tutti_units::Beat;
+    /// # use tutti_ump::Ump;
+    /// # // A MIDI 1.0 Note On of middle C.
+    /// # let on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+    ///
+    /// let mut timeline = Timeline::default();
+    /// timeline.packets = vec![(Beat::new(3.0), on)];
+    /// assert_eq!(ClipTimeline::try_from(&timeline)?.end(), Beat::new(3.0));
+    /// assert_eq!(ClipTimeline::default().end(), Beat::ZERO);
+    /// # Ok::<(), tutti_midi_effects::ClipTimelineError>(())
+    /// ```
+    #[must_use]
+    pub fn end(&self) -> Beat {
+        self.packets.last().map_or(Beat::ZERO, |&(beat, _)| beat)
+    }
+
     pub(crate) fn chased(&self) -> &[u32] {
         &self.chased
     }
