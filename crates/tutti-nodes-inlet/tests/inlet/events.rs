@@ -1,36 +1,17 @@
 //! The event inlet: each event at its frame's offset in its block, late ones at the earliest
 //! offset open and counted, the rate's refusals counted, nothing allocated.
 
-use crate::support::{config, note_on};
+use crate::support::{config, damper, note_on, play};
 use assert_no_alloc::assert_no_alloc;
+use std::cell::RefCell;
 use std::sync::mpsc::TrySendError;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, note_number};
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_inlet::EventInlet;
-use tutti_ump::Ump;
-use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, Losses, Samples};
-
-/// One call of `frames` frames starting at output frame `start`; the offset and the note of each
-/// event played.
-fn play(rig: &mut NodeRig<f32>, start: u64, frames: usize) -> Vec<(usize, Ump)> {
-    let [port] = rig.declaration().event_outputs().indices().unwrap();
-    let output = OutputFrame::new(
-        Frame::new(start),
-        Alignment::new(Samples::ZERO),
-        Arrival::new(Samples::ZERO),
-    );
-    rig.run(Samples::new(frames), output).unwrap();
-    let frames = Samples::new(frames);
-    rig.event_output(port)
-        .events(frames)
-        .iter()
-        .map(|event| (event.offset.get(), *event.value))
-        .collect()
-}
 
 #[test]
 fn an_event_plays_at_the_offset_of_its_frame_in_the_block_that_holds_it() {
@@ -147,6 +128,8 @@ fn process_allocates_nothing_while_it_plays_events() {
 
 #[test]
 fn an_event_inlet_releases_the_notes_it_played() {
+    // The writers outlive the nodes: a dropped one ends its notes.
+    let writers = RefCell::new(Vec::new());
     let got = releases_what_it_sounds(
         || {
             let (inlet, mut writer) = EventInlet::new(16);
@@ -157,6 +140,7 @@ fn an_event_inlet_releases_the_notes_it_played() {
             writer
                 .push(Frame::new(40), midi1_ump(first_address(), off))
                 .unwrap();
+            writers.borrow_mut().push(writer);
             Box::new(inlet)
         },
         &[],
@@ -178,18 +162,14 @@ fn a_note_past_the_note_capacity_is_not_played_and_counts_as_refused() {
 
 #[test]
 fn an_event_inlet_lifts_the_pedals_it_played() {
-    let damper = |value| {
-        let message = channel_voice::Message::ControlChange {
-            controller: ControllerNumber::DAMPER_PEDAL,
-            value: U7::new(value).unwrap(),
-        };
-        midi1_ump(first_address(), message)
-    };
+    // The writers outlive the nodes: a dropped one ends its notes.
+    let writers = RefCell::new(Vec::new());
     let got = releases_what_it_sounds(
         || {
             let (inlet, mut writer) = EventInlet::new(16);
             writer.push(Frame::new(10), note_on(60)).unwrap();
             writer.push(Frame::new(20), damper(127)).unwrap();
+            writers.borrow_mut().push(writer);
             Box::new(inlet.with_note_capacity(1))
         },
         &[],

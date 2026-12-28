@@ -319,6 +319,19 @@ counts. No node here processes an event port in place, so every wire out of one 
 `a_clock_has_a_final_stop_only_while_its_receivers_are_told_to_play`; (`tutti-nodes-midi`):
 `a_removed_clock_out_stops_its_receivers`; (`tutti-nodes-contract`): `midi_effects`; `inlets_and_the_feedback_return`.
 
+An `EventInlet` keeps a record for each of its writers. A writer's `end_notes`, and dropping it, send what ends
+the notes and pedals of its record alone. They go out within the port's rate, twice the capacity of every
+queue, which has no room set aside for them. What the output refuses of that stays in the record, is offered
+again at the start of each following block, and nothing more of that writer's queue is played until all of it
+has gone.
+
+*Test* (`tutti-nodes-inlet`): `ending_one_writers_notes_ends_its_notes_and_pedals_and_no_others`;
+`a_dropped_writer_ends_its_notes_once_its_queue_is_played`; `a_full_queue_still_takes_the_end_of_its_notes`;
+`an_end_the_output_refuses_is_sent_later_and_before_its_writers_next_note`;
+`ends_that_take_several_blocks_all_come_once_while_another_writer_goes_on`;
+`an_event_inlet_releases_the_notes_and_pedals_of_every_writer`;
+`the_final_call_has_the_ends_of_every_writer_beyond_the_rate`.
+
 <a id="m92"></a>**M92.** With the Note Offs of M74, a node that keeps or records notes shall lift each pedal it
 sent that is still down and keeps a note sounding past its Note Off:
 

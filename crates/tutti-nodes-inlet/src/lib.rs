@@ -63,6 +63,10 @@
 //! Both audio inlets write for the sample rate of the graph. They do not convert between rates,
 //! such as 44 100 Hz to 48 000 Hz.
 //!
+//! An [`EventInlet`] can have several writers, one for each source, such as two keyboards that play
+//! one instrument. When one is unplugged, its writer ends its notes and the other's go on; see
+//! [`EventInlet::with_writers`].
+//!
 //! To line up what you wrote with what was played, read [`InletPositions`].
 //!
 //! An inlet never rests: the queue could not wake it.
