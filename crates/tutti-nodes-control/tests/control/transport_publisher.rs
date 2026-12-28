@@ -222,11 +222,85 @@ fn a_command_given_right_after_a_longer_latency_waits_for_the_new_graph() {
     transport.command(play(At::NextBlock), now).unwrap();
     let start = BLOCK + TAKEN_LATE + 600;
     assert_eq!(transport.deadline(), Some(Frame::new(start)));
-    let update = transport.update(now, |_, earliest| earliest);
-    assert_eq!(update, Frame::new(start));
-    // Once it is rendering, only the latency is added.
-    let later = transport.update(Frame::new(10 * BLOCK), |_, earliest| earliest);
-    assert_eq!(later, Frame::new(10 * BLOCK + 600));
+    // `update` hands out the frame a command can reach, with the latency added and no more.
+    let reached = transport.update(now, |_, from| from);
+    assert_eq!(reached, Frame::new(BLOCK + 600));
+}
+
+/// Commits a graph at the latency there is, with `reachable` rendered, and returns a publisher that
+/// has played since before.
+fn playing_after_a_patch(reachable: u64) -> TransportPublisher {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 100, 0);
+    transport.command(play(At::NextBlock), Frame::ZERO).unwrap();
+    transport.advance(Frame::new(reachable));
+    change_latency(&mut transport, 100, reachable);
+    transport
+}
+
+fn stop(mode: StopMode) -> Command {
+    Command::Stop {
+        at: At::NextBlock,
+        mode,
+    }
+}
+
+fn seek(to: f64) -> Command {
+    Command::Seek {
+        to: Beat::new(to),
+        at: At::NextBlock,
+    }
+}
+
+/// A Stop loses nothing in either graph: it takes effect as soon as it always did.
+#[test]
+fn a_stop_right_after_a_commit_does_not_wait_for_the_new_graph() {
+    let now = 4 * BLOCK;
+    let mut transport = playing_after_a_patch(now);
+    transport
+        .command(stop(StopMode::Pause), Frame::new(now))
+        .unwrap();
+    assert_eq!(transport.deadline(), Some(Frame::new(now + 100)));
+}
+
+#[test]
+fn a_seek_right_after_a_commit_waits_for_the_new_graph() {
+    let now = 4 * BLOCK;
+    let mut transport = playing_after_a_patch(now);
+    transport.command(seek(8.0), Frame::new(now)).unwrap();
+    let start = now + TAKEN_LATE + 100;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
+}
+
+/// The stop given last stops a Play that still waits for the new graph.
+#[test]
+fn a_stop_after_a_play_that_waits_for_the_new_graph_cancels_it() {
+    let now = Frame::new(BLOCK);
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 0, BLOCK);
+    transport.command(play(At::NextBlock), now).unwrap();
+    transport.command(stop(StopMode::Pause), now).unwrap();
+    assert!(!plays_on(&transport, 10 * BLOCK));
+}
+
+/// A Stop does not take effect before a Seek given before it, which would then move the song that
+/// the Stop had left at the beat it chose.
+#[test]
+fn a_stop_after_a_seek_that_waits_for_the_new_graph_does_not_overtake_it() {
+    let now = 4 * BLOCK;
+    let mut transport = playing_after_a_patch(now);
+    transport.command(seek(8.0), Frame::new(now)).unwrap();
+    transport
+        .command(stop(StopMode::Stop), Frame::new(now))
+        .unwrap();
+    let later = Frame::new(20 * BLOCK);
+    transport.advance(later);
+    assert_eq!(transport.position_at(later).unwrap().beat, Beat::ZERO);
+
+    // Once the Seek has happened, a Stop waits for nothing.
+    change_latency(&mut transport, 100, 20 * BLOCK);
+    transport.command(stop(StopMode::Pause), later).unwrap();
+    assert_eq!(transport.deadline(), Some(Frame::new(20 * BLOCK + 100)));
 }
 
 /// Until a block of the new graph is sure to have been rendered, the old one may be as far ahead as
@@ -247,7 +321,8 @@ fn a_shorter_latency_counts_once_a_block_of_the_new_graph_is_rendered() {
     transport
         .command(play(At::NextBlock), Frame::new(BLOCK))
         .unwrap();
-    assert_eq!(transport.deadline(), Some(Frame::new(BLOCK + 600)));
+    let start = BLOCK + TAKEN_LATE + 600;
+    assert_eq!(transport.deadline(), Some(Frame::new(start)));
     transport.advance(Frame::new(BLOCK + TAKEN_LATE));
     assert_eq!(
         transport.latency(),

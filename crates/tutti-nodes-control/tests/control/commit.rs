@@ -202,3 +202,110 @@ fn a_waiting_play_starts_whole_when_the_commit_removes_a_node_with_a_last_call()
 fn a_waiting_play_starts_whole_when_both_commits_remove_a_node_with_a_last_call() {
     starts_at_its_first_frame(true, true);
 }
+
+/// A patch keeps the latency at `latency`: it takes a follower out and puts another in its place,
+/// and Play is given right after. The new follower computes the first frame of the song. The flags
+/// are as for `starts_at_its_first_frame`.
+fn a_play_after_a_patch_starts_whole(
+    latency: usize,
+    after_a_last_call: bool,
+    with_a_last_call: bool,
+) {
+    let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    let block = Samples::new(BLOCK);
+    let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    let mut publisher = TransportPublisher::new(start);
+    let mut parts = Graph::<f32>::builder()
+        .workers(0)
+        .sample_rate(SampleRate::HZ_48000)
+        .max_block(tutti_graph::MaxBlock::new(block).unwrap())
+        .build()
+        .unwrap();
+    let graph = &mut parts.graph;
+    let renderer = &mut parts.renderer;
+    let mut collector = arc_lend::Collector::new();
+    let config = tutti_graph::RenderConfig::default();
+    let mut cx = tutti_graph_node::PrepareContext::new(&config, &mut collector);
+    let mut follower = |publisher: &TransportPublisher| {
+        let (counter, _losses) = shared_counter();
+        let transport = SyncedTransport::new(publisher, counter, &mut cx).unwrap();
+        let heard = Arc::new(FirstHeard {
+            frame: AtomicU64::new(u64::MAX),
+            beat: AtomicU64::new(0),
+        });
+        (Follower(Some(transport), Arc::clone(&heard)), heard)
+    };
+
+    let speaker = NodeKey::new(9);
+    graph.add_output(speaker, ChannelMap::MONO).unwrap();
+    let (before, within) = (NodeKey::new(1), NodeKey::new(4));
+    graph.add(before, LastCall).unwrap();
+    graph.add(within, LastCall).unwrap();
+    let (old, new, late) = (NodeKey::new(2), NodeKey::new(5), NodeKey::new(3));
+    graph.add(old, follower(&publisher).0).unwrap();
+    // What the followers feed, so that each computes `latency` frames ahead.
+    let sink = if latency == 0 {
+        speaker
+    } else {
+        graph.add(late, Late(latency)).unwrap();
+        graph.connect_audio(late, speaker).unwrap();
+        late
+    };
+    graph.connect_audio(old, sink).unwrap();
+    let metrics = graph.metrics().clone();
+    let reachable = || Frame::new(metrics.frames_rendered());
+    publisher
+        .change_latency(Samples::new(latency), reachable, || graph.commit())
+        .unwrap();
+    for _ in 0..3 {
+        render(renderer);
+    }
+    if after_a_last_call {
+        graph.remove(before).unwrap();
+        publisher
+            .change_latency(Samples::new(latency), reachable, || graph.commit())
+            .unwrap();
+        render(renderer);
+    }
+
+    let (node, heard) = follower(&publisher);
+    graph.remove(old).unwrap();
+    graph.add(new, node).unwrap();
+    graph.connect_audio(new, sink).unwrap();
+    if with_a_last_call {
+        graph.remove(within).unwrap();
+    }
+    publisher
+        .change_latency(Samples::new(latency), reachable, || graph.commit())
+        .unwrap();
+    let play = Command::Play { at: At::NextBlock };
+    publisher.command(play, reachable()).unwrap();
+    for _ in 0..8 {
+        render(renderer);
+    }
+
+    let frame = heard.frame.load(Ordering::Relaxed);
+    assert_ne!(frame, u64::MAX, "the song plays");
+    let beat = Beat::new(f64::from_bits(heard.beat.load(Ordering::Relaxed)));
+    assert_eq!(
+        beat,
+        Beat::ZERO,
+        "the first frame heard of the song, {frame}, is its first"
+    );
+}
+
+#[test]
+fn a_play_after_a_patch_at_no_latency_starts_whole() {
+    for (after, with) in [(false, false), (true, false), (false, true), (true, true)] {
+        println!("after a last call: {after}, with one: {with}");
+        a_play_after_a_patch_starts_whole(0, after, with);
+    }
+}
+
+#[test]
+fn a_play_after_a_patch_at_a_constant_latency_starts_whole() {
+    for (after, with) in [(false, false), (true, false), (false, true), (true, true)] {
+        println!("after a last call: {after}, with one: {with}");
+        a_play_after_a_patch_starts_whole(600, after, with);
+    }
+}
