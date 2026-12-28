@@ -27,6 +27,7 @@ use tutti_nodes_plugin::{
     PluginEvents, PluginLosses, PluginNodeConfig,
 };
 use tutti_param::Param;
+use tutti_rt_lock::RwLock;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::Normalized;
@@ -37,6 +38,31 @@ use crate::au;
 pub(crate) const LIMIT: Duration = Duration::from_secs(60);
 
 type Job = Box<dyn FnOnce(&mut Main) + Send>;
+
+/// Whether a case may run while others do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Runs {
+    Beside,
+    Alone,
+}
+
+/// Every case holds this while it runs, one that runs alone for writing. The cases of a process share the main thread
+/// and the thread that serves the work queue: a case that stops its server and then needs the main thread to let it go
+/// on waits for good if the main thread waits for work that waits for that server. The ARA cases share one
+/// initialization of their plugin's factory, which closes only for the last of them.
+static TURN: RwLock<()> = RwLock::new(());
+
+/// The trial of a case. Every case is made into one here, so that each takes its turn.
+pub(crate) fn trial(name: String, runs: Runs, run: impl FnOnce() + Send + 'static) -> Trial {
+    Trial::test(name, move || {
+        let _turn = match runs {
+            Runs::Beside => (Some(TURN.read()), None),
+            Runs::Alone => (None, Some(TURN.write())),
+        };
+        run();
+        Ok(())
+    })
+}
 
 /// What a case asks the main thread through.
 #[derive(Clone)]

@@ -25,7 +25,7 @@ use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, PluginNodeConfig, TransportPublisher,
 };
 
-use crate::app::{App, Hosting, LIMIT, Main};
+use crate::app::{self, App, Hosting, LIMIT, Main, Runs};
 
 const SOURCE: AudioSourceId = AudioSourceId::new(1);
 const MODIFICATION: AudioModificationId = AudioModificationId::new(1);
@@ -41,19 +41,15 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
             let restart = app.clone();
             let other = app.clone();
             [
-                Trial::test(
+                app::trial(
                     format!("ara::a_bound_plugin_plays_and_stays_bound::{hosting}"),
-                    move || {
-                        a_bound_plugin_plays_and_stays_bound(&restart, hosting);
-                        Ok(())
-                    },
+                    Runs::Alone,
+                    move || a_bound_plugin_plays_and_stays_bound(&restart, hosting),
                 ),
-                Trial::test(
+                app::trial(
                     format!("ara::a_plugin_handed_over_is_not_loaded_again::{hosting}"),
-                    move || {
-                        a_plugin_handed_over_is_not_loaded_again(&other, hosting);
-                        Ok(())
-                    },
+                    Runs::Alone,
+                    move || a_plugin_handed_over_is_not_loaded_again(&other, hosting),
                 ),
             ]
         })
