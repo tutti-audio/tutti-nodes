@@ -16,8 +16,11 @@ exclude = ["tests/", "benches/", "**/tests.rs", "**/tests/"]
 
 # The tests filter and reverberate seconds of audio, which unoptimized code takes too long over.
 # Debug assertions and overflow checks stay on, and `cargo build` keeps the unoptimized dev profile.
+# A backtrace needs the lines alone, and the full debug information takes most of the build's time:
+# `CARGO_PROFILE_TEST_DEBUG=full` builds it for a debugger.
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
