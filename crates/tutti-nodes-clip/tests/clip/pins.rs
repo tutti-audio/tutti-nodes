@@ -264,6 +264,23 @@ fn a_jump_to_a_cue_misses_nothing() {
     assert!(jump_to(0, None, 4.0) > 1_000);
 }
 
+/// The cues of a config are read as those of `set_cues` are, which sets the same.
+#[test]
+fn the_cues_of_a_config_are_kept_loaded() {
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, cueing(1), playing(0, 0.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let controls = &streamed.handle.controls;
+    let config = controls.config().with_cues([Beat::new(4.0)]);
+    controls.set(config).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    load(&mut streamed.feeder);
+    run(&mut out, &mut streamed, 1_024, false);
+    streamed.roll_at(1_024, 4.0);
+    run(&mut out, &mut streamed, 3_072, false);
+    assert_eq!(streamed.handle.readings.missing.get().lost, 0);
+}
+
 /// Pages are read for what is about to sound first, then for the targets in the order they are
 /// listed: three pages for the playhead, then four for the first cue.
 #[test]

@@ -10,6 +10,7 @@ use tutti_dsp_sample::ReadRate;
 use tutti_graph_node::WorkError;
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::Notifier;
+use tutti_rt_panic::catch;
 use tutti_timeline::Transport;
 use tutti_units::{Samples, Seconds};
 
@@ -95,7 +96,9 @@ impl StreamState {
     }
 
     fn clear_failure(&self) {
-        *self.fault.lock() = None;
+        let fault = self.fault.lock().take();
+        // The source's error may panic as it is dropped.
+        let _ = catch(|| drop(fault));
         self.failed.store(false, Ordering::Release);
     }
 

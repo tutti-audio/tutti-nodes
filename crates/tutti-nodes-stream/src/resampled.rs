@@ -134,6 +134,29 @@ impl<F: Float + rubato::Sample, S: ClipSource<F>> ResampledSource<F, S> {
         &self.source
     }
 
+    /// Returns the source that is read, such as to close its file after a failure.
+    ///
+    /// What has been converted of it is kept, so [`seek`](ClipSource::seek) this one after a
+    /// change that moves the source's audio.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_nodes_stream::{ClipSource, MemorySource, ResampledSource};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let memory = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 8]));
+    /// let mut source = ResampledSource::<f32, _>::new(memory, SampleRate::HZ_48000)?;
+    /// ClipSource::<f32>::seek(source.get_mut(), Frame::new(4))?;
+    /// assert_eq!(ClipSource::<f32>::position(&source), Frame::new(4));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn get_mut(&mut self) -> &mut S {
+        &mut self.source
+    }
+
     /// Returns the source, at whatever position the last read left it.
     #[must_use]
     pub fn into_inner(self) -> S {

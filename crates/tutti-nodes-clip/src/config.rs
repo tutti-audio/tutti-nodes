@@ -338,6 +338,10 @@ pub struct ClipConfig<F: Float = f32> {
     pub map: Option<ClipMap>,
     /// What happens to the pitch at another speed.
     pub pitch: ClipPitch,
+    /// The beats that playback may jump to at any time, so that a streamed sound is kept loaded
+    /// from each. A loaded sound needs none, and the loop's start and a queued jump are kept
+    /// without them. No more than the sound's [capacity](StreamCapacity::cues) has room for.
+    pub cues: Arc<[Beat]>,
 }
 
 impl<F: Float> ClipConfig<F> {
@@ -354,6 +358,7 @@ impl<F: Float> ClipConfig<F> {
             fade_out: None,
             map: None,
             pitch: ClipPitch::default(),
+            cues: Arc::default(),
         }
     }
 
@@ -405,6 +410,13 @@ impl<F: Float> ClipConfig<F> {
         self.pitch = pitch;
         self
     }
+
+    /// Sets [`cues`](Self::cues).
+    #[must_use]
+    pub fn with_cues(mut self, cues: impl Into<Arc<[Beat]>>) -> Self {
+        self.cues = cues.into();
+        self
+    }
 }
 
 impl<F: Float> Clone for ClipConfig<F> {
@@ -419,6 +431,7 @@ impl<F: Float> Clone for ClipConfig<F> {
             fade_out: self.fade_out,
             map: self.map.clone(),
             pitch: self.pitch,
+            cues: Arc::clone(&self.cues),
         }
     }
 }
