@@ -34,7 +34,7 @@
 //!     // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
 //!     let queue = parts.work_queue;
 //!     let work = queue.clone();
-//!     thread::spawn(move || work.run(|_, error| eprintln!("{error}")));
+//!     thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
 //!     let timeouts = Timeouts::new()
 //!         .with_spawn(Duration::from_secs(10))
 //!         // A plugin that hangs in a block is ended.

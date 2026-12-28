@@ -186,7 +186,7 @@
 //! let parts = Graph::<f32>::builder().build()?;
 //! let work_queue = parts.work_queue.clone();
 //! // `run` returns once the graph is dropped. It reports what fails to read.
-//! let worker = std::thread::spawn(move || work_queue.run(|key, error| eprintln!("{key:?}: {error}")));
+//! let worker = std::thread::spawn(move || work_queue.run(|failure| eprintln!("{:?}: {}", failure.key(), failure.error())));
 //!
 //! let mut graph = parts.graph;
 //! let (instrument, _controls) = soundfont_instrument(VoiceConfig::default(), bank);

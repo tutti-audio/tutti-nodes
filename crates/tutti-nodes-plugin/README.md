@@ -19,7 +19,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-plugin = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a009d9ff28c79262050de36339638eedb022304e" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "4b1e9e0d3ad18629ab16304298135f04b205a289" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -49,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
     let queue = parts.work_queue;
     let work = queue.clone();
-    thread::spawn(move || work.run(|_, error| eprintln!("{error}")));
+    thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
     let timeouts = Timeouts::new()
         .with_spawn(Duration::from_secs(10))
         // A plugin that hangs in a block is ended.

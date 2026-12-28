@@ -1000,7 +1000,7 @@ impl Work {
             .expect("a graph");
         let queue = parts.work_queue;
         let served = queue.clone();
-        let thread = thread::spawn(move || served.run(|_, error| panic!("{error}")));
+        let thread = thread::spawn(move || served.run(|failure| panic!("{}", failure.error())));
         Self {
             queue,
             _graph: parts.graph,

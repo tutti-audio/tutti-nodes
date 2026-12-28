@@ -139,7 +139,7 @@ fn main() {
         renderer.render(Samples::new(BLOCK), |_, _, _| {});
         let rendered = timed.elapsed();
         let timed = Instant::now();
-        work_queue.run_for(Duration::from_millis(5), |_, _| failures += 1);
+        work_queue.run_for(Duration::from_millis(5), |_| failures += 1);
         if now >= warm {
             rendering += rendered;
             reading += timed.elapsed();

@@ -239,9 +239,11 @@ impl App {
     fn serve(&mut self) {
         let (reports, reported) = (&mut self.reports, &mut self.reported);
         for _ in 0..4 {
-            let wait = self.work.run_for(Duration::from_secs(1), |key, error| {
-                reports.push((key, format!("{}: {error}", error.name().unwrap_or(""))));
-                reported.push(error);
+            let wait = self.work.run_for(Duration::from_secs(1), |failure| {
+                let error = failure.error();
+                let name = error.name().unwrap_or("");
+                reports.push((failure.key(), format!("{name}: {error}")));
+                reported.push(failure.into_error());
             });
             if wait > Duration::from_millis(11) {
                 return;
@@ -640,7 +642,7 @@ fn beside_a_slow_source_a_clip_loses_nothing() {
     let threads: Vec<_> = (0..2)
         .map(|_| {
             let work = app.work.clone();
-            std::thread::spawn(move || work.run(|_, error| panic!("{error}")))
+            std::thread::spawn(move || work.run(|failure| panic!("{}", failure.error())))
         })
         .collect();
     let started = std::time::Instant::now();
@@ -952,7 +954,7 @@ fn a_source_that_comes_back_changed_says_so() {
 fn stopped_a_clip_is_ready_soon_after_the_song_moves() {
     let (mut app, mut transport, controls, _) = app();
     let work = app.work.clone();
-    let thread = std::thread::spawn(move || work.run(|_, error| panic!("{error}")));
+    let thread = std::thread::spawn(move || work.run(|failure| panic!("{}", failure.error())));
     let block = |app: &mut App, transport: &mut TransportPublisher| {
         app.block();
         transport.advance(app.now());
