@@ -1334,8 +1334,8 @@ fn the_earliest_command_frame_counts_a_latency_that_has_gone() {
     change_latency(&mut transport, 0, 1_000);
     // The new graph is sure to compute from here on, three blocks after the commit.
     let new_graph_from = 1_000 + 3 * BLOCK;
-    let held = transport.earliest_command_frame(Frame::new(new_graph_from));
-    assert_eq!(held, Frame::new(new_graph_from + 600));
+    let before_drop = transport.earliest_command_frame(Frame::new(new_graph_from));
+    assert_eq!(before_drop, Frame::new(new_graph_from + 600));
     let later = transport.earliest_command_frame(Frame::new(10_000));
     assert_eq!(later, Frame::new(10_000));
     assert_eq!(
