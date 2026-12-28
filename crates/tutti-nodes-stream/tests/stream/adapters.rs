@@ -260,31 +260,49 @@ fn another_reader_of_a_file_reads_the_same() {
 }
 
 #[test]
-fn a_float_file_of_the_other_width_is_refused_by_name() {
-    let narrow = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
-    let wide = tutti_nodes_stream::tutti_wav::encode(&audio::<f64>()).unwrap();
-    let refused = WavSource::<f64, _>::new(Cursor::new(&narrow)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F32
-        }
-    ));
-    let refused = WavSource::<f32, _>::new(Cursor::new(&wide)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F64
-        }
-    ));
-    let narrow = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
-    let refused = AiffSource::<f64, _>::new(Cursor::new(&narrow)).unwrap_err();
-    assert!(matches!(
-        refused,
-        OpenError::Format {
-            found: SampleFormat::F32
-        }
-    ));
+fn a_64_bit_float_file_is_refused_as_f32_by_name() {
+    let wav = tutti_nodes_stream::tutti_wav::encode(&audio::<f64>()).unwrap();
+    let aiff = tutti_nodes_stream::tutti_aiff::encode(&audio::<f64>()).unwrap();
+    let refused = WavSource::<f32, _>::new(Cursor::new(&wav)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            OpenError::Format {
+                found: SampleFormat::F64
+            }
+        ),
+        "{refused:?}"
+    );
+    let refused = AiffSource::<f32, _>::new(Cursor::new(&aiff)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            OpenError::Format {
+                found: SampleFormat::F64
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// A 32-bit float file is read as `f64` with every value kept, from any place, and by another
+/// reader of the file.
+#[test]
+fn a_32_bit_float_file_reads_widened_as_f64() {
+    let want = expected::<f32, f64>();
+    let file = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    let open = || WavSource::<f64, _>::new(Cursor::new(&file)).unwrap();
+    reads_exactly(open(), &want, 777);
+    reads_exactly(open(), &want, 5_000);
+    assert!(read_all(open()) == want, "one read");
+    assert!(read_all(open().with_reader(Cursor::new(&file)).unwrap()) == want);
+
+    let file = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    let open = || AiffSource::<f64, _>::new(Cursor::new(&file)).unwrap();
+    reads_exactly(open(), &want, 777);
+    reads_exactly(open(), &want, 5_000);
+    assert!(read_all(open()) == want, "one read");
+    assert!(read_all(open().with_reader(Cursor::new(&file)).unwrap()) == want);
 }
 
 #[test]
@@ -380,6 +398,19 @@ fn a_reader_that_fails_mid_stream_keeps_the_frames_before() {
         WavSource::<f32, _>::new(reader).unwrap()
     });
     let file = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    one(
+        "wav f32 as f64",
+        file.clone(),
+        &expected::<f32, f64>(),
+        |reader| WavSource::<f64, _>::new(reader).unwrap(),
+    );
+    let file_aiff = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    one(
+        "aiff f32 as f64",
+        file_aiff,
+        &expected::<f32, f64>(),
+        |reader| AiffSource::<f64, _>::new(reader).unwrap(),
+    );
     one("wav f32", file, &expected::<f32, f32>(), |reader| {
         WavSource::<f32, _>::new(reader).unwrap()
     });
@@ -503,6 +534,10 @@ fn a_view_of_another_width_is_refused_and_nothing_is_read() {
             assert_eq!(source.position(), Frame::new(0));
         }
     }
+    let float = tutti_nodes_stream::tutti_wav::encode(&audio::<f32>()).unwrap();
+    wide(WavSource::<f64, _>::new(Cursor::new(&float)).unwrap());
+    let float = tutti_nodes_stream::tutti_aiff::encode(&audio::<f32>()).unwrap();
+    wide(AiffSource::<f64, _>::new(Cursor::new(&float)).unwrap());
     wide(Mp3Source::new(Cursor::new(STEREO_MP3)).unwrap());
     wide(VorbisSource::new(Cursor::new(&file)).unwrap());
 }

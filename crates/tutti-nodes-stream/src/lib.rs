@@ -83,8 +83,8 @@
 //!
 //! - Integer samples are read by *full scale*: the largest integer reads as about 1.0, as `f32` or
 //!   `f64`.
-//! - Float samples are not converted between widths. A 64-bit float file cannot be read as `f32`.
-//! - A 32-bit float file cannot be read as `f64`.
+//! - A 32-bit float file is read as `f32` or `f64`. A 64-bit one is read only as `f64`: narrowing
+//!   it would lose precision.
 //! - MP3 and Ogg Vorbis files are decoded in `f32`: a source of `f64` gives the same values.
 //! - A file that does not state its length is refused ([`OpenError::NoLength`]).
 //! - A file with a second part (another stream of a chain, or a change of rate or channels) is
