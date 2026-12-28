@@ -656,10 +656,10 @@ impl TransportPublisher {
     /// Use it for what a [`Machine`] does and this type has no method for.
     ///
     /// The frame is that sum alone: it is not moved for a graph that the renderer has yet to take,
-    /// nor for the commands given earlier. So a command given here may take effect before a node new in that graph
-    /// computes, and before one given earlier through [`command`](Self::command): give commands
-    /// through that. One given through it afterwards takes effect no earlier than the frame handed
-    /// out here.
+    /// nor for the commands given earlier. So a command given here may take effect before a node
+    /// new in that graph computes, and before one given earlier through
+    /// [`command`](Self::command): give commands through that. One given through it afterwards
+    /// takes effect no earlier than the frame handed out here.
     ///
     /// The nodes are given the transport, and their background work is notified, only if
     /// `change` left the machine with another transport than before.
