@@ -1249,6 +1249,8 @@ fn keys_in_an_inlet() -> Box<dyn tutti_graph_node::Node<f32>> {
     for (frame, packet) in keys() {
         writer.push(Frame::new(frame), packet).expect("room");
     }
+    // The writer outlives the node: a dropped one ends its notes.
+    std::mem::forget(writer);
     Box::new(node)
 }
 

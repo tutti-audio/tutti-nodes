@@ -8,6 +8,7 @@ use tutti_graph_node::{
 use tutti_nodes_contract::midi::{first_address, midi1_ump, note_number};
 use tutti_nodes_inlet::InletError;
 use tutti_ump::Ump;
+use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -20,6 +21,42 @@ pub(crate) fn note_on(key: u8) -> Ump {
         first_address(),
         channel_voice::Message::note_on(note_number(key), velocity),
     )
+}
+
+/// The Note Off of `key` that ends a [`note_on`] of it.
+pub(crate) fn note_off(key: u8) -> Ump {
+    let velocity = U7::new(64).unwrap();
+    midi1_ump(
+        first_address(),
+        channel_voice::Message::note_off(note_number(key), velocity),
+    )
+}
+
+/// The damper pedal at `value`.
+pub(crate) fn damper(value: u8) -> Ump {
+    let message = channel_voice::Message::ControlChange {
+        controller: ControllerNumber::DAMPER_PEDAL,
+        value: U7::new(value).unwrap(),
+    };
+    midi1_ump(first_address(), message)
+}
+
+/// One call of `frames` frames starting at output frame `start`; the offset and the note of each
+/// event played.
+pub(crate) fn play(rig: &mut NodeRig<f32>, start: u64, frames: usize) -> Vec<(usize, Ump)> {
+    let [port] = rig.declaration().event_outputs().indices().unwrap();
+    let output = OutputFrame::new(
+        Frame::new(start),
+        Alignment::new(Samples::ZERO),
+        Arrival::new(Samples::ZERO),
+    );
+    rig.run(Samples::new(frames), output).unwrap();
+    let frames = Samples::new(frames);
+    rig.event_output(port)
+        .events(frames)
+        .iter()
+        .map(|event| (event.offset.get(), *event.value))
+        .collect()
 }
 
 /// A realtime render at 48 kHz with blocks of at most `block` frames.

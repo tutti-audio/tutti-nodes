@@ -8,6 +8,7 @@ Bring sound and notes into an audio graph from the rest of your program.
 - Play samples that a decoder or another thread produces.
 - Play a microphone or a network stream whose clock drifts, without gaps or clicks.
 - Send in MIDI events, each at its exact moment.
+- Give each keyboard a writer of its own: unplug one, and only its notes end.
 - Writing never waits, and the audio thread never does either.
 
 The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): it joins *nodes*, such as these, with wires and plays the result.
