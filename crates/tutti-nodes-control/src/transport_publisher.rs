@@ -8,7 +8,8 @@ use arc_lend::Publisher;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_rt_lock::Mutex;
 use tutti_timeline::{
-    Command, CommandError, CommandId, FinishedCommand, Machine, Position, Transport, WaitingCommand,
+    Command, CommandError, CommandId, FinishedCommand, Machine, Playback, Position, Transport,
+    WaitingCommand,
 };
 use tutti_units::{Frame, Samples};
 
@@ -121,9 +122,9 @@ pub struct TransportPublisher {
     latency: Samples,
     pending_latency_drop: Option<PendingLatencyDrop>,
     /// No command is given an earlier frame than this, which never goes back: it is that of the
-    /// command given before, so that none overtakes it, and after a commit the frame the new graph
-    /// is sure to compute, plus its latency.
-    earliest_command_frame: Frame,
+    /// command given before, so that none overtakes it, after a commit the frame the new graph
+    /// is sure to compute, plus its latency, and the last frame given to the machine.
+    no_command_before: Frame,
     notifiers: NotifierList,
     /// As in [`TransportOrigin::Published`].
     held_back_locates: Arc<Mutex<u64>>,
@@ -140,6 +141,11 @@ impl TransportPublisher {
     #[must_use]
     pub fn new(transport: Transport) -> Self {
         let history = transport.sample_rate().get() as usize * DEFAULT_HISTORY_SECONDS;
+        // The machine gives no command a frame before this one.
+        let no_command_before = match transport.playback() {
+            Playback::Stopped { .. } => Frame::ZERO,
+            Playback::Playing { since, .. } => since,
+        };
         let mut machine = Machine::new(transport);
         machine.set_history_length(Samples::new(history));
         let publisher = Publisher::new(machine.transport().clone());
@@ -148,7 +154,7 @@ impl TransportPublisher {
             publisher,
             latency: Samples::ZERO,
             pending_latency_drop: None,
-            earliest_command_frame: Frame::ZERO,
+            no_command_before,
             notifiers: NotifierList::default(),
             held_back_locates: Arc::default(),
         }
@@ -250,12 +256,62 @@ impl TransportPublisher {
         command: Command,
         reachable: Frame,
     ) -> Result<CommandId, CommandError> {
+        let first_frame = self.earliest_command_frame(reachable);
         self.apply_latency_drop(reachable);
-        let first_frame = (reachable + self.latency).max(self.earliest_command_frame);
         let id = self.machine.command(command, first_frame)?.id;
-        self.earliest_command_frame = first_frame;
+        self.no_command_before = first_frame;
         self.publish_if_changed();
         Ok(id)
+    }
+
+    /// Returns the first frame on which a command given now takes effect: the frame of a
+    /// [command](Self::command) for [`At::NextBlock`](tutti_timeline::At::NextBlock) given with
+    /// the same `reachable`. A command for any other [`At`](tutti_timeline::At) takes effect no
+    /// earlier.
+    ///
+    /// Use it to read the song as a command given now would find it, such as the tempo after the
+    /// commands that wait for that frame.
+    ///
+    /// Before the first block, give [`Frame::ZERO`], as `command` does then. With a transport that
+    /// starts stopped the answer is the [latency](Self::latency), unless something was given a
+    /// later frame, and a commit made then adds no blocks. While nothing renders, such as without
+    /// a sound card, `reachable` stands still and so does the answer, until the next
+    /// [commit](Self::change_latency).
+    ///
+    /// A later call never returns an earlier frame, as long as no method of the publisher is given
+    /// an earlier `reachable` than before. A command that waits can still be moved later, by a
+    /// commit of a longer latency.
+    ///
+    /// The answer does not know of an [`advance`](Machine::advance) of the machine itself, inside
+    /// [`update`](Self::update).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_music::MeterMap;
+    /// # use tutti_tempo::TempoMap;
+    /// # use tutti_units::{Bpm, SampleRate, Samples};
+    /// use tutti_nodes_control::TransportPublisher;
+    /// use tutti_timeline::{At, Command, Transport};
+    /// use tutti_units::Frame;
+    ///
+    /// # let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    /// # let block = Samples::new(512);
+    /// # let start = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, block);
+    /// let mut transport = TransportPublisher::new(start);
+    /// let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    /// let command = Command::Tempo { map: slow.clone(), at: At::NextBlock };
+    /// transport.command(command, Frame::new(1_024))?;
+    ///
+    /// // The tempo given is in the song at the frame a command given now would reach.
+    /// let frame = transport.earliest_command_frame(Frame::new(1_024));
+    /// assert_eq!(*transport.machine().transport().at(frame).tempo_map(), slow);
+    /// # Ok::<(), tutti_timeline::CommandError>(())
+    /// ```
+    #[must_use]
+    pub fn earliest_command_frame(&self, reachable: Frame) -> Frame {
+        let (latency, _) = self.latency_once_rendered(reachable);
+        (reachable + latency).max(self.no_command_before)
     }
 
     /// Returns whether [`command`](Self::command) would accept `command` now, if the queue has
@@ -524,10 +580,9 @@ impl TransportPublisher {
         } else {
             new_graph_from
         };
-        self.earliest_command_frame =
-            (computes_from + self.latency).max(self.earliest_command_frame);
+        self.no_command_before = (computes_from + self.latency).max(self.no_command_before);
         let released_commands =
-            held_commands.map(|held_commands| held_commands.release(self.earliest_command_frame));
+            held_commands.map(|held_commands| held_commands.release(self.no_command_before));
         if released_commands.is_some() {
             self.publish_if_changed();
         }
@@ -550,16 +605,23 @@ impl TransportPublisher {
 
     /// Takes each lower latency whose frame has been rendered.
     fn apply_latency_drop(&mut self, rendered: Frame) {
-        while let Some(pending) = self.pending_latency_drop
+        (self.latency, self.pending_latency_drop) = self.latency_once_rendered(rendered);
+    }
+
+    /// Returns the latency that counts once `rendered` frames are, and the lower ones still to
+    /// come then.
+    fn latency_once_rendered(&self, rendered: Frame) -> (Samples, Option<PendingLatencyDrop>) {
+        let (mut latency, mut pending_drop) = (self.latency, self.pending_latency_drop);
+        while let Some(pending) = pending_drop
             && rendered > pending.next.new_graph_from
         {
-            self.latency = pending.next.latency;
-            self.pending_latency_drop =
-                (pending.last.latency < self.latency).then_some(PendingLatencyDrop {
-                    next: pending.last,
-                    ..pending
-                });
+            latency = pending.next.latency;
+            pending_drop = (pending.last.latency < latency).then_some(PendingLatencyDrop {
+                next: pending.last,
+                ..pending
+            });
         }
+        (latency, pending_drop)
     }
 
     /// Ends the commands that took effect in the frames the graph has rendered: the first
@@ -609,6 +671,8 @@ impl TransportPublisher {
             return;
         };
         self.machine.advance(Frame::new(last));
+        // The machine gives no command a frame before this one.
+        self.no_command_before = self.no_command_before.max(Frame::new(last));
         // Also if a panic in `change_latency` left the nodes without the commands it kept.
         self.publish_if_changed();
     }
@@ -746,7 +810,7 @@ impl TransportPublisher {
         self.apply_latency_drop(reachable);
         let from = reachable + self.latency;
         // `change` may give a command: none given later through `command` is to overtake it.
-        self.earliest_command_frame = self.earliest_command_frame.max(from);
+        self.no_command_before = self.no_command_before.max(from);
         let result = change(&mut self.machine, from);
         self.publish_if_changed();
         result

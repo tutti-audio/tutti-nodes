@@ -1258,3 +1258,97 @@ fn each_change_of_the_transport_is_notified() {
     transport.update(Frame::new(3 * BLOCK), |_, _| {});
     assert!(!ear.was_notified(), "nothing to cancel or update");
 }
+
+/// Gives a play with `reachable`, and checks that it takes effect on exactly the frame that
+/// `earliest_command_frame` returned for it, which is returned.
+#[track_caller]
+fn play_takes_effect_on_the_earliest_frame(
+    transport: &mut TransportPublisher,
+    reachable: u64,
+) -> u64 {
+    let reachable = Frame::new(reachable);
+    let frame = transport.earliest_command_frame(reachable);
+    let play = Command::Play { at: At::NextBlock };
+    let id = transport.command(play, reachable).unwrap();
+    transport.advance(frame);
+    assert!(transport.finished().is_empty(), "before {frame:?}");
+    transport.advance(Frame::new(frame.get() + 1));
+    assert_eq!(transport.finished()[0].id, id);
+    assert_eq!(
+        transport.finished()[0].result,
+        CommandResult::Applied { frame }
+    );
+    frame.get()
+}
+
+#[test]
+fn the_earliest_command_frame_is_that_of_a_command_given_then() {
+    let new = || TransportPublisher::new(stopped());
+    assert_eq!(play_takes_effect_on_the_earliest_frame(&mut new(), 0), 0);
+    assert_eq!(
+        play_takes_effect_on_the_earliest_frame(&mut new(), 1_000),
+        1_000
+    );
+
+    // Before the first block a commit adds no blocks.
+    let mut transport = new();
+    change_latency(&mut transport, 600, 0);
+    assert_eq!(
+        play_takes_effect_on_the_earliest_frame(&mut transport, 0),
+        600
+    );
+
+    // Just after a commit, the three blocks that the new graph may take are counted.
+    let mut transport = new();
+    change_latency(&mut transport, 600, 1_000);
+    let frame = play_takes_effect_on_the_earliest_frame(&mut transport, 1_000);
+    assert_eq!(frame, 1_000 + 3 * BLOCK + 600);
+}
+
+/// A transport that plays from a frame on takes no command before it, and the answer knows.
+#[test]
+fn the_earliest_command_frame_is_not_before_a_transport_that_plays() {
+    let mut first = TransportPublisher::new(stopped());
+    let play = Command::Play { at: At::NextBlock };
+    first.command(play, Frame::new(5_000)).unwrap();
+    first.advance(Frame::new(5_001));
+    let mut transport = TransportPublisher::new(first.machine().transport().clone());
+
+    let frame = transport.earliest_command_frame(Frame::new(1_000));
+    assert_eq!(frame, Frame::new(5_000));
+    let map = TempoMap::constant(Bpm::new(60.0).unwrap());
+    let tempo = Command::Tempo {
+        map: map.clone(),
+        at: At::NextBlock,
+    };
+    transport.command(tempo, Frame::new(1_000)).unwrap();
+    assert_eq!(transport.machine().transport().at(frame).tempo_map(), &map);
+}
+
+/// A lower latency counts for the answer as it does for a command, without one having been given
+/// since its frame was rendered.
+#[test]
+fn the_earliest_command_frame_counts_a_latency_that_has_gone() {
+    let mut transport = TransportPublisher::new(stopped());
+    change_latency(&mut transport, 600, 0);
+    change_latency(&mut transport, 0, 1_000);
+    // The new graph is sure to compute from here on, three blocks after the commit.
+    let new_graph_from = 1_000 + 3 * BLOCK;
+    let before_drop = transport.earliest_command_frame(Frame::new(new_graph_from));
+    assert_eq!(before_drop, Frame::new(new_graph_from + 600));
+    let later = transport.earliest_command_frame(Frame::new(10_000));
+    assert_eq!(later, Frame::new(10_000));
+    assert_eq!(
+        play_takes_effect_on_the_earliest_frame(&mut transport, 10_000),
+        10_000
+    );
+}
+
+/// Frames given to `advance` are behind every command, also one given with an earlier frame.
+#[test]
+fn the_earliest_command_frame_is_not_behind_what_has_ended() {
+    let mut transport = TransportPublisher::new(stopped());
+    transport.advance(Frame::new(5_000));
+    let frame = play_takes_effect_on_the_earliest_frame(&mut transport, 0);
+    assert_eq!(frame, 4_999);
+}
