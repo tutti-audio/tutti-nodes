@@ -38,10 +38,12 @@ fn sounds() -> [(&'static str, ClipSound); 2] {
     [("loaded", audio().into()), ("streamed", streamed)]
 }
 
-const FAR_OUT: [f64; 9] = [
+const FAR_OUT: [f64; 10] = [
     1e9,
     // The beat at 120 BPM and 48 kHz whose frame is the last an `i64` counts.
     i64::MAX as f64 / 24_000.0,
+    // The one before it, whose frame an `i64` does count.
+    (i64::MAX as f64 / 24_000.0).next_down(),
     1e15,
     4e18,
     1e19,
