@@ -912,5 +912,6 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
             || self.transport.wakes(output_frame, block_frames)
             || self.published_configs.has_new_value()
             || self.playback.frame_source.has_arrivals()
+            || self.playback.frame_source.has_retry_to_read()
     }
 }

@@ -229,6 +229,22 @@ fn read_requirements(pitch: ClipPitch) -> (ClipInterpolation, ReadRequirements) 
     }
 }
 
+/// Checks `cues` for a clip of `sound`.
+pub(crate) fn check_cues<F: Float>(sound: &ClipSound<F>, cues: &[Beat]) -> Result<(), ClipError> {
+    if let SoundKind::Streamed(_, capacity) = &sound.kind
+        && cues.len() > capacity.cues
+    {
+        return Err(ClipError::Cues {
+            cues: cues.len(),
+            most: capacity.cues,
+        });
+    }
+    match cues.iter().position(|beat| !beat.get().is_finite()) {
+        Some(place) => Err(ClipError::Cue { place }),
+        None => Ok(()),
+    }
+}
+
 /// Checks `config` for a clip that plays at `session` along `transport`. `band` is the sinc built
 /// last, which is used again if it fits.
 pub(crate) fn check_config<F: Float>(
@@ -271,6 +287,7 @@ pub(crate) fn check_config<F: Float>(
     if !config.start.get().is_finite() {
         return Err(ClipError::Start);
     }
+    check_cues(&config.sound, &config.cues)?;
     if let Some(length) = config.length
         && !(length.get() > 0.0 && length.get().is_finite())
     {

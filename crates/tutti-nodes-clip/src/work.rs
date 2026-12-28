@@ -12,6 +12,7 @@ use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_nodes_control::{PublishedValueReader, TransportSource};
 use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
+use tutti_rt_panic::catch;
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
@@ -63,7 +64,7 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) feeder: Feeder<F, ResampledClipSource<F>>,
     pub(crate) transport: TransportSource,
     pub(crate) published_configs: PublishedValueReader<PublishedConfig<F>>,
-    pub(crate) cues: PublishedValueReader<Box<[Beat]>>,
+    pub(crate) cues: PublishedValueReader<Arc<[Beat]>>,
     /// Where the node is: see [`AudioInPages`](crate::frame_source::AudioInPages).
     pub(crate) node_position: Gauge<u64>,
     /// What a stopped node needs to be prepared.
@@ -383,8 +384,9 @@ impl<F: ClipFloat> ClipWork<F> {
     /// it happens.
     fn take_step(&mut self) -> Result<(), WorkError> {
         if self.parts.stream_state.take_retry() {
-            // A panic of a source is caught by `ReopeningSource`, so this is not refused.
-            let _ = self.parts.feeder.retry();
+            // A panic of a source is caught by `ReopeningSource`, so this is not refused. The
+            // fault it clears holds the source's error, whose drop is the program's code.
+            let _ = catch(|| self.parts.feeder.retry().is_ok());
             self.last_plan = None;
         }
         if self.parts.stream_state.is_failed() {
@@ -399,6 +401,8 @@ impl<F: ClipFloat> ClipWork<F> {
             Err(FeedError::SourceFailed) => {
                 let error = self.feeder_error();
                 self.parts.stream_state.set_failed(error.clone());
+                // A source that ended early has given no error to close it at.
+                self.parts.feeder.source_mut().get_mut().close();
                 return Err(error);
             }
         }

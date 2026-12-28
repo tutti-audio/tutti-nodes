@@ -14,8 +14,9 @@ use tutti_graph_node::{
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipPitch, ClipSound, ClipSourceError,
-    HostTransportWriter, TransportPublisher,
+    HostTransportWriter, StreamCapacity, TransportPublisher,
 };
+use tutti_param::Controls;
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
 use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
@@ -47,11 +48,27 @@ struct Switch {
     /// Whether a source opened from now on is of a sound of one frame less.
     shortened: AtomicBool,
     opened: AtomicUsize,
+    /// The sources dropped.
+    closed: AtomicUsize,
+    /// Whether a source opened from now on has only the first half of the sound, as of a file
+    /// still being copied.
+    half_copied: AtomicBool,
     /// How long a read takes, in milliseconds.
     slow: AtomicUsize,
 }
 
-struct Switched(MemorySource, Arc<Switch>);
+struct Switched {
+    memory: MemorySource,
+    switch: Arc<Switch>,
+    /// The frames it has, if fewer than it states.
+    frames_held: Option<u64>,
+}
+
+impl Drop for Switched {
+    fn drop(&mut self) {
+        self.switch.closed.fetch_add(1, SeqCst);
+    }
+}
 
 #[derive(Debug)]
 struct Broken;
@@ -68,42 +85,48 @@ impl ClipSource<f32> for Switched {
     type Error = Broken;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.0)
+        ClipSource::<f32>::spec(&self.memory)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.0)
+        ClipSource::<f32>::frames(&self.memory)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.0)
+        ClipSource::<f32>::position(&self.memory)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), Broken> {
-        ClipSource::<f32>::seek(&mut self.0, frame).map_err(|_| Broken)
+        ClipSource::<f32>::seek(&mut self.memory, frame).map_err(|_| Broken)
     }
 
     fn read(&mut self, mut out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
-        assert!(!self.1.panics.load(SeqCst), "a decoder's bug");
-        if self.1.broken.load(SeqCst) {
+        assert!(!self.switch.panics.load(SeqCst), "a decoder's bug");
+        if self.switch.broken.load(SeqCst) {
             return Err(Broken);
         }
-        let slow = self.1.slow.load(SeqCst);
+        let slow = self.switch.slow.load(SeqCst);
         if slow > 0 {
             std::thread::sleep(Duration::from_millis(slow as u64));
         }
-        if self.1.short.load(SeqCst) {
+        if self.switch.short.load(SeqCst) {
             let channels = out.channels();
             let half = out.frames().get() / 2;
             let mut part = vec![0.0; half * channels.count()];
             let view = InterleavedMut::new(&mut part, channels).map_err(|_| Broken)?;
-            let read = self.0.read(view).map_err(|_| Broken)?;
+            let read = self.memory.read(view).map_err(|_| Broken)?;
             for (frame, &sample) in out.iter_mut().zip(&part).take(read.get()) {
                 frame[0] = sample;
             }
             return Ok(read);
         }
-        self.0.read(out).map_err(|_| Broken)
+        if let Some(frames_held) = self.frames_held {
+            let at = ClipSource::<f32>::position(&self.memory).get();
+            if at + out.frames().get() as u64 > frames_held {
+                return Ok(Samples::new(0));
+            }
+        }
+        self.memory.read(out).map_err(|_| Broken)
     }
 }
 
@@ -115,8 +138,13 @@ fn streamed() -> (ClipSound, Arc<Switch>) {
 /// A streamed sound of `audio`, and its switch.
 fn streamed_from(audio: Arc<AudioBuf<f32>>) -> (ClipSound, Arc<Switch>) {
     let switch = Arc::new(Switch::default());
-    let kept = Arc::clone(&switch);
-    let sound = ClipSound::streamed(move || {
+    (streamed_with(audio, &switch), switch)
+}
+
+/// A streamed sound of `audio`, under `switch`, which its first source already obeys.
+fn streamed_with(audio: Arc<AudioBuf<f32>>, switch: &Arc<Switch>) -> ClipSound {
+    let kept = Arc::clone(switch);
+    ClipSound::streamed(move || {
         kept.opened.fetch_add(1, SeqCst);
         let source = if kept.shortened.load(SeqCst) {
             let samples: Vec<f32> = (0..audio.frames().get() - 1).map(ramp).collect();
@@ -127,11 +155,15 @@ fn streamed_from(audio: Arc<AudioBuf<f32>>) -> (ClipSound, Arc<Switch>) {
         } else {
             MemorySource::new(Arc::clone(&audio))
         };
-        Ok::<_, io::Error>(Switched(source, Arc::clone(&kept)))
+        let half_copied = kept.half_copied.load(SeqCst);
+        Ok::<_, io::Error>(Switched {
+            memory: source,
+            switch: Arc::clone(&kept),
+            frames_held: half_copied.then(|| audio.frames().get() as u64 / 2),
+        })
     })
     .unwrap()
-    .with_name("take.wav");
-    (sound, switch)
+    .with_name("take.wav")
 }
 
 fn transport() -> Transport {
@@ -959,4 +991,178 @@ fn only_a_loaded_sound_has_audio() {
     };
     assert!(Arc::ptr_eq(held, &buffer));
     assert!(streamed().0.audio().is_none());
+}
+
+/// Offline a clip reads for itself, so a retry has to have its node called, though it failed with
+/// nothing loaded and sleeps.
+#[test]
+fn offline_a_clip_that_failed_before_it_loaded_anything_is_tried_again() {
+    let mut app = App::new(RenderMode::Offline);
+    let mut transport = TransportPublisher::new(transport());
+    let (sound, switch) = streamed();
+    switch.broken.store(true, SeqCst);
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    let played = app.out.len();
+    app.send(&mut transport, play());
+    app.run(4);
+    assert!(controls.fault().is_some());
+    assert!(app.out.iter().all(|&sample| sample == 0.0));
+    switch.broken.store(false, SeqCst);
+    controls.retry();
+    app.run(2);
+    assert!(controls.fault().is_none(), "{:?}", controls.fault());
+    app.last_block_is(app.out.len() - played - BLOCK);
+}
+
+/// A source that ended early is closed, and a retry opens it again, so a file that is whole by
+/// then is read.
+#[test]
+fn a_source_that_ended_early_is_closed_and_opened_again() {
+    for rate in [SampleRate::HZ_48000, SampleRate::HZ_44100] {
+        let mut app = App::new(RenderMode::Realtime);
+        let transport = TransportPublisher::new(transport());
+        let samples = vec![0.25; 4_000];
+        let audio = Arc::new(AudioBuf::from_mono(rate, &samples));
+        let switch = Arc::new(Switch::default());
+        switch.half_copied.store(true, SeqCst);
+        let sound = streamed_with(audio, &switch);
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(4);
+        assert!(controls.fault().is_some(), "{rate:?}");
+        let open = switch.opened.load(SeqCst) - switch.closed.load(SeqCst);
+        assert_eq!(open, 0, "{rate:?}: a source that failed is closed");
+
+        switch.half_copied.store(false, SeqCst);
+        controls.retry();
+        app.run(4);
+        assert!(
+            controls.fault().is_none(),
+            "{rate:?}: {:?}",
+            controls.fault()
+        );
+    }
+}
+
+/// An error that panics when it is dropped, the first time.
+#[derive(Debug)]
+struct Brittle(Arc<AtomicBool>);
+
+impl std::fmt::Display for Brittle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("brittle")
+    }
+}
+
+impl std::error::Error for Brittle {}
+
+impl Drop for Brittle {
+    fn drop(&mut self) {
+        assert!(self.0.swap(true, SeqCst), "a bug in an error's drop");
+    }
+}
+
+/// A source whose reads fail with a [`Brittle`] error while `broken`.
+struct FailsBrittly {
+    memory: MemorySource,
+    broken: Arc<AtomicBool>,
+    has_panicked: Arc<AtomicBool>,
+}
+
+impl ClipSource<f32> for FailsBrittly {
+    type Error = Brittle;
+
+    fn spec(&self) -> SignalSpec {
+        ClipSource::<f32>::spec(&self.memory)
+    }
+
+    fn frames(&self) -> Samples {
+        ClipSource::<f32>::frames(&self.memory)
+    }
+
+    fn position(&self) -> Frame {
+        ClipSource::<f32>::position(&self.memory)
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), Brittle> {
+        ClipSource::<f32>::seek(&mut self.memory, frame).expect("a frame of the sound");
+        Ok(())
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Brittle> {
+        if self.broken.load(SeqCst) {
+            return Err(Brittle(Arc::clone(&self.has_panicked)));
+        }
+        Ok(self.memory.read(out).expect("a view of the sound's width"))
+    }
+}
+
+/// The source's error is the program's code, so a panic as a retry drops it does not end the
+/// clip's work.
+#[test]
+fn an_error_that_panics_in_its_drop_does_not_end_the_work() {
+    let broken = Arc::new(AtomicBool::new(true));
+    let has_panicked = Arc::new(AtomicBool::new(false));
+    let audio = audio();
+    let (kept_broken, kept_panicked) = (Arc::clone(&broken), Arc::clone(&has_panicked));
+    let sound = ClipSound::streamed(move || {
+        Ok::<_, io::Error>(FailsBrittly {
+            memory: MemorySource::new(Arc::clone(&audio)),
+            broken: Arc::clone(&kept_broken),
+            has_panicked: Arc::clone(&kept_panicked),
+        })
+    })
+    .unwrap();
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(transport());
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    app.run(4);
+    assert!(controls.fault().is_some());
+    // The clip's are the last clones of the error.
+    app.reported.clear();
+    assert!(!has_panicked.load(SeqCst), "not dropped yet");
+    broken.store(false, SeqCst);
+    controls.retry();
+    let played = app.out.len();
+    app.send(&mut transport, play());
+    app.run(4);
+    assert!(has_panicked.load(SeqCst), "the retry drops it");
+    assert!(controls.fault().is_none(), "{:?}", controls.fault());
+    app.last_block_is(app.out.len() - played - BLOCK);
+}
+
+/// Cues are part of the config, like all else that is set, so a new clip of a clip's config and a
+/// fork have them. A clip has no parameter cells to list.
+#[test]
+fn cues_go_where_the_config_goes() {
+    let transport = TransportPublisher::new(transport());
+    let (sound, _) = streamed();
+    let capacity = StreamCapacity {
+        cues: 2,
+        ..StreamCapacity::default()
+    };
+    let config = ClipConfig::new(sound.with_capacity(capacity), Beat::ZERO);
+    let (_clip, controls) = Clip::new(&transport, config).unwrap();
+    assert!(controls.params().is_empty());
+    let cues = [Beat::new(4.0), Beat::new(8.0)];
+    controls.set_cues(&cues).unwrap();
+    assert_eq!(*controls.cues(), cues);
+
+    let (_again, again) = Clip::new(&transport, controls.config()).unwrap();
+    assert_eq!(*again.cues(), cues);
+    let (_fork, fork) = controls.fork(&transport).unwrap();
+    assert_eq!(*fork.cues(), cues);
+
+    controls
+        .set(controls.config().with_cues([Beat::new(1.0)]))
+        .unwrap();
+    assert_eq!(*controls.cues(), [Beat::new(1.0)]);
+
+    let too_many = controls.config().with_cues([Beat::ZERO; 3]);
+    let refused = Clip::new(&transport, too_many.clone()).map(|_| ());
+    assert_eq!(refused, Err(ClipError::Cues { cues: 3, most: 2 }));
+    assert!(controls.set(too_many).is_err());
+    assert_eq!(*controls.cues(), [Beat::new(1.0)]);
 }

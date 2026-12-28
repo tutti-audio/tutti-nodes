@@ -59,6 +59,11 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
     /// as in an offline render.
     fn read_ahead_offline(&mut self, _from: Frame) {}
 
+    /// Whether a retry waits for the node to read for itself, so that it must be called.
+    fn has_retry_to_read(&self) -> bool {
+        false
+    }
+
     /// Whether nothing can sound until someone asks for it anew, so that the node may sleep.
     fn is_silent_until_retry(&self) -> bool {
         false
@@ -264,6 +269,10 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
             .as_slice()
             .iter()
             .all(|span| is_span_loaded(self.pages.slots(), page, span))
+    }
+
+    fn has_retry_to_read(&self) -> bool {
+        self.own_work.is_some() && self.stream_state.is_retrying()
     }
 
     fn is_silent_until_retry(&self) -> bool {

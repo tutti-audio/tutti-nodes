@@ -269,6 +269,29 @@ impl<F: Float, T: ClipSource<F>> Feeder<F, T> {
         self.fault.as_ref()
     }
 
+    /// Returns the source, such as to close its file after a fault. The next
+    /// [`fill`](Self::fill) after a [`retry`](Self::retry) seeks it before it reads.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_nodes_stream::{ClipSource, Feeder, MemorySource};
+    /// use tutti_units::{Frame, SampleRate};
+    ///
+    /// let source = MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0f32; 8]));
+    /// let page = NonZeroUsize::new(4).unwrap();
+    /// let slots = NonZeroUsize::new(2).unwrap();
+    /// let (mut feeder, _pages) = Feeder::<f32, _>::new(source, page, slots, 0)?;
+    /// assert_eq!(ClipSource::<f32>::position(feeder.source_mut()), Frame::ZERO);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn source_mut(&mut self) -> &mut T {
+        &mut self.source
+    }
+
     /// Clears a fault, so that the next [`fill`](Self::fill) reads again.
     ///
     /// # Errors

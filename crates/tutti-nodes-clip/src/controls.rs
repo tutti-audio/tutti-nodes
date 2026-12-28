@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_node::{Readiness, Running, WorkError};
 use tutti_nodes_control::{SetError, Setting, TransportSource};
+use tutti_param::Controls;
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{
     Counter, Gauge, SharedCounter, SharedCounterWriter, counter, gauge, shared_counter,
@@ -15,7 +16,9 @@ use tutti_rt_metrics::{
 use tutti_rt_seqlock::Generation;
 use tutti_units::{Beat, Losses, SampleRate, Samples};
 
-use crate::check::{CheckedConfig, PublishedConfig, check_config, is_clip_moved, prepare_config};
+use crate::check::{
+    CheckedConfig, PublishedConfig, check_config, check_cues, is_clip_moved, prepare_config,
+};
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
 use crate::error::ClipError;
 use crate::node::Clip;
@@ -31,7 +34,8 @@ pub(crate) struct ClipControlsCell<F: Float> {
     pub(crate) transport: TransportSource,
     pub(crate) published_configs: Setting<PublishedConfig<F>>,
     current_config: Mutex<CurrentConfig<F>>,
-    pub(crate) cues: Setting<Box<[Beat]>>,
+    /// The cues of the config in force, for the work.
+    pub(crate) cues: Setting<Arc<[Beat]>>,
     pub(crate) stream_state: Arc<StreamState>,
     pub(crate) out_of_range: Counter<Samples>,
     pub(crate) other_rate: Counter<Samples>,
@@ -151,6 +155,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let (_, starved) = counter();
     let (_, late_primings) = counter();
     let (_, prepared) = gauge(0);
+    let cues = Arc::clone(&config.cues);
     Ok(Arc::new(ClipControlsCell {
         session,
         channels: config.sound.channels(),
@@ -163,7 +168,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
             audio_version: 0,
             placement_version: 0,
         }),
-        cues: Setting::new(Box::default()),
+        cues: Setting::new(cues),
         stream_state: Arc::default(),
         out_of_range,
         other_rate,
@@ -209,6 +214,9 @@ pub struct ClipLosses {
 
 /// The controls of a [`Clip`]: sets what it plays, and tells how it is doing.
 ///
+/// A clip has no parameter cells, so [`params`](tutti_param::Controls::params) lists none: what
+/// it plays is one [`ClipConfig`].
+///
 /// Clones are of the same clip, and any of them can be used from any thread but the audio thread.
 ///
 /// # Examples
@@ -235,7 +243,9 @@ pub struct ClipLosses {
 /// # let _ = clip;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[derive(Controls)]
 pub struct ClipControls<F: Float = f32> {
+    #[controls(skip)]
     pub(crate) controls: Arc<ClipControlsCell<F>>,
 }
 
@@ -301,6 +311,10 @@ impl<F: ClipFloat> ClipControls<F> {
         let stored =
             ClipControlsCell::published_config(&config, &checked, controls.session, numbers);
         current.last_band_limit = checked.band_limit;
+        // Before the config, so that the work that reads the config has its cues.
+        if current.config.cues != config.cues {
+            controls.cues.set(Arc::clone(&config.cues));
+        }
         current.config = config;
         Ok(controls.published_configs.set(stored))
     }
@@ -329,10 +343,9 @@ impl<F: ClipFloat> ClipControls<F> {
         self.controls.published_configs.running()
     }
 
-    /// Sets the beats that playback may jump to at any time, so that a streamed sound is kept
-    /// loaded from each. A loaded sound needs none.
-    ///
-    /// The loop's start and a queued jump are kept without this.
+    /// Sets the [`cues`](ClipConfig::cues) of the config, and nothing else of it: the beats that
+    /// playback may jump to at any time, so that a streamed sound is kept loaded from each. It is
+    /// no new generation.
     ///
     /// # Errors
     ///
@@ -340,20 +353,18 @@ impl<F: ClipFloat> ClipControls<F> {
     /// [capacity](crate::StreamCapacity::cues) has room for, and [`ClipError::Cue`] for a beat
     /// that is not finite.
     pub fn set_cues(&self, cues: &[Beat]) -> Result<(), ClipError> {
-        let sound = self.controls.config().sound;
-        if let SoundKind::Streamed(_, capacity) = &sound.kind
-            && cues.len() > capacity.cues
-        {
-            return Err(ClipError::Cues {
-                cues: cues.len(),
-                most: capacity.cues,
-            });
-        }
-        if let Some(place) = cues.iter().position(|beat| !beat.get().is_finite()) {
-            return Err(ClipError::Cue { place });
-        }
-        self.controls.cues.set(cues.into());
+        let controls = &*self.controls;
+        let mut current = controls.current_config.lock();
+        check_cues(&current.config.sound, cues)?;
+        current.config.cues = cues.into();
+        controls.cues.set(Arc::clone(&current.config.cues));
         Ok(())
+    }
+
+    /// Returns the cues of the config set last.
+    #[must_use]
+    pub fn cues(&self) -> Arc<[Beat]> {
+        Arc::clone(&self.controls.current_config.lock().config.cues)
     }
 
     /// Returns why the clip's source cannot be read, or `None` while it can.
@@ -419,7 +430,7 @@ impl<F: ClipFloat> ClipControls<F> {
         self.controls.is_ready()
     }
 
-    /// Makes a second clip with the config and cues of this one, which follows `transport`, such
+    /// Makes a second clip with the config of this one, its cues among it, which follows `transport`, such
     /// as for an offline render beside the one that plays.
     ///
     /// # Errors
@@ -429,9 +440,6 @@ impl<F: ClipFloat> ClipControls<F> {
         &self,
         transport: impl Into<TransportSource>,
     ) -> Result<(Clip<F>, ClipControls<F>), ClipError> {
-        let (clip, controls) = Clip::new(transport, self.config())?;
-        let cues = self.controls.cues.get();
-        controls.controls.cues.set(cues);
-        Ok((clip, controls))
+        Clip::new(transport, self.config())
     }
 }

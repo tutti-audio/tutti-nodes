@@ -96,6 +96,13 @@ pub(crate) struct ReopeningSource<F: Float> {
 }
 
 impl<F: Float> ReopeningSource<F> {
+    /// Closes the source, so that the next call opens it again.
+    pub(crate) fn close(&mut self) {
+        let closed = self.source.take();
+        // A source that failed may panic as it closes.
+        let _ = catch(|| drop(closed));
+    }
+
     fn with_source<R>(
         &mut self,
         call: impl FnOnce(&mut BoxSource<F>) -> Result<R, WorkError>,
@@ -136,11 +143,7 @@ impl<F: Float> ReopeningSource<F> {
                     self.position = source.position();
                 }
             }
-            Err(_) => {
-                let closed = self.source.take();
-                // A source that failed may panic as it closes.
-                let _ = catch(|| drop(closed));
-            }
+            Err(_) => self.close(),
         }
         result
     }
