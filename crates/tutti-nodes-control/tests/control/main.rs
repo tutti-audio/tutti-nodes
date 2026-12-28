@@ -3,6 +3,7 @@
 #![cfg(not(loom))]
 
 mod choice;
+mod commit;
 mod control;
 mod designed_values;
 mod grid;
