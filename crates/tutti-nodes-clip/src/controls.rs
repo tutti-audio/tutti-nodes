@@ -362,6 +362,10 @@ impl<F: ClipFloat> ClipControls<F> {
     /// until [`retry`](Self::retry). One that failed before it had loaded anything is not called
     /// by the graph either, and counts no frame as not loaded.
     ///
+    /// What the clip itself found wrong with its source is a
+    /// [`ClipSourceError`](crate::ClipSourceError), which `get_ref().downcast_ref()` of the error
+    /// gives; a source's own error is of the source's type.
+    ///
     /// Its graph reports the same error once, as it happens, among the failures of the nodes' work;
     /// this is the state now, and also what an offline render has.
     #[must_use]

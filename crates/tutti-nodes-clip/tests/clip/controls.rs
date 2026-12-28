@@ -13,8 +13,8 @@ use tutti_graph_node::{
 };
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
-    Clip, ClipConfig, ClipControls, ClipError, ClipPitch, ClipSound, HostTransportWriter,
-    TransportPublisher,
+    Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipPitch, ClipSound, ClipSourceError,
+    HostTransportWriter, TransportPublisher,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
@@ -42,6 +42,10 @@ struct Switch {
     broken: AtomicBool,
     /// Whether a read gives half of what is asked for, though the sound goes on.
     short: AtomicBool,
+    /// Whether a read panics.
+    panics: AtomicBool,
+    /// Whether a source opened from now on is of a sound of one frame less.
+    shortened: AtomicBool,
     opened: AtomicUsize,
     /// How long a read takes, in milliseconds.
     slow: AtomicUsize,
@@ -80,6 +84,7 @@ impl ClipSource<f32> for Switched {
     }
 
     fn read(&mut self, mut out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
+        assert!(!self.1.panics.load(SeqCst), "a decoder's bug");
         if self.1.broken.load(SeqCst) {
             return Err(Broken);
         }
@@ -113,7 +118,15 @@ fn streamed_from(audio: Arc<AudioBuf<f32>>) -> (ClipSound, Arc<Switch>) {
     let kept = Arc::clone(&switch);
     let sound = ClipSound::streamed(move || {
         kept.opened.fetch_add(1, SeqCst);
-        let source = MemorySource::new(Arc::clone(&audio));
+        let source = if kept.shortened.load(SeqCst) {
+            let samples: Vec<f32> = (0..audio.frames().get() - 1).map(ramp).collect();
+            MemorySource::new(Arc::new(AudioBuf::from_mono(
+                SampleRate::HZ_48000,
+                &samples,
+            )))
+        } else {
+            MemorySource::new(Arc::clone(&audio))
+        };
         Ok::<_, io::Error>(Switched(source, Arc::clone(&kept)))
     })
     .unwrap()
@@ -138,6 +151,8 @@ struct App {
     speaker: Port<AudioInput>,
     /// What the queue reported.
     reports: Vec<(Option<NodeKey>, String)>,
+    /// The errors of those reports.
+    reported: Vec<WorkError>,
     out: Vec<f32>,
     keys: u64,
 }
@@ -160,6 +175,7 @@ impl App {
             work: parts.work_queue,
             speaker,
             reports: Vec::new(),
+            reported: Vec::new(),
             out: Vec::new(),
             keys: 0,
         }
@@ -186,10 +202,11 @@ impl App {
     /// Runs the works until none is due for a while. The queue puts off a work that was notified
     /// right after a step, so a short wait is waited.
     fn serve(&mut self) {
-        let reports = &mut self.reports;
+        let (reports, reported) = (&mut self.reports, &mut self.reported);
         for _ in 0..4 {
             let wait = self.work.run_for(Duration::from_secs(1), |key, error| {
                 reports.push((key, format!("{}: {error}", error.name().unwrap_or(""))));
+                reported.push(error);
             });
             if wait > Duration::from_millis(11) {
                 return;
@@ -819,14 +836,66 @@ fn a_source_that_reads_short_has_ended_early() {
         let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
         app.add(clip);
         app.run(4);
-        let fault = controls.fault().expect("a fault").to_string();
+        let fault = controls.fault().expect("a fault");
+        let is_ended_early = |error: &WorkError| {
+            matches!(
+                error.get_ref().downcast_ref(),
+                Some(ClipSourceError::EndedEarly { frame }) if frame.get() < 100_000
+            )
+        };
+        assert!(is_ended_early(&fault), "{rate:?}: {fault}");
         assert!(
-            fault.contains("before the length it states"),
-            "{rate:?}: {fault}"
+            app.reported.first().is_some_and(is_ended_early),
+            "{rate:?}: {:?}",
+            app.reports
         );
         assert_eq!(app.reports.len(), 1, "{rate:?}: {:?}", app.reports);
         assert!(controls.is_ready(), "{rate:?}: nothing to wait for");
     }
+}
+
+/// The error the clip made itself, from its controls and from the queue's report, which are to
+/// agree.
+#[track_caller]
+fn source_error(app: &App, controls: &ClipControls) -> ClipSourceError {
+    let clip_error = |error: &WorkError| error.get_ref().downcast_ref::<ClipSourceError>().cloned();
+    let fault = controls.fault().expect("a fault");
+    let error_of_fault = clip_error(&fault).unwrap_or_else(|| panic!("not the clip's: {fault}"));
+    assert_eq!(
+        app.reported.last().and_then(clip_error),
+        Some(error_of_fault.clone())
+    );
+    error_of_fault
+}
+
+/// A source that panics as it reads faults its clip with the panic's message.
+#[test]
+fn a_source_that_panics_says_so() {
+    let (mut app, _transport, controls, switch) = app();
+    switch.panics.store(true, SeqCst);
+    app.run(4);
+    assert_eq!(
+        source_error(&app, &controls),
+        ClipSourceError::Panicked("a decoder's bug".into())
+    );
+}
+
+/// A source opened again after a failure that is not of the sound's length faults its clip as
+/// changed, with what the new one has.
+#[test]
+fn a_source_that_comes_back_changed_says_so() {
+    let (mut app, _transport, controls, switch) = app();
+    switch.broken.store(true, SeqCst);
+    app.run(4);
+    switch.broken.store(false, SeqCst);
+    switch.shortened.store(true, SeqCst);
+    controls.retry();
+    app.run(2);
+    let error = source_error(&app, &controls);
+    assert!(
+        matches!(error, ClipSourceError::Changed { frames, .. } if frames.get() == LONG - 1),
+        "{error}"
+    );
 }
 
 /// Stopped, a clip is ready soon after the song has moved, as a program has it: threads at the
@@ -878,4 +947,16 @@ fn stopped_a_clip_is_ready_soon_after_the_song_moves() {
 
     app.work.close();
     thread.join().unwrap();
+}
+
+/// A loaded sound gives its audio, the very buffer it was made of, and a streamed one gives none.
+#[test]
+fn only_a_loaded_sound_has_audio() {
+    let buffer = audio();
+    let loaded = ClipSound::from(Arc::clone(&buffer));
+    let Some(ClipAudio::Float(held)) = loaded.audio() else {
+        panic!("the audio of a loaded sound");
+    };
+    assert!(Arc::ptr_eq(held, &buffer));
+    assert!(streamed().0.audio().is_none());
 }

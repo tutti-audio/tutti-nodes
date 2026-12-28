@@ -10,6 +10,8 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use tutti_units::{Frame, Samples};
 
+use crate::ClipSourceError;
+
 pub(crate) type BoxSource<F> = Box<dyn ClipSource<F, Error = WorkError> + Send>;
 
 type OpenSource<F> = Box<dyn Fn() -> Result<BoxSource<F>, WorkError> + Send + Sync>;
@@ -86,18 +88,6 @@ where
     }
 }
 
-/// Why a source opened again is not the one the sound was made with.
-#[derive(Debug, thiserror::Error)]
-#[error("the source has {frames:?} frames of {spec:?}, not the ones it was opened with")]
-struct SourceChanged {
-    spec: SignalSpec,
-    frames: Samples,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("the source panicked: {0}")]
-struct SourcePanicked(String);
-
 /// One reader's source. After a failure the source is closed, and the next call opens it again.
 pub(crate) struct ReopeningSource<F: Float> {
     sound: Arc<StreamedSound<F>>,
@@ -122,7 +112,10 @@ impl<F: Float> ReopeningSource<F> {
                     };
                     let (spec, frames) = (opened.spec(), opened.frames());
                     if (spec, frames) != (sound.spec, sound.frames) {
-                        return Err(WorkError::new(SourceChanged { spec, frames }));
+                        return Err(WorkError::new(ClipSourceError::Changed {
+                            spec: Box::new(spec),
+                            frames,
+                        }));
                     }
                     if opened.position() != position {
                         opened.seek(position)?;
@@ -133,7 +126,9 @@ impl<F: Float> ReopeningSource<F> {
             call(open)
         });
         let result = ran.unwrap_or_else(|panic| {
-            Err(WorkError::new(SourcePanicked(panic.message().to_owned())))
+            Err(WorkError::new(ClipSourceError::Panicked(
+                panic.message().to_owned(),
+            )))
         });
         match &result {
             Ok(_) => {

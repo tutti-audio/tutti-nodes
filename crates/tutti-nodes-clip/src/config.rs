@@ -157,6 +157,27 @@ impl<F: Float> ClipSound<F> {
         }
     }
 
+    /// Returns the audio of a loaded sound, or `None` for a streamed one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_nodes_clip::ClipSound;
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_units::SampleRate;
+    ///
+    /// let loaded = ClipSound::from(AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]));
+    /// let audio = loaded.audio().expect("a loaded sound");
+    /// assert_eq!(audio.frames().get(), 480);
+    /// ```
+    #[must_use]
+    pub fn audio(&self) -> Option<&ClipAudio<F>> {
+        match &self.kind {
+            SoundKind::Loaded(audio) => Some(audio),
+            SoundKind::Streamed(..) => None,
+        }
+    }
+
     /// Returns whether it is read from a source while it plays.
     #[must_use]
     pub fn is_streamed(&self) -> bool {
