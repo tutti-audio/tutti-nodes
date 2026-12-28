@@ -5,6 +5,7 @@
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 mod chase;
+mod clip_file;
 mod clip_player;
 mod clock_out;
 mod common;

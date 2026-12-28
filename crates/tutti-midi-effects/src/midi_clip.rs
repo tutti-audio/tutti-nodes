@@ -35,43 +35,35 @@ use tutti_units::{Beat, BeatDuration};
 /// # Saving a clip
 ///
 /// With the `serde` feature the config is saved as its three fields. A [`ClipTimeline`] is not:
-/// the saved form of notes is the MIDI Clip File (M2-116), a
-/// [`Clip`](tutti_midi_file::Clip), whose [`to_bytes`](tutti_midi_file::Clip::to_bytes) and
-/// [`from_bytes`](tutti_midi_file::Clip::from_bytes) an app keeps beside the config. A file places
-/// each packet on a tick, so notes that are on beats go through
-/// [`Tick::from_beat`](tutti_midi_file::Tick::from_beat), which rounds a beat to the nearest tick
-/// of the file's division.
+/// the saved form of notes is the MIDI Clip File (M2-116).
+/// [`ClipTimeline::to_clip`](crate::ClipTimeline::to_clip) makes one, with the config that goes
+/// beside it.
 ///
 /// ```
 /// # #[cfg(feature = "serde")]
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use tutti_midi_effects::{ClipTimeline, MidiClipConfig};
-/// use tutti_midi_effects::tutti_midi_file::{Clip, Tick};
-/// use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceData};
-/// use tutti_ump::Ump;
-/// use tutti_ump::utility::TicksPerQuarterNote;
+/// use tutti_midi_effects::tutti_midi_file::Clip;
+/// use tutti_midi_effects::tutti_midi_file::clip::Timeline;
 /// use tutti_units::{Beat, BeatDuration};
+/// # use tutti_ump::Ump;
+/// # // A MIDI 1.0 Note On and Note Off of middle C.
+/// # let on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+/// # let off = Ump::masked([0x2080_3C40, 0, 0, 0]);
 ///
-/// // A MIDI 1.0 Note On and Note Off of middle C, on beats.
-/// let notes = [
-///     (Beat::new(0.5), Ump::masked([0x2090_3C64, 0, 0, 0])),
-///     (Beat::new(1.5), Ump::masked([0x2080_3C40, 0, 0, 0])),
-/// ];
+/// let mut timeline = Timeline::default();
+/// timeline.packets = vec![(Beat::new(0.5), on), (Beat::new(1.5), off)];
+/// let notes = ClipTimeline::try_from(&timeline)?;
 /// let config = MidiClipConfig::new(Beat::new(16.0)).with_length(BeatDuration::new(4.0));
 ///
 /// // Save: the notes as a Clip File, the config in the app's own format (JSON here).
-/// let division = TicksPerQuarterNote::new(960).expect("a division");
-/// let sequence = notes
-///     .iter()
-///     .map(|&(beat, packet)| Some((Tick::from_beat(beat, division)?, packet)))
-///     .collect::<Option<SequenceData>>()
-///     .expect("beats from 0 on");
-/// let bytes = Clip::new(division, ConfigurationHeader::new(), sequence)?.to_bytes();
-/// let json = serde_json::to_string(&config)?;
+/// let (clip, saved) = notes.to_clip(&config)?;
+/// let bytes = clip.to_bytes();
+/// let json = serde_json::to_string(&saved)?;
 ///
 /// // Load.
 /// let loaded = ClipTimeline::try_from(&Clip::from_bytes(&bytes)?.timeline())?;
-/// assert_eq!(loaded.packets(), notes);
+/// assert_eq!(loaded, notes);
 /// assert_eq!(serde_json::from_str::<MidiClipConfig>(&json)?, config);
 /// # Ok(())
 /// # }

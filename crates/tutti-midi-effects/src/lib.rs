@@ -72,7 +72,7 @@
 //!   [`Transposition`], [`VelocityLaw`] with its [`Exponent`], and [`MidiClipConfig`]. It turns on
 //!   that of [`tutti_timeline`] and of [`tutti_universal_sysex`], whose [`Capacity`] and time code
 //!   this crate takes. It enables no `std`. A [`ClipTimeline`] has none: notes are saved as a MIDI
-//!   Clip File (see [`MidiClipConfig`]).
+//!   Clip File, by [`ClipTimeline::to_clip`].
 //!
 //! The crate is `no_std` with `alloc`. It also builds for `thumbv7em-none-eabihf`, a target with
 //! no 64-bit atomics.
@@ -86,6 +86,7 @@ mod arpeggiator;
 mod channel_map;
 mod chase;
 mod clip;
+mod clip_file;
 mod clip_player;
 mod clock_out;
 mod delay;
@@ -107,6 +108,7 @@ mod velocity;
 pub use arpeggiator::{ArpSettings, Arpeggiator, MAX_OCTAVES, Pattern};
 pub use channel_map::{ChannelMap, Routes};
 pub use clip::{ClipTimeline, ClipTimelineError};
+pub use clip_file::ClipFileError;
 pub use clip_player::ClipPlayer;
 pub use clock_out::{ClockCounts, ClockOut};
 pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};

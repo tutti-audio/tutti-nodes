@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `MidiClipConfig` holds no notes, and the `serde` feature saves it; the notes are saved as a MIDI Clip File.
+- `ClipTimeline::to_clip`: the notes as a MIDI Clip File, with the config to save beside it, so that the same notes play when it is loaded.
 - `ClipTimeline::end`: the beat of the last packet.
 - `Transpose`, a shift of every note by semitones (`Transposition`), as a `NoteEffect`.
 - `ChannelMap` with `Routes`, and `MidiFilter` with `Pass` and `Kind`.

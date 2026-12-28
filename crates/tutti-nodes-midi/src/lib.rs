@@ -196,8 +196,9 @@ pub use tutti_midi_effects::tutti_midi_file;
 pub use tutti_midi_effects::tutti_universal_sysex;
 /// The settings of the nodes.
 pub use tutti_midi_effects::{
-    ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,
-    MAX_REPEATS, MIN_STEP, MidiClipConfig, MidiClipError, Pass, Pattern, Routes, Set, VelocityLaw,
+    ArpSettings, Capacity, ClipFileError, ClipTimeline, ClipTimelineError, Count, Exponent, Kind,
+    MAX_OCTAVES, MAX_REPEATS, MIN_STEP, MidiClipConfig, MidiClipError, Pass, Pattern, Routes, Set,
+    VelocityLaw,
 };
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
