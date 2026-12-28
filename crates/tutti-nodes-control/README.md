@@ -17,7 +17,7 @@ The graph that runs the nodes is [tutti-graph](https://github.com/tutti-audio/tu
 ```toml
 [dependencies]
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a009d9ff28c79262050de36339638eedb022304e" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "4b1e9e0d3ad18629ab16304298135f04b205a289" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.

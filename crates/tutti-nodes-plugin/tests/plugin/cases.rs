@@ -1559,7 +1559,7 @@ fn the_work_rests_once_the_server_ended(app: &App, hosting: Hosting) {
     let thread = std::thread::spawn(move || {
         let me = std::fs::read_link("/proc/thread-self").expect("linux");
         tid.send(me).expect("sent");
-        served.run(|_, error| panic!("{error}"));
+        served.run(|failure| panic!("{}", failure.error()));
     });
     let me = tids.recv().expect("its id");
     let ticks = || -> u64 {

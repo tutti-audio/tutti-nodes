@@ -141,8 +141,9 @@ pub(crate) fn play() -> Result<OutputLevels, Box<dyn Error>> {
     let work_queue = parts.work_queue;
     let serving = work_queue.clone();
     let server = thread::spawn(move || {
-        serving.run(|key, error| {
-            let key = key.map(NodeKey::get);
+        serving.run(|failure| {
+            let key = failure.key().map(NodeKey::get);
+            let error = failure.error();
             let name = error.name().unwrap_or("?").to_owned();
             let _ = report.send(format!("node {key:?}, {name}: {error}"));
         });

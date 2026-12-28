@@ -143,7 +143,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // An app does the background work on threads of its own, with `work_queue.run`. Here it is done
     // between blocks, so that the program does the same every time.
     let mut render_block = || {
-        work_queue.run_for(Duration::from_millis(1), |_, error| eprintln!("{error}"));
+        work_queue.run_for(Duration::from_millis(1), |failure| {
+            eprintln!("{}", failure.error())
+        });
         let mut level = 0.0;
         renderer.render(block, |_, _, planes| level = planes.plane(0)[0]);
         level
