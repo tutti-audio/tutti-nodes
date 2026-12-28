@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
+use tutti_dsp_sample::SampleLayout;
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire, WorkQueue};
 use tutti_graph_node::{
     AudioInput, BackgroundWork, Continuity, Declaration, Due, Io, Node, PrepareContext,
@@ -13,13 +14,15 @@ use tutti_graph_node::{
 };
 use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipPitch, ClipSound, ClipSourceError,
-    HostTransportWriter, StreamCapacity, TransportPublisher,
+    Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipFade, ClipInterpolation, ClipPitch,
+    ClipSound, ClipSourceError, HostTransportWriter, SetError, StreamCapacity, TransportPublisher,
 };
 use tutti_param::Controls;
 use tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, HostPosition, StopMode, Transport};
-use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
+use tutti_timeline::{
+    At, Command, HostPosition, SecondsPerSecond, Segment, StopMode, TimeMap, Transport,
+};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples, Seconds};
 
 const BLOCK: usize = 512;
 /// The frames of a beat at 120 BPM.
@@ -454,40 +457,52 @@ fn stopped_a_value_that_is_set_is_read_at_once() {
 }
 
 /// A clip whose source fails says why, is reported once under its key, and is ready, since there
-/// is nothing to wait for. A retry opens the source again.
+/// is nothing to wait for. A retry opens the source again. Offline, where the node reads for
+/// itself, it is the same.
 #[test]
 fn a_source_that_fails_is_reported_once_and_retried() {
-    let (mut app, mut transport, controls, switch) = app();
-    switch.broken.store(true, SeqCst);
-    app.run(4);
-    let fault = controls.fault().expect("a fault");
-    assert!(fault.to_string().contains("the disk is gone"), "{fault}");
-    assert_eq!(fault.name(), Some("take.wav"));
-    assert_eq!(app.reports.len(), 1, "{:?}", app.reports);
-    assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
-    assert!(
-        app.reports[0].1.starts_with("take.wav: "),
-        "{:?}",
-        app.reports
-    );
-    assert!(controls.is_ready(), "nothing to wait for");
+    for mode in [RenderMode::Realtime, RenderMode::Offline] {
+        let mut app = App::new(mode);
+        let mut transport = TransportPublisher::new(transport());
+        let (sound, switch) = streamed();
+        // Broken from the start: offline, the first block already reads.
+        switch.broken.store(true, SeqCst);
+        let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+        app.add(clip);
+        app.run(4);
+        app.serve();
+        let fault = controls.fault().expect("a fault");
+        assert!(fault.to_string().contains("the disk is gone"), "{fault}");
+        assert_eq!(fault.name(), Some("take.wav"));
+        assert_eq!(app.reports.len(), 1, "{mode:?}: {:?}", app.reports);
+        assert_eq!(app.reports[0].0, Some(NodeKey::new(1)));
+        assert!(
+            app.reports[0].1.starts_with("take.wav: "),
+            "{:?}",
+            app.reports
+        );
+        assert!(controls.is_ready(), "nothing to wait for");
 
-    // Still broken: it fails again, and says so again.
-    controls.retry();
-    assert!(controls.fault().is_none(), "until it fails again");
-    app.run(2);
-    assert!(controls.fault().is_some());
-    assert_eq!(app.reports.len(), 2);
+        // Still broken: it fails again, and says so again.
+        controls.retry();
+        assert!(controls.fault().is_none(), "until it fails again");
+        app.run(2);
+        app.serve();
+        assert!(controls.fault().is_some());
+        assert_eq!(app.reports.len(), 2, "{mode:?}: {:?}", app.reports);
 
-    switch.broken.store(false, SeqCst);
-    let opened = switch.opened.load(SeqCst);
-    controls.retry();
-    app.run(2);
-    assert!(controls.fault().is_none());
-    assert_eq!(switch.opened.load(SeqCst), opened + 1);
-    app.send(&mut transport, play());
-    app.run(2);
-    app.last_block_is(BLOCK);
+        switch.broken.store(false, SeqCst);
+        let opened = switch.opened.load(SeqCst);
+        controls.retry();
+        app.run(2);
+        app.serve();
+        assert!(controls.fault().is_none());
+        assert_eq!(app.reports.len(), 2, "{mode:?}: {:?}", app.reports);
+        assert_eq!(switch.opened.load(SeqCst), opened + 1);
+        app.send(&mut transport, play());
+        app.run(2);
+        app.last_block_is(BLOCK);
+    }
 }
 
 /// A node that counts how often its work is asked.
@@ -1165,4 +1180,153 @@ fn cues_go_where_the_config_goes() {
     assert_eq!(refused, Err(ClipError::Cues { cues: 3, most: 2 }));
     assert!(controls.set(too_many).is_err());
     assert_eq!(*controls.cues(), [Beat::new(1.0)]);
+}
+
+/// The program's own error, of opening its source.
+#[derive(Debug, PartialEq)]
+struct Unmounted;
+
+impl std::fmt::Display for Unmounted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the drive is not mounted")
+    }
+}
+
+impl std::error::Error for Unmounted {}
+
+/// Faults a clip whose source is opened once, then fails to open with `error`, and returns the
+/// fault.
+fn fault_of_reopening<E>(error: fn() -> E) -> WorkError
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Debug + 'static,
+{
+    let switch = Arc::new(Switch::default());
+    switch.broken.store(true, SeqCst);
+    let kept = Arc::clone(&switch);
+    let audio = audio();
+    let sound = ClipSound::streamed(move || {
+        if kept.opened.fetch_add(1, SeqCst) > 0 {
+            return Err(error());
+        }
+        Ok(Switched {
+            memory: MemorySource::new(Arc::clone(&audio)),
+            switch: Arc::clone(&kept),
+            frames_held: None,
+        })
+    })
+    .unwrap();
+    let mut app = App::new(RenderMode::Realtime);
+    let transport = TransportPublisher::new(transport());
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    app.run(4);
+    controls.retry();
+    app.run(4);
+    controls.fault().expect("a fault")
+}
+
+/// An error of opening a source, boxed or not, is found in the fault as the program's own type.
+#[test]
+fn a_source_may_fail_to_open_with_a_boxed_error() {
+    let own = fault_of_reopening(|| Unmounted);
+    assert_eq!(own.get_ref().downcast_ref(), Some(&Unmounted));
+    let boxed = fault_of_reopening(|| Box::<dyn std::error::Error + Send + Sync>::from(Unmounted));
+    assert_eq!(boxed.get_ref().downcast_ref(), Some(&Unmounted));
+}
+
+/// A config that differs from [`ClipConfig::new`] of `sound` in every field.
+fn changed_in_every_field(sound: ClipSound) -> ClipConfig {
+    let other = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.25; 64]));
+    assert!(other != sound);
+    let fade = |seconds| ClipFade::new(Seconds::new(seconds), Default::default());
+    let map = TimeMap::<Seconds>::new([Segment {
+        start: Seconds::new(0.0),
+        source: Seconds::new(0.0),
+        slope: SecondsPerSecond::new(1.5).unwrap(),
+    }])
+    .unwrap();
+    ClipConfig::new(other, Beat::new(3.0))
+        .with_length(BeatDuration::new(2.0))
+        .with_layout(SampleLayout::new(Samples::new(64)).unwrap())
+        .with_gain(Gain::new(0.25))
+        .with_fade_in(fade(0.001))
+        .with_fade_out(fade(0.002))
+        .with_map(map)
+        .with_pitch(ClipPitch::FollowsSpeed(ClipInterpolation::Sinc))
+        .with_cues([Beat::new(1.0)])
+}
+
+/// Each field that the change has is taken, and no other.
+#[test]
+fn applying_changes_takes_the_fields_that_differ() {
+    let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; 48]));
+    let base = ClipConfig::new(sound.clone(), Beat::ZERO);
+    let other = changed_in_every_field(sound);
+
+    let mut config = base.clone();
+    config.apply_changes(&base, &other);
+    assert_eq!(config, other);
+
+    let mut config = other.clone();
+    config.apply_changes(&base, &base);
+    assert_eq!(config, other);
+}
+
+/// What the controls set stays beside what a change sets, and a change that cannot be played is
+/// refused as `set` refuses it, with the whole config.
+#[test]
+fn set_changes_keeps_what_was_set_beside_it() {
+    let transport = TransportPublisher::new(transport());
+    let described = ClipConfig::new(streamed().0, Beat::ZERO);
+    let (_clip, controls) = Clip::new(&transport, described.clone()).unwrap();
+    controls
+        .set(controls.config().with_gain(Gain::new(0.5)))
+        .unwrap();
+
+    let mut later = described.clone();
+    later.start = Beat::new(4.0);
+    controls.set_changes(&described, &later).unwrap();
+    assert_eq!(controls.config().start, Beat::new(4.0));
+    assert_eq!(controls.config().gain, Gain::new(0.5));
+
+    let other_sound = ClipConfig::new(streamed().0, Beat::new(4.0));
+    let refused = controls.set_changes(&later, &other_sound);
+    let Err(SetError::RefusedByCheck { value, reason }) = refused else {
+        panic!("another streamed sound needs a new node: {refused:?}");
+    };
+    assert_eq!(reason, ClipError::NeedsNewNode);
+    assert_eq!(value.gain, Gain::new(0.5));
+    assert!(value.sound == other_sound.sound);
+    assert!(controls.config().sound == described.sound);
+}
+
+/// A change is one step: nothing that another thread sets meanwhile is put back to what it was.
+#[test]
+fn set_changes_loses_nothing_that_another_thread_sets() {
+    let transport = TransportPublisher::new(transport());
+    let described = ClipConfig::new(streamed().0, Beat::ZERO);
+    let (_clip, controls) = Clip::new(&transport, described.clone()).unwrap();
+    let start_together = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut from = described.clone();
+            start_together.wait();
+            for beat in 1..20_000 {
+                let mut to = from.clone();
+                to.start = Beat::new(beat as f64);
+                controls.set_changes(&from, &to).unwrap();
+                assert_eq!(controls.config().start, to.start, "its own start");
+                from = to;
+            }
+        });
+        let mut from = described.clone();
+        start_together.wait();
+        for beat in 1..20_000 {
+            let mut to = from.clone();
+            to.length = Some(BeatDuration::new(beat as f64));
+            controls.set_changes(&from, &to).unwrap();
+            assert_eq!(controls.config().length, to.length, "its own length");
+            from = to;
+        }
+    });
 }

@@ -1,5 +1,5 @@
 //! The reading of a streamed clip: the node's work, which a graph runs away from the audio thread.
-//! In an offline render the node runs it itself.
+//! In an offline render the node runs it itself, and reports its errors itself.
 
 use crate::ClipSourceError;
 use core::ops::Range;
@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use arc_lend::Publisher;
-use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
+use tutti_graph_node::{BackgroundWork, Due, ErrorReporter, WorkContext, WorkError};
 use tutti_nodes_control::{PublishedValueReader, TransportSource};
 use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
@@ -82,6 +82,9 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) page_bytes: usize,
     /// The number [`StreamState::start_new_work`] gave this work.
     pub(crate) work_number: usize,
+    /// What a node that reads for itself reports its errors with: a graph gets those of a work
+    /// it runs from the work.
+    pub(crate) error_reporter: Option<ErrorReporter>,
 }
 
 pub(crate) struct ClipWork<F: ClipFloat> {
@@ -410,15 +413,18 @@ impl<F: ClipFloat> ClipWork<F> {
     }
 
     /// Reads all that a node at `frame` needs, for one that reads for itself: it may block and
-    /// allocate. `install` takes in the pages sent.
+    /// allocate. `install` takes in the pages sent, and a failure is reported.
     pub(crate) fn read_all_needed(&mut self, frame: Frame, mut install: impl FnMut()) {
         self.first_unrendered_frame = frame;
         let mut waited = 0;
         loop {
-            if self.take_step().is_err()
-                || self.parts.stream_state.is_failed()
-                || self.is_processor_gone
-            {
+            if let Err(error) = self.take_step() {
+                if let Some(reporter) = &self.parts.error_reporter {
+                    reporter.report(error);
+                }
+                break;
+            }
+            if self.parts.stream_state.is_failed() || self.is_processor_gone {
                 break;
             }
             install();

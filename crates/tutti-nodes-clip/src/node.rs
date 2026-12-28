@@ -247,6 +247,7 @@ impl<F: ClipFloat> Clip<F> {
         let (at, seen) = gauge(0);
         let needed = Publisher::new(None);
         let notifier = (!offline).then(|| cx.notifier());
+        let error_reporter = offline.then(|| cx.error_reporter());
         let number = controls.stream_state.start_new_work(notifier.clone());
         let page = capacity.page.get();
         let width = controls.channels.channels().count();
@@ -265,6 +266,7 @@ impl<F: ClipFloat> Clip<F> {
             jump_margin_frames: capacity.jump_margin_frames(session.get()),
             page_bytes: page * width * size_of::<F>(),
             work_number: number,
+            error_reporter,
         }));
         let kept = if offline {
             Some(work)

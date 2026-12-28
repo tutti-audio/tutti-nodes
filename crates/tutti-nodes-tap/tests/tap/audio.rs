@@ -557,6 +557,51 @@ fn read_from_drops_what_is_before_the_frame_it_is_asked_for_and_ends_with_the_ta
     assert_eq!(reader.available(), Samples::ZERO);
 }
 
+#[test]
+fn discard_before_drops_up_to_the_frame_and_counts_nothing_lost() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(64));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    reader.discard_before(Frame::new(10));
+    // Two blocks with a jump between them.
+    for (start, frames) in [(100u64, 8usize), (120, 8)] {
+        fill(&mut rig, port, frames, start);
+        run(&mut rig, frames, start);
+    }
+    reader.discard_before(Frame::new(100));
+    assert_eq!(reader.available(), Samples::new(16));
+    // Across the first block and into the second.
+    reader.discard_before(Frame::new(123));
+    assert_eq!(reader.first_frame(), Some(Frame::new(123)));
+    assert_eq!(reader.available(), Samples::new(5));
+    let mut buffer = PlanesBuf::<f32>::zero(ChannelCount::STEREO, Samples::new(8));
+    let Pull::Ready(span) = reader.pull(buffer.as_planes_mut()) else {
+        panic!("five frames are left");
+    };
+    assert_eq!(
+        (span.start, span.frames),
+        (Frame::new(123), Samples::new(5))
+    );
+    assert_eq!((span.gap, span.lost), (Samples::ZERO, Samples::ZERO));
+    assert_eq!(buffer.as_planes().plane(0)[..5], expected(123..128, &[]));
+    assert_eq!(reader.losses(), Samples::ZERO);
+}
+
+/// What is dropped makes room, so a queue that is read in no other way does not fill.
+#[test]
+fn discard_before_makes_room_in_the_queue() {
+    let (mut tap, mut reader) = AudioTap::<f32>::new(STEREO, Samples::new(8));
+    let mut rig = rig(&mut tap);
+    let port = audio_input(&rig);
+    for block in 0..4u64 {
+        fill(&mut rig, port, 8, block * 8);
+        run(&mut rig, 8, block * 8);
+        reader.discard_before(Frame::new(block * 8 + 8));
+    }
+    assert_eq!(reader.available(), Samples::ZERO);
+    assert_eq!(reader.losses(), Samples::ZERO);
+}
+
 /// A latency drop during an overrun: the output frame goes back while the queue is full. The frames
 /// lost twice over are silent once, and what is recorded after them is heard.
 #[test]
