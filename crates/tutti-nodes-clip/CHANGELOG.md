@@ -7,4 +7,4 @@
 - **Breaking:** `ClipControls::config` returns where and how the clip plays, and `ClipControls::sound` what it plays. `set` keeps the sound; `set_sound(sound, config)` gives another one, with its config, in one step. `sound_and_config` reads both at once.
 - **Breaking:** `set_changes` takes and gives back `(ClipSound, ClipConfig)` pairs. `check_changes` says what it would answer, without doing it.
 - **Breaking:** `ClipConfig::apply_changes` is gone: `ClipControls::set_changes` does the same to what a clip has.
-- A clip whose start or time map is very far out, such as 1e15 beats before the song, no longer overflows on the audio thread, which panicked in a debug build.
+- A clip whose start or time map is very far out, such as 1e15 beats before the song, no longer overflows on the audio thread: it panicked there in a debug build, and with a kept pitch in a release build too.

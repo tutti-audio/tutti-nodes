@@ -436,8 +436,9 @@ impl<F: ClipFloat> ClipControls<F> {
     ///
     /// This is the one way another sound comes without a config of its own: what `from` and `to`
     /// share of the config stays as the clip has it. So a trim set through the controls stays on
-    /// the new sound, or, where it does not fit that sound, the change is refused with
-    /// [`ClipError::Layout`].
+    /// a new sound of the same number of frames. A layout is for one length of sound: on a sound
+    /// of another, longer ones that the trim would lie inside included, the change is refused
+    /// with [`ClipError::Layout`].
     ///
     /// # Errors
     ///

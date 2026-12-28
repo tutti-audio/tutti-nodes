@@ -38,7 +38,18 @@ fn sounds() -> [(&'static str, ClipSound); 2] {
     [("loaded", audio().into()), ("streamed", streamed)]
 }
 
-const FAR_OUT: [f64; 8] = [1e9, 1e15, 4e18, 1e19, 1e30, 1e300, f64::MAX / 4.0, f64::MAX];
+const FAR_OUT: [f64; 9] = [
+    1e9,
+    // The beat at 120 BPM and 48 kHz whose frame is the last an `i64` counts.
+    i64::MAX as f64 / 24_000.0,
+    1e15,
+    4e18,
+    1e19,
+    1e30,
+    1e300,
+    f64::MAX / 4.0,
+    f64::MAX,
+];
 
 fn seconds_map(start: f64, source: f64, slope: f64) -> Option<ClipMap> {
     let segment: Segment<Seconds> = Segment {
@@ -142,6 +153,9 @@ fn configs() -> Vec<(String, ClipConfig, bool)> {
                 new(0.0).with_map(map.clone()),
                 false,
             ));
+            // Just after the song's start, so that a later segment is counted from a frame past 0.
+            let late = new(0.01).with_map(map.clone());
+            configs.push((format!("start 0.01, map {name} {far:e}"), late, false));
             let early = new(-far).with_map(map);
             configs.push((format!("start -{far:e}, map {name}"), early, false));
         }
