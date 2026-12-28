@@ -2,17 +2,18 @@
 
 use std::io::{Read, Seek};
 
-use tutti_buffers::{InterleavedMut, SignalSpec};
+use tutti_buffers::{Float, InterleavedMut, SignalSpec};
 use tutti_mp3::{DecodeError, Decoder};
 use tutti_units::{Frame, Samples};
 
 use crate::open::refuse_later_parts;
+use crate::pcm::read_f32_decoder;
 use crate::{ClipSource, OpenError};
 
-/// A [`ClipSource`] of `f32` over an MP3 file.
+/// A [`ClipSource`] of `f32` or `f64` over an MP3 file.
 ///
-/// It reads from any seekable reader, such as a file. The decoder computes in `f32`, so there is no
-/// `f64` source.
+/// It reads from any seekable reader, such as a file. The decoder computes in `f32`: a source of
+/// `f64` gives the same values, widened.
 ///
 /// # Examples
 ///
@@ -45,6 +46,8 @@ use crate::{ClipSource, OpenError};
 pub struct Mp3Source<R> {
     decoder: Decoder<R>,
     frames: Samples,
+    /// What an `f64` read decodes into: empty until the first one.
+    scratch: Box<[f32]>,
 }
 
 /// What the source reads; not where its decoder is in the file.
@@ -78,11 +81,42 @@ impl<R: Read + Seek> Mp3Source<R> {
         Ok(source)
     }
 
+    // The trait's methods that are alike for both floats are here too, so that a call of one
+    // does not have to say which float.
+
+    /// Returns the channels and the sample rate of the audio, as [`ClipSource::spec`] does.
+    #[must_use]
+    pub fn spec(&self) -> SignalSpec {
+        self.decoder.spec()
+    }
+
+    /// Returns the length in frames, as [`ClipSource::frames`] does.
+    #[must_use]
+    pub fn frames(&self) -> Samples {
+        self.frames
+    }
+
+    /// Returns the frame the next read starts at, as [`ClipSource::position`] does.
+    #[must_use]
+    pub fn position(&self) -> Frame {
+        self.decoder.position()
+    }
+
+    /// Moves the next read to `frame`, as [`ClipSource::seek`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the decoder's error if it cannot read the file.
+    pub fn seek(&mut self, frame: Frame) -> Result<(), DecodeError> {
+        self.decoder.seek(frame)
+    }
+
     fn over(decoder: Decoder<R>) -> Result<Self, OpenError<DecodeError>> {
         let frames = decoder.frames().ok_or(OpenError::NoLength)?;
         Ok(Self {
             decoder,
             frames: Samples::saturating_from(frames.get()),
+            scratch: Box::default(),
         })
     }
 
@@ -109,26 +143,34 @@ impl<R: Read + Seek> Mp3Source<R> {
     }
 }
 
-impl<R: Read + Seek> ClipSource<f32> for Mp3Source<R> {
+impl<F: Float, R: Read + Seek> ClipSource<F> for Mp3Source<R> {
     type Error = DecodeError;
 
     fn spec(&self) -> SignalSpec {
-        self.decoder.spec()
+        Self::spec(self)
     }
 
     fn frames(&self) -> Samples {
-        self.frames
+        Self::frames(self)
     }
 
     fn position(&self) -> Frame {
-        self.decoder.position()
+        Self::position(self)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), DecodeError> {
-        self.decoder.seek(frame)
+        Self::seek(self, frame)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DecodeError> {
-        self.decoder.decode(out)
+    fn read(&mut self, out: InterleavedMut<'_, F>) -> Result<Samples, DecodeError> {
+        let channels = self.decoder.spec().channels.channels().count();
+        read_f32_decoder(
+            &mut self.decoder,
+            &mut self.scratch,
+            channels,
+            out,
+            Decoder::position,
+            Decoder::decode,
+        )
     }
 }
