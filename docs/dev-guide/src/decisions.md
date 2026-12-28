@@ -407,6 +407,12 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ### The clip player
 
+- A clip is one config: content that is shared, a start, a content start and a length. Trimming and splitting make
+  configs over one content.
+- An end that is foreseen goes one frame early, and an entry that nobody could foresee one frame late, so that of two
+  clips on one port the ending comes first in any order of the nodes.
+- A System Exclusive message is put whole on the beat of its first packet, as a player cannot finish a message once
+  its content is replaced.
 - A clip is a `tutti-midi-file` timeline, checked and in order, published as a `ClipTimeline`. `deny.toml` allows
   BSD-3-Clause for `encoding_rs`, which comes with `tutti-midi-file`.
 - The chase is the paced walk of the receiver that reads the clip (a General MIDI 2 MPE one, in the modes of the

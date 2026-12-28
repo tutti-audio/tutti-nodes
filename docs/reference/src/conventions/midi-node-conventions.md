@@ -283,7 +283,7 @@ at velocity 0 is a Note Off of velocity 64.
 
 <a id="m74"></a>**M74.** A node that sends notes shall end them on a wire that is taken away, so no note is left
 sounding. These are `Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`, `NoteRepeat`, `MidiDelay`,
-`ClipPlayer`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of `tutti-nodes-inlet`.
+`MidiClip`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of `tutti-nodes-inlet`.
 
 **The final call.** Such a node shall ask the graph for a final call with room for the most it can have to send:
 a Note Off for each note its senders (`tutti_ump::sender`, which keep the notes sent) keep, and the pedals of
@@ -309,7 +309,7 @@ counts. No node here processes an event port in place, so every wire out of one 
 *Test* (`tutti-nodes-midi`): `a_transpose_releases_the_notes_it_shifted`; `a_filter_releases_the_notes_it_kept`;
 `a_channel_map_releases_the_notes_where_it_sent_them`; `an_arpeggiator_releases_its_step_and_what_it_passed_on`;
 `a_note_repeat_releases_the_step_of_every_key`; `a_midi_delay_releases_the_notes_passed_through_and_their_echoes`;
-`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; `a_velocity_curve_releases_the_notes_it_passed_on`;
+`a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; `a_velocity_curve_releases_the_notes_it_passed_on`;
 `a_translation_to_midi1_releases_in_midi1_what_came_in_midi2`; `a_translation_to_midi2_releases_in_midi2_what_came_in_midi1`;
 `a_removed_wire_into_a_velocity_curve_is_released_by_its_source`; `a_note_past_the_capacity_of_a_velocity_curve_is_not_sent_and_is_counted`;
 (`tutti-nodes-inlet`): `an_event_inlet_releases_the_notes_it_played`; `a_note_past_the_note_capacity_is_not_played_and_counts_as_refused`;
@@ -352,7 +352,7 @@ the pedals kept, the notes of earlier Note Offs too. The final call's room shall
 `only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted`; `reset_all_controllers_and_system_reset_leave_the_pedals_up`;
 `a_ledger_lifts_the_pedals_it_passed_on`; `releases_lift_a_pedal_only_a_chase_pressed`; (`tutti-nodes-midi`): `a_note_keeping_node_lifts_the_pedals_it_passed_on`;
 `a_velocity_curve_lifts_the_pedals_it_passed_on`; `a_channel_map_lifts_the_pedals_on_the_channels_it_sent_them`;
-`a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-inlet`):
+`a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-inlet`):
 `an_event_inlet_lifts_the_pedals_it_played`.
 
 ## 2.6 Instruments
@@ -979,23 +979,45 @@ the node are idle only while the transport is stopped and nothing is to be sent.
 `an_mtc_out_sleeps_while_stopped_and_a_published_play_wakes_it`;
 `a_published_transport_starts_and_stops_the_time_code_in_a_graph`; `an_mtc_out_cuts_allocates_and_keeps_its_rate`.
 
-## 2.9 ClipPlayer
+## 2.9 MidiClip
 
-A clip is a piece of recorded MIDI. `ClipPlayer` is `tutti-midi-effects`' `ClipPlayer` over a published
-`ClipTimeline`, with a node in `tutti-nodes-midi`. It has no event input. Jumping into the middle of a clip needs
-a *chase*: sending the receiver the settings it would have had by then.
+A clip is a piece of recorded MIDI at a place in the song. `MidiClip` is the node of `tutti-nodes-midi` over
+`tutti-midi-effects`' `ClipPlayer`; what it plays is one `MidiClipConfig`: a `ClipTimeline` (the content), the
+song beat the clip starts on, the content beat heard there and a length. It has no event input. Jumping into the
+middle of a clip needs a *chase*: sending the receiver the settings it would have had by then.
 
-<a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its beat,
-those of one beat in the order the timeline had them, and again on each lap of a loop. A clip shall be made from a
-`tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite,
+<a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its song
+beat, those of one beat in the order the timeline had them, and again on each lap of a loop. The packets of a System
+Exclusive message shall go on the beat of its first, so that none is sent in part at an edge of the clip. A clip's
+content shall be made from a `tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite,
 and more than `ClipTimeline::CAPACITY` events.
 
 *Test* (`tutti-midi-effects`): `events_go_out_on_the_frames_of_their_beats_under_a_tempo_change`;
 `an_event_on_the_loop_start_plays_on_the_frame_of_each_wrap`; `a_clip_is_in_the_order_of_its_beats_and_refuses_what_is_no_beat`;
-`a_clip_file_and_a_standard_midi_file_give_the_same_clip`.
+`a_clip_file_and_a_standard_midi_file_give_the_same_clip`; `a_system_exclusive_across_the_end_of_a_clip_goes_out_whole`;
+`a_system_exclusive_begun_before_the_content_start_is_not_continued`.
 
-<a id="m55"></a>**M55.** A seek, a loop wrap or another clip shall end every sounding note on its frame, and a stop
-shall end all notes. A Note Off of a note ended so shall not be sent again.
+<a id="m54a"></a>**M54a.** A player shall send from a clip only between its start and its end. It shall end the
+clip's notes and lift its pedals one frame before an end it knows of (the end of the clip, or a loop that wraps out
+of it). It shall come into a clip on the frame of its start where it knows of the entry ahead (the song reaches the
+start, or a loop wraps into the clip), and one frame after a play, a seek or an edit that puts the position inside.
+So of two clips on one port, the ending of one comes before the notes of the other in any merge order. What the
+content has before its start shall be chased, and no note of it struck. A config that cannot be played shall be
+refused, and a player given one shall send nothing of it.
+
+*Test* (`tutti-midi-effects`): `a_clip_plays_its_content_from_the_beat_it_starts_on`;
+`a_trimmed_clip_chases_what_is_before_its_content_start_and_strikes_no_note_again`;
+`a_clip_ends_its_notes_and_lifts_its_pedals_one_frame_before_its_end`;
+`a_loop_that_wraps_out_of_a_clip_ends_its_notes_one_frame_before`;
+`a_loop_that_wraps_into_a_clip_comes_in_on_the_frame_of_the_wrap`;
+`a_seek_into_a_clip_comes_in_one_frame_later_and_a_seek_out_chases_nothing`; `a_clip_entered_again_sends_all_that_it_states`;
+`an_edge_moved_past_the_position_leaves_or_comes_into_the_clip`; `edges_moved_around_the_position_leave_a_note_sounding`;
+`a_frame_a_rounding_short_of_a_beat_is_on_it`; `a_clip_that_cannot_be_played_is_refused_and_plays_nothing`;
+(`tutti-nodes-midi`): `a_clip_that_ends_where_another_starts_leaves_its_note_of_the_same_key`;
+`a_seek_from_one_clip_into_another_leaves_the_note_of_the_one_it_comes_into`.
+
+<a id="m55"></a>**M55.** A seek, a loop wrap or another content or place of the clip shall end every sounding note
+on its frame, and a stop shall end all notes. A Note Off of a note ended so shall not be sent again.
 
 *Test*: `a_seek_ends_every_sounding_note_and_goes_on_from_the_new_position`;
 `a_loop_wrap_ends_the_note_it_cuts_and_plays_the_loop_again`; `a_stop_ends_all_notes_and_returns_the_controllers`;
@@ -1029,9 +1051,19 @@ have selected; an event that may depend on another tuning program shall wait for
 *Test*: `a_stop_ends_all_notes_and_returns_the_controllers`; `a_return_refused_on_a_stop_is_sent_again`.
 
 <a id="m58"></a>**M58.** The node shall declare a fixed number of events for each largest block, count what is past
-it and send a refused Note Off later. It shall read the transport at its output frame, swap a published clip
+it and send a refused Note Off later. It shall read the transport at its output frame, swap a published config
 whole, report idle only while the transport is stopped and nothing is to be returned, and wake on a publish.
 
-*Test* (`tutti-nodes-midi`): `a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later`;
-`a_clip_player_reads_the_transport_at_its_output_frame`; `a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes`;
-`a_clip_player_sleeps_while_stopped_and_a_published_play_wakes_it`; `a_clip_player_cuts_allocates_and_keeps_its_rate`.
+*Test* (`tutti-nodes-midi`): `a_midi_clip_counts_what_is_past_its_rate_and_sends_the_note_offs_later`;
+`a_midi_clip_reads_the_transport_at_its_output_frame`; `a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes`;
+`a_midi_clip_sleeps_while_stopped_and_a_published_play_wakes_it`; `a_midi_clip_cuts_allocates_and_keeps_its_rate`.
+
+<a id="m58a"></a>**M58a.** A `MidiClip` shall be changed by one config. A config that cannot be played shall be given
+back and change nothing; a change of the fields that differ shall leave the others as they are; the controls shall
+tell from which frame a config plays. Content made for other modes than the node's shall be made once, and again
+only for another content. A fork shall play the config of its node under its own transport.
+
+*Test* (`tutti-nodes-midi`): `a_refused_config_is_given_back_and_changes_nothing`;
+`a_change_of_the_length_from_elsewhere_keeps_the_place_set_through_the_controls`;
+`a_config_that_only_moves_the_edges_leaves_the_note_and_a_move_ends_it`; `a_clip_is_pending_until_a_block`;
+`content_is_made_for_the_nodes_modes_once`; `a_fork_plays_the_clip_at_its_place_under_its_own_transport`.

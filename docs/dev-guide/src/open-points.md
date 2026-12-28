@@ -23,9 +23,9 @@ None stops a node from working. Each is a change to the crate named. Take an ent
   snapshot, and no node (a streamed clip's feeder included) gets ready for it before.
 - **A synced delay under a tempo map that changes along the song is never skipped while the transport plays.**
   The time moves with no publication, so nothing would wake it.
-- **A `ClipPlayer`'s chase is what a General MIDI 2 receiver keeps.** A controller, registered or assignable
+- **A `MidiClip`'s chase is what a General MIDI 2 receiver keeps.** A controller, registered or assignable
   parameter or message that an instrument keeps and that receiver does not is not chased.
-- **A long chase is late.** A call of a `ClipPlayer` reads `ClipPlayer::CHASE_STEPS` (4 096) steps for a chase
+- **A long chase is late.** A call of a `ClipPlayer` of `tutti-midi-effects` reads `ClipPlayer::CHASE_STEPS` (4 096) steps for a chase
   and writes about as many packets. So a status of more than some 2 000 messages (a clip that stores many tuning
   programs has one) sends its chase, and the notes from the new position, some calls after the jump, and the
   tuning programs that nothing has selected some calls after those. The settings of a chase that are no tuning
