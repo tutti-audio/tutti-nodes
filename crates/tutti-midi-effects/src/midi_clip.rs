@@ -105,6 +105,51 @@ impl MidiClipConfig {
         self
     }
 
+    /// Takes from `to` each field in which it differs from `from`, and leaves the others as they
+    /// are.
+    ///
+    /// It is for a program that describes its clips and changes them through their controls too:
+    /// applying what the description changed keeps what was set beside it. A content differs
+    /// also when it is made for other [modes](ClipTimeline::modes).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi_effects::{ClipTimeline, MidiClipConfig};
+    /// use tutti_units::{Beat, BeatDuration};
+    ///
+    /// let described = MidiClipConfig::new(ClipTimeline::default(), Beat::ZERO);
+    /// let longer = described.clone().with_length(BeatDuration::new(8.0));
+    ///
+    /// // The clip was moved through its controls.
+    /// let mut config = described.clone();
+    /// config.start = Beat::new(4.0);
+    /// config.apply_changes(&described, &longer);
+    /// assert_eq!(config.start, Beat::new(4.0));
+    /// assert_eq!(config.length, longer.length);
+    /// ```
+    pub fn apply_changes(&mut self, from: &Self, to: &Self) {
+        // Every field by name, so that a new one does not compile until it is applied here.
+        let Self {
+            content,
+            start,
+            content_start,
+            length,
+        } = to;
+        if *content != from.content {
+            self.content = content.clone();
+        }
+        if *start != from.start {
+            self.start = *start;
+        }
+        if *content_start != from.content_start {
+            self.content_start = *content_start;
+        }
+        if *length != from.length {
+            self.length = *length;
+        }
+    }
+
     /// Returns whether a clip can be played as this one says.
     ///
     /// A [`ClipPlayer`](crate::ClipPlayer) given one that cannot plays nothing of it.

@@ -65,7 +65,7 @@
 //! - [`Arpeggiator`]: break up a chord, one note after another.
 //! - [`NoteRepeat`]: strike the keys that are down, again and again.
 //! - [`MidiDelay`]: echo notes.
-//! - [`ClipPlayer`]: play a clip from a song.
+//! - [`MidiClip`]: play a clip at its place in a song.
 //!
 //! To talk to other devices:
 //!
@@ -78,7 +78,7 @@
 //! A node's `new` returns the node and its controls (or its counts). Store a value in a control
 //! from any thread. A setting that is not a number is a [`Setting`]: setting it allocates, so do
 //! it off the audio thread. Every node reads its settings at the start of each call. No node has a
-//! control input.
+//! control input. A [`MidiClip`] takes one config for all it plays: [`MidiClipControls::set`].
 //!
 //! Every node but [`ToMidi1`] and [`ToMidi2`] keeps each packet in its version of MIDI.
 //!
@@ -97,7 +97,7 @@
 //! # Following a transport
 //!
 //! A *transport* is the play, stop and position of a song, from the crate `tutti-timeline`. The
-//! synced forms of [`Arpeggiator`], [`NoteRepeat`] and [`MidiDelay`], and [`ClipPlayer`],
+//! synced forms of [`Arpeggiator`], [`NoteRepeat`] and [`MidiDelay`], and [`MidiClip`],
 //! [`ClockOut`] and [`MtcOut`], read one that you change through a [`TransportPublisher`].
 //!
 //! The transport must count frames at the graph's sample rate. `prepare` refuses another one with
@@ -128,11 +128,11 @@ compile_error!(
 
 mod arpeggiator;
 mod channel_map;
-mod clip_player;
 mod clock;
 mod clock_out;
 mod events;
 mod filter;
+mod midi_clip;
 mod midi_delay;
 mod mtc_out;
 mod note_repeat;
@@ -151,15 +151,15 @@ pub const NOTES: usize = 128;
 /// The keys an [`Arpeggiator`] or a [`NoteRepeat`] keeps, unless made with another number.
 pub const KEY_CAPACITY: usize = 32;
 
-/// The events a [`ClipPlayer`] has room for in each largest block, unless made with another number.
+/// The events a [`MidiClip`] has room for in each largest block, unless made with another number.
 pub const CLIP_EVENTS: u32 = 1024;
 
 pub use arpeggiator::{Arpeggiator, ArpeggiatorControls, ArpeggiatorReadings};
 pub use channel_map::{ChannelMap, ChannelMapControls};
-pub use clip_player::{ClipPlayer, ClipPlayerControls, ClipPlayerReadings};
 pub use clock::{IntervalControl, StepControl};
 pub use clock_out::{ClockOut, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
+pub use midi_clip::{MidiClip, MidiClipControls, MidiClipLosses};
 pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls, MidiDelayReadings};
 pub use mtc_out::{MtcOut, MtcOutReadings};
 pub use note_repeat::{NoteRepeat, NoteRepeatControls, NoteRepeatReadings};
@@ -176,19 +176,21 @@ pub use tutti_buffers;
 pub use tutti_graph_node;
 /// The settings of the MIDI effects these nodes play, re-exported.
 pub use tutti_midi_effects;
-/// The General MIDI receiver a [`ClipPlayer`] reads its clip with, for the modes it is given.
+/// The General MIDI receiver a [`MidiClip`] reads its clip with, for the modes it is given.
 pub use tutti_midi_effects::tutti_general_midi;
-/// Clips and MIDI files, for a [`ClipPlayer`].
+/// Clips and MIDI files, for a [`MidiClip`].
 pub use tutti_midi_effects::tutti_midi_file;
 /// The standard messages, with the time code an [`MtcOut`] starts from.
 pub use tutti_midi_effects::tutti_universal_sysex;
 /// The settings of the nodes.
 pub use tutti_midi_effects::{
     ArpSettings, Capacity, ClipTimeline, ClipTimelineError, Count, Exponent, Kind, MAX_OCTAVES,
-    MAX_REPEATS, MIN_STEP, Pass, Pattern, Routes, Set, VelocityLaw,
+    MAX_REPEATS, MIN_STEP, MidiClipConfig, MidiClipError, Pass, Pattern, Routes, Set, VelocityLaw,
 };
 /// The control inputs of a node and the transport it follows, re-exported.
 pub use tutti_nodes_control;
+/// Why a config was not taken, which gives it back.
+pub use tutti_nodes_control::SetError;
 /// A value your program sets and a node takes, as in the controls of a node.
 pub use tutti_nodes_control::Setting;
 /// Plays, stops and moves through the song the synced nodes follow.

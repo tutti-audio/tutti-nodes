@@ -79,9 +79,13 @@ impl fmt::Debug for ClipTimeline {
     }
 }
 
+/// Two timelines are equal when they have the same packets and are made for the same
+/// [modes](Self::modes).
 impl PartialEq for ClipTimeline {
     fn eq(&self, other: &Self) -> bool {
-        self.packets == other.packets
+        // A clone shares its packets, and needs none of them read.
+        self.modes() == other.modes()
+            && (Arc::ptr_eq(&self.packets, &other.packets) || self.packets == other.packets)
     }
 }
 

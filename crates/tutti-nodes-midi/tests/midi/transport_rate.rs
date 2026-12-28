@@ -8,12 +8,12 @@ use tutti_nodes_contract::{
 };
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
-use tutti_nodes_midi::{Arpeggiator, ClipPlayer, ClockOut, MidiDelay, MtcOut, NoteRepeat};
+use tutti_nodes_midi::{Arpeggiator, ClockOut, MidiClip, MidiDelay, MtcOut, NoteRepeat};
 use tutti_rt_metrics::SharedCounter;
 use tutti_ump::Ump;
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate};
 
-use crate::clip_player::at_beats;
+use crate::midi_clip::{at_beats, placed};
 use crate::support::{off, on};
 
 const FRAMES: u64 = 90_000;
@@ -21,24 +21,29 @@ const FRAMES: u64 = 90_000;
 const OTHER: u64 = 30_000;
 const AGAIN: u64 = 60_000;
 
-type Made = (Box<dyn Node<f64>>, SharedCounter<Losses>);
+type Made = (Box<dyn Node<f64>>, Box<dyn Fn() -> Losses>);
+
+/// Reads a node's count of the transports it did not follow.
+fn reads(counter: SharedCounter<Losses>) -> Box<dyn Fn() -> Losses> {
+    Box::new(move || counter.get())
+}
 
 fn arpeggiator(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = Arpeggiator::synced(transport, BeatDuration::new(0.25), 7);
-    (Box::new(node), controls.readings.transport_losses)
+    (Box::new(node), reads(controls.readings.transport_losses))
 }
 
 fn note_repeat(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = NoteRepeat::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.readings.transport_losses)
+    (Box::new(node), reads(controls.readings.transport_losses))
 }
 
 fn midi_delay(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = MidiDelay::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), controls.readings.transport_losses)
+    (Box::new(node), reads(controls.readings.transport_losses))
 }
 
-fn clip_player(transport: &Publisher<Transport>) -> Made {
+fn midi_clip(transport: &Publisher<Transport>) -> Made {
     // A note that sounds across `OTHER`, at 24 000 frames a beat, and one after `AGAIN`.
     // The other notes are where the song of the queued changes goes.
     let clip = at_beats([
@@ -53,19 +58,20 @@ fn clip_player(transport: &Publisher<Transport>) -> Made {
         (5.3, on(76, 100)),
         (5.4, off(76)),
     ]);
-    let (node, controls) = ClipPlayer::new(transport, clip);
-    (Box::new(node), controls.readings.transport_losses)
+    let (node, controls) = MidiClip::new(transport, placed(clip)).expect("a clip");
+    let losses = Box::new(move || controls.losses().transport);
+    (Box::new(node), losses)
 }
 
 fn clock_out(transport: &Publisher<Transport>) -> Made {
     let (node, readings) = ClockOut::new(transport);
-    (Box::new(node), readings.transport_losses)
+    (Box::new(node), reads(readings.transport_losses))
 }
 
 fn mtc_out(transport: &Publisher<Transport>) -> Made {
     let origin = TimeCode::from_frame_count(0, Rate::Fps25);
     let (node, readings) = MtcOut::new(transport, origin);
-    (Box::new(node), readings.transport_losses)
+    (Box::new(node), reads(readings.transport_losses))
 }
 
 /// Makes a node that reads `transport`.
@@ -75,7 +81,7 @@ const NODES: [(&str, Make); 6] = [
     ("arpeggiator", arpeggiator),
     ("note repeat", note_repeat),
     ("midi delay", midi_delay),
-    ("clip player", clip_player),
+    ("midi clip", midi_clip),
     ("clock out", clock_out),
     ("mtc out", mtc_out),
 ];
@@ -112,7 +118,7 @@ fn a_later_one_is_counted_and_gives_what_a_stop_gives() {
                     transport.publish(good.clone());
                 }
             });
-            (heard, count.get())
+            (heard, count())
         };
         let (want, none) = render(false);
         let (got, one) = render(true);

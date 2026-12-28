@@ -2,6 +2,8 @@
 //! of its edges. A beat is 24 000 frames at 120 BPM and 48 kHz.
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_midi_effects::tutti_general_midi::receiver::{InitializedMode, Modes};
+use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
 use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
 use tutti_midi_effects::{ClipPlayer, MidiClipConfig, MidiClipError};
 use tutti_midi1::{U7, channel_voice};
@@ -430,4 +432,51 @@ fn a_frame_a_rounding_short_of_a_beat_is_on_it() {
     assert!(out.iter().all(|sent| sent.0 < edge), "{out:?}");
     let second = placed(&[(0.0, on(62))], 117.0);
     assert_eq!(across(&second), [(edge, on(62))]);
+}
+
+/// The modes of a device that is told its pedals and modes are its own.
+fn plain() -> Modes {
+    Modes::Own(InitializedMode::PLAIN, PedalsAndModes::Keep)
+}
+
+#[test]
+fn timelines_of_the_same_packets_made_for_other_modes_are_not_equal() {
+    let content = clip(&[(0.0, on(60))]);
+    let clone = content.clone();
+    assert_eq!(content, clone);
+    // Built apart, so compared packet by packet.
+    assert_eq!(content, clip(&[(0.0, on(60))]));
+    assert_ne!(content, clip(&[(0.0, on(61))]));
+    assert_ne!(content.modes(), plain());
+    assert_ne!(content, clone.with_modes(plain()));
+}
+
+#[test]
+fn only_the_fields_that_changed_are_taken_over() {
+    let content = clip(&[(0.0, on(60))]);
+    let from = MidiClipConfig::new(content.clone(), Beat::ZERO);
+    let mut mine = from.clone().with_length(BeatDuration::new(2.0));
+    mine.start = Beat::new(4.0);
+    mine.content_start = Beat::new(1.0);
+
+    let mut kept = mine.clone();
+    kept.apply_changes(&from, &from.clone());
+    assert_eq!(kept, mine);
+
+    let mut to = from.clone();
+    to.content = content.with_modes(plain());
+    let mut taken = mine.clone();
+    taken.apply_changes(&from, &to);
+    assert_eq!(taken.content, to.content);
+    assert_eq!(
+        (taken.start, taken.content_start, taken.length),
+        (mine.start, mine.content_start, mine.length)
+    );
+
+    let mut to = from.clone().with_content_start(Beat::new(3.0));
+    to.start = Beat::new(8.0);
+    to.length = Some(BeatDuration::new(5.0));
+    let mut taken = mine.clone();
+    taken.apply_changes(&from, &to);
+    assert_eq!(taken, to);
 }

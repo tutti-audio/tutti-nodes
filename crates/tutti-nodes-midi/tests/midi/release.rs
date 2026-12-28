@@ -12,13 +12,14 @@ use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
-    Arpeggiator, ChannelMap, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, MtcOut,
+    Arpeggiator, ChannelMap, ClipTimeline, ClockOut, MidiClip, MidiDelay, MidiFilter, MtcOut,
     NoteRepeat, Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_tap::{EventTap, Pull};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, Bpm, Frame, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
 
+use crate::midi_clip::placed;
 use crate::support::{cc, channel, off, on, on2, one, seven};
 use tutti_ump::midi1::channel_voice;
 use tutti_ump::midi1::control_change::ControllerNumber;
@@ -178,7 +179,7 @@ fn playing() -> Publisher<Transport> {
 }
 
 #[test]
-fn a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
+fn a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
     let got = releases_what_it_sounds(
         || {
             let mut timeline = Timeline::default();
@@ -188,7 +189,7 @@ fn a_clip_player_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
                 .map(|packet| (Beat::ZERO, packet))
                 .collect();
             let clip = ClipTimeline::try_from(&timeline).unwrap();
-            Box::new(ClipPlayer::new(playing(), clip).0)
+            Box::new(MidiClip::new(playing(), placed(clip)).expect("a clip").0)
         },
         &[],
         2,

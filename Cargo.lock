@@ -2882,6 +2882,7 @@ dependencies = [
  "tutti-nodes-inlet",
  "tutti-nodes-tap",
  "tutti-param",
+ "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
  "tutti-tempo",

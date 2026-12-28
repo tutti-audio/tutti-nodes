@@ -1,12 +1,15 @@
 //! The setting of each node: pending until a block has used it.
 
 use assert_no_alloc::assert_no_alloc;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, testing::NodeRig};
-use tutti_nodes_midi::{
-    Arpeggiator, ChannelMap, ClipPlayer, MidiFilter, Pass, Pattern, Routes, Setting, VelocityCurve,
-    VelocityLaw,
+use tutti_graph_node::{
+    Alignment, Arrival, Node, OutputFrame, RenderConfig, Running, testing::NodeRig,
 };
-use tutti_units::{Frame, Hz, Samples};
+use tutti_nodes_midi::tutti_rt_seqlock::Generation;
+use tutti_nodes_midi::{
+    Arpeggiator, ChannelMap, MidiClip, MidiClipConfig, MidiFilter, Pass, Pattern, Routes, Setting,
+    VelocityCurve, VelocityLaw,
+};
+use tutti_units::{Beat, Frame, Hz, Samples};
 
 use crate::time::session;
 
@@ -14,33 +17,35 @@ use crate::time::session;
 /// that follows and not before. Neither the blocks nor their taking of a value allocates.
 #[track_caller]
 fn pending_until_a_block<T: Clone + Send + Sync + 'static>(
-    mut node: impl Node<f32>,
+    node: impl Node<f32>,
     setting: &Setting<T>,
     value: T,
 ) {
-    let before = setting.set(value.clone());
+    applied_by_the_next_block(node, || setting.set(value.clone()), || setting.running());
+}
+
+/// [`pending_until_a_block`] for a setting that `set` changes and `running` tells of.
+#[track_caller]
+fn applied_by_the_next_block(
+    mut node: impl Node<f32>,
+    set: impl Fn() -> Generation,
+    running: impl Fn() -> Running,
+) {
+    let before = set();
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).unwrap();
-    assert!(!setting.running().generation.has_reached(before), "prepare");
+    assert!(!running().generation.has_reached(before), "prepare");
     let mut block = |number: u64| {
         let frames = Samples::new(64);
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
         assert_no_alloc(|| rig.run(frames, at)).unwrap();
     };
     block(0);
-    assert!(
-        setting.running().generation.has_reached(before),
-        "the first block"
-    );
-    let after = setting.set(value);
-    assert!(
-        !setting.running().generation.has_reached(after),
-        "no block yet"
-    );
+    assert!(running().generation.has_reached(before), "the first block");
+    let after = set();
+    assert!(!running().generation.has_reached(after), "no block yet");
     block(1);
-    assert!(
-        setting.running().generation.has_reached(after),
-        "the next block"
-    );
+    assert!(running().generation.has_reached(after), "the next block");
+    assert_eq!(running().since, Frame::new(64), "the block's first frame");
 }
 
 #[test]
@@ -69,6 +74,11 @@ fn a_pattern_is_pending_until_a_block() {
 
 #[test]
 fn a_clip_is_pending_until_a_block() {
-    let (node, controls) = ClipPlayer::new(session(), Default::default());
-    pending_until_a_block(node, &controls.clip, Default::default());
+    let config = MidiClipConfig::new(Default::default(), Beat::ZERO);
+    let (node, controls) = MidiClip::new(session(), config).unwrap();
+    applied_by_the_next_block(
+        node,
+        || controls.set(controls.config()).unwrap(),
+        || controls.running(),
+    );
 }

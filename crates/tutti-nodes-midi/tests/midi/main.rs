@@ -5,10 +5,10 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
-mod clip_player;
 mod clock_out;
 mod contract;
 mod graph;
+mod midi_clip;
 mod mtc_out;
 mod rate;
 mod release;

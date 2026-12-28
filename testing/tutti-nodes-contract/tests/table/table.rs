@@ -67,8 +67,9 @@ use tutti_nodes_metronome::Metronome;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{
-    Arpeggiator, ClipPlayer, ClipTimeline, ClockOut, MidiDelay, MidiFilter, MtcOut, NoteRepeat,
-    Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
+    Arpeggiator, ClipTimeline, ClockOut, MidiClip, MidiClipConfig, MidiDelay, MidiFilter, MtcOut,
+    NoteRepeat, Pass, Routes, ToMidi1, ToMidi2, Translation, TransportSource, Transpose,
+    VelocityCurve, VelocityLaw,
 };
 use tutti_nodes_modulation::{
     Automation, Breakpoint, BreakpointCurve, Envelope, EnvelopeFollower, Law, Lfo,
@@ -1228,6 +1229,12 @@ fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
     Arc::new(bank.expect("a sound bank"))
 }
 
+/// `content` from the start of the song, under `transport`.
+fn midi_clip(transport: impl Into<TransportSource>, content: ClipTimeline) -> MidiClip {
+    let config = MidiClipConfig::new(content, Beat::ZERO);
+    MidiClip::new(transport, config).expect("a clip").0
+}
+
 /// A note in the first hundredth of a beat, 222 frames.
 fn clip() -> ClipTimeline {
     let note = |note| midi2_ump(first_address(), note);
@@ -1352,12 +1359,12 @@ fn midi_effects() {
         release: Release::Notes(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0), keys),
     }
     row! {
-        node: ClipPlayer,
-        spec: no_impulse("clip player", 0, 0, "a generator of events"),
-        make: ClipPlayer::new(Publisher::new(Song::Lines.transport()), clip()).0,
+        node: MidiClip,
+        spec: no_impulse("midi clip", 0, 0, "a generator of events"),
+        make: midi_clip(Publisher::new(Song::Lines.transport()), clip()),
         release: Release::Notes(|| {
             let transport = Publisher::new(Song::Lines.transport());
-            Box::new(ClipPlayer::new(&transport, long_notes()).0)
+            Box::new(midi_clip(&transport, long_notes()))
         }, Vec::new),
     }
     row! {

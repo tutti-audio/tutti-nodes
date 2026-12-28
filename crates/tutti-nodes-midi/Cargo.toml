@@ -37,6 +37,8 @@ tutti-param.workspace = true
 tutti-buffers.workspace = true
 # `Timed`, an event at a frame of a block.
 tutti-events.workspace = true
+# The lock of the control side of `MidiClip`, which no audio thread takes.
+tutti-rt-lock.workspace = true
 # `SharedCounter`, the counts a node's handle reads.
 tutti-rt-metrics.workspace = true
 # `Generation`, which a `Setting` answers when a value is set; re-exported.
