@@ -104,8 +104,8 @@ fn main() {
                 })
             }
             .expect("a source");
-            let config = ClipConfig::new(sound, Beat::ZERO);
-            let (clip, controls) = Clip::new(&transport, config).expect("a clip");
+            let config = ClipConfig::new(Beat::ZERO);
+            let (clip, controls) = Clip::new(&transport, sound, config).expect("a clip");
             let key = NodeKey::new(n);
             let declaration = graph
                 .add(key, clip)

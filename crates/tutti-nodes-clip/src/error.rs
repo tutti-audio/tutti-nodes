@@ -5,8 +5,9 @@ use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
 use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
 use tutti_units::{BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
 
-/// Why a clip was refused, by [`Clip::new`](crate::Clip::new),
-/// [`ClipControls::set`](crate::ClipControls::set) or `prepare`. A refused config changes
+/// Why a clip was refused, by [`Clip::new`](crate::Clip::new), by
+/// [`ClipControls::set`](crate::ClipControls::set), [`set_sound`](crate::ClipControls::set_sound)
+/// or [`set_changes`](crate::ClipControls::set_changes), or by `prepare`. What is refused changes
 /// nothing.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
@@ -154,8 +155,9 @@ pub enum ClipError {
         built: SampleRate,
     },
     /// The node cannot play this at all, and a new one can: see
-    /// [`set`](crate::ClipControls::set).
-    #[error("the config needs a new clip")]
+    /// [`set`](crate::ClipControls::set), [`set_sound`](crate::ClipControls::set_sound) and
+    /// [`set_changes`](crate::ClipControls::set_changes).
+    #[error("this needs a new clip")]
     NeedsNewNode,
     /// `prepare` was called while the processor of an earlier `prepare` is alive.
     #[error("a clip has one processor at a time, and one is still alive")]

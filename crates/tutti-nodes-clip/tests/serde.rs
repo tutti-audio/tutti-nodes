@@ -3,17 +3,152 @@
 
 #![cfg(feature = "serde")]
 
+use std::sync::Arc;
+
+use tutti_nodes_clip::tutti_buffers::AudioBuf;
 use tutti_nodes_clip::tutti_dsp_interpolation::Law;
-use tutti_nodes_clip::tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_nodes_clip::{ClipFade, ClipInterpolation, ClipMap, ClipPitch, StreamCapacity};
-use tutti_timeline::TimeMap;
-use tutti_units::{Beat, BeatDuration, Samples, Seconds};
+use tutti_nodes_clip::tutti_dsp_sample::{Loop, LoopMode, ReadRate, SampleLayout};
+use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::{
+    Clip, ClipConfig, ClipError, ClipFade, ClipInterpolation, ClipMap, ClipPitch, ClipSound,
+    StreamCapacity, TransportPublisher,
+};
+use tutti_timeline::tutti_tempo::TempoMap;
+use tutti_timeline::{TimeMap, Transport};
+use tutti_units::{Beat, BeatDuration, Bpm, Gain, SampleRate, Samples, Seconds};
 
 fn layout() -> SampleLayout {
     SampleLayout::new(Samples::new(8)).unwrap()
 }
 
-/// The parts of a clip's config that a project saves, beside what it says of its own sound.
+fn seconds_map(slope: f64) -> TimeMap<Seconds> {
+    TimeMap::<Seconds>::from_markers(
+        [(Seconds::new(0.0), Seconds::new(0.5))],
+        slope.try_into().unwrap(),
+    )
+    .unwrap()
+}
+
+/// A config with no field left as [`ClipConfig::new`] makes it.
+fn every_field() -> ClipConfig {
+    let looped = layout()
+        .with_loop(LoopMode::Continuous(
+            Loop::new(Samples::new(2)..Samples::new(6)).unwrap(),
+        ))
+        .unwrap();
+    ClipConfig::new(Beat::new(4.0))
+        .with_length(BeatDuration::new(2.0))
+        .with_layout(looped)
+        .with_gain(Gain::new(0.5))
+        .with_fade_in(ClipFade::new(Seconds::new(0.25), Law::Linear))
+        .with_fade_out(ClipFade::new(Seconds::new(0.5), Law::Hold))
+        .with_map(seconds_map(2.0))
+        .with_pitch(ClipPitch::FollowsSpeed(ClipInterpolation::Sinc))
+        .with_cues([Beat::new(5.0), Beat::new(8.0)])
+}
+
+fn saved_and_read(config: &ClipConfig) -> ClipConfig {
+    let json = serde_json::to_string(config).unwrap();
+    serde_json::from_str(&json).unwrap_or_else(|error| panic!("{error}: {json}"))
+}
+
+#[test]
+fn a_config_saves_by_name_and_reads_back_equal() {
+    let config = every_field();
+    let json = serde_json::to_value(&config).unwrap();
+    let plain = serde_json::to_value(ClipConfig::new(Beat::ZERO)).unwrap();
+    let names: Vec<_> = plain.as_object().unwrap().keys().collect();
+    assert_eq!(
+        names,
+        [
+            "cues", "fade_in", "fade_out", "gain", "layout", "length", "map", "pitch", "start"
+        ]
+    );
+    for name in names {
+        assert_ne!(json[name], plain[name], "{name} is not set by the test");
+    }
+    assert_eq!(saved_and_read(&config), config);
+    let plain = ClipConfig::new(Beat::ZERO);
+    assert_eq!(saved_and_read(&plain), plain);
+
+    // A map on beats, and, where there is one, a kept pitch.
+    let map = TimeMap::<Beat>::from_markers(
+        [(BeatDuration::new(1.0), Seconds::new(0.0))],
+        0.5.try_into().unwrap(),
+    )
+    .unwrap();
+    let config = every_field().with_map(map);
+    assert_eq!(saved_and_read(&config), config);
+    #[cfg(feature = "fft")]
+    {
+        use tutti_nodes_clip::{Transients, VocoderSettings};
+        let kept = VocoderSettings::new().with_transients(Transients::Off);
+        let config = every_field().with_pitch(ClipPitch::Kept(kept));
+        assert_eq!(saved_and_read(&config), config);
+    }
+}
+
+/// What [`Clip::new`] refuses of a config, it refuses of the one read back, for the same reason.
+#[test]
+fn a_config_that_is_refused_is_refused_after_reading() {
+    let transport = TransportPublisher::new(Transport::new(
+        TempoMap::constant(Bpm::new(120.0).unwrap()),
+        Default::default(),
+        SampleRate::HZ_48000,
+        Samples::new(512),
+    ));
+    let audio = Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5f32; 48]));
+    let shared = Arc::clone(&audio);
+    let streamed = ClipSound::streamed(move || {
+        Ok::<_, std::convert::Infallible>(MemorySource::new(Arc::clone(&shared)))
+    })
+    .unwrap()
+    .with_capacity(StreamCapacity {
+        cues: 2,
+        ..StreamCapacity::default()
+    });
+    let loaded = ClipSound::from(audio);
+    let new = || ClipConfig::new(Beat::ZERO);
+    let fade = |seconds| ClipFade::new(Seconds::new(seconds), Law::Linear);
+
+    type IsExpectedReason = fn(&ClipError) -> bool;
+    let refused: [(&ClipSound, ClipConfig, IsExpectedReason); 7] = [
+        (&loaded, new().with_length(BeatDuration::new(0.0)), |e| {
+            matches!(e, ClipError::Length { .. })
+        }),
+        (&loaded, new().with_layout(layout()), |e| {
+            matches!(e, ClipError::Layout { .. })
+        }),
+        (&loaded, new().with_fade_in(fade(-1.0)), |e| {
+            matches!(e, ClipError::FadeLength { .. })
+        }),
+        (&loaded, new().with_fade_out(fade(0.5)), |e| {
+            matches!(e, ClipError::FadeOutWithoutEnd)
+        }),
+        (&loaded, new().with_map(seconds_map(100_000.0)), |e| {
+            matches!(e, ClipError::Speed { .. })
+        }),
+        (&streamed, new().with_cues([Beat::ZERO; 3]), |e| {
+            matches!(e, ClipError::Cues { .. })
+        }),
+        (&streamed, new().with_map(seconds_map(3.0)), |e| {
+            matches!(e, ClipError::Capacity { .. })
+        }),
+    ];
+    for (sound, config, is_the_reason) in refused {
+        let (_clip, controls): (Clip, _) = Clip::new(&transport, sound.clone(), new()).unwrap();
+        let Err(reason) = controls.check(&config) else {
+            panic!("taken: {config:?}");
+        };
+        assert!(is_the_reason(&reason), "{config:?}: {reason}");
+        let read = saved_and_read(&config);
+        assert_eq!(controls.check(&read), Err(reason), "{config:?}");
+        let made: Result<(Clip, _), _> = Clip::new(&transport, sound.clone(), read);
+        assert_eq!(made.map(|_| ()), Err(reason), "{config:?}");
+    }
+}
+
+/// The parts of a clip's config, saved by themselves.
 #[test]
 fn the_parts_of_a_clips_placement_save_by_name_and_read_back() {
     let map = TimeMap::<Seconds>::from_markers(

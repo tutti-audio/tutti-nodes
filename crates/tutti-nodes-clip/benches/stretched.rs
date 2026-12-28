@@ -167,10 +167,11 @@ fn main() {
         } else {
             ClipPitch::Kept(VocoderSettings::new())
         };
-        let config = ClipConfig::new(sound, start)
+        let config = ClipConfig::new(start)
             .with_map(map.clone())
             .with_pitch(pitch);
-        let (node, feeder) = split_for_hand_feeding(Clip::new(&transport, config).expect("a clip"));
+        let (node, feeder) =
+            split_for_hand_feeding(Clip::new(&transport, sound, config).expect("a clip"));
         feeders.push(feeder);
         let declaration = graph
             .add(key, node)

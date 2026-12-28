@@ -197,7 +197,7 @@ pub(crate) type StreamedClipHandle = ClipHandle<Streamed>;
 
 impl<A: Audio + Clone> ClipHandle<A> {
     pub(crate) fn config(&self, value: &ClipValue<A>) -> ClipConfig {
-        let mut config = ClipConfig::new(value.audio.sound(self.stream.as_ref()), value.start)
+        let mut config = ClipConfig::new(value.start)
             .with_layout(value.layout)
             .with_gain(value.gain);
         config.length = value.length;
@@ -215,9 +215,13 @@ impl<A: Audio + Clone> ClipHandle<A> {
         config
     }
 
+    fn sound(&self, value: &ClipValue<A>) -> ClipSound {
+        value.audio.sound(self.stream.as_ref())
+    }
+
     pub(crate) fn set(&self, value: ClipValue<A>) -> Result<Generation, ClipError> {
         self.controls
-            .set(self.config(&value))
+            .set_sound(self.sound(&value), self.config(&value))
             .map_err(|error| match error {
                 tutti_nodes_control::SetError::RefusedByCheck { reason, .. } => reason,
                 other => panic!("{other}"),
@@ -225,8 +229,13 @@ impl<A: Audio + Clone> ClipHandle<A> {
     }
 
     pub(crate) fn check(&self, value: ClipValue<A>) -> Result<ClipValue<A>, ClipError> {
-        self.controls.check(&self.config(&value))?;
-        Ok(value)
+        let from = (self.controls.sound(), self.controls.config());
+        let to = (self.sound(&value), self.config(&value));
+        match self.controls.check_changes(&from, &to) {
+            Ok(()) => Ok(value),
+            Err(tutti_nodes_control::SetError::RefusedByCheck { reason, .. }) => Err(reason),
+            Err(other) => panic!("{other}"),
+        }
     }
 
     #[track_caller]
@@ -254,8 +263,8 @@ impl<A: Audio + Clone> ClipHandle<A> {
 }
 
 /// A transport of nothing, to make a clip that has not been given a value yet.
-fn silent_config(sound: ClipSound, pitch: ClipPitch) -> ClipConfig {
-    ClipConfig::new(sound, Beat::new(1e9))
+fn silent_config(pitch: ClipPitch) -> ClipConfig {
+    ClipConfig::new(Beat::new(1e9))
         .with_length(BeatDuration::new(1e-3))
         .with_pitch(pitch)
 }
@@ -279,8 +288,8 @@ pub(crate) fn memory_clip(
     let silence = vec![0.0f32; channels.channels().count()];
     let planes = tutti_buffers::Planes::new(&silence, channels.channels()).unwrap();
     let audio = AudioBuf::from_planes(rate, planes);
-    let config = silent_config(audio.into(), pitch_of(built));
-    let (clip, controls) = Clip::new(transport.clone(), config).unwrap();
+    let config = silent_config(pitch_of(built));
+    let (clip, controls) = Clip::new(transport.clone(), audio, config).unwrap();
     let handle = ClipHandle {
         readings: Readings::new(&controls),
         controls,
@@ -425,8 +434,8 @@ where
         "a clip has the channels of its sound"
     );
     let transport = transport.into();
-    let config = silent_config(sound.clone(), pitch_of(built));
-    let (clip, controls) = Clip::new(transport.clone(), config)?;
+    let config = silent_config(pitch_of(built));
+    let (clip, controls) = Clip::new(transport.clone(), sound.clone(), config)?;
     let work = Work::default();
     let (notifiers, _) = Notifiers::new();
     let feeder = ClipFeeder {

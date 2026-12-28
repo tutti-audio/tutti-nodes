@@ -8,6 +8,7 @@ mod checked;
 mod clip_test_setup;
 mod controls;
 mod drive;
+mod extremes;
 mod fades;
 mod graph;
 mod locate;

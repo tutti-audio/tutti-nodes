@@ -47,13 +47,15 @@ fn at_speed(mut config: ClipConfig, speed: f64, reverse: bool) -> ClipConfig {
     config.with_layout(layout)
 }
 
-/// Three blocks of `block` frames of an offline render of a clip of `config`, and the frames it
+/// Three blocks of `block` frames of an offline render of a clip of `sound` and `config`, and the
+/// frames it
 /// was short of.
-fn render(config: ClipConfig, block: usize) -> (Vec<f32>, Samples) {
-    render_blocks(config, block, 3, None)
+fn render(sound: ClipSound, config: ClipConfig, block: usize) -> (Vec<f32>, Samples) {
+    render_blocks(sound, config, block, 3, None)
 }
 
 fn render_blocks(
+    sound: ClipSound,
     config: ClipConfig,
     block: usize,
     blocks: usize,
@@ -76,7 +78,7 @@ fn render_blocks(
         None => transport,
     };
     let transport = TransportPublisher::new(transport);
-    let (mut clip, controls) = Clip::new(&transport, config).unwrap();
+    let (mut clip, controls) = Clip::new(&transport, sound, config).unwrap();
     let max_block = MaxBlock::new(Samples::new(block)).unwrap();
     let render = RenderConfig::new(SampleRate::HZ_48000, max_block, RenderMode::Offline);
     let mut setup = NodeRig::<f32>::prepare(&mut clip, render).unwrap();
@@ -106,9 +108,9 @@ fn is_as_loaded(pitch: ClipPitch, block: usize, speed: f64, reverse: bool, looka
     })
     .unwrap()
     .with_capacity(capacity);
-    let config = |sound: ClipConfig| at_speed(sound, speed, reverse).with_pitch(pitch);
-    let (expected, _) = render(config(ClipConfig::new(audio, Beat::ZERO)), block);
-    let (out, not_loaded) = render(config(ClipConfig::new(streamed, Beat::ZERO)), block);
+    let config = at_speed(ClipConfig::new(Beat::ZERO), speed, reverse).with_pitch(pitch);
+    let (expected, _) = render(audio.into(), config.clone(), block);
+    let (out, not_loaded) = render(streamed, config, block);
     let case = format!("block {block}, speed {speed}, reverse {reverse}, lookahead {lookahead}");
     assert_eq!(not_loaded, Samples::ZERO, "{case}");
     let differs = out.iter().zip(&expected).position(|(a, b)| a != b);
@@ -145,21 +147,22 @@ fn renders_as(file: Arc<AudioBuf<f32>>, audio: Arc<AudioBuf<f32>>, speed: f64, r
     let streamed =
         ClipSound::streamed(move || Ok::<_, std::io::Error>(MemorySource::new(Arc::clone(&file))))
             .unwrap();
-    let config = |sound: ClipConfig| {
+    let config = |sound: &ClipSound| {
         let direction = if reverse {
             Direction::Reverse
         } else {
             Direction::Forward
         };
         // In the frames of the sound at its own rate.
-        let layout = SampleLayout::new(sound.sound.frames())
+        let layout = SampleLayout::new(sound.frames())
             .unwrap()
             .with_direction(direction)
             .unwrap();
-        at_speed(sound, speed, false).with_layout(layout)
+        at_speed(ClipConfig::new(Beat::ZERO), speed, false).with_layout(layout)
     };
-    let (expected, _) = render(config(ClipConfig::new(audio, Beat::ZERO)), 4_096);
-    let (out, not_loaded) = render(config(ClipConfig::new(streamed, Beat::ZERO)), 4_096);
+    let audio = ClipSound::from(audio);
+    let (expected, _) = render(audio.clone(), config(&audio), 4_096);
+    let (out, not_loaded) = render(streamed.clone(), config(&streamed), 4_096);
     let case = format!("speed {speed}, reverse {reverse}");
     assert_eq!(not_loaded, Samples::ZERO, "{case}");
     let differs = out.iter().zip(&expected).position(|(a, b)| a != b);
@@ -280,16 +283,14 @@ fn loops_render_as_loaded(how: Looping, loops: usize, seed: u64) {
             (start + length).saturating_sub(short_of_the_end)
         };
         let beat = -(from as f64) / how.speed / 24_000.0;
-        let config = |sound: ClipSound| {
-            let pitch = if how.kept {
-                kept_pitch()
-            } else {
-                ClipPitch::default()
-            };
-            at_speed(ClipConfig::new(sound, Beat::new(beat)), how.speed, false)
-                .with_layout(layout)
-                .with_pitch(pitch)
+        let pitch = if how.kept {
+            kept_pitch()
+        } else {
+            ClipPitch::default()
         };
+        let config = at_speed(ClipConfig::new(Beat::new(beat)), how.speed, false)
+            .with_layout(layout)
+            .with_pitch(pitch);
         let shared = Arc::clone(&audio);
         let streamed = ClipSound::streamed(move || {
             Ok::<_, std::io::Error>(MemorySource::new(Arc::clone(&shared)))
@@ -307,8 +308,8 @@ fn loops_render_as_loaded(how: Looping, loops: usize, seed: u64) {
             LoopRegion::new(Beat::ZERO, Beat::new(beats)).expect("a region")
         });
         let loaded = ClipSound::from(Arc::clone(&audio));
-        let (expected, _) = render_blocks(config(loaded), how.block, BLOCKS, song);
-        let (out, not_loaded) = render_blocks(config(streamed), how.block, BLOCKS, song);
+        let (expected, _) = render_blocks(loaded, config.clone(), how.block, BLOCKS, song);
+        let (out, not_loaded) = render_blocks(streamed, config, how.block, BLOCKS, song);
         let lost = out.iter().zip(&expected).filter(|(a, b)| a != b).count();
         if lost > 0 || not_loaded != Samples::ZERO {
             wrong.push((start, length, lost, not_loaded.get()));

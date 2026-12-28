@@ -17,9 +17,10 @@ use tutti_rt_seqlock::Generation;
 use tutti_units::{Beat, Losses, SampleRate, Samples};
 
 use crate::check::{
-    CheckedConfig, PublishedConfig, check_config, check_cues, is_clip_moved, prepare_config,
+    CheckedConfig, PublishedConfig, check_config, check_cues, check_sound, is_clip_moved,
+    prepare_config,
 };
-use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
+use crate::config::{ClipConfig, ClipFloat, ClipPitch, ClipSound, SoundKind};
 use crate::error::ClipError;
 use crate::node::Clip;
 use crate::streamed::StreamState;
@@ -49,21 +50,26 @@ pub(crate) struct ClipControlsCell<F: Float> {
 
 /// The config in force and what its number was counted from.
 struct CurrentConfig<F: Float> {
-    config: ClipConfig<F>,
+    sound: ClipSound<F>,
+    config: ClipConfig,
     last_band_limit: Option<Arc<tutti_dsp_sample::BandLimit<F>>>,
     config_version: u64,
     audio_version: u64,
     placement_version: u64,
 }
 
+/// Why a sound and a config were not set.
+type SetSoundError<F> = SetError<(ClipSound<F>, ClipConfig), ClipError>;
+
 impl<F: ClipFloat> ClipControlsCell<F> {
     fn published_config(
-        config: &ClipConfig<F>,
+        sound: &ClipSound<F>,
+        config: &ClipConfig,
         checked: &CheckedConfig<F>,
         session: SampleRate,
         (number, content, place): (u64, u64, u64),
     ) -> PublishedConfig<F> {
-        let audio = match &config.sound.kind {
+        let audio = match &sound.kind {
             SoundKind::Loaded(audio) => Some(ClipAudio::clone(audio)),
             SoundKind::Streamed(..) => None,
         };
@@ -75,55 +81,58 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         }
     }
 
-    pub(crate) fn config(&self) -> ClipConfig<F> {
-        self.current_config.lock().config.clone()
+    /// The sound and the config in force.
+    pub(crate) fn sound_and_config(&self) -> (ClipSound<F>, ClipConfig) {
+        let current = self.current_config.lock();
+        (current.sound.clone(), current.config.clone())
     }
 
-    /// Why `new` cannot be played by the node built for `old`.
+    /// Why the node that plays `current` cannot play `sound` and `config`.
     fn check_node_can_play(
         &self,
-        old: &ClipConfig<F>,
-        new: &ClipConfig<F>,
+        current: &CurrentConfig<F>,
+        sound: &ClipSound<F>,
+        config: &ClipConfig,
     ) -> Result<(), ClipError> {
-        let sound = |config: &ClipConfig<F>| config.sound.clone();
         let is_other_stream =
-            (old.sound.is_streamed() || new.sound.is_streamed()) && sound(old) != sound(new);
-        let is_other_pitch = match (old.pitch, new.pitch) {
+            (current.sound.is_streamed() || sound.is_streamed()) && current.sound != *sound;
+        let is_other_pitch = match (current.config.pitch, config.pitch) {
             (ClipPitch::FollowsSpeed(_), ClipPitch::FollowsSpeed(_)) => false,
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(a), ClipPitch::Kept(b)) => !a.builds_same_vocoder(&b),
             #[cfg(feature = "fft")]
             _ => true,
         };
-        let is_wider = new.sound.channels().channels() != self.channels.channels();
+        let is_wider = sound.channels().channels() != self.channels.channels();
         if is_wider || is_other_stream || is_other_pitch {
             return Err(ClipError::NeedsNewNode);
         }
         Ok(())
     }
 
-    /// Checks `config` and puts it in force.
+    /// Checks `sound` and `config` and puts them in force.
     #[expect(
         clippy::result_large_err,
-        reason = "the config is given back, as `SendError` gives back its value"
+        reason = "what was not taken is given back, as `SendError` gives back its value"
     )]
     fn set_under_lock(
         &self,
         current: &mut CurrentConfig<F>,
-        config: ClipConfig<F>,
-    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
-        let checked = match self.check_for_node(current, &config) {
+        sound: ClipSound<F>,
+        config: ClipConfig,
+    ) -> Result<Generation, SetSoundError<F>> {
+        let checked = match self.check_for_node(current, &sound, &config) {
             Ok(checked) => checked,
             Err(reason) => {
                 return Err(SetError::RefusedByCheck {
-                    value: config,
+                    value: (sound, config),
                     reason,
                 });
             }
         };
-        let old = &current.config;
-        let is_other =
-            old.sound != config.sound || old.layout != config.layout || old.pitch != config.pitch;
+        let is_other = current.sound != sound
+            || current.config.layout != config.layout
+            || current.config.pitch != config.pitch;
         current.audio_version += u64::from(is_other);
         current.placement_version += u64::from(is_clip_moved(&current.config, &config));
         current.config_version += 1;
@@ -132,12 +141,14 @@ impl<F: ClipFloat> ClipControlsCell<F> {
             current.audio_version,
             current.placement_version,
         );
-        let stored = ClipControlsCell::published_config(&config, &checked, self.session, numbers);
+        let stored =
+            ClipControlsCell::published_config(&sound, &config, &checked, self.session, numbers);
         current.last_band_limit = checked.band_limit;
         // Before the config, so that the work that reads the config has its cues.
         if current.config.cues != config.cues {
             self.cues.set(Arc::clone(&config.cues));
         }
+        current.sound = sound;
         current.config = config;
         Ok(self.published_configs.set(stored))
     }
@@ -145,16 +156,36 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     fn check_for_node(
         &self,
         current: &CurrentConfig<F>,
-        config: &ClipConfig<F>,
+        sound: &ClipSound<F>,
+        config: &ClipConfig,
     ) -> Result<CheckedConfig<F>, ClipError> {
-        self.check_node_can_play(&current.config, config)?;
+        self.check_node_can_play(current, sound, config)?;
+        // A sound that was not the clip's may have a rate or a capacity that no clip takes.
+        check_sound(sound, self.session)?;
         let transport = self.transport.current();
         check_config(
+            sound,
             config,
             self.session,
             &transport,
             current.last_band_limit.as_ref(),
         )
+    }
+
+    /// What is in force with what `to` changes of `from`.
+    fn changed_sound_and_config(
+        current: &CurrentConfig<F>,
+        from: &(ClipSound<F>, ClipConfig),
+        to: &(ClipSound<F>, ClipConfig),
+    ) -> (ClipSound<F>, ClipConfig) {
+        let sound = if from.0 == to.0 {
+            &current.sound
+        } else {
+            &to.0
+        };
+        let mut config = current.config.clone();
+        config.apply_changes(&from.1, &to.1);
+        (sound.clone(), config)
     }
 
     pub(crate) fn is_ready(&self) -> bool {
@@ -180,16 +211,17 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     }
 }
 
-/// Checks `config` and makes what the parts of a clip share.
+/// Checks `sound` and `config` and makes what the parts of a clip share.
 pub(crate) fn new_controls_cell<F: ClipFloat>(
     transport: TransportSource,
-    config: ClipConfig<F>,
+    sound: ClipSound<F>,
+    config: ClipConfig,
 ) -> Result<Arc<ClipControlsCell<F>>, ClipError> {
     let now = transport.current();
     let session = now.sample_rate();
-    crate::check::check_sound(&config.sound, session)?;
-    let checked = check_config(&config, session, &now, None)?;
-    let stored = ClipControlsCell::published_config(&config, &checked, session, (0, 0, 0));
+    check_sound(&sound, session)?;
+    let checked = check_config(&sound, &config, session, &now, None)?;
+    let stored = ClipControlsCell::published_config(&sound, &config, &checked, session, (0, 0, 0));
     let (_, out_of_range) = counter();
     let (_, other_rate) = counter();
     let (_, starved) = counter();
@@ -198,10 +230,11 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let cues = Arc::clone(&config.cues);
     Ok(Arc::new(ClipControlsCell {
         session,
-        channels: config.sound.channels(),
+        channels: sound.channels(),
         transport,
         published_configs: Setting::new(stored),
         current_config: Mutex::new(CurrentConfig {
+            sound,
             config,
             last_band_limit: checked.band_limit,
             config_version: 0,
@@ -255,7 +288,7 @@ pub struct ClipLosses {
 /// The controls of a [`Clip`]: sets what it plays, and tells how it is doing.
 ///
 /// A clip has no parameter cells, so [`params`](tutti_param::Controls::params) lists none: what
-/// it plays is one [`ClipConfig`].
+/// it plays is one [`ClipSound`] and one [`ClipConfig`].
 ///
 /// Clones are of the same clip, and any of them can be used from any thread but the audio thread.
 ///
@@ -275,7 +308,7 @@ pub struct ClipLosses {
 ///     Samples::new(512),
 /// ));
 /// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
-/// let (clip, controls) = Clip::new(&transport, ClipConfig::new(audio, Beat::ZERO))?;
+/// let (clip, controls) = Clip::new(&transport, audio, ClipConfig::new(Beat::ZERO))?;
 ///
 /// let generation = controls.set(controls.config().with_gain(Gain::new(0.5)))?;
 /// // The node is in no graph yet, so the change does not run.
@@ -307,37 +340,54 @@ impl<F: Float> fmt::Debug for ClipControls<F> {
 }
 
 impl<F: ClipFloat> ClipControls<F> {
-    /// Gives the clip another config, which it fades to, and returns its generation.
+    /// Gives the clip another config over the same sound, which it fades to, and returns its
+    /// generation.
     ///
     /// [`running`](Self::running) reaches the generation once the clip plays it. A streamed clip
     /// reads what the new config needs at once, also while the song is stopped.
     ///
+    /// The config is for the sound that the clip has now: another thread can have set another
+    /// sound since [`config`](Self::config) was read. To change one field whatever was set
+    /// meanwhile, give [`set_changes`](Self::set_changes) the same sound twice.
+    ///
     /// # Errors
     ///
     /// Returns [`SetError::RefusedByCheck`] with the config and why, and changes nothing. The
-    /// reason is [`ClipError::NeedsNewNode`] for a config that this node cannot play at all: a
-    /// sound with other channels, another streamed sound, another kind of pitch or another vocoder.
-    /// Make a new [`Clip`] for it.
+    /// reason is [`ClipError::NeedsNewNode`] for a config that this node cannot play at all:
+    /// another kind of pitch or another vocoder. Make a new [`Clip`] for it.
     #[expect(
         clippy::result_large_err,
         reason = "the config is given back, as `SendError` gives back its value"
     )]
-    pub fn set(
-        &self,
-        config: ClipConfig<F>,
-    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
+    pub fn set(&self, config: ClipConfig) -> Result<Generation, SetError<ClipConfig, ClipError>> {
         let controls = &*self.controls;
-        controls.set_under_lock(&mut controls.current_config.lock(), config)
+        let mut current = controls.current_config.lock();
+        let sound = current.sound.clone();
+        controls
+            .set_under_lock(&mut current, sound, config)
+            .map_err(|error| match error {
+                SetError::RefusedByCheck {
+                    value: (_, value),
+                    reason,
+                } => SetError::RefusedByCheck { value, reason },
+                SetError::ChangedMeanwhile { value: (_, value) } => {
+                    SetError::ChangedMeanwhile { value }
+                }
+            })
     }
 
-    /// Sets what `to` changes of `from`, and leaves the rest of the config as it is, in one step:
-    /// a [`set`](Self::set) from another thread comes before or after all of it. See
-    /// [`ClipConfig::apply_changes`].
+    /// Gives the clip another sound, with the config it is played by, in one step, which it fades
+    /// to, and returns the generation.
+    ///
+    /// Another sound always comes with its config: the [`layout`](ClipConfig::layout), the
+    /// [`cues`](ClipConfig::cues) and the fades are of the sound they were made for.
     ///
     /// # Errors
     ///
-    /// As [`set`](Self::set). The error gives back the config that was refused: the one in force
-    /// with the changes applied.
+    /// Returns [`SetError::RefusedByCheck`] with both and why, and changes nothing. The reason is
+    /// [`ClipError::NeedsNewNode`] for what this node cannot play at all: a sound with other
+    /// channels, another streamed sound, another kind of pitch or another vocoder. Make a new
+    /// [`Clip`] for it.
     ///
     /// # Examples
     ///
@@ -346,6 +396,62 @@ impl<F: ClipFloat> ClipControls<F> {
     /// use tutti_nodes_clip::tutti_timeline::Transport;
     /// use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
     /// use tutti_nodes_clip::{Clip, ClipConfig, TransportPublisher};
+    /// use tutti_units::{Beat, Bpm, SampleRate, Samples};
+    ///
+    /// let transport = TransportPublisher::new(Transport::new(
+    ///     TempoMap::constant(Bpm::new(120.0).unwrap()),
+    ///     Default::default(),
+    ///     SampleRate::HZ_48000,
+    ///     Samples::new(512),
+    /// ));
+    /// let take = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
+    /// let (_clip, controls) = Clip::new(&transport, take, ClipConfig::new(Beat::ZERO))?;
+    ///
+    /// let retake = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.2; 960]);
+    /// controls.set_sound(retake, controls.config())?;
+    /// assert_eq!(controls.sound().frames(), Samples::new(960));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[expect(
+        clippy::result_large_err,
+        reason = "both are given back, as `SendError` gives back its value"
+    )]
+    pub fn set_sound(
+        &self,
+        sound: impl Into<ClipSound<F>>,
+        config: ClipConfig,
+    ) -> Result<Generation, SetError<(ClipSound<F>, ClipConfig), ClipError>> {
+        let controls = &*self.controls;
+        let sound = sound.into();
+        controls.set_under_lock(&mut controls.current_config.lock(), sound, config)
+    }
+
+    /// Sets what `to` changes of `from`, and leaves the rest of what the clip has, in one step: a
+    /// [`set`](Self::set) from another thread comes before or after all of it.
+    ///
+    /// The sound is taken from `to` if it is another one than that of `from`. Of the config, each
+    /// field in which `to` differs from `from` is taken from `to`. It is for a program that
+    /// describes its clips and changes them through their controls too: setting what the
+    /// description changed keeps what was set beside it.
+    ///
+    /// This is the one way another sound comes without a config of its own: what `from` and `to`
+    /// share of the config stays as the clip has it. So a trim set through the controls stays on
+    /// a new sound of the same number of frames. A layout is for one length of sound: on a sound
+    /// of another, longer ones that the trim would lie inside included, the change is refused
+    /// with [`ClipError::Layout`].
+    ///
+    /// # Errors
+    ///
+    /// As [`set_sound`](Self::set_sound). The error gives back the sound and the config that were
+    /// refused: those in force with the changes applied.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::AudioBuf;
+    /// use tutti_nodes_clip::tutti_timeline::Transport;
+    /// use tutti_nodes_clip::tutti_timeline::tutti_tempo::TempoMap;
+    /// use tutti_nodes_clip::{Clip, ClipConfig, ClipSound, TransportPublisher};
     /// use tutti_units::{Beat, Bpm, Gain, SampleRate, Samples};
     ///
     /// let transport = TransportPublisher::new(Transport::new(
@@ -354,13 +460,13 @@ impl<F: ClipFloat> ClipControls<F> {
     ///     SampleRate::HZ_48000,
     ///     Samples::new(512),
     /// ));
-    /// let audio = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
-    /// let described = ClipConfig::new(audio, Beat::ZERO);
-    /// let (_clip, controls) = Clip::new(&transport, described.clone())?;
+    /// let take = AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[0.5; 480]);
+    /// let described = (ClipSound::from(take), ClipConfig::new(Beat::ZERO));
+    /// let (_clip, controls) = Clip::new(&transport, described.0.clone(), described.1.clone())?;
     /// controls.set(controls.config().with_gain(Gain::new(0.5)))?;
     ///
     /// let mut later = described.clone();
-    /// later.start = Beat::new(4.0);
+    /// later.1.start = Beat::new(4.0);
     /// controls.set_changes(&described, &later)?;
     /// assert_eq!(controls.config().start, Beat::new(4.0));
     /// assert_eq!(controls.config().gain, Gain::new(0.5));
@@ -368,18 +474,45 @@ impl<F: ClipFloat> ClipControls<F> {
     /// ```
     #[expect(
         clippy::result_large_err,
-        reason = "the config is given back, as `SendError` gives back its value"
+        reason = "both are given back, as `SendError` gives back its value"
     )]
     pub fn set_changes(
         &self,
-        from: &ClipConfig<F>,
-        to: &ClipConfig<F>,
-    ) -> Result<Generation, SetError<ClipConfig<F>, ClipError>> {
+        from: &(ClipSound<F>, ClipConfig),
+        to: &(ClipSound<F>, ClipConfig),
+    ) -> Result<Generation, SetError<(ClipSound<F>, ClipConfig), ClipError>> {
         let controls = &*self.controls;
         let mut current = controls.current_config.lock();
-        let mut config = current.config.clone();
-        config.apply_changes(from, to);
-        controls.set_under_lock(&mut current, config)
+        let (sound, config) = ClipControlsCell::changed_sound_and_config(&current, from, to);
+        controls.set_under_lock(&mut current, sound, config)
+    }
+
+    /// Returns what [`set_changes`](Self::set_changes) would answer now, and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_changes`](Self::set_changes). Only [`SetError::RefusedByCheck`] comes out of it.
+    /// Where the reason is [`ClipError::NeedsNewNode`], a new clip made of the sound and the
+    /// config given back keeps what was set beside the changes.
+    #[expect(
+        clippy::result_large_err,
+        reason = "both are given back, as `SendError` gives back its value"
+    )]
+    pub fn check_changes(
+        &self,
+        from: &(ClipSound<F>, ClipConfig),
+        to: &(ClipSound<F>, ClipConfig),
+    ) -> Result<(), SetError<(ClipSound<F>, ClipConfig), ClipError>> {
+        let controls = &*self.controls;
+        let current = controls.current_config.lock();
+        let (sound, config) = ClipControlsCell::changed_sound_and_config(&current, from, to);
+        match controls.check_for_node(&current, &sound, &config) {
+            Ok(_) => Ok(()),
+            Err(reason) => Err(SetError::RefusedByCheck {
+                value: (sound, config),
+                reason,
+            }),
+        }
     }
 
     /// Returns whether [`set`](Self::set) would take `config`.
@@ -387,17 +520,40 @@ impl<F: ClipFloat> ClipControls<F> {
     /// # Errors
     ///
     /// Returns the [`ClipError`] that `set` would refuse it with.
-    pub fn check(&self, config: &ClipConfig<F>) -> Result<(), ClipError> {
+    pub fn check(&self, config: &ClipConfig) -> Result<(), ClipError> {
         let controls = &*self.controls;
+        let current = controls.current_config.lock();
         controls
-            .check_for_node(&controls.current_config.lock(), config)
+            .check_for_node(&current, &current.sound, config)
             .map(|_| ())
     }
 
     /// Returns the config set last.
+    ///
+    /// Another thread can set another sound and config between this and [`sound`](Self::sound).
+    /// To save a clip, or to say what it has to [`check_changes`](Self::check_changes) and
+    /// [`set_changes`](Self::set_changes), read both at once with
+    /// [`sound_and_config`](Self::sound_and_config).
     #[must_use]
-    pub fn config(&self) -> ClipConfig<F> {
-        self.controls.config()
+    pub fn config(&self) -> ClipConfig {
+        self.controls.current_config.lock().config.clone()
+    }
+
+    /// Returns the sound set last.
+    ///
+    /// To have it with the config that goes with it, read both at once with
+    /// [`sound_and_config`](Self::sound_and_config), as [`config`](Self::config) says.
+    #[must_use]
+    pub fn sound(&self) -> ClipSound<F> {
+        self.controls.current_config.lock().sound.clone()
+    }
+
+    /// Returns the sound and the config set last, both from one reading of the clip: what to save,
+    /// and what to give [`check_changes`](Self::check_changes) and
+    /// [`set_changes`](Self::set_changes) as what the clip has.
+    #[must_use]
+    pub fn sound_and_config(&self) -> (ClipSound<F>, ClipConfig) {
+        self.controls.sound_and_config()
     }
 
     /// Returns the config the clip plays, by its generation, and the first frame it played it.
@@ -418,7 +574,7 @@ impl<F: ClipFloat> ClipControls<F> {
     pub fn set_cues(&self, cues: &[Beat]) -> Result<(), ClipError> {
         let controls = &*self.controls;
         let mut current = controls.current_config.lock();
-        check_cues(&current.config.sound, cues)?;
+        check_cues(&current.sound, cues)?;
         current.config.cues = cues.into();
         controls.cues.set(Arc::clone(&current.config.cues));
         Ok(())
@@ -493,7 +649,8 @@ impl<F: ClipFloat> ClipControls<F> {
         self.controls.is_ready()
     }
 
-    /// Makes a second clip with the config of this one, cues included, which follows `transport`.
+    /// Makes a second clip with the sound and the config of this one, cues included, which follows
+    /// `transport`.
     /// Use it for an offline render beside the one that plays.
     ///
     /// # Errors
@@ -503,6 +660,7 @@ impl<F: ClipFloat> ClipControls<F> {
         &self,
         transport: impl Into<TransportSource>,
     ) -> Result<(Clip<F>, ClipControls<F>), ClipError> {
-        Clip::new(transport, self.config())
+        let (sound, config) = self.controls.sound_and_config();
+        Clip::new(transport, sound, config)
     }
 }

@@ -14,7 +14,7 @@ use tutti_nodes_stream::{Feeder, ResampledSource};
 use tutti_rt_metrics::gauge;
 
 use crate::check::LoadedAudio;
-use crate::config::{ClipConfig, ClipFloat, ClipPitch, SoundKind};
+use crate::config::{ClipConfig, ClipFloat, ClipPitch, ClipSound, SoundKind};
 use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_controls_cell};
 use crate::error::ClipError;
 use crate::frame_source::{AudioInMemory, AudioInPages, FrameSource};
@@ -26,7 +26,8 @@ use crate::work::{ClipWork, ClipWorkParts};
 
 /// A piece of audio placed on the timeline: loaded, or read from a source while it plays.
 ///
-/// [`ClipConfig`] says what it plays, and [`ClipControls`] changes that while it does.
+/// It plays a [`ClipSound`] as a [`ClipConfig`] says, and [`ClipControls`]
+/// changes both while it does.
 ///
 /// # Examples
 ///
@@ -54,7 +55,7 @@ use crate::work::{ClipWork, ClipWorkParts};
 /// // A beat is 24 000 frames at 120 BPM, so this clip starts on frame 6.
 /// // Its sound is in memory: a streamed clip is silent until its work is served.
 /// let (mut clip, controls) =
-///     Clip::new(&transport, ClipConfig::new(take, Beat::new(0.00025)))?;
+///     Clip::new(&transport, take, ClipConfig::new(Beat::new(0.00025)))?;
 ///
 /// let mut rig = NodeRig::prepare(&mut clip, RenderConfig::default())?;
 /// # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
@@ -73,10 +74,10 @@ use crate::work::{ClipWork, ClipWorkParts};
 ///
 /// # Loaded and streamed
 ///
-/// A [`ClipSound`](crate::ClipSound) made from a buffer is in memory already, and must be at the
+/// A [`ClipSound`] made from a buffer is in memory already, and must be at the
 /// graph's sample rate.
 ///
-/// One made with [`ClipSound::streamed`](crate::ClipSound::streamed) is read while it plays, by the
+/// One made with [`ClipSound::streamed`] is read while it plays, by the
 /// node's [background work](tutti_graph_node::BackgroundWork), which the graph hands to whoever
 /// runs it. It reads ahead of the playhead, keeps the loop's start, a queued jump and the
 /// [cues](ClipControls::set_cues) loaded, and reads what a stopped song would play, so that the
@@ -144,7 +145,7 @@ impl<F: Float> fmt::Debug for Clip<F> {
 }
 
 impl<F: ClipFloat> Clip<F> {
-    /// Creates a clip node and its controls.
+    /// Creates a clip node that plays `sound` as `config` says, and its controls.
     ///
     /// The node follows `transport`: a
     /// [`TransportPublisher`](tutti_nodes_control::TransportPublisher) of the program's own, or the
@@ -153,12 +154,13 @@ impl<F: ClipFloat> Clip<F> {
     ///
     /// # Errors
     ///
-    /// Returns a [`ClipError`] for a config that cannot be played.
+    /// Returns a [`ClipError`] for a sound and a config that cannot be played.
     pub fn new(
         transport: impl Into<TransportSource>,
-        config: ClipConfig<F>,
+        sound: impl Into<ClipSound<F>>,
+        config: ClipConfig,
     ) -> Result<(Self, ClipControls<F>), ClipError> {
-        let controls = new_controls_cell(transport.into(), config)?;
+        let controls = new_controls_cell(transport.into(), sound.into(), config)?;
         let node = Self {
             controls: Arc::clone(&controls),
             work: None,
@@ -222,10 +224,11 @@ impl<F: ClipFloat> Clip<F> {
     fn new_pages_and_work(
         &mut self,
         cx: &mut PrepareContext<'_>,
-        config: &ClipConfig<F>,
+        sound: &ClipSound<F>,
+        config: &ClipConfig,
     ) -> Result<AudioInPages<F>, PrepareError> {
         let controls = &*self.controls;
-        let SoundKind::Streamed(sound, capacity) = &config.sound.kind else {
+        let SoundKind::Streamed(source, capacity) = &sound.kind else {
             unreachable!("the caller has matched a streamed sound");
         };
         let session = controls.session;
@@ -233,7 +236,7 @@ impl<F: ClipFloat> Clip<F> {
         let offline = cx.config().mode() == RenderMode::Offline;
         let read_range = widest_read_range(config.pitch);
         let layout = StreamBufferSizes::new(*capacity, session.get(), max_block, read_range);
-        let source = ResampledSource::new(sound.reopening_source(), session)
+        let source = ResampledSource::new(source.reopening_source(), session)
             .map_err(PrepareError::failed)?;
         let (feeder, pages) = Feeder::new(
             source,
@@ -260,7 +263,7 @@ impl<F: ClipFloat> Clip<F> {
             stopped_needs: needed.clone(),
             stream_state: Arc::clone(&controls.stream_state),
             frames_not_loaded: controls.not_loaded.clone(),
-            name: config.sound.shared_name(),
+            name: sound.shared_name(),
             rate: session,
             lookahead_frames: layout.lookahead_frames,
             jump_margin_frames: capacity.jump_margin_frames(session.get()),
@@ -355,11 +358,11 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             }));
         }
         self.work = None;
-        let config = self.controls.config();
-        match (config.pitch, config.sound.is_streamed()) {
+        let (sound, config) = self.controls.sound_and_config();
+        match (config.pitch, sound.is_streamed()) {
             (ClipPitch::FollowsSpeed(_), false) => self.build(cx, DirectRenderer, AudioInMemory),
             (ClipPitch::FollowsSpeed(_), true) => {
-                let paged = self.new_pages_and_work(cx, &config)?;
+                let paged = self.new_pages_and_work(cx, &sound, &config)?;
                 self.build(cx, DirectRenderer, paged)
             }
             #[cfg(feature = "fft")]
@@ -370,7 +373,7 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {
                 let clip_renderer = self.new_vocoder(cx, &settings)?;
-                let paged = self.new_pages_and_work(cx, &config)?;
+                let paged = self.new_pages_and_work(cx, &sound, &config)?;
                 self.build(cx, clip_renderer, paged)
             }
         }

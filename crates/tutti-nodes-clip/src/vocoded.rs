@@ -33,6 +33,11 @@ use tutti_units::{Beat, Frame, Losses, SampleRate, Samples};
 
 const COUNTS_PER_FRAME: f64 = (1u64 << 32) as f64;
 
+/// The last index of a clip's opening that anything is readied for. One farther out, which only a
+/// config of a number out of all proportion gives, is never reached, and counting a window or a
+/// search from it would overflow.
+const FARTHEST_READIED_INDEX: u64 = 1 << 62;
+
 /// The frames placed at once on the way to a synthesis frame's centre.
 const PLACE_CHUNK_FRAMES: usize = 65;
 
@@ -1314,8 +1319,9 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     ) -> Option<(IndexOrigin, i64)> {
         if let Some((sounds, now)) = next_sounding_frame(transport, clip, after) {
             let roll = TransportRoll::of(now)?;
-            let index = sounds.get().saturating_sub(roll.since.get()) as i64;
-            return Some((IndexOrigin::RollStart(roll), index));
+            let index = sounds.get().saturating_sub(roll.since.get());
+            return (index <= FARTHEST_READIED_INDEX)
+                .then_some((IndexOrigin::RollStart(roll), index as i64));
         }
         let last = transport.at(Frame::new(u64::MAX));
         let Playback::Stopped { beat } = last.playback() else {
@@ -1325,7 +1331,8 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         let now = view.seconds_at(beat).get();
         let start = view.seconds_at(clip.start).get();
         let frames = ((start - now) * last.sample_rate().get() - 1e-6).ceil();
-        Some((IndexOrigin::StoppedAt(beat), frames.max(0.0) as i64))
+        (frames <= FARTHEST_READIED_INDEX as f64)
+            .then_some((IndexOrigin::StoppedAt(beat), frames.max(0.0) as i64))
     }
 
     /// The hop edges of the node's own grid that a block crosses.
