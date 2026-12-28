@@ -1166,3 +1166,55 @@ fn cues_go_where_the_config_goes() {
     assert!(controls.set(too_many).is_err());
     assert_eq!(*controls.cues(), [Beat::new(1.0)]);
 }
+
+/// The program's own error, of opening its source.
+#[derive(Debug, PartialEq)]
+struct Unmounted;
+
+impl std::fmt::Display for Unmounted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the drive is not mounted")
+    }
+}
+
+impl std::error::Error for Unmounted {}
+
+/// Faults a clip whose source is opened once, then fails to open with `error`, and returns the
+/// fault.
+fn fault_of_reopening<E>(error: fn() -> E) -> WorkError
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Debug + 'static,
+{
+    let switch = Arc::new(Switch::default());
+    switch.broken.store(true, SeqCst);
+    let kept = Arc::clone(&switch);
+    let audio = audio();
+    let sound = ClipSound::streamed(move || {
+        if kept.opened.fetch_add(1, SeqCst) > 0 {
+            return Err(error());
+        }
+        Ok(Switched {
+            memory: MemorySource::new(Arc::clone(&audio)),
+            switch: Arc::clone(&kept),
+            frames_held: None,
+        })
+    })
+    .unwrap();
+    let mut app = App::new(RenderMode::Realtime);
+    let transport = TransportPublisher::new(transport());
+    let (clip, controls) = Clip::new(&transport, ClipConfig::new(sound, Beat::ZERO)).unwrap();
+    app.add(clip);
+    app.run(4);
+    controls.retry();
+    app.run(4);
+    controls.fault().expect("a fault")
+}
+
+/// An error of opening a source, boxed or not, is found in the fault as the program's own type.
+#[test]
+fn a_source_may_fail_to_open_with_a_boxed_error() {
+    let own = fault_of_reopening(|| Unmounted);
+    assert_eq!(own.get_ref().downcast_ref(), Some(&Unmounted));
+    let boxed = fault_of_reopening(|| Box::<dyn std::error::Error + Send + Sync>::from(Unmounted));
+    assert_eq!(boxed.get_ref().downcast_ref(), Some(&Unmounted));
+}

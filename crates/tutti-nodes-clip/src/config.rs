@@ -84,14 +84,16 @@ impl<F: ClipFloat> ClipSound<F> {
     ///
     /// # Errors
     ///
-    /// Returns the error of `open`.
+    /// Returns the error of `open`. It may be any type that converts into a boxed error, a boxed
+    /// error itself among them; a later failure to open has the same error inside its
+    /// [`WorkError`](tutti_graph_node::WorkError), for `get_ref().downcast_ref()`.
     pub fn streamed<S, E>(
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     ) -> Result<Self, E>
     where
         S: ClipSource<F> + Send + 'static,
         S::Error: Send + Sync,
-        E: std::error::Error + Send + Sync + 'static,
+        E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
     {
         Ok(Self {
             kind: SoundKind::Streamed(

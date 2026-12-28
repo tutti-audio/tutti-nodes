@@ -32,7 +32,7 @@ impl<F: Float> StreamedSound<F> {
     where
         S: ClipSource<F> + Send + 'static,
         S::Error: Send + Sync,
-        E: std::error::Error + Send + Sync + 'static,
+        E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
     {
         let first = open()?;
         let (spec, frames) = (first.spec(), first.frames());
