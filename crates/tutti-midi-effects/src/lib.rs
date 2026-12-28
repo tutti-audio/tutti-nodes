@@ -91,6 +91,7 @@ mod effect;
 mod filter;
 mod index;
 mod keys;
+mod midi_clip;
 mod mtc_out;
 mod reading;
 mod repeat;
@@ -108,6 +109,7 @@ pub use clock_out::{ClockCounts, ClockOut};
 pub use delay::{DelaySettings, DelayTiming, MAX_REPEATS, MidiDelay};
 pub use effect::NoteEffect;
 pub use filter::{Kind, MidiFilter, Pass};
+pub use midi_clip::{MidiClipConfig, MidiClipError};
 pub use mtc_out::{MtcCounts, MtcOut};
 pub use repeat::{NoteRepeat, RepeatSettings};
 pub use schedule::{Scheduler, SchedulerFull};
@@ -152,6 +154,7 @@ const _: () = {
     shared_between_threads::<MtcOut>();
     shared_between_threads::<ClipTimeline>();
     shared_between_threads::<ClipPlayer>();
+    shared_between_threads::<MidiClipConfig>();
 };
 
 #[cfg(doctest)]

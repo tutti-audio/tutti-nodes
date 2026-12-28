@@ -197,6 +197,32 @@ impl Chase {
         self.played = 0;
     }
 
+    /// Drops the chase under way, for a player that sends nothing more of its clip. A System
+    /// Exclusive message part way sent is finished first
+    /// ([`finish_message`](Self::finish_message)).
+    pub(crate) fn drop_job(&mut self) {
+        self.replace_job(None);
+        if !self.open {
+            self.walk = None;
+            self.pending = None;
+        }
+    }
+
+    /// Forgets what the output was sent, as something else may have sent to it since: the next
+    /// chase sends all that the clip states.
+    pub(crate) fn reset_record(&mut self) {
+        self.drop_job();
+        self.loaded = None;
+        self.played = 0;
+        for (group, told) in self.told.iter_mut().enumerate() {
+            if self.sounding & (1 << group) != 0 {
+                told.record.reset();
+                told.reader.reset();
+            }
+        }
+        self.sounding = 0;
+    }
+
     /// Takes up `job` in place of the one under way. A message its walk is part way through is
     /// finished first, by that walk ([`finish_message`](Self::finish_message)).
     fn replace_job(&mut self, job: Option<Job>) {

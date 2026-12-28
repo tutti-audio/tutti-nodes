@@ -9,6 +9,7 @@ mod clip_player;
 mod clock_out;
 mod common;
 mod delay;
+mod midi_clip;
 mod mtc_out;
 mod player;
 mod route;

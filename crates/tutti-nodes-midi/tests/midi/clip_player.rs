@@ -85,7 +85,7 @@ fn a_published_clip_is_swapped_in_a_graph_and_a_stop_ends_its_notes() {
     let first = at_beats([(0.0, on(60))]);
     let (node, controls) = ClipPlayer::new(&session, first);
     let mut chain = Chain::new(vec![Box::new(node)], 16);
-    assert_eq!(chain.render(4), [(0, on(60))]);
+    assert_eq!(chain.render(4), [(1, on(60))]);
     // Frame 2 048: the note of the first clip ends, and the second one plays from here.
     let second = at_beats([(0.125, on(64))]);
     controls.clip.set(second);
@@ -114,9 +114,12 @@ fn a_clip_player_counts_what_is_past_its_rate_and_sends_the_note_offs_later() {
     let session = session();
     let (node, controls) = ClipPlayer::new(&session, at_beats(events));
     let mut chain = Chain::new(vec![Box::new(node.with_events(8))], 16);
-    let heard = chain.render(2);
+    // The play is not known before frame 0, so the notes start on frame 1. The port takes 8
+    // events in any 512 frames, so the Note Offs go with the call that starts past frame 512.
+    let heard = chain.render(3);
     assert_eq!(heard.len(), 16);
-    assert!(heard[8..].iter().all(|e| e.0 == 512), "{heard:?}");
+    assert!(heard[..8].iter().all(|e| e.0 == 1), "{heard:?}");
+    assert!(heard[8..].iter().all(|e| e.0 == 1_024), "{heard:?}");
     assert_eq!(controls.readings.notes.losses.get().total(), 8);
 }
 

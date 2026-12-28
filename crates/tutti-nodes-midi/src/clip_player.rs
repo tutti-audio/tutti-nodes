@@ -7,9 +7,9 @@ use tutti_graph_node::{
     Processor, RelativeRate,
 };
 use tutti_midi_effects::tutti_general_midi::receiver::Modes;
-use tutti_midi_effects::{Capacity, ClipTimeline, Counts};
+use tutti_midi_effects::{Capacity, ClipTimeline, Counts, MidiClipConfig};
 use tutti_param::Controls;
-use tutti_units::{Frame, Losses, Samples};
+use tutti_units::{Beat, Frame, Losses, Samples};
 
 use crate::clock::stopped_transport;
 use crate::stepped::{final_call_rate, write};
@@ -40,7 +40,8 @@ use tutti_timeline::Transport;
 ///
 /// # Examples
 ///
-/// A note on beat 0 comes out on frame 0:
+/// A note on beat 0 of a song that starts to play comes out on frame 1, as a player comes into
+/// its clip one frame after a play ([`tutti_midi_effects::ClipPlayer`]):
 ///
 /// ```
 /// use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
@@ -100,7 +101,7 @@ use tutti_timeline::Transport;
 ///
 /// let (mut node, _controls) = ClipPlayer::new(&session, clip);
 /// let heard = play(&mut node, &[], 1)?;
-/// assert_eq!(started(&heard), [(0, 60)]);
+/// assert_eq!(started(&heard), [(1, 60)]);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -369,11 +370,12 @@ impl<F: Float> Processor<F> for ClipPlayerProcessor {
             if new {
                 effect.clip_replaced();
             }
+            let clip = MidiClipConfig::new(clip.clone(), Beat::ZERO);
             transport.read(block.clone(), |transport| {
                 let transport = transport.unwrap_or(stopped);
                 let mut out = io.event_output(*output);
                 for (span, transport) in transport.spans(block.clone()) {
-                    effect.process(clip, transport, span, write(&mut out, start));
+                    effect.process(&clip, transport, span, write(&mut out, start));
                 }
                 effect.is_idle(transport.at(block.end))
             })

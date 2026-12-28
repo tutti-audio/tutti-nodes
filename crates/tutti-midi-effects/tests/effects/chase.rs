@@ -14,7 +14,7 @@ use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
 use tutti_units::{Frame, Losses, Semitones};
 use tutti_universal_sysex::{DeviceId, universal};
 
-use crate::clip_player::{assert_reads_as, clip, play_from, player, seek};
+use crate::clip_player::{assert_reads_as, clip, placed, play_from, player, seek};
 use crate::common::{control, on};
 use crate::player::*;
 
@@ -414,7 +414,7 @@ fn with_room(
         let mut room = 1_024;
         assert_no_alloc(|| {
             player.process(
-                clip,
+                &placed(clip),
                 transport,
                 Frame::new(from)..Frame::new(from + 256),
                 |at, packet| {
@@ -451,7 +451,8 @@ fn a_clip_without_tunings_is_chased_within_the_block_of_the_jump() {
     let jump = 512;
     let [_, (_, sought)] = seek(jump, 8.0);
     let out = with_room(&mut player(), &clip, &sought, jump..jump + 256);
-    assert_eq!(out.last(), Some(&(jump, on(60))), "{} sent", out.len());
+    // A player that was not in the clip comes into it one frame after the jump.
+    assert_eq!(out.last(), Some(&(jump + 1, on(60))), "{} sent", out.len());
 }
 
 /// 127 tuning programs retuned, program 5 selected, a note at beat 2 and, a little after it,

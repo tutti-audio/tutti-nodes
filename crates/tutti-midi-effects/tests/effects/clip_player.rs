@@ -1,4 +1,7 @@
 //! [`ClipPlayer`]: the frames of a clip's events, and what a jump, a stop and another clip send.
+//!
+//! A play is not known before its frame, so a player comes into its clip one frame after it: what
+//! is on the first frame of a play goes out on the next one.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -13,7 +16,7 @@ use tutti_midi_effects::tutti_midi_file::clip::{ConfigurationHeader, SequenceDat
 use tutti_midi_effects::tutti_midi_file::smf::track::{Event, Track};
 use tutti_midi_effects::tutti_midi_file::{Clip, Tick};
 use tutti_midi_effects::tutti_timeline::{Command, Machine, StopMode, Transport};
-use tutti_midi_effects::{ClipPlayer, ClipTimeline, ClipTimelineError};
+use tutti_midi_effects::{ClipPlayer, ClipTimeline, ClipTimelineError, MidiClipConfig};
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::data_types::U28;
@@ -77,11 +80,28 @@ fn bend(value: u16) -> Ump {
     midi1(channel_voice::Message::PitchBend(U14::new(value).unwrap()))
 }
 
+/// `content` from the start of the song, with no end.
+pub(crate) fn placed(content: &ClipTimeline) -> MidiClipConfig {
+    MidiClipConfig::new(content.clone(), Beat::ZERO)
+}
+
 /// What `player` plays of `clip` up to `end` from `start`, in blocks of `block`, each of
 /// `transports` in force from its frame on.
 pub(crate) fn play_from(
     player: &mut ClipPlayer,
     clip: &ClipTimeline,
+    transports: &[(u64, Transport)],
+    start: u64,
+    end: u64,
+    block: u64,
+) -> Out {
+    play_placed(player, &placed(clip), transports, start, end, block)
+}
+
+/// [`play_from`] of a clip with a place of its own.
+pub(crate) fn play_placed(
+    player: &mut ClipPlayer,
+    clip: &MidiClipConfig,
     transports: &[(u64, Transport)],
     start: u64,
     end: u64,
@@ -192,7 +212,7 @@ fn events_go_out_on_the_frames_of_their_beats_under_a_tempo_change() {
         assert_eq!(
             out,
             [
-                (0, on(60)),
+                (1, on(60)),
                 (36_000, off(60)),
                 (48_000, on(62)),
                 (72_000, off(62)),
@@ -258,7 +278,7 @@ fn an_event_on_the_loop_start_plays_on_the_frame_of_each_wrap() {
     // A lap is 11 076.92 frames: each wrap is on the first frame past its time.
     assert_eq!(
         ons(&out),
-        [(0, 60), (11_077, 60), (22_154, 60), (33_231, 60)]
+        [(1, 60), (11_077, 60), (22_154, 60), (33_231, 60)]
     );
     // A quarter of a beat is 5 538.46 frames.
     assert_eq!(
@@ -280,7 +300,7 @@ fn a_seek_ends_every_sounding_note_and_goes_on_from_the_new_position() {
     ]);
     let mut player = player();
     let out = play(&mut player, &clip, &seek(30_000, 10.0), 50_000);
-    assert_eq!(ons(&out), [(0, 60), (12_000, 64), (30_000, 67)]);
+    assert_eq!(ons(&out), [(1, 60), (12_000, 64), (30_000, 67)]);
     assert_eq!(offs(&out), [(30_000, 60), (30_000, 64), (42_000, 67)]);
     no_stuck_note(&out);
     // The Note Offs come before the note at the new position.
@@ -323,9 +343,12 @@ fn a_return_refused_on_a_stop_is_sent_again() {
     let mut player = player();
     play(&mut player, &clip, &[(0, rolling())], 512);
     let halted = stopped(tempo(120.0), MeterMap::default());
-    player.process(&clip, &halted, Frame::new(512)..Frame::new(768), |_, _| {
-        false
-    });
+    player.process(
+        &placed(&clip),
+        &halted,
+        Frame::new(512)..Frame::new(768),
+        |_, _| false,
+    );
     assert_eq!(player.counts().refused_messages, Losses::refused(1));
     assert!(!player.is_idle(&halted));
     let out = play_from(
@@ -433,7 +456,7 @@ fn releases_lift_a_pedal_only_a_chase_pressed() {
     let transport = playing(stopped(tempo(120.0), MeterMap::default()), 0, 2.0);
     let mut player = player();
     let out = play(&mut player, &clip, &[(0, transport)], 1_024);
-    assert_eq!(out, [(0, control(64, 127))]);
+    assert_eq!(out, [(1, control(64, 127))]);
     let mut ends = Vec::new();
     player.for_each_release(|packet| {
         ends.push(packet);
@@ -461,7 +484,7 @@ fn a_midi2_clip_is_chased_in_midi2() {
     assert_eq!(at_frame(&out, 30_000), []);
     // A fresh output is told it, in MIDI 2.0.
     let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
-    assert_eq!(at_frame(&out, 0), [volume]);
+    assert_eq!(at_frame(&out, 1), [volume]);
 }
 
 #[test]
@@ -477,7 +500,7 @@ fn the_chase_carries_a_system_exclusive() {
     // The output has it: nothing goes again.
     assert_eq!(at_frame(&out, 30_000), []);
     let out = play(&mut player(), &clip, &from_beat_4(), 1_000);
-    assert_eq!(at_frame(&out, 0), system_on);
+    assert_eq!(at_frame(&out, 1), system_on);
 }
 
 #[test]
@@ -660,7 +683,8 @@ fn every_wrap_inside_a_block_plays_the_loop_again() {
         6_000,
         6_000,
     );
-    let ons_at: Vec<_> = (0..8).map(|lap| (750 * lap, 60)).collect();
+    // The play is not known before frame 0, so the first lap's note goes out on frame 1.
+    let ons_at: Vec<_> = (0..8).map(|lap| ((750 * lap).max(1), 60)).collect();
     let offs_at: Vec<_> = (1..8).map(|lap| (750 * lap, 60)).collect();
     assert_eq!(ons(&out), ons_at);
     assert_eq!(offs(&out), offs_at);
@@ -940,7 +964,7 @@ fn goes_on_after_jumps(least: usize) {
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         let mut room = 1_000;
         player.process(
-            &clip,
+            &placed(&clip),
             transport,
             Frame::new(from)..Frame::new(from + BLOCK),
             |at, packet| {
@@ -1026,7 +1050,7 @@ fn narrow(clip: &ClipTimeline, most: usize, transports: &[(u64, Transport)]) -> 
         let transport = &transports.iter().rev().find(|t| t.0 <= from).unwrap().1;
         let mut room = most;
         player.process(
-            clip,
+            &placed(clip),
             transport,
             Frame::new(from)..Frame::new(from + BLOCK),
             |at, packet| {
@@ -1676,7 +1700,7 @@ fn stopped_part_way(clip: &ClipTimeline, room: usize, refusing: u64) -> (Vec<Ump
             _ => usize::MAX,
         };
         player.process(
-            clip,
+            &placed(clip),
             transport,
             Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
             |_, packet| {
@@ -1789,7 +1813,7 @@ fn a_program_change_refused_at_a_stop_is_sent_by_a_later_call_and_the_player_is_
         let transport = if n == 0 { &rolling } else { &after };
         let mut room = if n == 0 { 30 } else { usize::MAX };
         player.process(
-            &clip,
+            &placed(&clip),
             transport,
             Frame::new(n * BLOCK)..Frame::new((n + 1) * BLOCK),
             |_, packet| {

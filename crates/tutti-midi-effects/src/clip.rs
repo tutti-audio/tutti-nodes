@@ -1,5 +1,6 @@
 //! [`ClipTimeline`]: a clip's timeline as a [`ClipPlayer`](crate::ClipPlayer) reads it.
 
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::error::Error;
@@ -9,7 +10,7 @@ use tutti_general_midi::receiver::Modes;
 use tutti_midi_file::{clip, smf};
 use tutti_midi1::channel_voice;
 use tutti_ump::midi2::ChannelVoice;
-use tutti_ump::{Message, Ump};
+use tutti_ump::{Form, Message, Ump};
 use tutti_units::Beat;
 
 use crate::index::Index;
@@ -21,6 +22,10 @@ use crate::reading::default_modes;
 /// [`Clip`](tutti_midi_file::Clip) ([`clip::Timeline`]) or of a Standard MIDI File's sequence
 /// ([`smf::timeline::Timeline`]). Nothing in it changes, and a clone shares its packets and copies
 /// none. Its `unknown` and `dropped` events are not played.
+///
+/// The packets of one System Exclusive message stand together, each on the beat of its first
+/// one, wherever the timeline had them. So the whole message goes out on one frame, and no edge of
+/// a clip and no jump of the song cuts it. A message the timeline does not end is left as it is.
 ///
 /// A file's timeline is not played as it is, because its packets are a public `Vec`. Nothing keeps
 /// them in the order of their beats, which the player searches, or finite, or few enough to read on
@@ -176,6 +181,7 @@ impl ClipTimeline {
         }
         let mut packets: Vec<(Beat, Ump)> = packets.into();
         packets.sort_by(|a, b| a.0.get().total_cmp(&b.0.get()));
+        gather_messages(&mut packets);
         let protocol = |packet: &Ump| match packet.decode() {
             Ok(Message::Midi1ChannelVoice(..)) => Some(true),
             Ok(Message::Midi2ChannelVoice(..)) => Some(false),
@@ -198,6 +204,59 @@ impl ClipTimeline {
             midi1,
             index: Arc::new(Index::new(&read, default_modes())),
         })
+    }
+}
+
+/// Which System Exclusive message `packet` is a part of, by its Group and, for one of 8-bit
+/// bytes, its stream, and where it stands in the message.
+fn part_of_a_message(packet: Ump) -> Option<((u8, Option<u8>), Form)> {
+    match packet.decode() {
+        Ok(Message::SysEx7(group, part)) => Some(((group.get(), None), part.form())),
+        Ok(Message::SysEx8(group, part)) => {
+            Some(((group.get(), Some(part.stream_id().get())), part.form()))
+        }
+        _ => None,
+    }
+}
+
+/// Puts the packets of each System Exclusive message that ends next to its first one, on its
+/// beat. `packets` are in the order of their beats, and stay so.
+fn gather_messages(packets: &mut [(Beat, Ump)]) {
+    // For each packet, the place of the one it goes with.
+    let mut with: Vec<usize> = (0..packets.len()).collect();
+    // The places of the messages begun and not yet ended.
+    let mut open: BTreeMap<(u8, Option<u8>), Vec<usize>> = BTreeMap::new();
+    for (place, &(_, packet)) in packets.iter().enumerate() {
+        match part_of_a_message(packet) {
+            Some((message, Form::Start)) => {
+                open.insert(message, Vec::from([place]));
+            }
+            Some((message, Form::Continue)) => {
+                if let Some(parts) = open.get_mut(&message) {
+                    parts.push(place);
+                }
+            }
+            Some((message, Form::End)) => {
+                if let Some(parts) = open.remove(&message)
+                    && let Some(&first) = parts.first()
+                {
+                    for part in parts.into_iter().chain([place]) {
+                        with[part] = first;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut ordered: Vec<(usize, (Beat, Ump))> = with
+        .into_iter()
+        .zip(packets.iter())
+        .map(|(first, &(_, packet))| (first, (packets[first].0, packet)))
+        .collect();
+    // Stable, so the parts of a message keep their order.
+    ordered.sort_by_key(|&(first, _)| first);
+    for (packet, (_, gathered)) in packets.iter_mut().zip(ordered) {
+        *packet = gathered;
     }
 }
 
