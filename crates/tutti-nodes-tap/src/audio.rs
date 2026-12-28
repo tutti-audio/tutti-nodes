@@ -512,6 +512,41 @@ impl<F: Float> AudioTapReader<F> {
         }
     }
 
+    /// Drops the recorded frames before output frame `frame`, so that the queue does not fill
+    /// while you wait to know where a recording starts. They are not counted as lost.
+    ///
+    /// It stops at the first frame in the queue that is at `frame` or later, so what was recorded
+    /// after that one stays, also where the output frame has gone back.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_buffers::ChannelMap;
+    /// use tutti_nodes_tap::AudioTap;
+    /// use tutti_units::{Frame, Samples};
+    /// # use tutti_graph_node::testing::NodeRig;
+    /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+    ///
+    /// let (mut tap, mut reader) = AudioTap::<f32>::new(ChannelMap::MONO, Samples::new(64));
+    /// let mut rig = NodeRig::prepare(&mut tap, RenderConfig::default())?;
+    /// # let at = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+    /// rig.run(Samples::new(8), at)?;
+    ///
+    /// reader.discard_before(Frame::new(6));
+    /// assert_eq!(reader.first_frame(), Some(Frame::new(6)));
+    /// assert_eq!(reader.available(), Samples::new(2));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn discard_before(&mut self, frame: Frame) {
+        while let Some(next) = self.next_recorded_span()
+            && next.start < frame
+        {
+            let before = frames_between(next.start, frame).min(next.frames);
+            self.drop_queued_frames(before);
+            self.count_dequeued_frames(next.start, before);
+        }
+    }
+
     /// Returns the output frame of the oldest frame waiting in the queue, such as to start a
     /// recording with what the tap has.
     ///
