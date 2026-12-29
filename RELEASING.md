@@ -1,12 +1,11 @@
 # Releasing
 
 The crates of this repository depend on crates of `tutti-units` (`tutti-units`, `tutti-param`), `tutti-buffers`,
-`tutti-graph` (`tutti-graph-node`) `tutti-dsp` (`tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `tutti-dsp-splice`), `tutti-midi-spec` (`tutti-ump`, `tutti-midi1`,
+`tutti-graph` (`tutti-graph-node`, `-controls`, `-transport`, `-idle`), `tutti-dsp` (`tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `tutti-dsp-splice`), `tutti-midi-spec` (`tutti-ump`, `tutti-midi1`,
 `tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`, `tutti-general-midi`, and `tutti-midi-ci-profiles` for tests), which are git
 dependencies pinned by revision until they are published, and crates.io refuses a crate with a git
 dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph`, `tutti-dsp`, `tutti-midi-spec` are published first,
-then the crates here, lowest level first (`tutti-nodes-control`, `tutti-nodes-idle` and `tutti-voice-allocation`, then `tutti-nodes-filter`,
-`tutti-nodes-oscillator`, `tutti-nodes-gain` and `tutti-nodes-cv`). `tutti-nodes-contract` is `publish = false` and is never released.
+then the crates here, lowest level of the table in [CONTRIBUTING.md](CONTRIBUTING.md) first. `tutti-nodes-contract` is `publish = false` and is never released.
 
 The crates here have independent versions. Each crate's `version` is in its own manifest, and a
 crate is bumped only when it, or a crate of this repository it depends on, changed; the

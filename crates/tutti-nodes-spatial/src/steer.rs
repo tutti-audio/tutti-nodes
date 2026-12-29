@@ -3,9 +3,9 @@
 //! between two points.
 
 use tutti_buffers::{Block, BlockMismatch, Float};
+use tutti_graph_controls::{ControlInputs, DesignedValues, Grid, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{ControlInputs, DesignedValues, Grid, run_range};
-use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Tail};
 
 /// The number of frames between two looks at the controls, and the length of a glide: 16.

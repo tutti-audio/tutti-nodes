@@ -9,8 +9,8 @@ use tutti_dsp_spectral_mask::{
     self as dsp, HpssConfig, KernelLength, Margin, MaskKind, MaskRule, Part, Power,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
+use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Choice, Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::SampleRate;
 

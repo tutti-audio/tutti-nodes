@@ -30,9 +30,9 @@ workspace = true
 
 [dependencies]
 # `Control`, `Grid` and `Aimed`: the controls, where they are read and when the target moves.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Idle`: when the node has nothing left to ramp and may report idle.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Db`, `Gain`, `Normalized` and `Samples`.

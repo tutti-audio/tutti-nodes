@@ -24,7 +24,7 @@ value it gets back. An instrument gives its losses as one value from `losses()`.
 
 ## `prepare`: declare the ports
 
-Build the declaration on `tutti_nodes_control::Ports`, in the order your documentation gives: signal inputs
+Build the declaration on `tutti_graph_controls::Ports`, in the order your documentation gives: signal inputs
 first, then control inputs, then outputs.
 
 - `Control::declare(&mut ports, cell, offset, range)` adds a control input for a cell. `offset` says how the

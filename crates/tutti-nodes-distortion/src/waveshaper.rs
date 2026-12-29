@@ -6,11 +6,11 @@ use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
+use tutti_graph_controls::{Control, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Samples};
 

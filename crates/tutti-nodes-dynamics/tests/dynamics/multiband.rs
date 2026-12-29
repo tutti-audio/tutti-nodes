@@ -14,13 +14,13 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
+use tutti_graph_controls::control_label;
 use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::{
     Instance, Shape, Source, Step, assert_same_after, first_call_equals_silence_before,
     render_honouring_idle,
 };
-use tutti_nodes_control::control_label;
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_param::{Controls, NamedParam};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};

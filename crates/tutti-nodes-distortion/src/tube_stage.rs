@@ -7,9 +7,9 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Dsp, TubeStageControls as Aim};
+use tutti_graph_controls::Control;
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::Control;
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Samples, Tail, Unit};
 

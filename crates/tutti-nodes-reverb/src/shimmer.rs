@@ -7,8 +7,8 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, FftFloat, HopSize, PitchShift, StftGeometry, WindowLength};
+use tutti_graph_controls::{Control, DesignedValues, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
 

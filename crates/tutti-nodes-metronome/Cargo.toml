@@ -35,9 +35,11 @@ tutti-dsp-synthesis.workspace = true
 # `Offset`: how the level's control input moves it; `Ramp`: how the level moves.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid`, `DesignedValues` and `PublishedValueReader`: the controls and the transport.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
+# The transport a synced node is given and reads.
+tutti-graph-transport.workspace = true
 # `Idle`: when the last click has ended under a stopped transport.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Db`, `Frame`, `Samples` and `Tail`.

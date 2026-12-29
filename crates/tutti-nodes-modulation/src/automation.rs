@@ -3,12 +3,11 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::BreakpointCurve;
+use tutti_graph_controls::{Ports, PublishedValueReader, Setting};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{
-    Ports, PublishedValueReader, Setting, SyncedTransport, TransportReadings, TransportSource,
-};
+use tutti_graph_transport::{SyncedTransport, TransportReadings, TransportSource};
 use tutti_param::Controls;
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::Playback;

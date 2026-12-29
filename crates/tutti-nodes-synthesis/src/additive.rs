@@ -7,8 +7,8 @@ use tutti_buffers::{ChannelMap, Float, PlanesMut};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::Partials;
+use tutti_graph_controls::{Control, DesignedValues, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Samples};
 

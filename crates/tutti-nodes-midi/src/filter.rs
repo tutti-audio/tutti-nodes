@@ -9,7 +9,7 @@ use tutti_units::Frame;
 
 use crate::NOTES;
 use crate::notes::{self, Settings};
-use tutti_nodes_control::{PublishedValueReader, Setting};
+use tutti_graph_controls::{PublishedValueReader, Setting};
 
 /// Keeps the messages that a [`Pass`] names and drops the rest.
 ///

@@ -6,11 +6,11 @@ use crate::swap::{ResponseHandle, ResponseRunner, ResponseSlot, SwapSettings};
 use crate::{ImpulseResponse, MatrixImpulseResponse, ResponseError};
 use tutti_buffers::{Block, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
+use tutti_graph_controls::Ports;
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::Ports;
-use tutti_nodes_idle::Idle;
 use tutti_param::Controls;
 use tutti_units::{Frame, Samples, Tail};
 

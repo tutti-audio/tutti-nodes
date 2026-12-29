@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use tutti_general_midi::channel::Role;
 use tutti_general_midi::receiver::Program;
+use tutti_graph_controls::Replacer;
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError};
-use tutti_nodes_control::Replacer;
 use tutti_nodes_instrument::InstrumentPatch;
 use tutti_soundfont::{Bank, PresetBank, PresetId};
 use tutti_ump::midi1::U7;

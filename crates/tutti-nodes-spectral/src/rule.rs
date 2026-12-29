@@ -7,8 +7,8 @@ use tutti_dsp_spectral_mask::{
     GainRule, LogSpectralAmplitude, OverSubtraction, Smoothing, SpectralFloor, SpectralSubtraction,
     Wiener,
 };
+use tutti_graph_controls::{Control, DesignedValues, Ports};
 use tutti_graph_node::AudioInputs;
-use tutti_nodes_control::{Control, DesignedValues, Ports};
 use tutti_param::{Controls, Param, ParamValue};
 use tutti_units::Quantity;
 

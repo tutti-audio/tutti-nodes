@@ -4,11 +4,11 @@ use crate::GRID;
 use crate::stage::Stage;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::ParamValue;
 use tutti_units::{Latency, Quantity, Samples, Tail};
 

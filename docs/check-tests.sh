@@ -3,8 +3,8 @@
 #
 # A test is named as a backticked snake_case name in a `*Test` paragraph of a chapter of the
 # reference. Each name must be the name of a `fn` under `crates/` or `testing/`, or in the sources
-# of `tutti-midi-effects` at the revision this repository takes; the script lists every name that
-# is not, and fails.
+# of `tutti-midi-effects`, `tutti-graph-controls`, `-transport` or `-idle` at the revision this
+# repository takes; the script lists every name that is not, and fails.
 #
 # A rule's number is its anchor, `<a id="m12"></a>`: each may stand once in the reference.
 #
@@ -15,10 +15,14 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 searched=${1:-}
 if [ -z "$searched" ]; then
-  effects=$(cd "$root" && cargo metadata --format-version 1 --locked |
-    grep -o '"manifest_path":"[^"]*/tutti-midi-effects-[^"]*/Cargo.toml"' | cut -d'"' -f4)
-  [ -n "$effects" ] || { echo "the sources of tutti-midi-effects are not found"; exit 1; }
-  searched="$root/crates $root/testing ${effects%/Cargo.toml}"
+  metadata=$(cd "$root" && cargo metadata --format-version 1 --locked)
+  searched="$root/crates $root/testing"
+  # The manifest of each, in a checkout of its repository: the folder of the crate is what is searched.
+  for crate in 'tutti-midi-effects-[^"]*' tutti-graph-controls tutti-graph-transport tutti-graph-idle; do
+    manifest=$(printf '%s' "$metadata" | grep -o "\"manifest_path\":\"[^\"]*/$crate/Cargo.toml\"" | cut -d'"' -f4)
+    [ -n "$manifest" ] || { echo "the sources of ${crate%-\[*} are not found"; exit 1; }
+    searched="$searched ${manifest%/Cargo.toml}"
+  done
 fi
 book="$root/docs/reference/src"
 missing=0

@@ -9,14 +9,13 @@ use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep, Vibrato as Engine,
     VibratoSignals,
 };
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::sync::{Rate, Song};
-use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
-};
-use tutti_nodes_idle::Idle;
+use tutti_graph_transport::tempo_sync::{Rate, Song};
+use tutti_graph_transport::{TransportReadings, TransportSource};
 use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Cents, Frame, Hz, Samples, Seconds, Tail};
 

@@ -6,8 +6,8 @@ use core::ops::RangeInclusive;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Q, SampleRate};
 

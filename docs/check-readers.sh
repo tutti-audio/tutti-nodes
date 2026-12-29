@@ -20,15 +20,9 @@ allowed=(
   'tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
   # The reader of an inlet's own seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-inlet/src/position.rs: cell: cell.reader(),'
-  # The reader of a host's transport, a seqlock cell, which is no `arc_lend` publisher.
-  'tutti-nodes-control/src/transport_source.rs: snapshots: self.snapshots.reader(),'
-  # The writer's side of a host's list of notifiers, which is no node's: a new list frees the old.
-  'tutti-nodes-control/src/transport_source.rs: let notifier_reader = notifiers.reader();'
   # The reading side of the feedback pair's count, from its writer, which is no published cell.
   'tutti-nodes-feedback/src/ring.rs: self.lost.reader().clone()'
 )
-# `PublishedValueReader` is what builds a node's readers: it may name the call.
-exempt='tutti-nodes-control/src/published.rs'
 
 files=$(find "$searched" -path '*/src/*' -name '*.rs' | sort)
 # A search of no file has checked nothing.
@@ -42,7 +36,6 @@ failed=0
 while read -r file; do
   checked=$((checked + 1))
   name=${file#"$searched"/}
-  [ "$name" = "$exempt" ] && continue
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     text=$(printf '%s\n' "${line#*:}" | sed -E 's/^[[:space:]]+//')

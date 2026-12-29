@@ -40,8 +40,6 @@ debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
-tutti-nodes-control = { path = "crates/tutti-nodes-control", version = "0.1.0" }
-tutti-nodes-idle = { path = "crates/tutti-nodes-idle", version = "0.1.0" }
 tutti-nodes-tap = { path = "crates/tutti-nodes-tap", version = "0.1.0" }
 tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }
 tutti-voice-allocation = { path = "crates/tutti-voice-allocation", version = "0.1.0" }
@@ -90,6 +88,11 @@ tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "9
 tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
+# What a node with knobs is written with: its control inputs, the transport it follows and when it
+# may rest.
+tutti-graph-controls = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
+tutti-graph-transport = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
+tutti-graph-idle = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc", version = "0.1.0" }

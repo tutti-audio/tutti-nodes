@@ -7,10 +7,10 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, SampleRate};
 

@@ -5,8 +5,8 @@ use crate::runner::{Aim, Runner, section_engine};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, Section};
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
 

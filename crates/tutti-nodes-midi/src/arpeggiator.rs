@@ -14,7 +14,8 @@ use tutti_units::{BeatDuration, Frame, Hz, Losses, Normalized, Samples};
 use crate::KEY_CAPACITY;
 use crate::clock::{Clock, Source, StepControl};
 use crate::stepped::{self, Stepped};
-use tutti_nodes_control::{PublishedValueReader, Setting, TransportSource};
+use tutti_graph_controls::{PublishedValueReader, Setting};
+use tutti_graph_transport::TransportSource;
 
 /// Plays the keys that are down one after another: hold a chord and hear it broken up.
 ///

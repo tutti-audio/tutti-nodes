@@ -137,7 +137,6 @@ mdbook build docs/reference && mdbook build docs/dev-guide
 cargo deny check
 # The loom models, over the shipped code:
 LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings"]' test -p tutti-nodes-convolution --release --test swap_loom
-LOOM_MAX_PREEMPTIONS=3 cargo --config 'build.rustflags=["--cfg=loom","-Dwarnings"]' test -p tutti-nodes-control --release --lib
 ```
 
 The `tutti-nodes-bench` crate under `testing/` has the benchmarks (`cargo bench -p tutti-nodes-bench`). A speed is a

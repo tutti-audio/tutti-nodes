@@ -285,15 +285,17 @@ pub use tutti_buffers;
 /// The audio graph, whose [`WorkQueue`](tutti_graph::WorkQueue) runs the background work of a
 /// plugin in a server, re-exported.
 pub use tutti_graph;
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
 /// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
+pub use tutti_graph_transport::TransportPublisher;
 /// Why `prepare` refuses a synced node's transport.
-pub use tutti_nodes_control::{TransportRateError, TransportSource};
+pub use tutti_graph_transport::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// Loads the plugins this crate's nodes run.

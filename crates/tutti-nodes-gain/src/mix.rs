@@ -5,11 +5,11 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::Ramp;
+use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, ControlInputs, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Gain, Samples, Tail};
 

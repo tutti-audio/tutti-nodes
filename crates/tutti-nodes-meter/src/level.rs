@@ -6,10 +6,10 @@ use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
 use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak};
 use tutti_dsp_interpolation::Offset;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Controls, Param};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Amplitude, Ballistics, Db, Frame, SampleRate, Seconds};

@@ -269,10 +269,10 @@ pub use patch::{SoundFontPatch, preset};
 pub use tutti_buffers;
 /// The General MIDI settings, such as programs and controllers, re-exported.
 pub use tutti_general_midi;
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
 /// What a patch is prepared with, and why preparing it fails, re-exported.
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
 /// The instrument a SoundFont patch plays in, and the traits it implements, re-exported.
 pub use tutti_nodes_instrument;
 /// How the reading of a streamed file fails, re-exported.

@@ -4,10 +4,10 @@ use crate::Pull;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use tutti_buffers::Float;
+use tutti_graph_controls::Handoff;
 use tutti_graph_node::{
     Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_rt_notify::Notifier;
 use tutti_rt_slot::SlotReceiver;

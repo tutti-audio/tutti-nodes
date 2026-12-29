@@ -9,11 +9,11 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Offset, Ramp, RampBlock};
 use tutti_dsp_splice::{Entry, Splice};
 use tutti_general_midi::master;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{
     AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
     PrepareContext, PrepareError, Processor, RelativeRate,
 };
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::midi1::{MidiChannel, U7};

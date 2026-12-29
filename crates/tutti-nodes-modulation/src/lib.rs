@@ -164,17 +164,19 @@ pub use tutti_dsp_oscillator::PulseWidth;
 /// The curve shapes of an [`Envelope`], re-exported.
 pub use tutti_dsp_synthesis;
 pub use tutti_dsp_synthesis::{EnvelopeCurve, EnvelopePace};
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_graph_controls::Setting;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
-/// A value your program sets and a node takes, as in the controls of a node.
-pub use tutti_nodes_control::Setting;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
 /// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
+pub use tutti_graph_transport::TransportPublisher;
 /// Why adding a synced node fails, where its transport comes from, and what it reports.
-pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+pub use tutti_graph_transport::{TransportRateError, TransportReadings, TransportSource};
 /// The [`AudioTap`](tutti_nodes_tap::AudioTap) whose audio a recorder reads, re-exported.
 pub use tutti_nodes_tap;
 /// The parameter values behind the knobs of a node, re-exported.

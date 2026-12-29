@@ -14,7 +14,7 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::NOTES;
 use crate::events::each_event;
 use crate::sent::{keep_for, write_releases};
-use tutti_nodes_control::{PublishedValueReader, Setting};
+use tutti_graph_controls::{PublishedValueReader, Setting};
 
 /// Changes how hard every Note On says its key was struck.
 ///

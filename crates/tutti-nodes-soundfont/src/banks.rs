@@ -5,8 +5,8 @@ use core::fmt;
 use core::num::NonZeroUsize;
 use std::sync::Arc;
 
+use tutti_graph_controls::{PlaceReader, PlaceSource, PlaceTable, Replacer};
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
-use tutti_nodes_control::{PlaceReader, PlaceSource, PlaceTable, Replacer};
 use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};

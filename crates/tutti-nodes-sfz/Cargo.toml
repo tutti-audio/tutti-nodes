@@ -56,7 +56,9 @@ tutti-dsp-sample.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Ports`, and the transport a synced node reads.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
+# The transport a synced node is given and reads.
+tutti-graph-transport.workspace = true
 # The stereo pairs one call to a voice is given.
 arrayvec.workspace = true
 # The selection state of a file, which travels with it and which only the processor borrows.

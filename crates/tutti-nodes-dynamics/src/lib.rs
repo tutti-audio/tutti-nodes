@@ -137,7 +137,7 @@
 //! called all along.
 //!
 //! "Silent" and "finished" are judged down to 120 dB below full scale (`Idle::FLOOR` of
-//! `tutti-nodes-idle`).
+//! `tutti-graph-idle`).
 //!
 //! # Types from other crates
 //!

@@ -36,9 +36,11 @@ workspace = true
 # the shape of a segment or an attack, which are in this crate's public API.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `DesignedValues`: the controls and where they are read.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
+# The transport a synced node is given and reads.
+tutti-graph-transport.workspace = true
 # `Idle`: when the follower has rung out and may report idle.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Hz`, `Seconds`, `Samples` and `Tail`.

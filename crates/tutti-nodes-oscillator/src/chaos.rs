@@ -4,10 +4,10 @@ use crate::source::{amplitude_control, scaled_by_amplitude};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_chaos as dsp;
 use tutti_dsp_interpolation::Offset;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
 use tutti_graph_node::{
     AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Controls, Param, ParamValue};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Amplitude, Losses, Quantity};

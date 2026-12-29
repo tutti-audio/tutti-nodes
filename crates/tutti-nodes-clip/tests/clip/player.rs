@@ -5,13 +5,13 @@ use crate::clip_test_setup::*;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
+use tutti_graph_controls::control_label;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, OutputFrame, PrepareError, RenderConfig,
     RenderMode,
 };
 use tutti_nodes_clip::{ClipAudio, ClipError, Player, PlayerHandle, PlayerValue};
-use tutti_nodes_control::control_label;
 use tutti_param::Controls;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 

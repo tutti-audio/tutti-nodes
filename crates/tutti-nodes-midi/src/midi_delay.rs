@@ -6,8 +6,8 @@ use tutti_graph_node::{
     Declaration, EventInput, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext,
     PrepareError, Processor, RelativeRate,
 };
+use tutti_graph_transport::TransportSource;
 use tutti_midi_effects::{Counts, DelaySettings};
-use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{BeatDuration, Frame, Losses, Normalized, Samples, Seconds};

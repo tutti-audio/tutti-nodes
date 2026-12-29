@@ -3,9 +3,9 @@
 
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, Float};
+use tutti_graph_controls::{Grid, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Grid, run_range};
-use tutti_nodes_idle::Idle;
 use tutti_units::{Samples, Seconds, Tail};
 
 /// The number of samples between two readings of the knobs.

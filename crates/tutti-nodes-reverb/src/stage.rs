@@ -8,11 +8,11 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_spatial::StereoWidening;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Io, PrepareError, Processor, RenderConfig,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Db, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
 

@@ -31,7 +31,7 @@ workspace = true
 
 [dependencies]
 # `Control`, `Grid` and `Ports`: the cells and where they are read.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # The quantities of the controls.

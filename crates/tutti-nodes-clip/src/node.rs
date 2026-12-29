@@ -9,7 +9,7 @@ use tutti_graph_node::{
     BackgroundWork, Declaration, FixedRate, Node, PrepareContext, PrepareError, Processor,
     Readiness, RenderMode,
 };
-use tutti_nodes_control::{SyncedTransport, TransportSource};
+use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_nodes_stream::{Feeder, ResampledSource};
 use tutti_rt_metrics::gauge;
 
@@ -87,7 +87,7 @@ use crate::work::{ClipWork, ClipWorkParts};
 ///
 /// A source that fails or panics stops its clip alone: see [`ClipControls::fault`].
 ///
-/// A [`TransportPublisher`](tutti_nodes_control::TransportPublisher) wakes the work when the song
+/// A [`TransportPublisher`](tutti_graph_transport::TransportPublisher) wakes the work when the song
 /// moves. A transport that notifies nobody, such as a bare `Publisher` of
 /// [`Transport`](tutti_timeline::Transport)s, leaves the work to see a change when it next looks:
 /// stopped, up to five seconds after a seek, and until then the clip is not ready and a play
@@ -126,7 +126,7 @@ use crate::work::{ClipWork, ClipWorkParts};
 ///
 /// # Under a plugin host
 ///
-/// A clip follows a [`HostTransportWriter`](tutti_nodes_control::HostTransportWriter) too. A host
+/// A clip follows a [`HostTransportWriter`](tutti_graph_transport::HostTransportWriter) too. A host
 /// says nothing ahead, so a jump is known when it happens: a streamed clip is silent from there
 /// until it has read the new place.
 pub struct Clip<F: Float = f32> {
@@ -148,8 +148,8 @@ impl<F: ClipFloat> Clip<F> {
     /// Creates a clip node that plays `sound` as `config` says, and its controls.
     ///
     /// The node follows `transport`: a
-    /// [`TransportPublisher`](tutti_nodes_control::TransportPublisher) of the program's own, or the
-    /// [`HostTransportWriter`](tutti_nodes_control::HostTransportWriter) of a plugin. The graph it
+    /// [`TransportPublisher`](tutti_graph_transport::TransportPublisher) of the program's own, or the
+    /// [`HostTransportWriter`](tutti_graph_transport::HostTransportWriter) of a plugin. The graph it
     /// goes into renders at the transport's sample rate.
     ///
     /// # Errors

@@ -40,7 +40,7 @@ session keeps the controls of every node, and asks that of them (*owner*).
 - `PluginControls` is one value too, but does not derive `Controls`, as said above.
 - A bare count of everything a node lost is `losses`, a count of one kind of thing is `<things>_lost`, and a name
   that says which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
-- A node whose one count is `transport_losses` shares `TransportReadings` (`tutti-nodes-control`).
+- A node whose one count is `transport_losses` shares `TransportReadings` (`tutti-graph-transport`).
 - An instrument's losses are one value, `losses()` on its controls, with a field for each count and never a total:
   frames in `Samples`, events in `Losses`. `readings` keeps what is no loss.
 - Content is replaced by `set`, and the newest wins. `set` answers a `Generation`, and `running` says when the node
@@ -137,7 +137,7 @@ float is the step of a `Choice`, a whole number below the count of steps, which 
 ### `Idle` takes the clearing as an argument
 
 `Idle::rest(quiet, frames, clear)` clears the node's state in the call that reports, so a node cannot report and keep
-a state. `take_resumed` says when a call is the first after a report. `tutti-nodes-idle` has only the count and the
+a state. `take_resumed` says when a call is the first after a report. `tutti-graph-idle` has only the count and the
 rule, and the node reports on its `Io` itself, so the crate stays `no_std` and does not depend on the node interface.
 
 ### Once reported, a node stays idle through silence
@@ -324,7 +324,7 @@ for "none".
   allocation, an FFT or a long window.
 - **Every loss count is `Losses`** (*owner*). The feedback pair counts frames through a `SharedCounterWriter<Losses>`, because both
   halves add; a half that finds the other out of step adds the frames of its own block.
-- **`Handoff`, which lends a value to each processor in turn, is in `tutti-nodes-control`**, since the taps and the
+- **`Handoff`, which lends a value to each processor in turn, is in `tutti-graph-controls`**, since the taps and the
   streamed clip both need it. It refuses with `ProcessorAlive`.
 
 ## Transport
@@ -339,7 +339,7 @@ for "none".
   skip. The synced tremolo, auto-pan, swept delay, vibrato and phaser follow the same scheme with the dsp's `follow`
   and `locate`.
 - **The place on the grid is one function** (`transport_grid_position`, and `transport_grid_cycles` for cycles and
-  rate) in `tutti-nodes-control`, since the families share it and none depends on another.
+  rate) in `tutti-graph-transport`, since the families share it and none depends on another.
 - **Changes are queued on the transport.** Latency compensation has nodes render frames ahead of the graph's output,
   each by its own distance, so a transport published for the next block replaced the one in force too early for one
   node and too late for another. A `Transport` carries the changes queued after it, and a node takes the one in force

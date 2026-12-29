@@ -7,10 +7,10 @@ use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_delay_line::DelayLine;
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_stft::{self as dsp, FftFloat, HopSize, PitchShift, StftError, WindowLength};
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 

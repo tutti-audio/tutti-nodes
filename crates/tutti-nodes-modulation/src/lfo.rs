@@ -5,12 +5,12 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator::{self as dsp, LfoWave};
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings, TransportSource,
-    transport_grid_cycles,
+use tutti_graph_transport::{
+    SyncedTransport, TransportReadings, TransportSource, transport_grid_cycles,
 };
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounterWriter;

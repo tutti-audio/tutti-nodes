@@ -10,11 +10,11 @@ use tutti_dsp_sample::{
     Direction, Interpolation, ReadRate, SampleLayout, SamplePoint, SampleReader,
 };
 use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
+use tutti_graph_controls::{Control, Ports, PublishedValueReader, Setting};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RenderConfig, Running,
 };
-use tutti_nodes_control::{Control, Ports, PublishedValueReader, Setting};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 use tutti_rt_seqlock::Generation;

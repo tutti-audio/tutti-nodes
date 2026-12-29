@@ -7,14 +7,12 @@ use tutti_dsp_delay_line::{
     NoteTimes,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{
-    Control, ControlInputs, DesignedValues, Grid, Ports, SyncedTransport, TransportReadings,
-    TransportSource, run_range,
-};
-use tutti_nodes_idle::Idle;
+use tutti_graph_transport::{SyncedTransport, TransportReadings, TransportSource};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::{Playback, Transport};

@@ -8,11 +8,11 @@ use tutti_dsp_dynamics::{
     MAX_THRESHOLD, channel_weights,
 };
 use tutti_dsp_interpolation::Offset;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports, run_range};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, Db, Seconds, Tail};
 

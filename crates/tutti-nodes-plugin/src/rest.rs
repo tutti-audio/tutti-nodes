@@ -1,6 +1,6 @@
 //! When a plugin need not be called.
 
-use tutti_nodes_idle::RingOut;
+use tutti_graph_idle::RingOut;
 use tutti_plugin::{Format, ProcessStatus};
 use tutti_units::{Samples, Tail};
 

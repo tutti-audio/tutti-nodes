@@ -9,12 +9,12 @@ use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{
     EnvelopeCurve, EnvelopeDesign, EnvelopePace, EnvelopeSignals, EnvelopeStages,
 };
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError,
     Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Normalized, SampleRate, Seconds, Tail};
 

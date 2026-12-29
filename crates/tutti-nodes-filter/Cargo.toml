@@ -35,9 +35,9 @@ workspace = true
 # `Offset`: how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `Aimed`: the two controls, where they are read and when the design is made.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Idle`: when the filter has rung out and may report idle.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Hz`, `Q`, `SampleRate` and `Samples`.

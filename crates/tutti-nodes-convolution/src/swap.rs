@@ -19,10 +19,10 @@ use std::sync::{
 };
 use tutti_buffers::{Block, ChannelCount};
 use tutti_dsp_fir::{ConvolveError, ResponseRefused};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     PrepareContext, PrepareError, Running, RunningReader, RunningWriter, running_gauge,
 };
-use tutti_nodes_idle::Idle;
 #[cfg(not(loom))]
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};

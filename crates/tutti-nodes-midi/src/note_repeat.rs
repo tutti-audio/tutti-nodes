@@ -5,8 +5,8 @@ use core::ops::Range;
 
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_graph_transport::TransportSource;
 use tutti_midi_effects::{Counts, RepeatSettings, StepTiming};
-use tutti_nodes_control::TransportSource;
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::{Group, Ump};
