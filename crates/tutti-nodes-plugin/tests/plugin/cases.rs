@@ -78,6 +78,8 @@ const HIDDEN: u32 = 3;
 const SCRIPT: u32 = 4;
 /// Of 255, the script value from which the controller refuses to load a state.
 const REFUSE_CONTROLLER_LOAD: f64 = 44.0 / 255.0;
+/// Of 255, the script value from which the plugin's window makes a gesture on `Gain`.
+const EDIT_GESTURE: f64 = 24.0 / 255.0;
 /// Restored as its value, of 255, this makes the plugin ask for a restart.
 const ASK_RESTART: f64 = 1.0 / 255.0;
 /// And this makes it say its latency changed.
@@ -121,6 +123,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_made_while_a_plugin_is_loaded_again_is_kept,
         a_restore_asked_while_a_plugin_is_loaded_again_is_kept,
         a_restore_that_fails_on_the_ports_keeps_what_was_written,
+        an_edit_not_yet_taken_does_not_undo_a_later_write,
         a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
@@ -244,6 +247,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_restored_state_is_what_an_ended_plugin_is_saved_with,
         a_write_after_a_restore_was_asked_for_wins,
         a_write_taken_by_a_block_before_a_queued_restore_ran_wins,
+        a_bypass_of_a_node_not_yet_rendered_is_told,
         a_write_after_two_queued_restores_wins,
         a_restore_never_made_keeps_what_was_written,
         the_values_of_a_replaced_restore_do_not_win,
@@ -2495,6 +2499,39 @@ fn an_answer_asked_for_before_a_restore_does_not_undo_it(app: &App, hosting: Hos
         .iter()
         .any(|event| matches!(event, PluginEvent::ValuesRead { .. }));
     assert!(is_told, "{events:?}");
+    queue.close();
+}
+
+/// The value is in its cell until a block takes it, and the plugin does not say it yet.
+fn a_bypass_of_a_node_not_yet_rendered_is_told(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.script_value = EXTRA_FLAGS;
+    let made = app.make::<f32>(&case);
+    app.set_bypass(made.plugin, true);
+    assert!(app.is_bypassed(made.plugin));
+}
+
+/// The plugin's window edits `Gain`, and the app writes it before it takes what the plugin said.
+fn an_edit_not_yet_taken_does_not_undo_a_later_write(app: &App, hosting: Hosting) {
+    // A VST 3 edit is made on the main thread, and a CLAP one comes out of a block.
+    if hosting.format != Format::Clap {
+        return;
+    }
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(SCRIPT), EDIT_GESTURE);
+    player.play(&[]);
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    player.play(&[]);
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    for _ in 0..20 {
+        model::served(&queue, || std::thread::sleep(Duration::from_millis(5)));
+        app.events(plugin);
+    }
+    assert_eq!(cell.load(), normalized(0.75));
     queue.close();
 }
 
