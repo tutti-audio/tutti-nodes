@@ -34,6 +34,7 @@ use crate::events::{EventQueue, NewerWrites, PluginEvent, PluginEvents};
 use crate::follow::{NoticeAction, ValueFollower};
 use crate::hosting::InServer;
 use crate::losses::PluginLosses;
+use crate::params::{Asked, Question};
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
     HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id, named,
@@ -231,8 +232,6 @@ struct SharedWithWork {
     server: Mutex<Option<Server>>,
     /// The file it was loaded from, which an Audio Unit has none of.
     path: Option<PathBuf>,
-    /// The marks asked of the plugin that it has not reached, each with the writes it is for.
-    pending_value_marks: Mutex<VecDeque<(ValueMark, Stamp)>>,
     events: Arc<EventQueue>,
     is_closed: AtomicBool,
 }
@@ -258,7 +257,6 @@ impl<F: Float> InServerData<F> {
             restores_asked: AtomicU64::new(0),
             last_known_state: Mutex::new(LastKnownState::default()),
             path: None,
-            pending_value_marks: Mutex::new(VecDeque::new()),
             server: Mutex::new(None),
             events,
             is_closed: AtomicBool::new(false),
@@ -478,8 +476,11 @@ async fn activate_hosted<F: Float>(
             // One the plugin no longer has is left out.
             let _ = controller.set(id, value);
         }
-        if saved.is_bypassed == Some(true) {
-            skip_unsupported(controller.set_bypass(true).await).map_err(lost)?;
+        // After the values: that of its bypass parameter may be from before it was bypassed.
+        if let Some(is_bypassed) = saved.is_bypassed
+            && (is_bypassed || controller.bypass_param().is_some())
+        {
+            skip_unsupported(controller.set_bypass(is_bypassed).await).map_err(lost)?;
         }
     }
     let asked = controller.read_values().map_err(lost)?;
@@ -511,6 +512,7 @@ async fn activate_hosted<F: Float>(
     // No node plays it before it has what was set.
     let flushes = flushes_needed(&controller, &config.capacity);
     deliver_values(&mut processor, &mut flush_output, flushes);
+    let bypass_param = controller.bypass_param();
     let answers = ActivationAnswers::new(&mut controller);
     let losses = PluginLosses::new();
     let shared = shared_plugin(
@@ -521,6 +523,7 @@ async fn activate_hosted<F: Float>(
         cells,
         losses,
     );
+    shared.cells.set_bypass_param(bypass_param);
     let (events, app_events) = EventQueue::new(shared.counters.events.clone());
     let shared_with_work = Arc::new(SharedWithWork {
         controller: Mutex::new(ControllerSlot::Here(controller)),
@@ -530,12 +533,10 @@ async fn activate_hosted<F: Float>(
         restores_asked: AtomicU64::new(0),
         last_known_state: Mutex::new(LastKnownState { state, is_bypassed }),
         path,
-        pending_value_marks: Mutex::new(VecDeque::new()),
         server: Mutex::new(server),
         events,
         is_closed: AtomicBool::new(false),
     });
-    let marked = shared.cells.write_reader.lock().sent_stamp;
     let work = queue.add(Box::new(PluginWork {
         shared: Arc::clone(&shared),
         shared_with_work: Arc::clone(&shared_with_work),
@@ -543,7 +544,7 @@ async fn activate_hosted<F: Float>(
         is_listening: false,
         unhandled_reports: earlier,
         follower: ValueFollower::default(),
-        value_marked_stamp: marked,
+        has_changed: false,
         values_request: None,
         must_read_values: false,
         flush_output,
@@ -553,9 +554,8 @@ async fn activate_hosted<F: Float>(
     // A write wakes the work, which gives it to the plugin if no block does.
     let _ = shared
         .cells
-        .write_reader
-        .lock()
         .writes
+        .lock()
         .set_notifier(work.notifier().clone());
     let hosting_data = Arc::new(InServerData {
         shared: Arc::clone(&shared),
@@ -868,6 +868,20 @@ impl<F: Float> HostedPlugin<F, InServer> {
         }
     }
 
+    /// As [`ask_controller`](Self::ask_controller), for a call that may change the plugin's
+    /// values: it gets the app's, which are older, before it.
+    fn ask_change<T: Send + 'static>(
+        &self,
+        call: &'static str,
+        ask: impl FnOnce(&mut Controller) -> Reply<T> + Send + 'static,
+    ) -> Reply<T> {
+        let shared = Arc::clone(&self.shared);
+        self.ask_controller(call, move |controller| {
+            give_before_change(&shared, controller);
+            ask(controller)
+        })
+    }
+
     /// As [`queue_request`](Self::queue_request), for what changes the plugin's state or ports.
     fn queue_change<T>(
         &self,
@@ -959,9 +973,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
         // is seen to be newer, and wins.
         let is_served = shared_with_work.requests.lock().is_some();
         let since = is_served.then(|| {
-            let mut reader = self.shared.cells.write_reader.lock();
-            reader.writes.forget_writes();
-            reader.writes.stamp()
+            let mut writes = self.shared.cells.writes.lock();
+            writes.forget_writes();
+            // Nor is what a block had, or was refused, given again.
+            self.shared.cells.forget_blocks();
+            writes.stamp()
         });
         let number = shared_with_work
             .restores_asked
@@ -1080,7 +1096,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// time limit. One that hangs here is ended only with [`server`](Self::server) and
     /// [`Server::kill`].
     pub fn run_menu_item(&self, action: MenuAction) -> Reply<()> {
-        self.ask_controller("run_menu_item", move |c| c.run_menu_item(action))
+        self.ask_change("run_menu_item", move |c| c.run_menu_item(action))
     }
 
     /// Tells the plugin's editor how a parameter is automated, to show it on its control.
@@ -1167,7 +1183,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`PluginEvent::ValuesRead`] says so.
     pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
         let (location, key) = (location.into(), key.map(str::to_owned));
-        self.ask_controller("load_preset", move |c| {
+        self.ask_change("load_preset", move |c| {
             c.load_preset(location, key.as_deref())
         })
     }
@@ -1184,18 +1200,25 @@ impl<F: Float> HostedPlugin<F, InServer> {
             .last_known_state
             .lock()
             .is_bypassed = bypass;
+        if self.shared.ended().is_none() && self.shared.cells.write_bypass(bypass) {
+            self.shared.wake_node_and_work();
+            return Reply::ready(Ok(()));
+        }
         self.ask_controller("set_bypass", move |c| c.set_bypass(bypass))
     }
 
     /// Asks whether the plugin is bypassed.
     pub fn is_bypassed(&self) -> Reply<bool> {
+        if let Some(is_bypassed) = self.shared.cells.bypass_on_its_way() {
+            return Reply::ready(Ok(is_bypassed));
+        }
         self.ask_controller("is_bypassed", Controller::is_bypassed)
     }
 
     /// Tells the plugin the name, colour and place of its track.
     pub fn set_track(&self, track: &TrackInfo) -> Reply<()> {
         let track = track.clone();
-        self.ask_controller("set_track", move |c| c.set_track(&track))
+        self.ask_change("set_track", move |c| c.set_track(&track))
     }
 }
 
@@ -1340,11 +1363,10 @@ struct PluginWork<F: Float> {
     is_listening: bool,
     unhandled_reports: VecDeque<Report>,
     follower: ValueFollower,
-    /// The stamp of the last values a mark was asked for.
-    value_marked_stamp: Stamp,
-    /// The values asked for, the stamp of what the plugin had then, and whether the app is to be
-    /// told that they were read.
-    values_request: Option<(ValueMark, Stamp, bool)>,
+    /// The values asked for, when, and whether the app is to be told that they were read.
+    values_request: Option<(ValueMark, Asked, bool)>,
+    /// Whether the plugin said it changed values since they were last asked for.
+    has_changed: bool,
     must_read_values: bool,
     /// Where a flush puts what the plugin writes, which nobody hears.
     flush_output: Output,
@@ -1358,17 +1380,20 @@ struct PluginWork<F: Float> {
 fn give_written_values<P>(
     shared: &SharedPlugin<P>,
     controller: &mut Controller,
-    pending_value_marks: &Mutex<VecDeque<(ValueMark, Stamp)>>,
     is_all: bool,
     driven: &[usize],
 ) {
     let cells = &shared.cells;
-    if !cells.has_writes() || shared.is_restoring.load(Ordering::Acquire) {
+    if shared.is_restoring.load(Ordering::Acquire) {
         return;
     }
-    let mut mark = None;
-    let mut reader = cells.write_reader.lock();
-    reader.writes.drain(|index, value| {
+    if is_all {
+        cells.give_all_again();
+    }
+    if !cells.has_writes() {
+        return;
+    }
+    cells.writes.lock().drain(|index, value| {
         let parameter = &cells.parameters[index];
         match parameter.write_route {
             _ if driven.contains(&index) => return false,
@@ -1377,16 +1402,20 @@ fn give_written_values<P>(
             WriteRoute::IntoBlock | WriteRoute::ByController => {}
         }
         // It fails only if the server has ended, or the plugin takes none after all.
-        if let Ok(given) = controller.set(parameter.id, Normalized::clamped(value)) {
-            mark = Some(given);
-        }
+        let _ = controller.set(parameter.id, Normalized::clamped(value));
         true
     });
-    let stamp = reader.writes.stamp();
-    drop(reader);
-    if let Some(mark) = mark {
-        pending_value_marks.lock().push_back((mark, stamp));
-    }
+}
+
+/// Gives the controller what a plugin is to have before something else changes its values,
+/// which is newer.
+fn give_before_change<P>(shared: &SharedPlugin<P>, controller: &mut Controller) {
+    give_written_values(
+        shared,
+        controller,
+        true,
+        &shared.cells_under_control_inputs(),
+    );
 }
 
 /// The saved value of a plugin whose server has ended.
@@ -1399,7 +1428,12 @@ fn save_of_ended<F: Float>(
     SavedPlugin {
         path,
         state: last_known_state.state,
-        is_bypassed: Some(last_known_state.is_bypassed),
+        is_bypassed: Some(
+            shared
+                .cells
+                .bypass_value()
+                .unwrap_or(last_known_state.is_bypassed),
+        ),
         has_current_state: false,
         ..shared.saved_without_state()
     }
@@ -1413,13 +1447,9 @@ fn ask_to_save<F: Float>(
     path: Option<PathBuf>,
 ) -> Reply<SavedPlugin> {
     // The state has what was set and has not reached the plugin.
-    give_written_values(
-        shared,
-        controller,
-        &shared_with_work.pending_value_marks,
-        true,
-        &shared.cells_under_control_inputs(),
-    );
+    give_before_change(shared, controller);
+    // What a block still has of the bypass, the plugin does not say yet.
+    let bypass_written = shared.cells.bypass_on_its_way();
     let saved = SavedPlugin {
         path: path.clone(),
         ..shared.saved_without_state()
@@ -1440,6 +1470,7 @@ fn ask_to_save<F: Float>(
             // One that cannot be bypassed is not, and else what the app last said holds.
             error.kind() != ErrorKind::Unsupported && was_bypassed
         });
+        let is_bypassed = bypass_written.unwrap_or(is_bypassed);
         *shared_with_work.last_known_state.lock() = LastKnownState {
             state: Some(state.clone()),
             is_bypassed,
@@ -1483,6 +1514,14 @@ impl<F: Float> PluginWork<F> {
         !self.shared.rights.has_node(version.load(Ordering::Acquire))
     }
 
+    /// Whether the controller was set values that the plugin has not received.
+    fn has_pending_values(&self) -> bool {
+        match &*self.shared_with_work.controller.lock() {
+            ControllerSlot::Here(controller) => !controller.pending().is_empty(),
+            ControllerSlot::Restarting(_) | ControllerSlot::Gone => false,
+        }
+    }
+
     /// Whether something waits to get to the plugin, or for its answer.
     fn has_pending_work(&self) -> bool {
         let is_gone = matches!(
@@ -1490,14 +1529,15 @@ impl<F: Float> PluginWork<F> {
             ControllerSlot::Gone
         );
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        !self.shared_with_work.pending_value_marks.lock().is_empty()
-            || (!is_gone && (self.shared.cells.has_writes() || (is_woken && self.is_unplayed())))
+        let has_writes = self.shared.cells.has_writes() || self.has_pending_values();
+        let is_unread = self.must_read_values || !self.follower.values_to_read.is_empty();
+        !is_gone && (has_writes || is_unread || (is_woken && self.is_unplayed()))
     }
 
     fn handle_report(&mut self, report: Report) {
         match report {
             Report::Notice(notice) => {
-                let (event, action) = self.follower.take_notice(&self.shared, notice);
+                let (event, action) = ValueFollower::take_notice(&self.shared, notice);
                 if let Some(event) = event {
                     self.push_event(event);
                 }
@@ -1507,34 +1547,25 @@ impl<F: Float> PluginWork<F> {
                             self.push_event(PluginEvent::Failed(error));
                         }
                     }
-                    NoticeAction::ReadValues => self.must_read_values = true,
+                    NoticeAction::FollowEdit(id, value) => {
+                        self.follower.follow_edit(&self.shared, id, value);
+                    }
+                    NoticeAction::ReadValues => {
+                        self.must_read_values = true;
+                        self.has_changed = true;
+                    }
                     NoticeAction::Nothing => {}
                 }
             }
             Report::ValuesRead { at, values } => {
-                if let Some((asked, since, is_told)) = self.values_request
-                    && asked == at
+                if let Some((_, asked, is_told)) =
+                    self.values_request.take_if(|request| request.0 == at)
                 {
-                    self.values_request = None;
-                    let newer_writes = self.follower.follow_values(&self.shared, &values, since);
+                    let newer_writes = self.follower.follow_values(&self.shared, &values, &asked);
                     // What is read again for a value on its way is nothing the app is told.
                     if is_told {
                         self.push_event(PluginEvent::ValuesRead { newer_writes });
                     }
-                }
-            }
-            Report::ValuesTaken(reached) => {
-                let mut marks = self.shared_with_work.pending_value_marks.lock();
-                let mut reached_stamp = None;
-                while let Some(&(mark, stamp)) = marks.front()
-                    && mark <= reached
-                {
-                    marks.pop_front();
-                    reached_stamp = Some(stamp);
-                }
-                drop(marks);
-                if let Some(stamp) = reached_stamp {
-                    self.shared.cells.write_reader.lock().processed_stamp = stamp;
                 }
             }
             Report::Lost(_) => self.must_read_values = true,
@@ -1545,7 +1576,6 @@ impl<F: Float> PluginWork<F> {
                 drop(processor);
                 let reason = format!("the plugin's server ended: {exit:?}");
                 self.shared.end(ErrorKind::Gone, reason);
-                self.shared_with_work.pending_value_marks.lock().clear();
                 self.values_request = None;
                 self.push_event(PluginEvent::Ended(exit));
             }
@@ -1611,16 +1641,13 @@ impl<F: Float> PluginWork<F> {
             accepts: processor.accepts().clone(),
             setup,
         };
-        give_written_values(
-            &self.shared,
-            &mut controller,
-            &self.shared_with_work.pending_value_marks,
-            true,
-            &[],
-        );
-        // After the values: that of its bypass parameter may be from before it was bypassed. A
-        // plugin that cannot be bypassed plays.
-        if is_bypassed {
+        self.shared
+            .cells
+            .set_bypass_param(controller.bypass_param());
+        give_written_values(&self.shared, &mut controller, true, &[]);
+        // One with a bypass parameter was given it with its value. A plugin that cannot be
+        // bypassed plays.
+        if is_bypassed && controller.bypass_param().is_none() {
             let _ = controller.set_bypass(true).wait();
         }
         let flushes = flushes_needed(&controller, &self.config.capacity);
@@ -1693,24 +1720,8 @@ impl<F: Float> PluginWork<F> {
         if refused.is_none() {
             *self.shared.port_choice.lock() = change.choice_once_changed(before);
         }
-        // The marks asked of the plugin as it was are never reached. What they are for, and what
-        // was sent to it since, is in the plugin as it is now, or pending, which a read has too.
-        // What it is known to have never goes back: a value from before would then be read for
-        // ever.
-        let mut marks = self.shared_with_work.pending_value_marks.lock();
-        let last_marked = marks.back().map(|&(_, stamp)| stamp);
-        marks.clear();
-        drop(marks);
+        // The answer to a question of the plugin as it was does not come.
         self.values_request = None;
-        {
-            let mut reader = self.shared.cells.write_reader.lock();
-            if reader.sent_stamp != self.value_marked_stamp {
-                reader.processed_stamp = reader.sent_stamp;
-                self.value_marked_stamp = reader.sent_stamp;
-            } else if let Some(stamp) = last_marked {
-                reader.processed_stamp = stamp;
-            }
-        }
         let controller = self.install(activated, false);
         self.put_controller(controller);
         self.must_read_values = true;
@@ -1723,8 +1734,7 @@ impl<F: Float> PluginWork<F> {
         let driven = self.shared.cells_under_control_inputs();
         let mut slot = self.shared_with_work.controller.lock();
         if let Some(controller) = slot.controller_here() {
-            let marks = &self.shared_with_work.pending_value_marks;
-            give_written_values(&self.shared, controller, marks, is_all, &driven);
+            give_written_values(&self.shared, controller, is_all, &driven);
         }
     }
 
@@ -1758,39 +1768,26 @@ impl<F: Float> PluginWork<F> {
         }
     }
 
-    /// Asks for a value mark for the values that have gone to the plugin since the last one.
-    fn request_value_mark(&mut self) {
-        let sent = self.shared.cells.write_reader.lock().sent_stamp;
-        if sent == self.value_marked_stamp {
-            return;
-        }
-        // With no controller, or one that takes no mark, there is none to wait for: asking
-        // again would be at once, for ever.
-        self.value_marked_stamp = sent;
-        if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
-            && let Ok(mark) = controller.value_mark()
-        {
-            let mut marks = self.shared_with_work.pending_value_marks.lock();
-            marks.push_back((mark, sent));
-        }
-    }
-
     fn request_values(&mut self) {
-        let must_read = self.must_read_values || !self.follower.values_to_read.is_empty();
-        // Once the plugin has all that was sent, so that no older value of it is read.
-        if !must_read
-            || self.values_request.is_some()
-            || !self.shared_with_work.pending_value_marks.lock().is_empty()
-        {
+        if self.values_request.is_some() {
             return;
         }
-        let since = self.shared.cells.write_reader.lock().processed_stamp;
-        if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
-            && self.follower.is_read_due(self.must_read_values, since)
-            && let Ok(asked) = controller.read_values()
-        {
-            self.values_request = Some((asked, since, self.must_read_values));
-            self.must_read_values = false;
+        let blocks = self.shared.blocks_run.load(Ordering::Acquire);
+        let now = (self.shared.cells.writes.lock().stamp(), blocks);
+        if !(self.must_read_values || self.follower.is_read_due(now)) {
+            return;
+        }
+        if let Some(controller) = self.shared_with_work.controller.lock().controller_here() {
+            let question = if std::mem::take(&mut self.has_changed) {
+                Question::Change
+            } else {
+                Question::Read
+            };
+            let asked = self.shared.cells.ask(question);
+            if let Ok(mark) = controller.read_values() {
+                self.values_request = Some((mark, asked, self.must_read_values));
+                self.must_read_values = false;
+            }
         }
     }
 
@@ -1854,6 +1851,8 @@ impl<F: Float> PluginWork<F> {
         // No block gives a written value from here until the state is taken.
         self.shared.is_restoring.store(true, Ordering::Release);
         let newer = self.keep_newer_writes(request_time);
+        // No block has the plugin, and what the others had is replaced.
+        self.shared.cells.forget_blocks();
         let mut newer_writes = match &saved.state {
             Some(state) => self.restore_state(state)?,
             None => {
@@ -1864,30 +1863,34 @@ impl<F: Float> PluginWork<F> {
         newer_writes.ids.extend(newer);
         newer_writes.ids.sort_unstable();
         newer_writes.ids.dedup();
-        if let Some(is_bypassed) = saved.is_bypassed {
-            let bypassing = {
-                let mut slot = self.shared_with_work.controller.lock();
-                let controller = slot
-                    .controller_here()
-                    .ok_or_else(|| gone_error("restore"))?;
-                controller.set_bypass(is_bypassed)
-            };
-            skip_unsupported(bypassing.wait())?;
-            self.shared_with_work.last_known_state.lock().is_bypassed = is_bypassed;
-        }
+        // A bypass set since the restore was asked for is newer than the saved one.
+        let is_bypass_newer = self.shared.cells.bypass_index().is_some_and(|index| {
+            let id = self.shared.cells.parameters[index].id;
+            newer_writes.contains(id) || self.shared.cells.writes.lock().is_written(index)
+        });
         for (id, value) in saved.values_over_state() {
             if let Some(index) = self.shared.cells.find_index(id)
                 && !newer_writes.contains(id)
-                && !self
-                    .shared
-                    .cells
-                    .write_reader
-                    .lock()
-                    .writes
-                    .is_written(index)
+                && !self.shared.cells.writes.lock().is_written(index)
             {
                 self.shared.cells.cell(index).store(value);
             }
+        }
+        // After every value: that of its bypass parameter may be from before it was bypassed.
+        if let Some(is_bypassed) = saved.is_bypassed
+            && !is_bypass_newer
+        {
+            if !self.shared.cells.write_bypass(is_bypassed) {
+                let bypassing = {
+                    let mut slot = self.shared_with_work.controller.lock();
+                    let controller = slot
+                        .controller_here()
+                        .ok_or_else(|| gone_error("restore"))?;
+                    controller.set_bypass(is_bypassed)
+                };
+                skip_unsupported(bypassing.wait())?;
+            }
+            self.shared_with_work.last_known_state.lock().is_bypassed = is_bypassed;
         }
         Ok(newer_writes)
     }
@@ -1900,13 +1903,13 @@ impl<F: Float> PluginWork<F> {
             return Vec::new();
         };
         let cells = &self.shared.cells;
-        let mut reader = cells.write_reader.lock();
+        let mut writes = cells.writes.lock();
         let mut newer = Vec::new();
         for (index, parameter) in cells.parameters.iter().enumerate() {
             if parameter.write_route != WriteRoute::NotTaken
-                && !reader.follow(index, cells.cell(index).load(), since)
+                && !writes.follow(index, cells.cell(index).load().get(), since)
             {
-                reader.writes.resend(index);
+                writes.resend(index);
                 newer.push(parameter.id);
             }
         }
@@ -1919,16 +1922,15 @@ impl<F: Float> PluginWork<F> {
     fn return_processor_to_nodes(&mut self, mut processor: Processor<F>, has_failed: bool) {
         let cells = &self.shared.cells;
         if has_failed {
-            let mut reader = cells.write_reader.lock();
+            let mut writes = cells.writes.lock();
             for index in 0..cells.len() {
-                reader.writes.resend(index);
+                writes.resend(index);
             }
         }
         let mut flushes = 0;
         // Not held over the flushes, for the app's calls take this lock.
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here() {
-            let marks = &self.shared_with_work.pending_value_marks;
-            give_written_values(&self.shared, controller, marks, true, &[]);
+            give_written_values(&self.shared, controller, true, &[]);
             flushes = flushes_needed(controller, &self.config.capacity);
         }
         deliver_values(&mut processor, &mut self.flush_output, flushes);
@@ -1957,18 +1959,18 @@ impl<F: Float> PluginWork<F> {
             let controller = slot
                 .controller_here()
                 .ok_or_else(|| gone_error("restore"))?;
-            controller.read_values()
+            // Writes from here on are the app's, and newer than what is read.
+            let asked = shared.cells.ask(Question::Restore);
+            Ok((controller.read_values()?, asked))
         });
         if restored.is_ok() {
             self.shared_with_work.last_known_state.lock().state = Some(state.clone());
         }
-        let kept = restored.and_then(|asked| {
-            // Writes from here on are the app's, and newer than what is read.
-            let since = shared.cells.write_reader.lock().writes.stamp();
+        let kept = restored.and_then(|(mark, asked)| {
             let values = loop {
                 let report = block_on(poll_fn(|cx| Pin::new(&mut self.reports).poll_next(cx)));
                 match report {
-                    Some(Report::ValuesRead { at, values }) if at == asked => break values,
+                    Some(Report::ValuesRead { at, values }) if at == mark => break values,
                     Some(Report::Ended(exit)) => {
                         self.unhandled_reports.push_back(Report::Ended(exit));
                         return Err(gone_error("restore"));
@@ -1977,16 +1979,7 @@ impl<F: Float> PluginWork<F> {
                     Some(report) => self.unhandled_reports.push_back(report),
                 }
             };
-            let newer_writes = self.follower.follow_values(&shared, &values, since);
-            // The plugin has all up to here, and nothing from before is on its way: a restart
-            // that follows is to count from here, or what was forgotten is read for ever.
-            {
-                let mut reader = shared.cells.write_reader.lock();
-                reader.sent_stamp = since;
-                reader.processed_stamp = since;
-            }
-            self.value_marked_stamp = since;
-            self.shared_with_work.pending_value_marks.lock().clear();
+            let newer_writes = self.follower.follow_values(&shared, &values, &asked);
             Ok(newer_writes)
         });
         shared.is_restoring.store(false, Ordering::Release);
@@ -1998,7 +1991,7 @@ impl<F: Float> PluginWork<F> {
     fn reload(&mut self, loading: Reply<LoadedInServer>) -> Result<(), Error> {
         // The state it has now, or had last if its server has ended.
         let saved = self.save()?;
-        let state = saved.state;
+        let state = saved.state.clone();
         let (server, mut plugin, reports) = loading.wait()?;
         let source = plugin.source().clone();
         if let Some(state) = &state {
@@ -2024,15 +2017,9 @@ impl<F: Float> PluginWork<F> {
         drop(old_server);
         self.reports = reports;
         self.is_listening = false;
-        self.shared_with_work.pending_value_marks.lock().clear();
         self.values_request = None;
-        {
-            let cells = &self.shared.cells;
-            let mut reader = cells.write_reader.lock();
-            for index in 0..cells.len() {
-                reader.writes.resend(index);
-            }
-        }
+        self.shared.cells.write_over_state(&saved);
+        self.follower.read_again(self.shared.cells.len());
         let controller = self.install(activated, saved.is_bypassed == Some(true));
         self.put_controller(controller);
         Ok(())
@@ -2088,18 +2075,12 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         {
             self.unhandled_reports.push_back(report);
         }
-        let has_sent = self
-            .shared
-            .cells
-            .write_reader
-            .try_lock()
-            .is_some_and(|reader| reader.sent_stamp != self.value_marked_stamp);
         let requests = self.shared_with_work.requests.lock();
         let is_asked = requests
             .as_ref()
             .is_some_and(|requests| !requests.is_empty());
         drop(requests);
-        if !self.unhandled_reports.is_empty() || is_asked || has_sent {
+        if !self.unhandled_reports.is_empty() || is_asked {
             return Due::Now {
                 time_left: Seconds::new(0.1),
             };
@@ -2136,16 +2117,12 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         }
         self.set_written_values(false);
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        // A value mark is reached by a block or a flush: with no node, by a flush alone.
-        let is_waiting = self.shared.cells.has_writes()
-            || !self.shared_with_work.pending_value_marks.lock().is_empty();
-        if (is_waiting || is_woken)
+        if (self.shared.cells.has_writes() || is_woken || self.has_pending_values())
             && !self.shared.is_restoring.load(Ordering::Acquire)
             && self.is_unplayed()
         {
             self.flush_unplayed();
         }
-        self.request_value_mark();
         self.request_values();
         Ok(())
     }

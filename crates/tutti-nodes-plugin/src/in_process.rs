@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tutti_buffers::Float;
-use tutti_param::{ParamId, Stamp};
+use tutti_param::ParamId;
+
+use crate::params::Question;
 use tutti_plugin::in_process::{self, Controller, Editor, Plugin, then_on_this_thread};
 use tutti_plugin::{
-    Capacity, Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName,
-    Output, PluginSource, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName, PluginSource,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
@@ -25,7 +27,7 @@ use crate::events::{NewerWrites, PluginEvent, push_bounded};
 use crate::follow::{NoticeAction, ValueFollower};
 use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
-use crate::params::{ParamCells, WriteRoute};
+use crate::params::{Asked, ParamCells, WriteRoute};
 use crate::plugin::{
     HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id, named,
     no_origin_error, shared_placeholder, shared_plugin, skip_unsupported, write_route,
@@ -45,32 +47,6 @@ impl<F: Float> Processor<F> {
             Self::InGraphSamples(processor) => processor.accepts(),
             Self::Converted(converted) => converted.processor.accepts(),
         }
-    }
-}
-
-/// Gives the plugin what was set on `controller`, with flushes, before `processor` plays a block:
-/// a block carries only so many values.
-fn deliver_values<F: Float>(
-    controller: &Controller,
-    processor: &mut Processor<F>,
-    capacity: &Capacity,
-) {
-    let per_flush = capacity.param_changes.get() as usize;
-    let flushes = controller.pending().len().div_ceil(per_flush);
-    if flushes == 0 {
-        return;
-    }
-    let mut out = Output::new(capacity);
-    for _ in 0..flushes {
-        let flushed = match processor {
-            PluginProcessor::InGraphSamples(processor) => processor.flush(&mut out),
-            PluginProcessor::Converted(converted) => converted.processor.flush(&mut out),
-        };
-        // One that fails leaves the values for the next block.
-        if flushed.is_err() {
-            break;
-        }
-        out.clear();
     }
 }
 
@@ -153,8 +129,6 @@ struct LocalPlugin {
     events: VecDeque<PluginEvent>,
     follower: ValueFollower,
     /// The stamp of the values that had gone to the plugin when it was last asked for notices.
-    sent_stamp_before: Stamp,
-    /// The blocks that had run then.
     blocks_seen: u64,
     /// What is saved of a plugin that has ended: the state it was loaded with, last saved or last
     /// restored, and its bypass.
@@ -178,12 +152,11 @@ impl std::fmt::Debug for InProcessData {
 
 impl InProcessData {
     /// With no controller: every call that needs the plugin fails.
-    pub(crate) fn placeholder<P>(shared: &SharedPlugin<P>) -> Self {
+    pub(crate) fn placeholder() -> Self {
         let local = LocalPlugin {
             controller: None,
             events: VecDeque::new(),
             follower: ValueFollower::default(),
-            sent_stamp_before: shared.cells.write_reader.lock().sent_stamp,
             blocks_seen: 0,
             last_known_state: None,
             is_bypassed: false,
@@ -352,18 +325,15 @@ fn activate_hosted<F: Float>(
             // One the plugin no longer has is left out.
             let _ = activated.controller.set(id, value);
         }
-        if saved.is_bypassed == Some(true) {
+        // After the values: that of its bypass parameter may be from before it was bypassed.
+        if let Some(is_bypassed) = saved.is_bypassed
+            && (is_bypassed || activated.controller.bypass_param().is_some())
+        {
             // It is loaded either way.
-            let _ = activated.controller.set_bypass(true);
+            let _ = activated.controller.set_bypass(is_bypassed);
         }
     }
     let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
-    // No node plays it before it has what was set.
-    deliver_values(
-        &activated.controller,
-        &mut activated.processor,
-        &config.capacity,
-    );
     let cells = Arc::new(cells);
     let description = describe(&activated);
     let NewActivation {
@@ -380,12 +350,11 @@ fn activate_hosted<F: Float>(
         cells,
         losses,
     );
-    let sent_stamp_before = shared.cells.write_reader.lock().sent_stamp;
+    shared.cells.set_bypass_param(controller.bypass_param());
     let local = LocalPlugin {
         controller: Some(controller),
         events: VecDeque::new(),
         follower: ValueFollower::default(),
-        sent_stamp_before,
         blocks_seen: 0,
         last_known_state: state,
         is_bypassed: saved.is_some_and(|saved| saved.is_bypassed == Some(true)),
@@ -420,15 +389,25 @@ impl LocalPlugin {
         }
     }
 
-    /// Reads every value of the plugin into the cells.
-    fn read_values_into_cells<F: Float>(&mut self, shared: &SharedPlugin<Processor<F>>) {
+    /// Reads every value of the plugin into the cells. `asked` is from before its notices were
+    /// taken: a VST 3 plugin learns then what its blocks changed.
+    fn read_values_into_cells<F: Float>(
+        &mut self,
+        shared: &SharedPlugin<Processor<F>>,
+        asked: &Asked,
+    ) {
         let Some(controller) = self.controller.as_mut() else {
             return;
         };
         let values = read_all_values(shared, controller);
-        let since = shared.cells.write_reader.lock().sent_stamp;
-        let newer_writes = self.follower.follow_values(shared, &values, since);
+        let newer_writes = self.follower.follow_values(shared, &values, asked);
         self.push(shared, PluginEvent::ValuesRead { newer_writes });
+    }
+
+    /// Gives the controller what a plugin is to have before something else changes its values,
+    /// which is newer.
+    fn give_before_change<F: Float>(&mut self, shared: &SharedPlugin<Processor<F>>) {
+        self.set_written_values(shared, true);
     }
 
     /// Sets on the controller the written values the plugin's blocks do not take: those of
@@ -440,7 +419,13 @@ impl LocalPlugin {
         is_at_rest: bool,
     ) {
         let cells = &shared.cells;
-        if shared.is_restoring.load(Ordering::Acquire) || !cells.has_writes() {
+        if shared.is_restoring.load(Ordering::Acquire) {
+            return;
+        }
+        if is_at_rest {
+            cells.give_all_again();
+        }
+        if !cells.has_writes() {
             return;
         }
         let Some(controller) = self.controller.as_mut() else {
@@ -452,19 +437,11 @@ impl LocalPlugin {
         } else {
             Box::default()
         };
-        let mut reader = cells.write_reader.lock();
-        let mut has_left = false;
-        reader.writes.drain(|index, value| {
+        cells.writes.lock().drain(|index, value| {
             let parameter = &cells.parameters[index];
             match parameter.write_route {
-                _ if driven.contains(&index) => {
-                    has_left = true;
-                    return false;
-                }
-                WriteRoute::IntoBlock if !is_at_rest => {
-                    has_left = true;
-                    return false;
-                }
+                _ if driven.contains(&index) => return false,
+                WriteRoute::IntoBlock if !is_at_rest => return false,
                 WriteRoute::NotTaken => return true,
                 WriteRoute::IntoBlock | WriteRoute::ByController => {}
             }
@@ -472,10 +449,6 @@ impl LocalPlugin {
             let _ = controller.set(parameter.id, Normalized::clamped(value));
             true
         });
-        // The stamp is of all that was written: only if nothing was left.
-        if !has_left {
-            reader.sent_stamp = reader.writes.stamp();
-        }
     }
 
     /// Deactivates the plugin and activates it again, for `change`.
@@ -526,7 +499,8 @@ impl LocalPlugin {
             *shared.port_choice.lock() = change.choice_once_changed(before);
         }
         self.install(shared, config, activated, false);
-        self.read_values_into_cells(shared);
+        let asked = shared.cells.ask(Question::Read);
+        self.read_values_into_cells(shared, &asked);
         refused.map_or(Ok(()), Err)
     }
 
@@ -539,35 +513,23 @@ impl LocalPlugin {
         is_bypassed: bool,
     ) {
         let description = describe(&activated);
-        let mut processor = activated.processor;
-        let mut controller = activated.controller;
-        if is_bypassed {
-            // After the values: that of its bypass parameter may be from before it was bypassed.
-            // A plugin that cannot be bypassed plays.
-            self.controller = Some(controller);
-            self.give_all_values(shared, config, &mut processor);
-            controller = self.controller.take().expect("it was just put there");
+        let processor = activated.processor;
+        let controller = activated.controller;
+        shared.cells.set_bypass_param(controller.bypass_param());
+        self.controller = Some(controller);
+        self.set_written_values(shared, true);
+        // One with a bypass parameter was given it with its value. After the others, as that of
+        // the parameter may be from before it was bypassed. A plugin that cannot be bypassed
+        // plays.
+        if is_bypassed
+            && let Some(controller) = self.controller.as_mut()
+            && controller.bypass_param().is_none()
+        {
             let _ = controller.set_bypass(true);
         }
-        self.controller = Some(controller);
-        self.give_all_values(shared, config, &mut processor);
         // It is dropped here where the plugin was, and its halves with it.
         if let Ok(event) = shared.install_processor(processor, config, description) {
             self.push(shared, event);
-        }
-    }
-
-    /// Gives the plugin every value the app holds before a node plays `processor`: a block takes
-    /// what was written only if it gets the cells' lock, and only so many values.
-    fn give_all_values<F: Float>(
-        &mut self,
-        shared: &SharedPlugin<Processor<F>>,
-        config: &HostedConfig,
-        processor: &mut Processor<F>,
-    ) {
-        self.set_written_values(shared, true);
-        if let Some(controller) = &self.controller {
-            deliver_values(controller, processor, &config.capacity);
         }
     }
 }
@@ -579,7 +541,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     pub fn placeholder_in_process(saved: SavedPlugin) -> Self {
         let shared = shared_placeholder(saved);
         let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
-        let hosting_data = InProcessData::placeholder(&shared);
+        let hosting_data = InProcessData::placeholder();
         Self {
             shared,
             config,
@@ -730,41 +692,45 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         if let Some(event) = local.events.pop_front() {
             return Some(event);
         }
-        let sent = {
-            let mut reader = shared.cells.write_reader.lock();
-            reader.processed_stamp = local.sent_stamp_before;
-            reader.sent_stamp
-        };
-        local.sent_stamp_before = sent;
+        // Asked before the notices are taken: a VST 3 plugin learns then what its blocks changed.
+        let blocks = shared.blocks_run.load(Ordering::Acquire);
+        let now = (shared.cells.writes.lock().stamp(), blocks);
+        let (asked_after_change, asked) = (
+            shared.cells.ask(Question::Change),
+            shared.cells.ask(Question::Read),
+        );
         let notices = local.controller.as_mut().map(Controller::take_notices);
         for notice in notices.into_iter().flatten() {
-            let (event, action) = local.follower.take_notice(&shared, notice);
+            let (event, action) = ValueFollower::take_notice(&shared, notice);
             if let Some(event) = event {
                 local.push(&shared, event);
             }
             match action {
+                NoticeAction::FollowEdit(id, value) => {
+                    local.follower.follow_edit(&shared, id, value);
+                }
                 NoticeAction::Restart => {
                     let restarted = local.restart(&shared, &self.config, PortChange::Unchanged);
                     if let Err(error) = restarted {
                         local.push(&shared, PluginEvent::Failed(error));
                     }
                 }
-                NoticeAction::ReadValues => local.read_values_into_cells(&shared),
+                NoticeAction::ReadValues => {
+                    local.read_values_into_cells(&shared, &asked_after_change);
+                }
                 NoticeAction::Nothing => {}
             }
         }
-        let since = shared.cells.write_reader.lock().processed_stamp;
         let values_to_read: Vec<usize> = local.follower.values_to_read.iter().copied().collect();
-        if local.follower.is_read_due(false, since) {
+        if local.follower.is_read_due(now) {
             for index in values_to_read {
                 let id = shared.cells.parameters[index].id;
                 let value = local.controller.as_mut().and_then(|c| c.value(id).ok());
                 if let Some(value) = value {
-                    local.follower.follow_value(&shared, id, value, since);
+                    local.follower.follow_value(&shared, id, value, &asked);
                 }
             }
         }
-        let blocks = shared.blocks_run.load(Ordering::Acquire);
         let is_at_rest = std::mem::replace(&mut local.blocks_seen, blocks) == blocks;
         let is_waiting = shared.cells.has_writes() || shared.is_node_woken.load(Ordering::Acquire);
         if is_waiting {
@@ -783,6 +749,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
+        let bypass_written = self.shared.cells.bypass_on_its_way();
         let saved = SavedPlugin {
             path: self.hosting_data.path.clone(),
             ..self.shared.saved_without_state()
@@ -796,7 +763,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         Reply::ready(match controller.as_mut() {
             Some(controller) => controller.save(StatePurpose::Project).map(|state| {
                 // A plugin that cannot say is not bypassed.
-                *is_bypassed = controller.is_bypassed().unwrap_or(false);
+                // What a block still has of the bypass, the plugin does not say yet.
+                *is_bypassed =
+                    bypass_written.unwrap_or_else(|| controller.is_bypassed().unwrap_or(false));
                 *last_known_state = Some(state.clone());
                 SavedPlugin {
                     state: Some(state),
@@ -821,6 +790,12 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     ///
     /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
     /// was loaded with.
+    ///
+    /// The call returns when the plugin has loaded the state, and its nodes are silent until then.
+    /// What the plugin changes by itself while it loads reaches its sound at your next
+    /// [`try_next_event`](Self::try_next_event). A block gives the plugin at most
+    /// [`param_changes`](crate::tutti_plugin::Capacity::param_changes) values, 2048 unless you
+    /// set another number: with more than that to give, the rest follow in later blocks.
     ///
     /// # Errors
     ///
@@ -869,19 +844,22 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             Some(state) => self.restore_state(state)?,
             None => NewerWrites::default(),
         };
-        if let Some(is_bypassed) = saved.is_bypassed {
-            let mut local = self.hosting_data.local_plugin.borrow_mut();
-            let controller = local.controller.as_mut();
-            let bypassed = controller
-                .ok_or_else(|| gone_error("restore"))?
-                .set_bypass(is_bypassed);
-            skip_unsupported(bypassed)?;
-            local.is_bypassed = is_bypassed;
-        }
         for (id, value) in saved.values_over_state() {
             if let Some(index) = self.shared.cells.find_index(id) {
                 self.shared.cells.cell(index).store(value);
             }
+        }
+        // After every value: that of its bypass parameter may be from before it was bypassed.
+        if let Some(is_bypassed) = saved.is_bypassed {
+            let mut local = self.hosting_data.local_plugin.borrow_mut();
+            if !self.shared.cells.write_bypass(is_bypassed) {
+                let controller = local.controller.as_mut();
+                let bypassed = controller
+                    .ok_or_else(|| gone_error("restore"))?
+                    .set_bypass(is_bypassed);
+                skip_unsupported(bypassed)?;
+            }
+            local.is_bypassed = is_bypassed;
         }
         Ok(newer_writes)
     }
@@ -889,16 +867,16 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns to the nodes the processor taken from them for a restore, once the plugin has every
     /// value the app holds. After a restore that failed, part of the state may have been taken: all
     /// of them.
-    fn return_processor_to_nodes(&self, mut processor: Processor<F>, has_failed: bool) {
+    fn return_processor_to_nodes(&self, processor: Processor<F>, has_failed: bool) {
         let cells = &self.shared.cells;
         if has_failed {
-            let mut reader = cells.write_reader.lock();
+            let mut writes = cells.writes.lock();
             for index in 0..cells.len() {
-                reader.writes.resend(index);
+                writes.resend(index);
             }
         }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
-        local.give_all_values(&self.shared, &self.config, &mut processor);
+        local.set_written_values(&self.shared, true);
         self.shared.lent_plugin.lock().processor = Some(processor);
         self.shared.wake_node_and_work();
     }
@@ -912,22 +890,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         };
         // No block gives a written value while the plugin takes the state.
         shared.is_restoring.store(true, Ordering::Release);
-        shared.cells.write_reader.lock().writes.forget_writes();
+        shared.cells.writes.lock().forget_writes();
+        shared.cells.forget_blocks();
         if let Err(error) = controller.restore(state, StatePurpose::Project) {
             shared.is_restoring.store(false, Ordering::Release);
             return Err(error);
         }
+        let asked = shared.cells.ask(Question::Restore);
         let values = read_all_values(shared, controller);
-        let since = shared.cells.write_reader.lock().writes.stamp();
-        let newer_writes = local.follower.follow_values(shared, &values, since);
-        // The plugin has all up to here, and nothing from before is on its way: a restart
-        // that follows is to count from here, or what was forgotten is read for ever.
-        {
-            let mut reader = shared.cells.write_reader.lock();
-            reader.sent_stamp = since;
-            reader.processed_stamp = since;
-        }
-        local.sent_stamp_before = since;
+        let newer_writes = local.follower.follow_values(shared, &values, &asked);
         local.last_known_state = Some(state.clone());
         shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
@@ -960,7 +931,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
             let saved = saving.wait()?;
-            let state = saved.state;
+            let state = saved.state.clone();
             let mut plugin = loaded?;
             let source = plugin.source().clone();
             if let Some(state) = &state {
@@ -982,12 +953,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
                 close(old, processor);
             }
-            {
-                let mut reader = shared.cells.write_reader.lock();
-                for index in 0..shared.cells.len() {
-                    reader.writes.resend(index);
-                }
-            }
+            shared.cells.write_over_state(&saved);
+            local.follower.read_again(shared.cells.len());
             let is_bypassed = saved.is_bypassed == Some(true);
             local.install(&shared, &config, activated, is_bypassed);
             Ok(())
@@ -1061,7 +1028,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
 
     /// Tells the plugin your user chose one of its menu entries.
     pub fn run_menu_item(&self, action: MenuAction) -> Reply<()> {
-        self.ask_controller("run_menu_item", |c| c.run_menu_item(action))
+        self.ask_change("run_menu_item", |c| c.run_menu_item(action))
     }
 
     /// Tells the plugin's editor how a parameter is automated, to show it on its control.
@@ -1102,6 +1069,19 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         })
     }
 
+    /// As [`ask_controller`](Self::ask_controller), for a call that may change the plugin's
+    /// values: it gets the app's, which are older, before it.
+    fn ask_change<T>(
+        &self,
+        call: &str,
+        ask: impl FnOnce(&mut Controller) -> Result<T, Error>,
+    ) -> Reply<T> {
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
+        local.give_before_change(&self.shared);
+        drop(local);
+        self.ask_controller(call, ask)
+    }
+
     /// Returns the plugin's parameters: their ranges, units and flags.
     pub fn params(&self) -> Reply<Vec<Result<ParamInfo, Error>>> {
         self.ask_controller("params", Controller::params)
@@ -1125,7 +1105,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Loads a preset. Its values come into the parameters as you call
     /// [`try_next_event`](Self::try_next_event).
     pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
-        self.ask_controller("load_preset", |c| c.load_preset(location, key))
+        self.ask_change("load_preset", |c| c.load_preset(location, key))
     }
 
     /// Returns the names the plugin gives notes, such as those of its drums.
@@ -1148,17 +1128,30 @@ impl<F: Float> HostedPlugin<F, InProcess> {
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
     pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
-        self.hosting_data.local_plugin.borrow_mut().is_bypassed = bypass;
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
+        local.is_bypassed = bypass;
+        if local.controller.is_some() && self.shared.cells.write_bypass(bypass) {
+            self.shared.wake_node_and_work();
+            return Reply::ready(Ok(()));
+        }
+        drop(local);
         self.ask_controller("set_bypass", |c| c.set_bypass(bypass))
     }
 
     /// Returns whether the plugin is bypassed.
     pub fn is_bypassed(&self) -> Reply<bool> {
+        // Not asked of the plugin: a VST 3 plugin learns what a block changed only as its
+        // notices are taken.
+        if self.shared.ended().is_none()
+            && let Some(is_bypassed) = self.shared.cells.bypass_value()
+        {
+            return Reply::ready(Ok(is_bypassed));
+        }
         self.ask_controller("is_bypassed", Controller::is_bypassed)
     }
 
     /// Tells the plugin the name, colour and place of its track.
     pub fn set_track(&self, track: &TrackInfo) -> Reply<()> {
-        self.ask_controller("set_track", |c| c.set_track(track))
+        self.ask_change("set_track", |c| c.set_track(track))
     }
 }

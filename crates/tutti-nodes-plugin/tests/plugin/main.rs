@@ -20,6 +20,8 @@ mod au;
 #[cfg(not(target_family = "wasm"))]
 mod cases;
 #[cfg(not(target_family = "wasm"))]
+mod model;
+#[cfg(not(target_family = "wasm"))]
 mod replaced;
 #[cfg(not(target_family = "wasm"))]
 mod table;

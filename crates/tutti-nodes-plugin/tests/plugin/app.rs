@@ -307,6 +307,10 @@ impl App {
         })
     }
 
+    pub(crate) fn load_preset(&self, plugin: usize) -> Reply<()> {
+        self.on_main(move |main| main.plugin(plugin).load_preset())
+    }
+
     pub(crate) fn controls(&self, plugin: usize) -> PluginControls {
         self.on_main(move |main| main.plugin(plugin).controls())
     }
@@ -907,6 +911,8 @@ pub(crate) fn normalized(value: f64) -> Normalized {
 trait Loaded {
     fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError>;
     fn controls(&self) -> PluginControls;
+    /// Has a CLAP plugin load one of its own presets.
+    fn load_preset(&self) -> Reply<()>;
     fn losses(&self) -> PluginLosses;
     fn activation(&self) -> Activation;
     #[cfg(target_os = "linux")]
@@ -973,6 +979,11 @@ macro_rules! loaded {
 
         fn controls(&self) -> PluginControls {
             self.0.controls()
+        }
+
+        fn load_preset(&self) -> Reply<()> {
+            let location = tutti_nodes_plugin::tutti_plugin::PresetLocation::Plugin;
+            self.0.load_preset(location, Some("warm"))
         }
 
         fn losses(&self) -> PluginLosses {
@@ -1140,6 +1151,8 @@ pub(crate) fn with_script(before: &State, word: u32, values: [f64; transcript::V
         ..Saved::default()
     });
     state.component = au::state_like(&before.component, script);
+    // What was set and has not reached the plugin is part of its state.
+    state.pending = before.pending.clone();
     state
 }
 

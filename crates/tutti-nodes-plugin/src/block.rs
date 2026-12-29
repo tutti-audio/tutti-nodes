@@ -16,7 +16,6 @@ use tutti_graph_node::{
     MAX_PORTS_PER_KIND, Processor,
 };
 use tutti_graph_transport::SyncedTransport;
-use tutti_param::Stamp;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, ParamChange, ParamModulation, Transport as PluginTransport};
 use tutti_rt_metrics::SharedCounterWriter;
@@ -490,6 +489,7 @@ impl<P> PluginBlock<P> {
                 };
                 plugin.modulation(Timed::new(Samples::ZERO, none));
                 if lent.refused_values.len() < lent.refused_values.capacity() {
+                    cells.give_back(index);
                     lent.refused_values.push(index);
                 }
             }
@@ -501,39 +501,38 @@ impl<P> PluginBlock<P> {
         *lent.last_node = self.node_number;
     }
 
-    /// Gives the plugin the values the app wrote, and returns the stamp after them.
+    /// Gives the plugin the values the app wrote.
     fn push_written_values<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,
         refused_values: &mut Vec<usize>,
-        unwritten_stamp: &mut Option<Stamp>,
-    ) -> Option<Stamp> {
+    ) {
         let cells = &self.shared.cells;
         self.written_indices.clear();
-        let mut reader = if self.is_offline {
+        let writes = if self.is_offline {
             loop {
-                match cells.write_reader.try_lock() {
-                    Some(reader) => break reader,
+                match cells.writes.try_lock() {
+                    Some(writes) => break Some(writes),
                     None => std::thread::sleep(OFFLINE_RETRY),
                 }
             }
         } else {
-            cells.write_reader.try_lock()?
+            cells.writes.try_lock()
+        };
+        let Some(mut writes) = writes else {
+            return;
         };
         // A restore replaces the values: those written meanwhile come after it. Looked at under
         // the lock, which the restore takes after it says so.
         if self.shared.is_restoring.load(Ordering::Acquire) {
-            return None;
-        }
-        if let Some(stamp) = unwritten_stamp.take() {
-            reader.sent_stamp = stamp;
+            return;
         }
         for index in refused_values.drain(..) {
-            reader.writes.resend(index);
+            cells.give_again(&mut writes, index);
         }
         let (controlled, params) = (&self.controlled_cells, &mut self.node.params);
         let written_indices = &mut self.written_indices;
-        reader.writes.drain(|index, value| {
+        writes.drain(|index, value| {
             let parameter = &cells.parameters[index];
             if let Some(at) = controlled.iter().position(|&of| of == index) {
                 // Its control input gives it, with the signal.
@@ -550,14 +549,13 @@ impl<P> PluginBlock<P> {
                 WriteRoute::NotTaken => true,
             };
             if taken {
-                cells.is_unprocessed[index].store(true, Ordering::Release);
+                cells.take_into_block(index);
             }
             if taken && written_indices.len() < written_indices.capacity() {
                 written_indices.push(index);
             }
             taken
         });
-        Some(reader.writes.stamp())
     }
 
     /// One block of the plugin, or silence.
@@ -617,7 +615,6 @@ impl<P> PluginBlock<P> {
             processor,
             absence,
             refused_values,
-            unwritten_stamp,
             playing,
             last_node,
             controlled,
@@ -671,7 +668,7 @@ impl<P> PluginBlock<P> {
             }
             self.kept_events.clear();
         }
-        let stamp = self.push_written_values(plugin, refused_values, unwritten_stamp);
+        self.push_written_values(plugin, refused_values);
         playing.rest.set_tail(tail);
         let has_run_plugin = playing.process(&mut self.node, plugin, calls, io);
         self.sounding_notes.clear();
@@ -681,23 +678,16 @@ impl<P> PluginBlock<P> {
         running.set(shared.generation(), start);
         if has_run_plugin {
             for &index in &self.written_indices {
-                shared.cells.is_unprocessed[index].store(false, Ordering::Release);
+                shared.cells.leave_block(index);
             }
-        }
-        // What the lock of the values does not give now stays due, in the next block.
-        match stamp {
+        } else {
             // The plugin may not have what a refused block had: give it again.
-            _ if !has_run_plugin => {
-                let room = refused_values.capacity() - refused_values.len();
-                refused_values.extend(self.written_indices.iter().copied().take(room));
-            }
-            Some(stamp) if !self.written_indices.is_empty() => {
-                match shared.cells.write_reader.try_lock() {
-                    Some(mut reader) => reader.sent_stamp = stamp,
-                    None => *unwritten_stamp = Some(stamp),
+            let room = refused_values.capacity() - refused_values.len();
+            for &index in self.written_indices.iter().take(room) {
+                if shared.cells.refuse(index) {
+                    refused_values.push(index);
                 }
             }
-            _ => {}
         }
         let has_sent = !self.written_indices.is_empty();
         drop(lent);

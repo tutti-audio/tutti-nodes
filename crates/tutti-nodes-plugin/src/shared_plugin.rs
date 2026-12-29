@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 use arc_lend::Publisher;
 use tutti_graph_node::NodeKey;
 use tutti_graph_node::{Continuity, RunningReader, RunningWriter, running_gauge};
-use tutti_param::Stamp;
 use tutti_plugin::Format;
 use tutti_plugin::PluginId;
 use tutti_plugin::server::tutti_rt_notify::Notifier;
@@ -41,8 +40,6 @@ pub(crate) struct LentPlugin<P> {
     /// The cells whose values a plugin was not given after all, to be given again. It is never
     /// longer than the plugin has parameters, which is allocated.
     pub(crate) refused_values: Vec<usize>,
-    /// The stamp of the last values given, where it is still to be written down.
-    pub(crate) unwritten_stamp: Option<Stamp>,
     pub(crate) playing: PlayingPlugin,
     /// The node that had it last.
     pub(crate) last_node: u64,
@@ -89,8 +86,8 @@ pub(crate) struct ActivatedPlugin {
 
 /// The locks of the crate have one order. The `controller` of a plugin in a server comes first:
 /// any other may be taken while it is held. Of the others no two are held at once, but
-/// `lent_plugin` before `ended`. The audio thread only tries `lent_plugin`, and then
-/// `write_reader`.
+/// `lent_plugin` before `ended` and before the cells' `writes`. The audio thread only tries
+/// `lent_plugin`, and then `writes`.
 pub(crate) struct SharedPlugin<P> {
     pub(crate) instance_id: PluginInstanceId,
     pub(crate) lent_plugin: Mutex<LentPlugin<P>>,
@@ -204,7 +201,6 @@ impl<P> SharedPlugin<P> {
                 processor,
                 absence: Absence::Restarting,
                 refused_values,
-                unwritten_stamp: None,
                 playing,
                 last_node: 0,
                 controlled,
@@ -245,20 +241,20 @@ impl<P> SharedPlugin<P> {
     /// bypass.
     pub(crate) fn saved_without_state(&self) -> SavedPlugin {
         let with_inputs = self.cells_with_inputs.lock().clone();
-        let mut reader = self.cells.write_reader.lock();
+        let writes = self.cells.writes.lock();
         let parameters = self.cells.parameters.iter().enumerate();
         let parameters = parameters
             .filter(|(_, parameter)| parameter.write_route != WriteRoute::NotTaken)
             .map(|(index, parameter)| SavedParameter {
                 id: parameter.id,
                 name: parameter.name.to_string(),
-                is_unconfirmed: self.cells.is_unconfirmed(&mut reader, index),
+                is_unconfirmed: self.cells.is_on_its_way(&writes, index),
                 value: self.cells.cell(index).load(),
                 is_hidden: parameter.is_hidden,
                 has_control_input: with_inputs.contains(&index),
             })
             .collect();
-        drop(reader);
+        drop(writes);
         let description = self.description.lock();
         let (groups, bend_range) = self.groups_and_bend_range;
         SavedPlugin {
