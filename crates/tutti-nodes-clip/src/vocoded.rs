@@ -86,6 +86,79 @@ enum IndexOrigin {
 /// ahead, since what is skipped or heard twice grows with the unit-step fill.
 const FILL_PRIMING_STEPS_PER_HOP: usize = 2;
 
+/// Where the vocoder takes over from a unit-step fill.
+#[derive(Clone, Copy)]
+enum Takeover {
+    /// At this index, which the vocoder is primed or priming for.
+    At(i64),
+    /// Nowhere as yet: the path jumps too soon, or is silent there. Each block asks again.
+    Later,
+    /// Nowhere, while the song's loop is shorter than a priming: waiting changes nothing.
+    NeverInShortLoop,
+}
+
+impl Takeover {
+    fn index(self) -> Option<i64> {
+        match self {
+            Self::At(index) => Some(index),
+            Self::Later | Self::NeverInShortLoop => None,
+        }
+    }
+}
+
+/// What the side of the active vocoder sounds with.
+#[derive(Clone, Copy)]
+enum Voicing {
+    /// The vocoder's frames.
+    Vocoder,
+    /// The vocoder's frames, of a path that was moved where they cannot follow: a unit-step fill
+    /// is to take their place.
+    MovedVocoder,
+    /// The source at unit step, until the vocoder takes over.
+    Filling(UnitRateFill),
+}
+
+impl Voicing {
+    fn fill(self) -> Option<UnitRateFill> {
+        match self {
+            Self::Filling(fill) => Some(fill),
+            Self::Vocoder | Self::MovedVocoder => None,
+        }
+    }
+
+    fn fill_mut(&mut self) -> Option<&mut UnitRateFill> {
+        match self {
+            Self::Filling(fill) => Some(fill),
+            Self::Vocoder | Self::MovedVocoder => None,
+        }
+    }
+
+    fn is_path_moved(self) -> bool {
+        match self {
+            Self::Vocoder => false,
+            Self::MovedVocoder => true,
+            Self::Filling(fill) => fill.is_path_moved,
+        }
+    }
+
+    /// Without its fill. A move that is not filled yet stays.
+    fn without_fill(self) -> Self {
+        if self.is_path_moved() {
+            Self::MovedVocoder
+        } else {
+            Self::Vocoder
+        }
+    }
+
+    /// The path was moved where the vocoder's frames cannot follow.
+    fn move_path(&mut self) {
+        match self {
+            Self::Vocoder | Self::MovedVocoder => *self = Self::MovedVocoder,
+            Self::Filling(fill) => fill.is_path_moved = true,
+        }
+    }
+}
+
 /// The source played at unit step while the vocoder primes. A source is at the session's rate, so
 /// a unit step is a source frame a frame, at the source's own pitch.
 #[derive(Clone, Copy)]
@@ -96,9 +169,10 @@ struct UnitRateFill {
     from_frame: i64,
     /// The index after the last it was composed for, and the path's position there.
     composed_end: (i64, i128),
-    /// The index the vocoder is primed for, where it takes over: none where the clip does not
-    /// sound there.
-    takeover_index: Option<i64>,
+    takeover: Takeover,
+    /// The path was moved where the frames of the vocoder that took over cannot follow: another
+    /// fill is to start.
+    is_path_moved: bool,
     /// The place the source was read from before it was moved to the path's, and the index of the
     /// move: the two are crossfaded over [`COMPOSE_AHEAD_FRAMES`] frames from there.
     previous_place: Option<(i64, i64, i64)>,
@@ -228,16 +302,13 @@ pub(crate) struct VocoderRenderer<F: Float + FftFloat> {
     jump_search: Option<JumpSearch>,
     /// The frames ahead of what is composed that a jump is looked for.
     search_ahead_frames: u64,
-    /// A change took the path where the vocoder's frames cannot follow: they are filled at unit
-    /// step to it.
-    needs_fill: bool,
     length: usize,
     hop: usize,
     /// The frames from a hop edge of the node to its own.
     hop_offset_frames: u64,
     /// The frames from a fill's start to where the vocoder takes over.
     fill_frames: i64,
-    fill: Option<UnitRateFill>,
+    voicing: Voicing,
     /// The positions a unit-step fill reads, and the frames of the place it was moved from.
     fill_positions: Box<[PlaybackPosition]>,
     previous_place_buffer: Box<[F]>,
@@ -975,13 +1046,12 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             primed_jump_index: None,
             jump_search: None,
             search_ahead_frames: settings.read_range(true).priming_frames as u64 + 2 * hop as u64,
-            needs_fill: false,
             hint: 0,
             length,
             hop,
             hop_offset_frames: offset.frames(Samples::new(hop)).get() as u64,
             fill_frames: (over.div_ceil(FILL_PRIMING_STEPS_PER_HOP) * hop) as i64,
-            fill: None,
+            voicing: Voicing::Vocoder,
             fill_positions: vec![PlaybackPosition::default(); COMPOSE_AHEAD_FRAMES + 1]
                 .into_boxed_slice(),
             previous_place_buffer: vec![F::ZERO; COMPOSE_AHEAD_FRAMES * channels.count()]
@@ -1006,8 +1076,9 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         for primable in &mut self.vocoders {
             primable.stage = PrimingStage::Idle;
         }
-        (self.switched_at, self.primed_jump_index, self.fill) = (None, None, None);
-        (self.jump_search, self.needs_fill, self.has_looked_ahead) = (None, false, false);
+        (self.switched_at, self.primed_jump_index) = (None, None);
+        (self.voicing, self.jump_search) = (Voicing::Vocoder, None);
+        self.has_looked_ahead = false;
     }
 
     /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the
@@ -1024,33 +1095,71 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         {
             self.active_vocoder_index ^= 1;
             self.switched_at = Some(frame);
-            (self.primed_jump_index, self.fill) = (None, None);
-            self.needs_fill = false;
+            (self.primed_jump_index, self.voicing) = (None, Voicing::Vocoder);
         }
     }
 
     /// Bridges from `index`, where the path reads source frame `position`, and primes for where
     /// the vocoder takes over.
     fn start_fill<A>(&mut self, path: ClipPath<'_, F, A>, index: i64, position: i128) {
-        let takeover = index + self.fill_frames;
-        // A vocoder that took over shortly before a jump would be left there unprimed for it:
-        // the unit-step fill goes on instead.
-        let short = self.jumps_soon_after(path, takeover);
-        let primable = self.active_vocoder();
-        let primes = !short && primable.start_priming(path, takeover, false);
-        primable.origin = path.origin;
-        self.needs_fill = false;
-        self.fill = Some(UnitRateFill {
+        let takeover = self.prime_takeover(path, index + self.fill_frames);
+        self.active_vocoder().origin = path.origin;
+        self.voicing = Voicing::Filling(UnitRateFill {
             origin: path.origin,
             from_index: index,
             from_frame: (position >> 32) as i64,
             composed_end: (index, position),
-            takeover_index: primes.then_some(takeover),
+            takeover,
+            is_path_moved: false,
             previous_place: None,
             fade_out_from: None,
             is_placement_changed: false,
         });
         self.unprepared_starts.add(Losses::lost(1));
+    }
+
+    /// Primes the active vocoder for a takeover at `index`, where the path leaves time for one.
+    fn prime_takeover<A>(&mut self, path: ClipPath<'_, F, A>, index: i64) -> Takeover {
+        // A vocoder that took over shortly before a jump would be left there unprimed for it:
+        // the unit-step fill goes on instead.
+        if self.jumps_soon_after(path, index) {
+            self.no_takeover_before_jump(path.transport)
+        } else if self.active_vocoder().start_priming(path, index, false) {
+            Takeover::At(index)
+        } else {
+            Takeover::Later
+        }
+    }
+
+    /// What becomes of a takeover where the path jumps too soon. A song that goes round a loop
+    /// shorter than a priming looks ahead, after every change queued, wraps within every priming
+    /// there could be.
+    fn no_takeover_before_jump(&self, transport: &Transport) -> Takeover {
+        let last = transport.at(Frame::new(u64::MAX));
+        let (Some(region), Playback::Playing { from, .. }) = (last.loop_region(), last.playback())
+        else {
+            return Takeover::Later;
+        };
+        // Past the loop's end the song does not go round it.
+        if from >= region.end() {
+            return Takeover::Later;
+        }
+        let mut view = last.tempo_map().view(last.sample_rate());
+        let seconds = view.seconds_at(region.end()).get() - view.seconds_at(region.start()).get();
+        if seconds * last.sample_rate().get() <= self.search_ahead_frames as f64 {
+            Takeover::NeverInShortLoop
+        } else {
+            Takeover::Later
+        }
+    }
+
+    /// Whether a clip that sounds is ready: whether waiting longer changes nothing of it.
+    fn is_ready_while_sounding(&mut self) -> bool {
+        match self.voicing.fill().map(|fill| fill.takeover) {
+            Some(Takeover::NeverInShortLoop) => true,
+            Some(Takeover::Later) => false,
+            Some(Takeover::At(_)) | None => self.active_vocoder().stage == PrimingStage::Primed,
+        }
     }
 
     /// Whether the path jumps after `index` sooner than a priming takes: playback wraps, or a
@@ -1398,7 +1507,7 @@ where
             let before = self.switched_at.is_some_and(|at| from < at);
             let primable = &mut self.vocoders[self.active_vocoder_index ^ usize::from(before)];
             if !primable.try_follow_move(moved, now.step / COUNTS_PER_FRAME) {
-                self.needs_fill = true;
+                self.voicing.move_path();
             }
         }
     }
@@ -1414,14 +1523,14 @@ where
     }
 
     fn on_placement_changed(&mut self) {
-        if let Some(fill) = &mut self.fill {
+        if let Some(fill) = self.voicing.fill_mut() {
             fill.is_placement_changed = true;
         }
     }
 
     fn on_discontinuity(&mut self) {
         self.active_vocoder().stage = PrimingStage::Idle;
-        (self.switched_at, self.fill) = (None, None);
+        (self.switched_at, self.voicing) = (None, self.voicing.without_fill());
     }
 
     fn on_audio_replaced(&mut self) {
@@ -1468,7 +1577,7 @@ where
         // what may be composed again, it is done; so it is once the vocoder has taken over where
         // the path moves, which is then a move of the vocoder's and starts a unit-step fill of its
         // own. One the splice crossfades away from is done with the vocoder still fading in.
-        let moved = self.needs_fill || self.vocoders[now].is_past_jump(index);
+        let moved = self.voicing.is_path_moved() || self.vocoders[now].is_past_jump(index);
         let over = COMPOSE_AHEAD_FRAMES as i64
             * match (current && !side.is_old_side, side.is_crossfaded, moved) {
                 (true, true, _) => 0,
@@ -1476,15 +1585,18 @@ where
                 _ => 3,
             };
         let done = |takeover: i64| index >= takeover + over;
-        self.fill = self
-            .fill
-            .filter(|fill| fill.origin == origin && !fill.takeover_index.is_some_and(done));
-        if let Some(mut fill) = self.fill.filter(|_| !side.is_old_side && current) {
+        let is_over =
+            |fill: UnitRateFill| fill.origin != origin || fill.takeover.index().is_some_and(done);
+        if self.voicing.fill().is_some_and(is_over) {
+            self.voicing = self.voicing.without_fill();
+        }
+        if let Some(mut fill) = self.voicing.fill().filter(|_| !side.is_old_side && current) {
             // A move while the vocoder fades in is its own, once it has.
             let taken_over = fill
-                .takeover_index
+                .takeover
+                .index()
                 .is_some_and(|takeover| index >= takeover);
-            self.needs_fill &= taken_over;
+            fill.is_path_moved &= taken_over;
             if side.is_crossfaded {
                 (fill.previous_place, fill.fade_out_from) = (None, None);
             }
@@ -1511,11 +1623,11 @@ where
                 fill.is_placement_changed = false;
                 fill.move_to_path(index, position, side.is_crossfaded);
             }
-            self.fill = Some(fill);
+            self.voicing = Voicing::Filling(fill);
             // Where the path moved what it primes for, it primes anew.
             let moved = again
                 && !taken_over
-                && fill.takeover_index.is_some_and(|takeover| {
+                && fill.takeover.index().is_some_and(|takeover| {
                     let primable = self.active_vocoder();
                     if primable.is_past_jump(index) {
                         return true;
@@ -1524,32 +1636,35 @@ where
                     (there - primable.first_position as f64 / COUNTS_PER_FRAME).abs() > 1.0
                 });
             if moved {
-                let takeover = index + self.fill_frames;
-                fill.takeover_index = (!self.jumps_soon_after(source.path, takeover)
-                    && self.vocoders[now].start_priming(source.path, takeover, false))
-                .then_some(takeover);
+                fill.takeover = self.prime_takeover(source.path, index + self.fill_frames);
                 self.vocoders[now].origin = origin;
-                self.fill = Some(fill);
+                self.voicing = Voicing::Filling(fill);
             }
             // No jump comes soon any more: the loop is off, or longer, or past, or a change is.
             let takeover = index + self.fill_frames;
-            if fill.takeover_index.is_none()
-                && !self.jumps_soon_after(source.path, takeover)
-                && self.vocoders[now].sounds_at(source.path, takeover)
-            {
-                fill.move_to_path(index, position, false);
-                fill.takeover_index = self.vocoders[now]
-                    .start_priming(source.path, takeover, false)
-                    .then_some(takeover);
-                self.fill = Some(fill);
+            if fill.takeover.index().is_none() {
+                if self.jumps_soon_after(source.path, takeover) {
+                    fill.takeover = self.no_takeover_before_jump(source.path.transport);
+                } else if self.vocoders[now].sounds_at(source.path, takeover) {
+                    fill.move_to_path(index, position, false);
+                    fill.takeover =
+                        if self.vocoders[now].start_priming(source.path, takeover, false) {
+                            Takeover::At(takeover)
+                        } else {
+                            Takeover::Later
+                        };
+                } else {
+                    fill.takeover = Takeover::Later;
+                }
+                self.voicing = Voicing::Filling(fill);
             }
         }
         let primable = &mut self.vocoders[now];
         let follows = primable.stage == PrimingStage::Primed
             && primable.can_continue_at(origin, index, position)
-            && !(current && !side.is_old_side && self.needs_fill)
+            && !(current && !side.is_old_side && self.voicing.is_path_moved())
             && (side.is_old_side || !primable.is_past_jump(index));
-        if self.fill.is_none() || !current {
+        if self.voicing.fill().is_none() || !current {
             if follows {
                 primable.origin = origin;
             } else if side.is_old_side {
@@ -1559,14 +1674,14 @@ where
                 let after = !side.is_crossfaded
                     && primable.continue_old_output(&mut source, index, &mut self.fade_out_buffer);
                 self.start_fill(source.path, index, position);
-                if let Some(fill) = self.fill.as_mut().filter(|_| after) {
+                if let Some(fill) = self.voicing.fill_mut().filter(|_| after) {
                     fill.fade_out_from = Some(index);
                 }
             }
         }
         self.has_looked_ahead = false;
         let end = index + len as i64;
-        if let Some(mut fill) = self.fill.filter(|_| current) {
+        if let Some(mut fill) = self.voicing.fill().filter(|_| current) {
             // The priming goes on by the hops of what is composed, once its pages are in.
             let steps = FILL_PRIMING_STEPS_PER_HOP as u64
                 * self.hop_edges_crossed(side.first_frame, Samples::new(len));
@@ -1586,21 +1701,24 @@ where
             // Not ready where it was to take over, as with pages late: it is primed for a frame
             // further on, so that no block makes up what is left. The source read meanwhile is
             // moved to the path's place, which the pages of a source follow.
-            if let Some(takeover) = fill.takeover_index
+            if let Some(takeover) = fill.takeover.index()
                 && self.vocoders[now].stage != PrimingStage::Primed
                 && end > takeover
             {
                 let further = index + self.fill_frames;
-                fill.takeover_index = self.vocoders[now]
-                    .start_priming(source.path, further, false)
-                    .then_some(further);
+                fill.takeover = if self.vocoders[now].start_priming(source.path, further, false) {
+                    Takeover::At(further)
+                } else {
+                    Takeover::Later
+                };
                 fill.move_to_path(index, position, false);
                 self.vocoders[now].origin = origin;
-                self.fill = Some(fill);
+                self.voicing = Voicing::Filling(fill);
             }
             let primable = &mut self.vocoders[now];
             let takes_over = fill
-                .takeover_index
+                .takeover
+                .index()
                 .filter(|&takeover| primable.stage == PrimingStage::Primed && end > takeover);
             if let Some(takeover) = takes_over {
                 // From here the vocoder looks for transients again.
@@ -1615,7 +1733,7 @@ where
             }
             if !side.is_old_side {
                 fill.composed_end = (end, side.positions[len].get());
-                self.fill = Some(fill);
+                self.voicing = Voicing::Filling(fill);
             }
             let out = &mut out[..width * len];
             let from = (fill.from_index, fill.from_frame);
@@ -1700,15 +1818,10 @@ where
                 .recheck_transients(block.transport, clip);
         }
         let spared = self.prime_for_next_jump(frame_source, &block, clip);
-        if self.fill.is_some() {
-            if !block.is_silent_ahead {
-                return self.active_vocoder().stage == PrimingStage::Primed;
-            }
-            self.fill = None;
-        }
         if !block.is_silent_ahead {
-            return self.active_vocoder().stage == PrimingStage::Primed;
+            return self.is_ready_while_sounding();
         }
+        self.voicing = self.voicing.without_fill();
         if !self.has_looked_ahead {
             self.has_looked_ahead = true;
             let composed = block.from + block.frames + Samples::new(COMPOSE_AHEAD_FRAMES);

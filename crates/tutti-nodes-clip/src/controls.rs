@@ -678,6 +678,9 @@ impl<F: ClipFloat> ClipControls<F> {
     /// It is what the clip tells its graph, so a program in a graph asks the graph. A clip that
     /// has failed is ready, as it will not be more so. So is one taken out of its graph, or whose
     /// work was dropped with its queue, as the graph waits for neither.
+    ///
+    /// Ready means that waiting longer changes nothing. So a clip that keeps its pitch inside a
+    /// loop too short to prime its vocoder for is ready too: it sounds, and goes on as it is.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.controls.is_ready()
