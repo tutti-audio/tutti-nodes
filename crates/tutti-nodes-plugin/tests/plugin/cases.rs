@@ -80,6 +80,8 @@ const SCRIPT: u32 = 4;
 const REFUSE_CONTROLLER_LOAD: f64 = 44.0 / 255.0;
 /// Of 255, the script value from which the plugin's window makes a gesture on `Gain`.
 const EDIT_GESTURE: f64 = 24.0 / 255.0;
+/// Of 255, the script value with which the plugin loads no state.
+const REFUSE_LOAD: f64 = 43.0 / 255.0;
 /// Restored as its value, of 255, this makes the plugin ask for a restart.
 const ASK_RESTART: f64 = 1.0 / 255.0;
 /// And this makes it say its latency changed.
@@ -123,6 +125,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_made_while_a_plugin_is_loaded_again_is_kept,
         a_restore_asked_while_a_plugin_is_loaded_again_is_kept,
         a_restore_that_fails_on_the_ports_keeps_what_was_written,
+        a_restore_the_plugin_refuses_keeps_what_was_written,
         an_edit_not_yet_taken_does_not_undo_a_later_write,
         a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
@@ -2533,6 +2536,28 @@ fn an_edit_not_yet_taken_does_not_undo_a_later_write(app: &App, hosting: Hosting
     }
     assert_eq!(cell.load(), normalized(0.75));
     queue.close();
+}
+
+/// The test plugin refuses every state loaded while its script says so: the write made just
+/// before, which no block has, is not lost with the restore.
+fn a_restore_the_plugin_refuses_keeps_what_was_written(app: &App, hosting: Hosting) {
+    // Only the test plugin's CLAP half is told by its script to refuse one.
+    if hosting.format != Format::Clap {
+        return;
+    }
+    let made = app.make::<f32>(&case(hosting, word::LEVEL));
+    let (mut node, plugin) = (made.node, made.plugin);
+    let mut player = Player::new(&mut node);
+    let saved = app.save(plugin);
+    app.set(plugin, hosting.param(SCRIPT), REFUSE_LOAD);
+    player.play(&[]);
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    app.restore_error(plugin, saved);
+    let end = Instant::now() + LIMIT;
+    while player.play(&[]) != [-3.0; BLOCK] {
+        assert!(Instant::now() < end, "the value never came");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer
