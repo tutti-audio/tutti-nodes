@@ -35,7 +35,7 @@ pub trait Hosting: sealed::Sealed + Sized + 'static {
     type HostingData<F: Float>;
     /// What a node holds so that the plugin stays open while the node is there.
     #[doc(hidden)]
-    fn node_hold<F: Float>(
+    fn node_keep_alive<F: Float>(
         hosting_data: &Self::HostingData<F>,
     ) -> Option<Arc<dyn Any + Send + Sync>>;
     /// A `HostedPlugin` is dropped. `close` says that the plugin is closed and gives its
@@ -51,7 +51,7 @@ impl Hosting for InServer {
     type Processor<F: Float> = in_server::Processor<F>;
     type HostingData<F: Float> = Arc<InServerData<F>>;
 
-    fn node_hold<F: Float>(
+    fn node_keep_alive<F: Float>(
         hosting_data: &Self::HostingData<F>,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
         Some(Arc::clone(hosting_data) as Arc<dyn Any + Send + Sync>)
@@ -70,7 +70,7 @@ impl Hosting for InProcess {
     type HostingData<F: Float> = InProcessData;
 
     // It cannot leave the thread it was made on, so no node holds it.
-    fn node_hold<F: Float>(_: &Self::HostingData<F>) -> Option<Arc<dyn Any + Send + Sync>> {
+    fn node_keep_alive<F: Float>(_: &Self::HostingData<F>) -> Option<Arc<dyn Any + Send + Sync>> {
         None
     }
 

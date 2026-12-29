@@ -36,13 +36,13 @@ use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Identity, Origin, PluginState, check_saved_id, no_origin_error,
-    shared_placeholder, shared_plugin, skip_unsupported, write_route,
+    HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id,
+    no_origin_error, shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
-use crate::process::{InItsServer, PluginProcess};
+use crate::process::{LoadedInServer, PluginProcess};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
-use crate::saved::SavedPlugin;
+use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// Sends the answer of a queued call, once the lock of the controller is let go.
@@ -191,14 +191,14 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 enum WorkRequest {
     Save(hosting::ReplySender<SavedPlugin, Error>),
     Restore(Box<SavedPlugin>, hosting::ReplySender<NewerWrites, Error>),
-    Reload(Reply<InItsServer>, hosting::ReplySender<(), Error>),
+    Reload(Reply<LoadedInServer>, hosting::ReplySender<(), Error>),
     ChangePorts(PortChange, hosting::ReplySender<(), Error>),
 }
 
 /// What the `HostedPlugin` and its work share.
 /// What is left of a plugin once its server has ended.
 #[derive(Clone, Debug, Default)]
-struct LastKnown {
+struct LastKnownState {
     /// The state it was loaded with, last saved or last restored.
     state: Option<State>,
     is_bypassed: bool,
@@ -211,7 +211,7 @@ struct SharedWithWork {
     requests: Mutex<Option<VecDeque<WorkRequest>>>,
     /// The restores and changes of ports that are queued or running: a save follows them.
     unfinished_changes: AtomicUsize,
-    last_known: Mutex<LastKnown>,
+    last_known_state: Mutex<LastKnownState>,
     /// The server it runs in, where the crate has it: not for a plugin handed over.
     server: Mutex<Option<Server>>,
     /// The file it was loaded from.
@@ -240,7 +240,7 @@ impl<F: Float> InServerData<F> {
             activation_answers: Mutex::new(ActivationAnswers::default()),
             requests: Mutex::new(None),
             unfinished_changes: AtomicUsize::new(0),
-            last_known: Mutex::new(LastKnown::default()),
+            last_known_state: Mutex::new(LastKnownState::default()),
             origin_path: None,
             pending_value_marks: Mutex::new(VecDeque::new()),
             server: Mutex::new(None),
@@ -373,14 +373,16 @@ type ReturnedPlugin = Option<(Plugin, Reports)>;
 
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
-    loading: Reply<InItsServer>,
+    loading: Reply<LoadedInServer>,
     origin: Origin,
     config: HostedConfig,
+    saved: Option<SavedPlugin>,
     queue: WorkQueue,
 ) -> Reply<(HostedPlugin<F, InServer>, PluginEvents)> {
     let mut loading = Box::pin(async move {
         let (server, plugin, reports) = loading.await?;
-        let built = build_hosted(plugin, reports, Some(server), origin, config, queue).await;
+        let server = Some(server);
+        let built = build_hosted(plugin, reports, server, origin, config, saved, queue).await;
         built.map_err(Error::from)
     });
     hosting::from_poll(move |cx| loading.as_mut().poll(cx))
@@ -392,10 +394,10 @@ async fn build_hosted<F: Float>(
     mut reports: Reports,
     server: Option<Server>,
     origin: Origin,
-    mut config: HostedConfig,
+    config: HostedConfig,
+    saved: Option<SavedPlugin>,
     queue: WorkQueue,
 ) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<ReturnedPlugin>> {
-    let saved = config.saved.take();
     if let Some(saved) = &saved
         && let Err(error) = check_saved_id(saved, &plugin.plugin_id(), "load")
     {
@@ -411,7 +413,7 @@ async fn build_hosted<F: Float>(
         Ok(infos) => infos,
         Err(error) => return Err(Failed::new(Some((plugin, reports)), error)),
     };
-    let identity = Identity {
+    let plugin_identity = PluginIdentity {
         plugin_id: plugin.plugin_id(),
         name: plugin.name().to_owned(),
         vendor: plugin.vendor().map(str::to_owned),
@@ -432,13 +434,15 @@ async fn build_hosted<F: Float>(
     // From here on, only a server that has ended makes this fail.
     let lost = |error| Failed::new(None, error);
     set_pending_values(&mut controller, state.as_ref());
-    let is_bypassed = saved.as_ref().is_some_and(|saved| saved.is_bypassed);
+    let is_bypassed = saved
+        .as_ref()
+        .is_some_and(|saved| saved.is_bypassed == Some(true));
     if let Some(saved) = &saved {
         for (id, value) in saved.values_over_state() {
             // One the plugin no longer has is left out.
             let _ = controller.set(id, value);
         }
-        if saved.is_bypassed {
+        if saved.is_bypassed == Some(true) {
             skip_unsupported(controller.set_bypass(true).await).map_err(lost)?;
         }
     }
@@ -473,14 +477,21 @@ async fn build_hosted<F: Float>(
     deliver_values(&mut processor, &mut flush_output, flushes);
     let answers = ActivationAnswers::new(&mut controller);
     let losses = PluginLosses::new();
-    let shared = shared_plugin(processor, &config, description, identity, cells, losses);
+    let shared = shared_plugin(
+        processor,
+        &config,
+        description,
+        plugin_identity,
+        cells,
+        losses,
+    );
     let (events, app_events) = EventQueue::new(shared.counters.events.clone());
     let shared_with_work = Arc::new(SharedWithWork {
         controller: Mutex::new(ControllerSlot::Here(controller)),
         activation_answers: Mutex::new(answers),
         requests: Mutex::new(Some(VecDeque::new())),
         unfinished_changes: AtomicUsize::new(0),
-        last_known: Mutex::new(LastKnown { state, is_bypassed }),
+        last_known_state: Mutex::new(LastKnownState { state, is_bypassed }),
         origin_path: origin
             .as_ref()
             .and_then(|(source, _)| source.path().map(Path::to_owned)),
@@ -558,7 +569,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`save`](Self::save) returns `saved` as it was given, so that nothing of the plugin is
     /// lost when the project is saved again. A value you write to a cell meanwhile is not in it:
     /// keep such values yourself. Calls that need the plugin answer [`ErrorKind::Gone`], and
-    /// [`state`](Self::state) is [`PluginState::Placeholder`].
+    /// [`state`](Self::state) is [`PluginState::Placeholder`]. For a plugin in your own process,
+    /// use [`placeholder_in_process`](HostedPlugin::<F, crate::InProcess>::placeholder_in_process).
+    ///
+    /// A plugin that has only moved, or is elsewhere on this computer than on the one the project
+    /// was made on, needs no placeholder: see [`load_saved`](Self::load_saved).
     ///
     /// # Examples
     ///
@@ -584,11 +599,15 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Loads the plugin `source` names in `process`, ready to play: what has to be done for it
     /// from then on is background work of `queue`, so serve the queue. What happens to it comes
-    /// as the second value.
+    /// as the second value. To load one of your project, use [`load_saved`](Self::load_saved).
     ///
-    /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue).
-    /// It closes when that graph is dropped, and then the plugin gets no more work: the events end,
-    /// and [`save`](Self::save), [`restore`](Self::restore) and restarts no longer happen.
+    /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue),
+    /// or one of your own. With a queue that nobody serves, this works, but
+    /// [`restore`](Self::restore) is never answered, nor is a [`save`](Self::save) after it.
+    ///
+    /// A queue closes when its graph is dropped, and then the plugin gets no more work: the events
+    /// end, restarts no longer happen, and [`restore`](Self::restore), [`reload`](Self::reload)
+    /// and changes of ports answer with an error. [`save`](Self::save) still answers.
     ///
     /// # Errors
     ///
@@ -597,7 +616,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, PluginSettings};
+    /// use tutti_nodes_plugin::TransportPublisher;
     /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
     /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
     /// use tutti_graph::WorkQueue;
@@ -608,10 +628,12 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///     transport: &TransportPublisher,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
     ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let settings = PluginSettings::new();
     ///     let host = Host::new("my app", "1.0");
     ///     // In a process of its own.
     ///     let (plugin, events) =
-    ///         HostedPlugin::<f32>::load(program, "Synth.clap", &host, config, queue).wait()?;
+    ///         HostedPlugin::<f32>::load(program, "Synth.clap", &host, config, settings, queue)
+    ///             .wait()?;
     ///     let node = plugin.node(PluginNodeConfig::new(transport))?;
     ///     // Add the node to the graph and wire it. The plugin stays here.
     ///     Ok(())
@@ -621,13 +643,77 @@ impl<F: Float> HostedPlugin<F, InServer> {
         process: impl Into<PluginProcess>,
         source: impl Into<PluginSource>,
         host: &Host,
-        config: HostedConfig,
+        mut config: HostedConfig,
+        settings: PluginSettings,
         queue: &WorkQueue,
     ) -> Reply<(Self, PluginEvents)> {
+        config.settings = settings;
         let source = source.into();
         let loading = process.into().load(source.clone(), host);
         let origin = Some((source, host.clone()));
-        build_when_loaded(loading, origin, config, queue.clone())
+        build_when_loaded(loading, origin, config, None, queue.clone())
+    }
+
+    /// Loads a plugin as it was [saved](Self::save), as [`load`](Self::load) does: from the file
+    /// or the id it was saved with ([`SavedPlugin::source`]), with its
+    /// [settings](SavedPlugin::settings), and with its state, which it is given before it is
+    /// activated, so that its latency and ports are those of the state from the start. The values
+    /// and the bypass go over the state. To change a setting, change it in `saved`.
+    ///
+    /// The [path](SavedPlugin::path) is that of one computer. For a plugin that has moved, or a
+    /// project made on another computer, look the [id](SavedPlugin::id) up in your own scan of
+    /// the plugins here and load `saved.with_path(found)`. Where none is found, a
+    /// [placeholder](Self::placeholder) keeps its place in your project.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`load`](Self::load), and those of restoring the state.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::path::PathBuf;
+    /// use tutti_graph::WorkQueue;
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, SavedPlugin};
+    /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+    /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
+    ///
+    /// /// `found` is what your scan says of the plugin's id on this computer.
+    /// fn open(
+    ///     program: &ChildProgram,
+    ///     queue: &WorkQueue,
+    ///     saved: SavedPlugin,
+    ///     found: Option<PathBuf>,
+    /// ) -> Result<(), Box<dyn std::error::Error>> {
+    ///     let saved = match found {
+    ///         Some(path) => saved.with_path(path),
+    ///         None => saved,
+    ///     };
+    ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let host = Host::new("my app", "1.0");
+    ///     let loading = HostedPlugin::<f32>::load_saved(program, &saved, &host, config, queue);
+    ///     let plugin = match loading.wait() {
+    ///         Ok((plugin, _events)) => plugin,
+    ///         Err(error) => {
+    ///             eprintln!("{} cannot be loaded: {error}", saved.name);
+    ///             HostedPlugin::placeholder(saved)
+    ///         }
+    ///     };
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn load_saved(
+        process: impl Into<PluginProcess>,
+        saved: &SavedPlugin,
+        host: &Host,
+        mut config: HostedConfig,
+        queue: &WorkQueue,
+    ) -> Reply<(Self, PluginEvents)> {
+        config.settings = saved.settings.clone();
+        let source = saved.source();
+        let loading = process.into().load(source.clone(), host);
+        let origin = Some((source, host.clone()));
+        build_when_loaded(loading, origin, config, Some(saved.clone()), queue.clone())
     }
 
     /// Takes a plugin you loaded in a server yourself, with the `reports` that came with it,
@@ -643,6 +729,12 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`restore`](Self::restore) are about the plugin's own state, which does not hold an ARA
     /// document.
     ///
+    /// What [`save`](Self::save) returns for it has no [path](SavedPlugin::path), as the plugin
+    /// does not say where it came from: set the one you loaded, with
+    /// [`with_path`](SavedPlugin::with_path), before you keep it. To bring one of your project
+    /// back, pass its [settings](SavedPlugin::settings) here, and [`restore`](Self::restore) it
+    /// before you make a node.
+    ///
     /// The plugin closes when its last handle and its last node are gone, and in its server a
     /// moment after that, not at once.
     /// Until then an edit of an ARA document that removes what the plugin plays answers
@@ -651,7 +743,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///
     /// # Errors
     ///
-    /// Those of restoring the state of `config` and of activating a plugin. The error hands back
+    /// Those of activating a plugin. The error hands back
     /// the plugin and its reports, to set right what failed and call this again with what you had
     /// set up still in place: [`into_inner`](Failed::into_inner). It holds `None` where the
     /// server has ended, which takes the plugin with it.
@@ -661,7 +753,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// ```no_run
     /// use std::time::Duration;
     /// use tutti_graph::WorkQueue;
-    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin};
+    /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginSettings};
     /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
     /// use tutti_nodes_plugin::tutti_plugin::Host;
     /// use tutti_nodes_plugin::tutti_plugin::server::Server;
@@ -673,8 +765,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///         .wait_timeout(limit)?;
     ///     // The plugin is not active yet: set it up.
     ///     let config = HostedConfig::new(&RenderConfig::default());
+    ///     let settings = PluginSettings::new();
     ///     let (plugin, events) =
-    ///         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).wait()?;
+    ///         HostedPlugin::<f32>::from_plugin(loaded, reports, config, settings, queue)
+    ///             .wait()?;
     ///     Ok(())
     /// }
     /// ```
@@ -685,10 +779,12 @@ impl<F: Float> HostedPlugin<F, InServer> {
     pub fn from_plugin(
         plugin: Plugin,
         reports: Reports,
-        config: HostedConfig,
+        mut config: HostedConfig,
+        settings: PluginSettings,
         queue: &WorkQueue,
     ) -> Reply<(Self, PluginEvents), Failed<Option<(Plugin, Reports)>>> {
-        let building = build_hosted(plugin, reports, None, None, config, queue.clone());
+        config.settings = settings;
+        let building = build_hosted(plugin, reports, None, None, config, None, queue.clone());
         let mut building = Box::pin(building);
         hosting::from_poll(move |cx| building.as_mut().poll(cx))
     }
@@ -1009,7 +1105,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
         self.hosting_data
             .shared_with_work
-            .last_known
+            .last_known_state
             .lock()
             .is_bypassed = bypass;
         self.ask_controller("set_bypass", move |c| c.set_bypass(bypass))
@@ -1217,13 +1313,13 @@ fn save_of_ended<F: Float>(
     shared_with_work: &SharedWithWork,
     path: Option<PathBuf>,
 ) -> SavedPlugin {
-    let last_known = shared_with_work.last_known.lock().clone();
+    let last_known_state = shared_with_work.last_known_state.lock().clone();
     SavedPlugin {
         path,
-        state: last_known.state,
-        is_bypassed: last_known.is_bypassed,
-        is_current: false,
-        ..shared.saved()
+        state: last_known_state.state,
+        is_bypassed: Some(last_known_state.is_bypassed),
+        has_current_state: false,
+        ..shared.saved_without_state()
     }
 }
 
@@ -1243,7 +1339,7 @@ fn ask_to_save<F: Float>(
     );
     let saved = SavedPlugin {
         path: path.clone(),
-        ..shared.saved()
+        ..shared.saved_without_state()
     };
     let state = controller.save(StatePurpose::Project);
     let is_bypassed = controller.is_bypassed();
@@ -1256,18 +1352,18 @@ fn ask_to_save<F: Float>(
             }
             Err(error) => return Err(error),
         };
-        let was_bypassed = shared_with_work.last_known.lock().is_bypassed;
+        let was_bypassed = shared_with_work.last_known_state.lock().is_bypassed;
         let is_bypassed = is_bypassed.await.unwrap_or_else(|error| {
             // One that cannot be bypassed is not, and else what the app last said holds.
             error.kind() != ErrorKind::Unsupported && was_bypassed
         });
-        *shared_with_work.last_known.lock() = LastKnown {
+        *shared_with_work.last_known_state.lock() = LastKnownState {
             state: Some(state.clone()),
             is_bypassed,
         };
         Ok(SavedPlugin {
             state: Some(state),
-            is_bypassed,
+            is_bypassed: Some(is_bypassed),
             ..saved
         })
     });
@@ -1645,15 +1741,17 @@ impl<F: Float> PluginWork<F> {
             Some(state) => self.restore_state(state)?,
             None => NewerWrites::default(),
         };
-        let bypassing = {
-            let mut slot = self.shared_with_work.controller.lock();
-            let controller = slot
-                .controller_here()
-                .ok_or_else(|| gone_error("restore"))?;
-            controller.set_bypass(saved.is_bypassed)
-        };
-        skip_unsupported(bypassing.wait())?;
-        self.shared_with_work.last_known.lock().is_bypassed = saved.is_bypassed;
+        if let Some(is_bypassed) = saved.is_bypassed {
+            let bypassing = {
+                let mut slot = self.shared_with_work.controller.lock();
+                let controller = slot
+                    .controller_here()
+                    .ok_or_else(|| gone_error("restore"))?;
+                controller.set_bypass(is_bypassed)
+            };
+            skip_unsupported(bypassing.wait())?;
+            self.shared_with_work.last_known_state.lock().is_bypassed = is_bypassed;
+        }
         for (id, value) in saved.values_over_state() {
             if let Some(index) = self.shared.cells.find_index(id) {
                 self.shared.cells.cell(index).store(value);
@@ -1709,7 +1807,7 @@ impl<F: Float> PluginWork<F> {
             controller.read_values()
         });
         if restored.is_ok() {
-            self.shared_with_work.last_known.lock().state = Some(state.clone());
+            self.shared_with_work.last_known_state.lock().state = Some(state.clone());
         }
         let kept = restored.and_then(|asked| {
             // Writes from here on are the app's, and newer than what is read.
@@ -1740,7 +1838,7 @@ impl<F: Float> PluginWork<F> {
         kept
     }
 
-    fn reload(&mut self, loading: Reply<InItsServer>) -> Result<(), Error> {
+    fn reload(&mut self, loading: Reply<LoadedInServer>) -> Result<(), Error> {
         // The state it has now, or had last if its server has ended.
         let saved = self.save()?;
         let state = saved.state;
@@ -1753,7 +1851,7 @@ impl<F: Float> PluginWork<F> {
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
         set_pending_values(&mut activated.controller, state.as_ref());
-        if saved.is_bypassed {
+        if saved.is_bypassed == Some(true) {
             skip_unsupported(activated.controller.set_bypass(true).wait())?;
         }
         let old_processor = self.take_processor(Absence::Restarting);

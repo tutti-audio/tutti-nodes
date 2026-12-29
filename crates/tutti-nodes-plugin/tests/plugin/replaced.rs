@@ -315,7 +315,7 @@ fn a_replaced_node_is_rendered_no_more(app: &App, hosting: Hosting) {
         }
         is_done.store(true, Ordering::Release);
     });
-    assert_eq!(losses.silenced_nodes.get().total(), 0);
+    assert_eq!(losses.silenced_blocks.get().total(), 0);
 }
 
 fn a_node_beside_another_is_told_of(app: &App, hosting: Hosting) {
@@ -330,7 +330,7 @@ fn a_node_beside_another_is_told_of(app: &App, hosting: Hosting) {
         song.play();
     }
     let losses = app.losses(plugin);
-    assert_eq!(losses.silenced_nodes.get().total(), 3);
+    assert_eq!(losses.silenced_blocks.get().total(), 3);
     let event = app.wait_for(plugin, |event| {
         matches!(event, PluginEvent::NodeSilenced { .. })
     });

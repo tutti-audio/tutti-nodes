@@ -30,7 +30,7 @@ use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 use crate::song::transport_at;
 
 /// How long a block of a server is waited for where the app says nothing.
-fn default_block_limit(config: &RenderConfig) -> Duration {
+fn default_block_timeout(config: &RenderConfig) -> Duration {
     if config.mode() == RenderMode::Offline {
         return Duration::from_secs(10);
     }
@@ -54,7 +54,7 @@ fn default_block_limit(config: &RenderConfig) -> Duration {
 /// fn config(transport: &TransportPublisher, recording: &Param<bool>) -> PluginNodeConfig {
 ///     PluginNodeConfig::new(transport)
 ///         .with_recording(recording)
-///         .with_block_limit(Duration::from_millis(5))
+///         .with_block_timeout(Duration::from_millis(5))
 ///         .with_control_input(ParamId::new(3)) // a control input for this knob
 /// }
 /// ```
@@ -76,9 +76,9 @@ pub struct PluginNodeConfig {
     /// A block that is not there by then is silent and counted, and so are the next ones until
     /// the plugin is done with it. `None`, the default, is the length of the graph's largest block
     /// and at least 5 ms while playing, and 10 s for an offline render, which only a plugin that
-    /// hangs runs out. While playing, a limit well below the length of a block leaves the rest of
+    /// hangs runs out. While playing, a timeout well below the length of a block leaves the rest of
     /// the graph its time.
-    pub block_limit: Option<Duration>,
+    pub block_timeout: Option<Duration>,
     /// The parameters that get a control input, in the order of the inputs.
     ///
     /// Such a parameter is the value of its cell plus the signal at the input, where 1 is the
@@ -90,13 +90,13 @@ pub struct PluginNodeConfig {
 
 impl PluginNodeConfig {
     /// Creates the config of a node that follows `transport`, with no control input, not
-    /// recording, and the [block limit](Self::block_limit) left to the graph.
+    /// recording, and the [block timeout](Self::block_timeout) left to the graph.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> Self {
         Self {
             transport: transport.into(),
             recording: Param::new(false),
-            block_limit: None,
+            block_timeout: None,
             control_inputs: Vec::new(),
         }
     }
@@ -110,8 +110,8 @@ impl PluginNodeConfig {
 
     /// Sets how long a block of a plugin in a server is waited for.
     #[must_use]
-    pub fn with_block_limit(mut self, limit: Duration) -> Self {
-        self.block_limit = Some(limit);
+    pub fn with_block_timeout(mut self, timeout: Duration) -> Self {
+        self.block_timeout = Some(timeout);
         self
     }
 
@@ -176,7 +176,7 @@ impl PluginNodeConfig {
 pub struct PluginNode<F: Float = f32, S: Hosting = InServer> {
     shared: Arc<SharedPlugin<S::Processor<F>>>,
     /// Keeps the plugin open while the node is there.
-    plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
+    plugin_keep_alive: Option<Arc<dyn Any + Send + Sync>>,
     config: PluginNodeConfig,
     /// The indices of the cells of `config.control_inputs`.
     controlled_cells: Box<[usize]>,
@@ -257,7 +257,7 @@ fn active_inputs(description: &ActivatedPlugin) -> impl Iterator<Item = ChannelM
 impl<F: Float, S: Hosting> PluginNode<F, S> {
     pub(crate) fn new(
         shared: &Arc<SharedPlugin<S::Processor<F>>>,
-        plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
+        plugin_keep_alive: Option<Arc<dyn Any + Send + Sync>>,
         config: PluginNodeConfig,
     ) -> Result<Self, NodeError> {
         let description = shared.description.lock().clone();
@@ -271,7 +271,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
         )?;
         Ok(Self {
             shared: Arc::clone(shared),
-            plugin_hold,
+            plugin_keep_alive,
             config,
             controlled_cells: controlled,
             description,
@@ -401,8 +401,8 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             node: NodeBlock {
                 limit: self
                     .config
-                    .block_limit
-                    .unwrap_or_else(|| default_block_limit(cx.config())),
+                    .block_timeout
+                    .unwrap_or_else(|| default_block_timeout(cx.config())),
                 audio_inputs,
                 audio_outputs,
                 event_inputs,
@@ -422,7 +422,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             kept_events,
             is_offline: cx.config().mode() == RenderMode::Offline,
             is_counted: true,
-            _plugin_hold: self.plugin_hold.clone(),
+            _plugin_keep_alive: self.plugin_keep_alive.clone(),
         };
         Ok(ports.finish(block))
     }

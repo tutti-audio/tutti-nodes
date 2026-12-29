@@ -22,7 +22,8 @@
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
 //! use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
+//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, PluginSettings};
+//! use tutti_nodes_plugin::TransportPublisher;
 //!
 //! fn play(program: ChildProgram) -> Result<(), Box<dyn std::error::Error>> {
 //!     let config = RenderConfig::default(); // as the graph: 48 kHz, blocks of 512
@@ -41,6 +42,7 @@
 //!         "Synth.clap",
 //!         &host,
 //!         HostedConfig::new(&config),
+//!         PluginSettings::new(),
 //!         &queue,
 //!     )
 //!     .wait()?;
@@ -80,10 +82,14 @@
 //!     let audio = thread::spawn(move || {
 //!         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
 //!     });
-//!     for event in events {
-//!         println!("{event:?}"); // until the plugin closes
-//!     }
 //!     audio.join().map_err(|_| "the audio thread panicked")?;
+//!
+//!     // The events end when the plugin closes: when its handle and its node are gone.
+//!     drop(plugin);
+//!     drop(graph);
+//!     for event in events {
+//!         println!("{event:?}");
+//!     }
 //!     Ok(())
 //! }
 //! ```
@@ -101,11 +107,12 @@
 //!   [`Server`](tutti_plugin::server::Server) and hand it to [`HostedPlugin::load`].
 //! - To open a project whose plugin cannot be loaded, use a
 //!   [placeholder](HostedPlugin::placeholder), which keeps its wires and what was saved of it.
+//! - To open a project's plugin again, use [`HostedPlugin::load_saved`].
 //! - To read and write its parameters, use [`HostedPlugin::controls`].
 //! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
 //! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].
 //! - To export while it plays, [save](HostedPlugin::save) it and load that
-//!   [a second time](HostedConfig::with_saved), with
+//!   [a second time](HostedPlugin::load_saved), with
 //!   [`ProcessMode::Offline`](tutti_plugin::ProcessMode) in the config and, for a plugin in a
 //!   server, a server of its own.
 //! - To set a plugin up before it is activated, such as to use [ARA](#ara), load it yourself and

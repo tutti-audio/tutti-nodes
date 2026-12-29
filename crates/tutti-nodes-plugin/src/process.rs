@@ -28,29 +28,32 @@ use tutti_plugin_types::hosting;
 /// let process = PluginProcess::new("/usr/lib/my-app/plugin-server", timeouts);
 /// ```
 #[derive(Clone)]
-pub struct PluginProcess(Place);
+pub struct PluginProcess(ServerChoice);
 
 #[derive(Clone)]
-enum Place {
-    Own(PathBuf, Timeouts),
-    Given(Server),
+enum ServerChoice {
+    NewProcess(PathBuf, Timeouts),
+    SharedServer(Server),
 }
 
 /// A plugin loaded in a server, with that server.
-pub(crate) type InItsServer = (Server, Plugin, Reports);
+pub(crate) type LoadedInServer = (Server, Plugin, Reports);
 
 impl PluginProcess {
     /// Creates a process of its own that runs `program`, a program that calls
     /// [`ChildProgram::init`], with the limits of `timeouts`.
     #[must_use]
     pub fn new(program: impl AsRef<Path>, timeouts: Timeouts) -> Self {
-        Self(Place::Own(program.as_ref().to_path_buf(), timeouts))
+        Self(ServerChoice::NewProcess(
+            program.as_ref().to_path_buf(),
+            timeouts,
+        ))
     }
 
     /// Starts the server if it is a new one, and loads `source` in it.
-    pub(crate) fn load(self, source: PluginSource, host: &Host) -> Reply<InItsServer> {
+    pub(crate) fn load(self, source: PluginSource, host: &Host) -> Reply<LoadedInServer> {
         match self.0 {
-            Place::Given(server) => {
+            ServerChoice::SharedServer(server) => {
                 // Asked for at once, and not at the first look at the reply.
                 let loading = server.load(source, host);
                 let mut loading = Box::pin(async move {
@@ -59,7 +62,7 @@ impl PluginProcess {
                 });
                 hosting::from_poll(move |cx| loading.as_mut().poll(cx))
             }
-            Place::Own(program, timeouts) => {
+            ServerChoice::NewProcess(program, timeouts) => {
                 let spawning = Server::spawn(program, timeouts);
                 let host = host.clone();
                 let mut loading = Box::pin(async move {
@@ -81,15 +84,17 @@ impl From<&ChildProgram> for PluginProcess {
 
 impl From<&Server> for PluginProcess {
     fn from(server: &Server) -> Self {
-        Self(Place::Given(server.clone()))
+        Self(ServerChoice::SharedServer(server.clone()))
     }
 }
 
 impl fmt::Debug for PluginProcess {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            Place::Own(program, _) => f.debug_tuple("PluginProcess").field(program).finish(),
-            Place::Given(_) => f.write_str("PluginProcess(a shared server)"),
+            ServerChoice::NewProcess(program, _) => {
+                f.debug_tuple("PluginProcess").field(program).finish()
+            }
+            ServerChoice::SharedServer(_) => f.write_str("PluginProcess(a shared server)"),
         }
     }
 }

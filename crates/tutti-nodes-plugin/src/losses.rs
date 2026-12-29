@@ -18,6 +18,7 @@ use tutti_units::Losses;
 /// }
 /// ```
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct PluginLosses {
     /// Blocks in which a node that plays the plugin was silent: the plugin failed the block, was
     /// late in a server, or was out of reach for a moment (restarted, reloaded, given values
@@ -41,7 +42,7 @@ pub struct PluginLosses {
     pub events: SharedCounter<Losses>,
     /// Blocks of a node that another node had taken the plugin from, while both were rendered:
     /// see [`PluginEvent::NodeSilenced`](crate::PluginEvent::NodeSilenced).
-    pub silenced_nodes: SharedCounter<Losses>,
+    pub silenced_blocks: SharedCounter<Losses>,
 }
 
 /// The writers behind a [`PluginLosses`].
@@ -53,7 +54,7 @@ pub(crate) struct LossCounters {
     pub(crate) unsupported: SharedCounterWriter<Losses>,
     pub(crate) transport: SharedCounterWriter<Losses>,
     pub(crate) events: SharedCounterWriter<Losses>,
-    pub(crate) silenced_nodes: SharedCounterWriter<Losses>,
+    pub(crate) silenced_blocks: SharedCounterWriter<Losses>,
 }
 
 impl PluginLosses {
@@ -65,7 +66,7 @@ impl PluginLosses {
         let (unsupported_writer, unsupported) = shared_counter();
         let (transport_writer, transport) = shared_counter();
         let (events_writer, events) = shared_counter();
-        let (silenced_nodes_writer, silenced_nodes) = shared_counter();
+        let (silenced_blocks_writer, silenced_blocks) = shared_counter();
         let counters = LossCounters {
             blocks: blocks_writer,
             input: input_writer,
@@ -73,7 +74,7 @@ impl PluginLosses {
             unsupported: unsupported_writer,
             transport: transport_writer,
             events: events_writer,
-            silenced_nodes: silenced_nodes_writer,
+            silenced_blocks: silenced_blocks_writer,
         };
         let losses = Self {
             blocks,
@@ -82,7 +83,7 @@ impl PluginLosses {
             unsupported,
             transport,
             events,
-            silenced_nodes,
+            silenced_blocks,
         };
         (counters, losses)
     }

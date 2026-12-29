@@ -35,7 +35,8 @@ use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
-use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
+use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, PluginSettings};
+use tutti_nodes_plugin::TransportPublisher;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Before anything else: the server of the plugin is this program again.
@@ -56,6 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "Synth.clap",
         &host,
         HostedConfig::new(&config),
+        PluginSettings::new(),
         &queue,
     )
     .wait()?;
@@ -95,10 +97,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let audio = thread::spawn(move || {
         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
     });
-    for event in events {
-        println!("{event:?}"); // until the plugin closes
-    }
     audio.join().map_err(|_| "the audio thread panicked")?;
+
+    // The events end when the plugin closes: when its handle and its node are gone.
+    drop(plugin);
+    drop(graph);
+    for event in events {
+        println!("{event:?}");
+    }
     Ok(())
 }
 ```

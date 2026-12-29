@@ -27,7 +27,7 @@ use tutti_nodes_plugin::tutti_plugin::{
 };
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
-use tutti_nodes_plugin::{HostedConfig, NodeError, PluginEvent};
+use tutti_nodes_plugin::{HostedConfig, NodeError, PluginEvent, PluginSettings};
 use tutti_param::{Controls, Param};
 #[cfg(target_os = "linux")]
 use tutti_rt_seqlock::Generation;
@@ -81,6 +81,8 @@ const ASK_LATENCY: f64 = 2.0 / 255.0;
 const ASK_PROCESS: f64 = 14.0 / 255.0;
 /// CLAP: the plugin has port configurations.
 const OFFER_PORT_CONFIGS: f64 = 103.0 / 255.0;
+/// Has the test plugin flag more of its parameters, one of them as its bypass.
+const EXTRA_FLAGS: f64 = 70.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
@@ -152,6 +154,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_loaded_plugin_has_the_saved_values_in_its_first_block,
         a_restored_plugin_has_the_saved_values_in_its_first_block,
         a_plugin_loaded_again_has_its_values_in_its_first_block,
+        a_bypass_is_saved_and_brought_back,
+        a_moved_plugin_is_loaded_from_its_new_path,
         #[cfg(feature = "serde")]
         a_saved_plugin_is_read_as_it_was_written,
     ];
@@ -272,6 +276,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         new_process: false,
         script_value: 0.0,
         param_changes: None,
+        file: None,
     }
 }
 
@@ -1299,7 +1304,7 @@ fn a_saved_plugin_is_loaded_as_it_was(app: &App, hosting: Hosting) {
     let plugin = app.load::<f32>(&case);
     app.set(plugin, hosting.param(GAIN), 0.25);
     let mut saved = app.save(plugin);
-    assert!(!saved.is_bypassed && saved.is_current);
+    assert!(saved.is_bypassed == Some(false) && saved.has_current_state);
     // As the plugin says them.
     assert!(
         saved.vendor.is_some() && saved.version.is_some(),
@@ -1311,11 +1316,11 @@ fn a_saved_plugin_is_loaded_as_it_was(app: &App, hosting: Hosting) {
         "{names:?}"
     );
     app.drop_plugin(plugin);
-    saved.is_bypassed = true;
+    saved.is_bypassed = Some(true);
     case.saved = Some(saved.clone());
     let loaded = app.load::<f32>(&case);
     let again = app.save(loaded);
-    assert!(!again.is_bypassed);
+    assert_eq!(again.is_bypassed, Some(false));
     assert_eq!(again.parameters, saved.parameters);
     assert_eq!(again.settings, saved.settings);
     assert_eq!(again.id, saved.id);
@@ -1388,13 +1393,8 @@ fn what_another_plugin_saved_is_an_error(app: &App, hosting: Hosting) {
         app.restore_error(plugin, saved.clone()),
         ErrorKind::InvalidInput
     );
-    let render = RenderConfig::default();
-    let failures = app.hand_over_until_it_is_taken(
-        hosting,
-        vec![HostedConfig::new(&render).with_saved(&saved)],
-        HostedConfig::new(&render),
-    );
-    assert_eq!(failures, [ErrorKind::InvalidInput]);
+    // The file has no plugin of that id.
+    assert_eq!(app.open(saved, hosting), Err(ErrorKind::NotFound));
 }
 
 fn a_restore_puts_the_values_into_the_cells(app: &App, hosting: Hosting) {
@@ -1452,7 +1452,7 @@ fn a_node_without_a_limit_waits_about_a_block(app: &App, hosting: Hosting) {
     case.own_server = true;
     let plugin = app.load::<f32>(&case);
     let mut config = case.node_config();
-    config.block_limit = None;
+    config.block_timeout = None;
     let (mut node, _) = app.node::<f32>(plugin, config).expect("a node");
     let mut player = Player::new(&mut node);
     let started = Instant::now();
@@ -1807,7 +1807,7 @@ fn an_ended_plugin_is_still_saved(app: &App, hosting: Hosting) {
     app.kill_server(plugin);
     app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
     let saved = app.save(plugin);
-    assert!(!saved.is_current);
+    assert!(!saved.has_current_state);
     let gain = saved
         .parameters
         .iter()
@@ -1819,7 +1819,7 @@ fn an_ended_plugin_is_still_saved(app: &App, hosting: Hosting) {
     let loaded = app.load::<f32>(&case);
     let cell = app.find(loaded, hosting.param(GAIN)).expect("a gain");
     assert_eq!(cell.load(), normalized(0.25));
-    assert!(app.save(loaded).is_current);
+    assert!(app.save(loaded).has_current_state);
 }
 
 const MODE: u32 = 1;
@@ -1839,7 +1839,7 @@ fn saved_with_a_newer_gain(app: &App, hosting: Hosting) -> tutti_nodes_plugin::S
     let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
     app.set(plugin, hosting.param(GAIN), 0.25);
     let mut saved = app.save(plugin);
-    saved.is_current = false;
+    saved.has_current_state = false;
     let gain = hosting.param(GAIN);
     let at = saved.parameters.iter().position(|p| p.id == gain);
     let mut parameter = saved.parameters.remove(at.expect("a gain"));
@@ -1897,6 +1897,65 @@ fn a_plugin_loaded_again_has_its_values_in_its_first_block(app: &App, hosting: H
     }
     app.reload(plugin);
     assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+}
+
+/// A test plugin flags `Mode` as its bypass when its script says so. A saved value that says
+/// nothing of the bypass leaves it as it is.
+fn a_bypass_is_saved_and_brought_back(app: &App, hosting: Hosting) {
+    let mut bypassable = case(hosting, word::LEVEL);
+    bypassable.script_value = EXTRA_FLAGS;
+    let plugin = app.load::<f32>(&bypassable);
+    let playing = app.save(plugin);
+    assert_eq!(playing.is_bypassed, Some(false));
+
+    app.set_bypass(plugin, true);
+    let bypassed = app.save(plugin);
+    assert_eq!(bypassed.is_bypassed, Some(true));
+
+    let state = bypassed.state.clone().expect("a state");
+    let of_nothing = tutti_nodes_plugin::SavedPlugin::new(bypassed.id.clone()).with_state(state);
+    assert_eq!(of_nothing.is_bypassed, None);
+    app.restore(plugin, of_nothing);
+    assert!(app.is_bypassed(plugin));
+
+    app.restore(plugin, playing);
+    assert!(!app.is_bypassed(plugin));
+    app.restore(plugin, bypassed.clone());
+    assert!(app.is_bypassed(plugin));
+
+    let opened = app.open(bypassed, hosting).expect("it loads");
+    assert!(app.is_bypassed(opened));
+}
+
+fn a_moved_plugin_is_loaded_from_its_new_path(app: &App, hosting: Hosting) {
+    // An Audio Unit has no file.
+    if hosting.format == Format::Au {
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let old = app.install_apart(hosting.format, folder.path());
+    let mut there = case(hosting, word::LEVEL);
+    there.file = Some(old.clone());
+    let plugin = app.load::<f32>(&there);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let saved = app.save(plugin);
+    assert_eq!(saved.path.as_deref(), Some(old.as_path()));
+    app.drop_plugin(plugin);
+
+    let moved = folder.path().join("moved");
+    std::fs::create_dir(&moved).expect("a folder");
+    let new = moved.join(old.file_name().expect("a name"));
+    std::fs::rename(&old, &new).expect("the file is moved");
+    assert!(app.open(saved.clone(), hosting).is_err());
+
+    let opened = app.open(saved.with_path(&new), hosting).expect("it loads");
+    let again = app.save(opened);
+    assert_eq!(again.path, Some(new));
+    let gain = again
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == hosting.param(GAIN));
+    assert_eq!(gain.expect("a gain").value, normalized(0.25));
 }
 
 /// Its thread is read in `/proc`.
@@ -2422,27 +2481,21 @@ fn a_plugin_that_is_not_taken_is_handed_back(app: &App, hosting: Hosting) {
     let render = RenderConfig::default();
     let mut not_a_state = State::default();
     not_a_state.component = b"not a state".to_vec();
-    let fresh = app.fresh(hosting.format);
-    let unusable = vec![
-        HostedConfig::new(&render).with_saved(&fresh.clone().with_state(not_a_state)),
-        HostedConfig::new(&render).with_port_config(PortConfigId::new(987_654)),
-    ];
+    let made = app.make::<f32>(&case(hosting, word::LEVEL));
+    let saved = app.save(made.plugin).with_state(not_a_state);
+    assert!(app.open(saved, hosting).is_err());
+    let unusable = vec![PluginSettings::new().with_port_config(PortConfigId::new(987_654))];
     let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
-    assert_eq!(failures.len(), 2);
+    assert_eq!(failures.len(), 1);
 }
 
 /// As `restore` leaves it out, so does a load.
 fn a_value_the_plugin_no_longer_has_is_left_out(app: &App, hosting: Hosting) {
-    let render = RenderConfig::default();
     let made = app.make::<f32>(&case(hosting, word::LEVEL));
     let mut saved = app.save(made.plugin);
     let mut state = saved.state.take().expect("a state");
     state.pending.push((ParamId::new(987_654), normalized(0.5)));
-    let config = HostedConfig::new(&render).with_saved(&saved.with_state(state));
-    assert_eq!(
-        app.hand_over_until_it_is_taken(hosting, Vec::new(), config),
-        []
-    );
+    assert!(app.open(saved.with_state(state), hosting).is_ok());
 }
 
 /// What the app lists to save and to show: not a meter, which it cannot change, and not what the

@@ -66,7 +66,7 @@ pub(crate) struct PluginBlock<P> {
     /// The app has been told that this node is silent beside another.
     pub(crate) is_told_silenced: bool,
     /// Keeps the plugin open while this processor is there. Dropped after [`Drop::drop`] here.
-    pub(crate) _plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
+    pub(crate) _plugin_keep_alive: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 /// What a block takes of its node: its ports, and what it reads through them.
@@ -579,7 +579,7 @@ impl<P> PluginBlock<P> {
         if !shared.rights.has_right(self.node_number) {
             // Another node plays the plugin. A graph renders a node it has replaced no more, so
             // this one is beside that one: here, or in another graph.
-            shared.counters.silenced_nodes.add(Losses::lost(1));
+            shared.counters.silenced_blocks.add(Losses::lost(1));
             if !std::mem::replace(&mut self.is_told_silenced, true) {
                 shared.silenced.push(self.key);
                 shared.notify_work();

@@ -24,7 +24,8 @@ use tutti_nodes_plugin::tutti_plugin::{
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig, PluginProcess, PluginState, SavedPlugin,
+    PluginEvents, PluginLosses, PluginNodeConfig, PluginProcess, PluginSettings, PluginState,
+    SavedPlugin,
 };
 use tutti_param::Param;
 use tutti_rt_lock::RwLock;
@@ -189,12 +190,14 @@ pub(crate) struct Case {
     pub(crate) script_value: f64,
     /// How many parameter values a block takes, where a case wants few.
     pub(crate) param_changes: Option<u32>,
+    /// The file it is loaded from, where a case wants one of its own.
+    pub(crate) file: Option<PathBuf>,
 }
 
 impl Case {
     /// The config of a node as the case asks for it.
     pub(crate) fn node_config(&self) -> PluginNodeConfig {
-        let mut config = PluginNodeConfig::new(&self.transport).with_block_limit(self.limit);
+        let mut config = PluginNodeConfig::new(&self.transport).with_block_timeout(self.limit);
         if let Some(recording) = &self.recording {
             config = config.with_recording(recording);
         }
@@ -342,7 +345,7 @@ impl App {
     pub(crate) fn hand_over_until_it_is_taken(
         &self,
         hosting: Hosting,
-        unusable: Vec<HostedConfig>,
+        unusable: Vec<PluginSettings>,
         usable: HostedConfig,
     ) -> Vec<ErrorKind> {
         self.on_main(move |main| {
@@ -353,10 +356,11 @@ impl App {
                 let server = main.new_server();
                 let mut loading = server.load(source, &host);
                 let (mut plugin, mut reports) = loading.wait_timeout(LIMIT).expect("it loads");
-                for config in unusable {
+                for settings in unusable {
                     let queue = &main.work.queue;
+                    let config = usable.clone();
                     let mut reply =
-                        HostedPlugin::<f32>::from_plugin(plugin, reports, config, queue);
+                        HostedPlugin::<f32>::from_plugin(plugin, reports, config, settings, queue);
                     let Err(WaitTimeoutError::Failed(failed)) = reply.wait_timeout(LIMIT) else {
                         panic!("it is refused");
                     };
@@ -364,21 +368,28 @@ impl App {
                     (plugin, reports) = failed.into_inner().expect("the server is there");
                 }
                 let queue = &main.work.queue;
-                let mut reply = HostedPlugin::<f32>::from_plugin(plugin, reports, usable, queue);
+                let settings = PluginSettings::new();
+                let mut reply =
+                    HostedPlugin::<f32>::from_plugin(plugin, reports, usable, settings, queue);
                 reply.wait_timeout(LIMIT).expect("it is taken");
             } else {
                 let mut loading = in_process::Plugin::load(source, &host, main.marker);
                 let mut plugin = au::answer(&mut loading);
-                for config in unusable {
-                    let reply =
-                        HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
+                for settings in unusable {
+                    let config = usable.clone();
+                    let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(
+                        plugin, config, settings,
+                    );
                     let Err(failed) = reply.wait() else {
                         panic!("it is refused");
                     };
                     failures.push(failed.error().kind());
                     plugin = failed.into_inner().expect("an answer");
                 }
-                let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, usable);
+                let settings = PluginSettings::new();
+                let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(
+                    plugin, usable, settings,
+                );
                 reply.wait().expect("it is taken");
             }
             failures
@@ -404,11 +415,6 @@ impl App {
         self.save(plugin).state.expect("a state")
     }
 
-    /// What loads the test plugin of `format` with nothing done to it.
-    pub(crate) fn fresh(&self, format: Format) -> SavedPlugin {
-        self.on_main(move |main| main.fresh(format))
-    }
-
     pub(crate) fn plugin_state(&self, plugin: usize) -> String {
         self.on_main(move |main| format!("{:?}", main.plugin(plugin).state()))
     }
@@ -431,9 +437,63 @@ impl App {
                     saved,
                 ))))
             } else {
-                let plugin = HostedPlugin::<f32, InProcess>::placeholder(saved);
+                let plugin = HostedPlugin::<f32, InProcess>::placeholder_in_process(saved);
                 main.add_in_process(plugin)
             }
+        })
+    }
+
+    /// Loads the plugin `saved` names, as a project is opened, and returns its number or why it
+    /// cannot be.
+    pub(crate) fn open(&self, saved: SavedPlugin, hosting: Hosting) -> Result<usize, ErrorKind> {
+        self.on_main(move |main| {
+            let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+            let host = Host::new("tutti-nodes-plugin", "1");
+            let plugin: Box<dyn Loaded> = if hosting.in_server {
+                let (program, queue) = (&main.program, &main.work.queue);
+                let mut reply =
+                    HostedPlugin::<f32>::load_saved(program, &saved, &host, config, queue);
+                match reply.wait_timeout(LIMIT) {
+                    Ok((plugin, events)) => Box::new(InServerPlugin(plugin, events)),
+                    Err(WaitTimeoutError::Failed(error)) => return Err(error.kind()),
+                    Err(error) => panic!("no answer: {error}"),
+                }
+            } else {
+                let marker = main.marker;
+                let reply = HostedPlugin::<f32, InProcess>::load_saved_in_process(
+                    &saved, &host, config, marker,
+                );
+                match reply.wait() {
+                    Ok(plugin) => Box::new(InProcessPlugin(plugin)),
+                    Err(error) => return Err(error.kind()),
+                }
+            };
+            Ok(main.add(plugin))
+        })
+    }
+
+    /// A file of the test plugin of `format` in a folder of its own.
+    pub(crate) fn install_apart(&self, format: Format, folder: &Path) -> PathBuf {
+        let name = match format {
+            Format::Clap => "shared.clap",
+            _ => "shared.vst3",
+        };
+        let file = folder.join(name);
+        install("tutti_nodes_test_plugin", &file);
+        file
+    }
+
+    pub(crate) fn set_bypass(&self, plugin: usize, is_bypassed: bool) {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).set_bypass(is_bypassed);
+            reply.wait().expect("it is bypassed");
+        });
+    }
+
+    pub(crate) fn is_bypassed(&self, plugin: usize) -> bool {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).is_bypassed();
+            reply.wait().expect("it says")
         })
     }
 
@@ -742,6 +802,8 @@ trait Loaded {
     fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String>;
     fn set_layout(&self, layout: Layout) -> Reply<()>;
     fn is_converted_to_f32(&self) -> bool;
+    fn set_bypass(&self, is_bypassed: bool) -> Reply<()>;
+    fn is_bypassed(&self) -> Reply<bool>;
     /// Loads it again: in `server` if it is in one.
     fn reload(&mut self, server: Option<&Server>, main: MainThreadMarker) -> Reply<()>;
 }
@@ -829,6 +891,14 @@ macro_rules! loaded {
 
         fn is_converted_to_f32(&self) -> bool {
             self.0.is_converted_to_f32()
+        }
+
+        fn set_bypass(&self, is_bypassed: bool) -> Reply<()> {
+            self.0.set_bypass(is_bypassed)
+        }
+
+        fn is_bypassed(&self) -> Reply<bool> {
+            self.0.is_bypassed()
         }
     };
 }
@@ -993,18 +1063,26 @@ impl Main {
             .as_mut()
     }
 
-    /// What to load the test plugin from: an Audio Unit has no file.
-    fn source(&self, format: Format) -> PluginSource {
+    /// The file of the test plugin of `format`: an Audio Unit has none.
+    fn plugin_file(&mut self, format: Format) -> Option<PathBuf> {
         let name = match format {
             Format::Clap => "shared.clap",
-            Format::Au => return au::source(),
+            Format::Au => return None,
             _ => "shared.vst3",
         };
         let file = self.folder.path().join(name);
         if !file.exists() {
             install("tutti_nodes_test_plugin", &file);
         }
-        file.into()
+        Some(file)
+    }
+
+    /// What to load the test plugin from: an Audio Unit has no file.
+    fn source(&mut self, format: Format) -> PluginSource {
+        match self.plugin_file(format) {
+            Some(file) => file.into(),
+            None => au::source(),
+        }
     }
 
     /// What loads the test plugin of `format` with nothing done to it.
@@ -1023,7 +1101,7 @@ impl Main {
 
     fn load<F: Float>(&mut self, case: &Case) -> usize {
         let format = case.hosting.format;
-        let saved = match &case.saved {
+        let mut saved = match &case.saved {
             Some(saved) => saved.clone(),
             None => {
                 let mut saved = self.fresh(format);
@@ -1034,7 +1112,11 @@ impl Main {
                 saved
             }
         };
-        let source = self.source(format);
+        if saved.path.is_none() {
+            saved.path = case.file.clone().or_else(|| self.plugin_file(format));
+        }
+        // What the case says goes over what was saved.
+        saved.settings = saved.settings.clone().with_groups(case.groups);
         let host = Host::new("tutti-nodes-plugin", "1");
         let render = tutti_graph_node::RenderConfig::default();
         let mut capacity = Capacity {
@@ -1045,11 +1127,7 @@ impl Main {
         if let Some(values) = case.param_changes {
             capacity.param_changes = NonZeroU32::new(values).expect("one or more");
         }
-        // What the case says goes over what was saved.
-        let mut config = HostedConfig::new(&render)
-            .with_saved(&saved)
-            .with_capacity(capacity)
-            .with_groups(case.groups);
+        let mut config = HostedConfig::new(&render).with_capacity(capacity);
         config.mode = case.mode;
         let id = self.loaded;
         self.loaded += 1;
@@ -1075,12 +1153,16 @@ impl Main {
                 (&*server).into()
             };
             let mut reply =
-                HostedPlugin::<F>::load(process, source, &host, config, &self.work.queue);
+                HostedPlugin::<F>::load_saved(process, &saved, &host, config, &self.work.queue);
             let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
             Box::new(InServerPlugin(plugin, events))
         } else {
-            let mut reply =
-                HostedPlugin::<F, InProcess>::load_in_process(source, &host, config, self.marker);
+            let mut reply = HostedPlugin::<F, InProcess>::load_saved_in_process(
+                &saved,
+                &host,
+                config,
+                self.marker,
+            );
             Box::new(InProcessPlugin(au::answer(&mut reply)))
         };
         self.plugins.insert(id, plugin);

@@ -22,7 +22,7 @@ use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_units::{Bpm, Frame, SampleRate, Samples, Seconds};
 use tutti_nodes_plugin::{
-    HostedConfig, HostedPlugin, InProcess, PluginNodeConfig, TransportPublisher,
+    HostedConfig, HostedPlugin, InProcess, PluginNodeConfig, PluginSettings, TransportPublisher,
 };
 
 use crate::app::{self, App, Hosting, LIMIT, Main, Runs};
@@ -177,8 +177,13 @@ fn hand_over_a_bound_plugin(main: &mut Main, hosting: Hosting) -> usize {
         let mut bound = answer(plugin.bind_ara(&document, roles, roles));
         let mut renderer = plugin.ara_playback_renderer(&mut bound).expect("the role");
         answer(renderer.add_region(REGION));
-        let mut handed =
-            HostedPlugin::<f32>::from_plugin(plugin, reports, config, &main.work.queue);
+        let mut handed = HostedPlugin::<f32>::from_plugin(
+            plugin,
+            reports,
+            config,
+            PluginSettings::new(),
+            &main.work.queue,
+        );
         let (plugin, events) = handed.wait_timeout(LIMIT).expect("it is activated");
         let id = main.add_in_server(plugin, events);
         let song = Song::InServer {
@@ -204,7 +209,11 @@ fn hand_over_a_bound_plugin(main: &mut Main, hosting: Hosting) -> usize {
         let mut bound = plugin.bind_ara(&document, roles, roles).expect("it binds");
         let mut renderer = plugin.ara_playback_renderer(&mut bound).expect("the role");
         renderer.add_region(REGION).expect("the region is added");
-        let mut handed = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
+        let mut handed = HostedPlugin::<f32, InProcess>::from_plugin_in_process(
+            plugin,
+            config,
+            PluginSettings::new(),
+        );
         let id = main.add_in_process(handed.try_wait().expect("it is activated at once"));
         let song = Song::InProcess {
             bound,
@@ -288,7 +297,7 @@ fn play(app: &App, plugin: usize) {
         SampleRate::HZ_48000,
         RenderConfig::default().max_block().samples(),
     ));
-    let config = PluginNodeConfig::new(&transport).with_block_limit(LIMIT);
+    let config = PluginNodeConfig::new(&transport).with_block_timeout(LIMIT);
     let (mut node, _) = app.node::<f32>(plugin, config).expect("a node");
     let losses = app.losses(plugin);
     let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("it prepares");

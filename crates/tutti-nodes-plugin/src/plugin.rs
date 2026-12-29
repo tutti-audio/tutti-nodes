@@ -10,8 +10,7 @@ use tutti_plugin::{
     Activation, Capacity, Error, ErrorKind, Host, Layout, PluginSource, ProcessMode, Setup,
 };
 use tutti_plugin_types::{PortConfig, PortConfigId};
-use tutti_ump::function_block::GroupsSpanned;
-use tutti_units::{SampleRate, Semitones};
+use tutti_units::SampleRate;
 
 use crate::block::PlayingPlugin;
 use crate::hosting::{Hosting, InServer};
@@ -34,24 +33,26 @@ pub enum PluginState {
     /// It is being deactivated and activated again, or loaded again. Its nodes are silent.
     Restarting,
     /// It stands in for a plugin that could not be loaded:
-    /// [`HostedPlugin::placeholder`](HostedPlugin::placeholder).
+    /// [`HostedPlugin::placeholder`](HostedPlugin::placeholder) or
+    /// [`placeholder_in_process`](HostedPlugin::placeholder_in_process).
     Placeholder,
     /// Its server ended, or it could not be activated again, and the error says which. Its nodes
     /// are silent until it is loaded again.
     Ended(Error),
 }
 
-/// What a plugin is loaded with: what stays as it is for every node it has.
+/// How the graph a plugin plays in runs, and how much a block of it holds.
+///
+/// What an app chooses of the plugin itself, and keeps with its project, is in
+/// [`PluginSettings`](crate::PluginSettings).
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_nodes_plugin::HostedConfig;
 /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
-/// use tutti_units::Semitones;
 ///
-/// let config = HostedConfig::new(&RenderConfig::default()) // as the graph
-///     .with_bend_range(Semitones::new(12.0));
+/// let config = HostedConfig::new(&RenderConfig::default()); // as the graph
 /// ```
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -64,10 +65,9 @@ pub struct HostedConfig {
     pub mode: ProcessMode,
     /// How many events, parameter changes and notes fit in one block.
     pub capacity: Capacity,
-    /// What of this an app keeps with its project. The `with_` methods set it.
-    pub settings: PluginSettings,
-    /// What the plugin is loaded as, from [`with_saved`](Self::with_saved).
-    pub(crate) saved: Option<Box<SavedPlugin>>,
+    /// The settings the plugin was loaded with. They are no part of what a config says: each
+    /// call that takes a config sets them from its own argument.
+    pub(crate) settings: PluginSettings,
 }
 
 impl HostedConfig {
@@ -84,7 +84,6 @@ impl HostedConfig {
             mode,
             capacity: Capacity::default(),
             settings: PluginSettings::default(),
-            saved: None,
         }
     }
 
@@ -92,47 +91,6 @@ impl HostedConfig {
     #[must_use]
     pub fn with_capacity(mut self, capacity: Capacity) -> Self {
         self.capacity = capacity;
-        self
-    }
-
-    /// Takes MIDI from the first `groups` groups of each event input.
-    #[must_use]
-    pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
-        self.settings.groups = groups;
-        self
-    }
-
-    /// Sets how far a full per-note pitch bend moves a note, until a message sets it.
-    #[must_use]
-    pub fn with_bend_range(mut self, range: Semitones) -> Self {
-        self.settings.bend_range = range;
-        self
-    }
-
-    /// Loads the plugin as it was saved: with its settings, its state and its bypass.
-    ///
-    /// It gets the state before it is activated, so its latency and ports are those of the state
-    /// from the start. It replaces [`settings`](Self::settings): call the `with_` methods after it
-    /// to change one. Loading another plugin than the saved one is an error,
-    /// [`ErrorKind::InvalidInput`].
-    #[must_use]
-    pub fn with_saved(mut self, saved: &SavedPlugin) -> Self {
-        self.settings = saved.settings.clone();
-        self.saved = Some(Box::new(saved.clone()));
-        self
-    }
-
-    /// Selects the port configuration `id` before the plugin is activated.
-    #[must_use]
-    pub fn with_port_config(mut self, id: PortConfigId) -> Self {
-        self.settings.port_config = Some(id);
-        self
-    }
-
-    /// Activates the plugin with the audio ports of `layout`.
-    #[must_use]
-    pub fn with_layout(mut self, layout: Layout) -> Self {
-        self.settings.layout = Some(layout);
         self
     }
 
@@ -178,7 +136,7 @@ impl HostedConfig {
 /// and so do the notes the plugin plays itself. A second graph, or a second node, takes the plugin
 /// from the first, which ends the notes and is silent from then on. To hear it in two places, as in
 /// an export while it plays, use a second instance: [save](Self::save) this one, and load it
-/// [from that](HostedConfig::with_saved).
+/// [from that](HostedPlugin::load_saved).
 ///
 /// # While it restarts
 ///
@@ -200,13 +158,14 @@ impl HostedConfig {
 /// # A plugin that hangs
 ///
 /// A plugin in a server that hangs keeps the audio thread waiting for the node's
-/// [`block_limit`](PluginNodeConfig::block_limit) once, and is silent from then on. The server
+/// [`block_timeout`](PluginNodeConfig::block_timeout) once, and is silent from then on. The server
 /// is ended once the plugin has been in one block, or one call, for longer than its
 /// [`Timeouts`](tutti_plugin::server::Timeouts) allow, and then
 /// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. They have limits from the start: 10
-/// seconds for a block and 30 for a call. One you take away, such as with
-/// [`without_block`](tutti_plugin::server::Timeouts::without_block), leaves such a plugin silent,
-/// or waited for, until you end the server.
+/// seconds for a block, 30 for a call, and 300 for a call a plugin may rightly take long for, such
+/// as loading it, saving and restoring its state and opening its window. One you take away, such
+/// as with [`without_block`](tutti_plugin::server::Timeouts::without_block), leaves such a plugin
+/// silent, or waited for, until you end the server.
 ///
 /// A plugin that hangs outside a block, such as while it is asked for its state, keeps the thread
 /// that serves your work queue waiting, and with it the work of every plugin of that queue. Your
@@ -229,7 +188,7 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
     ///
     /// [`NodeError`] if the config asks for a control input the plugin cannot have.
     pub fn node(&self, config: PluginNodeConfig) -> Result<PluginNode<F, S>, NodeError> {
-        PluginNode::new(&self.shared, S::node_hold(&self.hosting_data), config)
+        PluginNode::new(&self.shared, S::node_keep_alive(&self.hosting_data), config)
     }
 
     /// Returns the plugin's parameters, each a cell to read and write.
@@ -331,7 +290,7 @@ pub(crate) fn shared_plugin<P>(
     processor: P,
     config: &HostedConfig,
     description: ActivatedPlugin,
-    identity: Identity,
+    plugin_identity: PluginIdentity,
     cells: Arc<ParamCells>,
     (counters, losses): (LossCounters, PluginLosses),
 ) -> Arc<SharedPlugin<P>> {
@@ -350,13 +309,13 @@ pub(crate) fn shared_plugin<P>(
             config.port_choice(),
             (config.settings.groups, config.settings.bend_range),
         ),
-        identity,
+        plugin_identity,
         (counters, losses),
     ))
 }
 
 /// What a plugin says of itself, which no restart changes.
-pub(crate) struct Identity {
+pub(crate) struct PluginIdentity {
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
     pub(crate) vendor: Option<String>,
@@ -383,7 +342,7 @@ pub(crate) fn shared_placeholder<P>(saved: SavedPlugin) -> Arc<SharedPlugin<P>> 
             PortChoice::default(),
             (settings.groups, settings.bend_range),
         ),
-        Identity {
+        PluginIdentity {
             plugin_id: saved.id.clone(),
             name: saved.name.clone(),
             vendor: saved.vendor.clone(),

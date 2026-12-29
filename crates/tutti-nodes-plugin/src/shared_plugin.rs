@@ -26,7 +26,7 @@ use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node_rights::NodeRights;
 use crate::params::{ParamCells, WriteRoute};
-use crate::plugin::{HostedConfig, Identity};
+use crate::plugin::{HostedConfig, PluginIdentity};
 use crate::port_choice::{PortChoice, PortConfigs};
 use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
 
@@ -180,12 +180,12 @@ impl<P> SharedPlugin<P> {
         cells: Arc<ParamCells>,
         description: ActivatedPlugin,
         (port_choice, groups_and_bend_range): (PortChoice, (GroupsSpanned, Semitones)),
-        Identity {
+        PluginIdentity {
             plugin_id,
             name,
             vendor,
             version,
-        }: Identity,
+        }: PluginIdentity,
         (counters, losses): (LossCounters, PluginLosses),
     ) -> Self {
         let (running_writer, running) = running_gauge();
@@ -236,7 +236,7 @@ impl<P> SharedPlugin<P> {
 
     /// Everything to keep of the plugin that is known here: all but its state, its file and its
     /// bypass.
-    pub(crate) fn saved(&self) -> SavedPlugin {
+    pub(crate) fn saved_without_state(&self) -> SavedPlugin {
         let with_inputs = self.cells_with_inputs.lock().clone();
         let parameters = self.cells.parameters.iter().enumerate();
         let parameters = parameters
@@ -409,7 +409,7 @@ mod tests {
             (),
             &config,
             description.clone(),
-            Identity {
+            PluginIdentity {
                 plugin_id: id,
                 name: String::new(),
                 vendor: None,

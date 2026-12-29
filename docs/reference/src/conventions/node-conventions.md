@@ -2656,7 +2656,7 @@ its values only while none of its nodes is in a graph. No call on the app's thre
 
 <a id="n127"></a>**N127.** What `HostedPlugin::save` returns shall be enough to load the plugin again as it was, with
 no file beside it, and it shall return it without a block being rendered, for a plugin that has ended too, then
-saying that the state is not of that moment (`SavedPlugin::is_current`). The state saved under a control input shall
+saying that the state is not of that moment (`SavedPlugin::has_current_state`). The state saved under a control input shall
 be the value of the cell, not the moved one. The placeholder of a saved plugin shall have its ports, pass its main
 input to its main output and be silent on the others, and save what it was made from.
 

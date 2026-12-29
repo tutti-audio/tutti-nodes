@@ -10,14 +10,13 @@ use tutti_units::{Normalized, Semitones};
 /// Everything to keep of a plugin in a project.
 ///
 /// [`HostedPlugin::save`](crate::HostedPlugin::save) returns one. To load the plugin again as it
-/// was, load [its source](Self::source) with
-/// [`HostedConfig::with_saved`](crate::HostedConfig::with_saved). With the `serde` feature it is
+/// was, pass it to [`HostedPlugin::load_saved`](crate::HostedPlugin::load_saved). With the `serde` feature it is
 /// written and read whole, in any format. The library puts no file beside it and keeps no path of
 /// its own.
 ///
 /// # What is in it when the plugin has ended
 ///
-/// A plugin whose server has ended can still be saved. [`is_current`](Self::is_current) is then
+/// A plugin whose server has ended can still be saved. [`has_current_state`](Self::has_current_state) is then
 /// `false`, and the value has the last state known, which is the one of the latest load, `save` or
 /// `restore`, and the values of the parameters as they are now. What the user changed in the
 /// plugin's window after that state and that no parameter has, such as a sample chosen in it, is
@@ -28,11 +27,15 @@ use tutti_units::{Normalized, Semitones};
 /// Loading a plugin as it was saved:
 ///
 /// ```no_run
-/// use tutti_nodes_plugin::{HostedConfig, SavedPlugin};
+/// use tutti_graph::WorkQueue;
+/// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, SavedPlugin};
 /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+/// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
 ///
-/// fn config(saved: &SavedPlugin) -> HostedConfig {
-///     HostedConfig::new(&RenderConfig::default()).with_saved(saved)
+/// fn open(program: &ChildProgram, queue: &WorkQueue, saved: &SavedPlugin) {
+///     let config = HostedConfig::new(&RenderConfig::default());
+///     let host = Host::new("my app", "1.0");
+///     let loading = HostedPlugin::<f32>::load_saved(program, saved, &host, config, queue);
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +44,28 @@ use tutti_units::{Normalized, Semitones};
 pub struct SavedPlugin {
     /// Which plugin it is.
     pub id: PluginId,
-    /// The file it was loaded from, or `None` for one the system finds by its id.
+    /// The file it was loaded from, or `None` for one the system finds by its id, and for one
+    /// you loaded yourself and [handed over](crate::HostedPlugin::from_plugin).
+    ///
+    /// A path is that of one computer, and can hold the name of its user: mind that where a
+    /// project is shared. For a plugin that has moved, or on another computer, look the
+    /// [id](Self::id) up in your own scan and load the value [with that path](Self::with_path):
+    ///
+    /// ```
+    /// use std::path::Path;
+    /// use tutti_nodes_plugin::SavedPlugin;
+    /// use tutti_nodes_plugin::tutti_plugin_types::tutti_plugin_db::PluginId;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let id: PluginId = "clap:org.example.synth".parse()?;
+    /// let saved = SavedPlugin::new(id).with_path("/old/place/Synth.clap");
+    /// // What your scan found for `saved.id`.
+    /// let found = Path::new("/usr/lib/clap/Synth.clap");
+    /// let moved = saved.with_path(found);
+    /// assert_eq!(moved.path.as_deref(), Some(found));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub path: Option<PathBuf>,
     /// The plugin's name, to show while it cannot be loaded.
     pub name: String,
@@ -53,11 +77,11 @@ pub struct SavedPlugin {
     pub state: Option<State>,
     /// What the app chose of how it is loaded.
     pub settings: PluginSettings,
-    /// Whether it passed its input on without processing it. A plugin that cannot be bypassed
-    /// plays, whatever this says.
-    pub is_bypassed: bool,
+    /// Whether it passed its input on without processing it, or `None` to leave that as the
+    /// plugin has it. A plugin that cannot be bypassed plays, whatever this says.
+    pub is_bypassed: Option<bool>,
     /// Whether the state is of the moment of saving. It is `false` for a plugin that had ended.
-    pub is_current: bool,
+    pub has_current_state: bool,
     /// The parameters that can be written, with their values.
     pub parameters: Vec<SavedParameter>,
     /// Its audio and event ports.
@@ -78,8 +102,8 @@ impl SavedPlugin {
             version: None,
             state: None,
             settings: PluginSettings::default(),
-            is_bypassed: false,
-            is_current: true,
+            is_bypassed: None,
+            has_current_state: true,
             parameters: Vec::new(),
             ports: Ports::default(),
         }
@@ -114,7 +138,7 @@ impl SavedPlugin {
     pub(crate) fn values_over_state(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.parameters
             .iter()
-            .filter(|parameter| !self.is_current || parameter.has_control_input)
+            .filter(|parameter| !self.has_current_state || parameter.has_control_input)
             .map(|parameter| (parameter.id, parameter.value))
     }
 }
@@ -149,6 +173,43 @@ pub struct PluginSettings {
     pub groups: GroupsSpanned,
     /// How far a note's own pitch bend reaches.
     pub bend_range: Semitones,
+}
+
+impl PluginSettings {
+    /// Creates the settings of a plugin with nothing chosen: its
+    /// [default](Self::default) ones.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes MIDI from the first `groups` groups of each event input.
+    #[must_use]
+    pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
+        self.groups = groups;
+        self
+    }
+
+    /// Sets how far a full per-note pitch bend moves a note, until a message sets it.
+    #[must_use]
+    pub fn with_bend_range(mut self, range: Semitones) -> Self {
+        self.bend_range = range;
+        self
+    }
+
+    /// Selects the port configuration `id` before the plugin is activated.
+    #[must_use]
+    pub fn with_port_config(mut self, id: PortConfigId) -> Self {
+        self.port_config = Some(id);
+        self
+    }
+
+    /// Activates the plugin with the audio ports of `layout`.
+    #[must_use]
+    pub fn with_layout(mut self, layout: Layout) -> Self {
+        self.layout = Some(layout);
+        self
+    }
 }
 
 impl Default for PluginSettings {
