@@ -30,7 +30,11 @@ type Run = fn(&App, Hosting);
 pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let mut trials = Vec::new();
     for hosting in Hosting::all() {
-        let tests: [(&str, Run); 7] = [
+        let tests: [(&str, Run); 8] = [
+            (
+                "a_note_sent_with_a_replacement_is_heard",
+                a_note_sent_with_a_replacement_is_heard,
+            ),
             (
                 "a_replaced_node_is_rendered_no_more",
                 a_replaced_node_is_rendered_no_more,
@@ -124,6 +128,7 @@ const OUT: NodeKey = NodeKey::new(3);
 const SINK: NodeKey = NodeKey::new(4);
 const SECOND: NodeKey = NodeKey::new(5);
 const SECOND_OUT: NodeKey = NodeKey::new(6);
+const MOVED: NodeKey = NodeKey::new(7);
 
 /// A graph with a source of notes, a node of a plugin, an output and what hears the plugin's notes.
 struct Song {
@@ -278,6 +283,29 @@ fn the_plugins_own_note_goes_on(app: &App, hosting: Hosting) {
     song.play();
     song.play();
     assert_eq!(song.heard(), [(false, 72)]);
+}
+
+/// Replaced under its key or moved to another in one commit, and sent a note before a block is
+/// rendered: with no note held and with one. The note goes to the plugin in the block in which
+/// the new node first plays, the second after the commit.
+fn a_note_sent_with_a_replacement_is_heard(app: &App, hosting: Hosting) {
+    for (key, is_holding) in [(PLUGIN, false), (MOVED, false), (MOVED, true)] {
+        let (plugin, case) = loaded(app, hosting, word::NOTES);
+        let mut song = Song::new(node(app, plugin, &case));
+        if is_holding {
+            song.send(note_on(50, 0x8000));
+        }
+        song.play();
+        song.play();
+        song.graph.remove(PLUGIN).expect("removed");
+        song.add(key, OUT, node(app, plugin, &case));
+        song.graph.commit().expect("committed");
+        song.send(note_on(60, 0x8000));
+        // The last block of the node that is removed.
+        song.play();
+        play_blocks(&mut song, 3, 60.0);
+        app.drop_plugin(plugin);
+    }
 }
 
 /// Under its key and under another, while another thread renders: the replaced one is never

@@ -611,6 +611,16 @@ impl<P> PluginBlock<P> {
             self.release_sounding_notes(io);
             return self.silence(io);
         }
+        // What the node before this one had of its last block, the block just before this one.
+        if !lent.handed_over.is_empty() {
+            if lent.handed_over_to == start && self.kept_events.is_empty() {
+                std::mem::swap(&mut self.kept_events, &mut lent.handed_over);
+            } else {
+                let lost = lent.handed_over.len();
+                shared.counters.input.add(Losses::lost(lost));
+                lent.handed_over.clear();
+            }
+        }
         let LentPlugin {
             processor,
             absence,
@@ -619,6 +629,7 @@ impl<P> PluginBlock<P> {
             last_node,
             controlled,
             running,
+            ..
         } = &mut *lent;
         let Some(plugin) = processor.as_mut() else {
             if *absence != Absence::Ended {
@@ -712,10 +723,28 @@ impl<F: Float, P: Hosted<F>> Processor<F> for PluginBlock<P> {
 
     /// The node is removed: the notes on its wires end here, and those sounding in the plugin in
     /// the plugin's next block, whichever node runs it.
+    ///
+    /// The graph takes a commit that removes a node one block late, so what is sent right after
+    /// the commit comes here, over the old wires. A node that takes the plugin over in the next
+    /// block gives it those events.
     fn end(&mut self, io: &mut Io<'_, '_, F>) {
         self.leave_live_nodes();
-        // A note-off among them will not come.
+        // With no node left to hand them to, the events of this block are not read.
+        let has_successor =
+            self.shared.rights.has_any_node() && self.shared.rights.has_right(self.node_number);
+        if has_successor {
+            self.keep_events(io);
+        }
+        // A note-off among them may not come.
         let has_kept_events = !self.kept_events.is_empty();
+        if has_successor
+            && has_kept_events
+            && let Some(mut lent) = self.shared.lent_plugin.try_lock()
+        {
+            // Swapped, as nothing is allocated or freed here.
+            std::mem::swap(&mut lent.handed_over, &mut self.kept_events);
+            lent.handed_over_to = io.output_frame() + io.block_frames();
+        }
         self.drop_kept_events();
         self.silence(io);
         self.release_sounding_notes(io);

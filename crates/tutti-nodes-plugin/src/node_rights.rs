@@ -74,6 +74,13 @@ impl NodeRights {
         counted == version && count > 0
     }
 
+    /// Whether a node of any version is there.
+    // The loom model builds this file and does not ask it.
+    #[allow(dead_code)]
+    pub(crate) fn has_any_node(&self) -> bool {
+        version_and_count(self.live_nodes.load(Ordering::Acquire)).1 > 0
+    }
+
     /// Changes the version and count as `change` says, and returns the new count.
     fn change_live_count(&self, change: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Option<u32> {
         let mut now = self.live_nodes.load(Ordering::Acquire);

@@ -18,10 +18,11 @@ use tutti_plugin_types::{Accepts, Activation, Setup};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 use tutti_ump::function_block::GroupsSpanned;
-use tutti_units::{Semitones, Tail};
+use tutti_units::{Frame, Semitones, Tail};
 
 use crate::block::PlayingPlugin;
 use crate::events::PluginEvent;
+use crate::events_in::KeptEvents;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node_rights::NodeRights;
 use crate::params::{ParamCells, WriteRoute};
@@ -40,6 +41,10 @@ pub(crate) struct LentPlugin<P> {
     /// The cells whose values a plugin was not given after all, to be given again. It is never
     /// longer than the plugin has parameters, which is allocated.
     pub(crate) refused_values: Vec<usize>,
+    /// The events of a removed node's last block, for the node that plays in the next one,
+    /// which begins at `handed_over_to`.
+    pub(crate) handed_over: KeptEvents,
+    pub(crate) handed_over_to: Frame,
     pub(crate) playing: PlayingPlugin,
     /// The node that had it last.
     pub(crate) last_node: u64,
@@ -201,6 +206,8 @@ impl<P> SharedPlugin<P> {
                 processor,
                 absence: Absence::Restarting,
                 refused_values,
+                handed_over: KeptEvents::new(0),
+                handed_over_to: Frame::ZERO,
                 playing,
                 last_node: 0,
                 controlled,
