@@ -4,14 +4,14 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use tutti_plugin::param::ParamId;
 use tutti_plugin::server::Exit;
+use tutti_plugin::server::WaitTimeoutError;
 use tutti_plugin::server::futures_core::Stream;
-use tutti_plugin::{EditKind, Error, Notice};
+use tutti_plugin::{EditKind, Error, ErrorKind, Notice};
 use tutti_rt_lock::{Condvar, Mutex};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_units::{Latency, Losses};
@@ -204,7 +204,7 @@ impl EventQueue {
 
 /// The events of a plugin in a server, as they happen.
 ///
-/// A stream: await it, or wait with [`recv`](Self::recv) or a `for` loop. It ends when the
+/// A stream: await it, or wait with [`wait_next`](Self::wait_next) or a `for` loop. It ends when the
 /// `HostedPlugin` is dropped. The last 1024 you have not read are kept, and older ones are counted
 /// in [`PluginLosses::events`](crate::PluginLosses::events). Drop it if you want none: nothing
 /// then piles up.
@@ -235,7 +235,7 @@ impl PluginEvents {
     }
 
     /// Waits for the next event, or returns `None` if no more will come.
-    pub fn recv(&mut self) -> Option<PluginEvent> {
+    pub fn wait_next(&mut self) -> Option<PluginEvent> {
         let mut items = self.queue.queued.lock();
         loop {
             if let Some(event) = items.events.pop_front() {
@@ -252,9 +252,12 @@ impl PluginEvents {
     ///
     /// # Errors
     ///
-    /// [`Timeout`](RecvTimeoutError::Timeout) if none came, and
-    /// [`Disconnected`](RecvTimeoutError::Disconnected) if none will.
-    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<PluginEvent, RecvTimeoutError> {
+    /// [`Timeout`](WaitTimeoutError::Timeout) if none came, and
+    /// [`Failed`](WaitTimeoutError::Failed) with [`ErrorKind::Gone`] if none will.
+    pub fn wait_next_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<PluginEvent, WaitTimeoutError> {
         let deadline = Instant::now().checked_add(timeout);
         let mut items = self.queue.queued.lock();
         loop {
@@ -262,14 +265,17 @@ impl PluginEvents {
                 return Ok(event);
             }
             if items.is_closed {
-                return Err(RecvTimeoutError::Disconnected);
+                return Err(WaitTimeoutError::Failed(Error::new(
+                    ErrorKind::Gone,
+                    "events: the plugin is closed",
+                )));
             }
             let left = match deadline {
                 Some(deadline) => deadline.saturating_duration_since(Instant::now()),
                 None => Duration::MAX,
             };
             if left.is_zero() {
-                return Err(RecvTimeoutError::Timeout);
+                return Err(WaitTimeoutError::Timeout);
             }
             items = self.queue.event_arrived.wait_timeout(items, left).0;
         }
@@ -312,7 +318,7 @@ impl Iterator for PluginEventsIter {
     type Item = PluginEvent;
 
     fn next(&mut self) -> Option<PluginEvent> {
-        self.events.recv()
+        self.events.wait_next()
     }
 }
 
