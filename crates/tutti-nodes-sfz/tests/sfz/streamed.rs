@@ -18,8 +18,8 @@ use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers};
 use tutti_graph_node::{
-    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
-    OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
+    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, ErrorReceiver, EventInput,
+    Node, OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_sfz::{
     Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzControls, SfzNode,
@@ -144,16 +144,26 @@ struct Played<F: Float> {
     outputs: Vec<AudioOutput>,
     controls: SfzControls<F>,
     work: Option<Box<dyn BackgroundWork>>,
-    /// What failed in the work.
+    /// What failed in the work, or was reported by the node.
     failures: Vec<WorkError>,
+    /// What the node reports, if it reports by itself.
+    errors: Option<ErrorReceiver>,
     offline: bool,
     frame: usize,
 }
 
 impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
     fn over(node: &mut SfzNode<F>, controls: SfzControls<F>, mode: RenderMode) -> Self {
-        let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
-        Self::on(rig, controls, mode)
+        let config = render(mode);
+        let mut collector = Collector::new();
+        let mut cx = PrepareContext::new(&config, &mut collector);
+        let (declaration, processor) = node.prepare(&mut cx).expect("the node prepares");
+        let errors = cx.take_error_receiver();
+        let rig = NodeRig::new(declaration, processor, config).expect("a rig");
+        Self {
+            errors,
+            ..Self::on(rig, controls, mode)
+        }
     }
 
     fn on(rig: NodeRig<F>, controls: SfzControls<F>, mode: RenderMode) -> Self {
@@ -173,6 +183,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
             controls,
             work: None,
             failures: Vec::new(),
+            errors: None,
             offline: mode == RenderMode::Offline,
             frame: 0,
         }
@@ -231,6 +242,9 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
             run();
         } else {
             assert_no_alloc(run);
+        }
+        if let Some(errors) = &self.errors {
+            self.failures.extend(errors.take_errors());
         }
         self.frame += length;
         self.outputs
@@ -741,4 +755,26 @@ fn the_work_is_due_when_it_is_woken() {
     drop(live);
     work.step(&mut cx).expect("nothing fails");
     assert_eq!(work.due(&mut cx), Due::Done);
+}
+
+/// An offline render of an instrument whose file fails says so once, with the file's name, as a
+/// live one does.
+#[test]
+fn an_offline_render_says_that_a_file_failed() {
+    let disk = Disk::default();
+    let loaded = streamed::<f64>(&region("sample=noise.wav"), &disk);
+    // The file goes between the load and the render, as when a drive is pulled.
+    disk.gone.lock().push("noise.wav");
+    let (mut node, controls) = SfzNode::new(loaded, SfzConfig::default());
+    let mut offline = Played::over(&mut node, controls, RenderMode::Offline);
+    offline.play(256, 40_000, &[on(0, 60)]);
+    let [failure] = offline.failures.as_slice() else {
+        panic!("one failure was expected: {:?}", offline.failures);
+    };
+    let name = failure.name().expect("the file's name");
+    assert_eq!(name, "noise.wav");
+    assert!(
+        failure.get_ref().is::<Fault<OpenSampleError>>(),
+        "{failure}"
+    );
 }

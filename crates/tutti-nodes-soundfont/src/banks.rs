@@ -74,7 +74,7 @@ impl Source {
         let source = BankSource::new(self.places.work());
         let (feeder, pages) = VoiceFeeder::new(source, feeder_voices(polyphony));
         let (reader, work) = if cx.config().mode() == RenderMode::Offline {
-            (Reader::Offline(Box::new(feeder)), None)
+            (Reader::Offline(Box::new(feeder), cx.error_reporter()), None)
         } else {
             let notifier = cx.notifier();
             let replacer = self.places.work();

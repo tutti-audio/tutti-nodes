@@ -270,12 +270,7 @@ where
         self.last_fill_progress = Some(filled);
         let bytes = feeder.page_bytes();
         self.handle.0.page_bytes.store(bytes, Ordering::Relaxed);
-        match feeder.take_unreported_fault() {
-            Some((name, fault)) => {
-                Err(WorkError::from_shared(fault).with_name(&*S::name_to_text(&name)))
-            }
-            None => Ok(()),
-        }
+        feeder.take_unreported_fault().map_or(Ok(()), Err)
     }
 }
 

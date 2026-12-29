@@ -3,6 +3,7 @@
 use crate::Pull;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
+use std::sync::atomic::{Ordering, fence};
 use tutti_buffers::Float;
 use tutti_graph_controls::Handoff;
 use tutti_graph_node::{
@@ -233,6 +234,9 @@ impl EventTapReader {
     pub fn pull(&mut self) -> Pull<TapEvent> {
         // A tap gone is read before the ring, so an event written before it went is read.
         let abandoned = self.events.is_abandoned();
+        // `is_abandoned` is a relaxed load: with this, what was written before the tap went is
+        // seen.
+        fence(Ordering::Acquire);
         match self.events.pop() {
             Ok(event) => Pull::Ready(event),
             Err(_) if abandoned => Pull::Ended,

@@ -4,6 +4,7 @@
 use core::num::NonZeroUsize;
 
 use bytemuck::{Pod, Zeroable};
+use tutti_graph_node::ErrorReporter;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_nodes_instrument::{InstrumentVoice, VoiceFeed};
 use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
@@ -56,7 +57,8 @@ pub(crate) enum Reader {
     /// By the node's work, which this wakes.
     BackgroundWork(Notifier),
     /// By the processor itself, in an offline render, before each piece it renders.
-    Offline(Box<VoiceFeeder<BankSource>>),
+    /// It reports a file that fails, as there is no work to.
+    Offline(Box<VoiceFeeder<BankSource>>, ErrorReporter),
 }
 
 /// States what each of the two samples of `voice` reads: where it has given a frame of a paged
@@ -128,12 +130,12 @@ impl VoiceFeed<SoundFontVoice> for Paging {
     fn max_frames(&self) -> Option<NonZeroUsize> {
         // A note starts inside a span, so an offline render reads between pieces whatever
         // sounds now.
-        matches!(self.reader, Reader::Offline(_)).then_some(OFFLINE_FRAMES)
+        matches!(self.reader, Reader::Offline(..)).then_some(OFFLINE_FRAMES)
     }
 
     fn before_render(&mut self, voices: &mut dyn Iterator<Item = &mut SoundFontVoice>) {
         let pages = &mut self.pages;
-        let Reader::Offline(feeder) = &mut self.reader else {
+        let Reader::Offline(feeder, errors) = &mut self.reader else {
             pages.install();
             return;
         };
@@ -153,6 +155,9 @@ impl VoiceFeed<SoundFontVoice> for Paging {
             if matches!(filled, Ok(VoiceFillProgress::Complete { .. }) | Err(_)) {
                 break;
             }
+        }
+        while let Some(error) = feeder.take_unreported_fault() {
+            errors.report(error);
         }
     }
 

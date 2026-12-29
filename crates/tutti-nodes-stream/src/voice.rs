@@ -23,6 +23,7 @@ use tutti_buffers::SampleFormat;
 use tutti_dsp_paging::{
     AnyPage, PagedSample, SampleId, Window, WindowFilling, WindowPlanner, WindowStep, WindowSwap,
 };
+use tutti_graph_node::WorkError;
 use tutti_rt_panic::{Fuse, Fused};
 use tutti_rt_seqlock::{Pod, SeqSlotsReader, SeqSlotsWriter, seq_slots};
 use tutti_units::{Amplitude, Frame, Samples, Seconds};
@@ -311,13 +312,7 @@ enum Lacks {
     Slot,
 }
 
-/// The name and the fault of a file that newly failed.
-type UnreportedFault<S> = (
-    <S as VoiceSource>::Name,
-    Arc<Fault<<S as VoiceSource>::Error>>,
-);
-
-/// A file that failed, and whether the work has reported it.
+/// A file that failed, and whether its error was taken to be reported.
 struct FailedFile<N, E: std::error::Error + 'static> {
     sample: SampleId,
     name: N,
@@ -445,11 +440,21 @@ impl<S: VoiceSource> VoiceFeeder<S> {
         faults.map(|failed| (&failed.name, &*failed.fault))
     }
 
-    /// Returns a file that has failed and was not returned before: each fault once.
-    fn take_unreported_fault(&mut self) -> Option<UnreportedFault<S>> {
+    /// Returns the error of a file that has failed and that was not returned before, with the
+    /// file's name, or `None` if there is none.
+    ///
+    /// Use it to report failures where you call [`fill`](Self::fill) yourself, as a node that
+    /// renders offline does: each failure is returned once. A
+    /// [`VoiceReadingWork`] calls it for you. After a [`retry`](Self::retry), a file that fails
+    /// again is returned again. [`faults`](Self::faults) lists all that failed.
+    pub fn take_unreported_fault(&mut self) -> Option<WorkError>
+    where
+        S::Error: Send + Sync,
+    {
         let failed = self.faults.iter_mut().find(|failed| !failed.is_reported)?;
         failed.is_reported = true;
-        Some((failed.name.clone(), Arc::clone(&failed.fault)))
+        let error = WorkError::from_shared(failed.fault.clone());
+        Some(error.with_name(&*S::name_to_text(&failed.name)))
     }
 
     /// Returns whether the [`VoicePages`] have sent a state or an answer since the last

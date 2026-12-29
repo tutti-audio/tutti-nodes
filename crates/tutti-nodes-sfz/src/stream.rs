@@ -3,6 +3,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use tutti_buffers::Float;
+use tutti_graph_node::ErrorReporter;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
 use tutti_sfz::{Bank, Playhead, ReaderState, Window};
@@ -52,7 +53,8 @@ pub(crate) enum Reader<F: Float> {
     /// By the node's work, which this wakes.
     BackgroundWork(Notifier),
     /// By the processor itself, in an offline render, before each piece it renders.
-    Offline(Box<VoiceFeeder<SfzSource<F>>>),
+    /// It reports a file that fails, as there is no work to.
+    Offline(Box<VoiceFeeder<SfzSource<F>>>, ErrorReporter),
 }
 
 /// The pages of a processor, and who reads them.
@@ -94,12 +96,12 @@ impl<F: Float> Paging<F> {
 
     /// Whether the processor reads for itself.
     pub(crate) fn reads_for_itself(&self) -> bool {
-        matches!(self.reader, Reader::Offline(_))
+        matches!(self.reader, Reader::Offline(..))
     }
 
     /// Where it does, reads until what the voices have stated is read.
     pub(crate) fn read_offline(&mut self) {
-        if let Reader::Offline(feeder) = &mut self.reader {
+        if let Reader::Offline(feeder, errors) = &mut self.reader {
             // Each step sends a page, or waits for the answers installed after it.
             let steps = self.pages.voices().saturating_mul(2 * Window::SLOTS);
             for _ in 0..steps {
@@ -108,6 +110,9 @@ impl<F: Float> Paging<F> {
                 if matches!(filled, Ok(VoiceFillProgress::Complete { .. }) | Err(_)) {
                     break;
                 }
+            }
+            while let Some(error) = feeder.take_unreported_fault() {
+                errors.report(error);
             }
         }
     }
