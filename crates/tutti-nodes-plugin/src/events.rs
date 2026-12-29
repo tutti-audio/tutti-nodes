@@ -4,15 +4,15 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tutti_graph_node::NodeKey;
 
 use tutti_plugin::param::ParamId;
 use tutti_plugin::server::Exit;
-use tutti_plugin::server::WaitTimeoutError;
 use tutti_plugin::server::futures_core::Stream;
-use tutti_plugin::{EditKind, Error, ErrorKind, Notice};
+use tutti_plugin::{EditKind, Error, Notice};
 use tutti_rt_lock::{Condvar, Mutex};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_units::{Latency, Losses};
@@ -278,12 +278,12 @@ impl PluginEvents {
     ///
     /// # Errors
     ///
-    /// [`Timeout`](WaitTimeoutError::Timeout) if none came, and
-    /// [`Failed`](WaitTimeoutError::Failed) with [`ErrorKind::Gone`] if none will.
+    /// [`Timeout`](RecvTimeoutError::Timeout) if none came, and
+    /// [`Disconnected`](RecvTimeoutError::Disconnected) if none will.
     pub fn wait_next_timeout(
         &mut self,
         timeout: Duration,
-    ) -> Result<PluginEvent, WaitTimeoutError> {
+    ) -> Result<PluginEvent, RecvTimeoutError> {
         let deadline = Instant::now().checked_add(timeout);
         let mut items = self.queue.queued.lock();
         loop {
@@ -291,17 +291,14 @@ impl PluginEvents {
                 return Ok(event);
             }
             if items.is_closed {
-                return Err(WaitTimeoutError::Failed(Error::new(
-                    ErrorKind::Gone,
-                    "events: the plugin is closed",
-                )));
+                return Err(RecvTimeoutError::Disconnected);
             }
             let left = match deadline {
                 Some(deadline) => deadline.saturating_duration_since(Instant::now()),
                 None => Duration::MAX,
             };
             if left.is_zero() {
-                return Err(WaitTimeoutError::Timeout);
+                return Err(RecvTimeoutError::Timeout);
             }
             items = self.queue.event_arrived.wait_timeout(items, left).0;
         }

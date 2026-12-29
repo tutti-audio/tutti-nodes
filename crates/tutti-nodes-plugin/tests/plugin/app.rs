@@ -7,6 +7,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -679,6 +680,14 @@ impl App {
         })
     }
 
+    pub(crate) fn wait_next_event(
+        &self,
+        plugin: usize,
+        timeout: Duration,
+    ) -> Result<PluginEvent, RecvTimeoutError> {
+        self.on_main(move |main| main.plugin(plugin).wait_next_event(timeout))
+    }
+
     /// The events that have come and not been taken.
     pub(crate) fn events(&self, plugin: usize) -> Vec<PluginEvent> {
         self.on_main(move |main| {
@@ -979,6 +988,10 @@ trait Loaded {
     #[cfg(target_os = "linux")]
     fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
     fn try_next_event(&mut self) -> Option<PluginEvent>;
+    /// What waiting for its next event answers, for one in a server.
+    fn wait_next_event(&mut self, _: Duration) -> Result<PluginEvent, RecvTimeoutError> {
+        unimplemented!("only a plugin in a server has events to wait for")
+    }
     #[cfg(feature = "ara")]
     /// What reloading it answers, `server` being for a plugin in one.
     fn load_again(&mut self, server: &Server, main: MainThreadMarker) -> Result<(), ErrorKind>;
@@ -1188,6 +1201,10 @@ impl<F: Float> Loaded for InServerPlugin<F> {
 
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.1.try_next()
+    }
+
+    fn wait_next_event(&mut self, timeout: Duration) -> Result<PluginEvent, RecvTimeoutError> {
+        self.1.wait_next_timeout(timeout)
     }
 
     #[cfg(feature = "ara")]

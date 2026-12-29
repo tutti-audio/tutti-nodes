@@ -2,6 +2,7 @@
 
 use arc_lend::Publisher;
 use std::path::PathBuf;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
@@ -252,6 +253,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_taken_by_a_block_before_a_queued_restore_ran_wins,
         a_bypass_of_a_node_not_yet_rendered_is_told,
         a_write_after_two_queued_restores_wins,
+        waiting_for_an_event_says_whether_more_can_come,
         a_restore_never_made_keeps_what_was_written,
         the_values_of_a_replaced_restore_do_not_win,
         a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again,
@@ -2558,6 +2560,24 @@ fn a_restore_the_plugin_refuses_keeps_what_was_written(app: &App, hosting: Hosti
         assert!(Instant::now() < end, "the value never came");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// As a channel does: no event yet is a time out, and a closed plugin has no more.
+fn waiting_for_an_event_says_whether_more_can_come(app: &App, hosting: Hosting) {
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case(hosting, word::LEVEL));
+    app.events(plugin);
+    let short = Duration::from_millis(10);
+    let waited = app.wait_next_event(plugin, short);
+    assert!(
+        matches!(waited, Err(RecvTimeoutError::Timeout)),
+        "{waited:?}"
+    );
+    queue.close();
+    let waited = app.wait_next_event(plugin, short);
+    assert!(
+        matches!(waited, Err(RecvTimeoutError::Disconnected)),
+        "{waited:?}"
+    );
 }
 
 /// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer
