@@ -45,9 +45,8 @@ pub struct SavedPlugin {
     /// Which plugin it is.
     pub id: PluginId,
     /// The file it was loaded from, or `None` for one the system finds by its id, as it does an
-    /// Audio Unit, and for one you loaded yourself and
-    /// [handed over](crate::HostedPlugin::from_plugin). A CLAP or VST 3 plugin needs a path to
-    /// be loaded.
+    /// Audio Unit. A CLAP or VST 3 plugin needs a path to be loaded, and a relative one stays
+    /// relative.
     ///
     /// A path is that of one computer, and can hold the name of its user: mind that where a
     /// project is shared. For a plugin that has moved, or on another computer, look the

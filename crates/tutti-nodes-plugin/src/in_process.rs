@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -27,7 +27,7 @@ use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id,
+    HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id, named,
     no_origin_error, shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
@@ -166,6 +166,8 @@ struct LocalPlugin {
 pub struct InProcessData {
     local_plugin: Rc<RefCell<LocalPlugin>>,
     origin: Origin,
+    /// The file it was loaded from, which an Audio Unit has none of.
+    path: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for InProcessData {
@@ -189,6 +191,7 @@ impl InProcessData {
         Self {
             local_plugin: Rc::new(RefCell::new(local)),
             origin: None,
+            path: None,
         }
     }
 
@@ -303,11 +306,23 @@ fn parameter_cells<F: Float>(
 }
 
 fn build_hosted<F: Float>(
+    plugin: Plugin,
+    origin: Origin,
+    config: HostedConfig,
+    saved: Option<&SavedPlugin>,
+) -> Result<HostedPlugin<F, InProcess>, Failed<Plugin>> {
+    let source = plugin.source().clone();
+    activate_hosted(plugin, origin, config, saved).map_err(|failed| named(failed, &source))
+}
+
+/// What [`build_hosted`] does, with errors that do not name the plugin yet.
+fn activate_hosted<F: Float>(
     mut plugin: Plugin,
     origin: Origin,
     config: HostedConfig,
     saved: Option<&SavedPlugin>,
 ) -> Result<HostedPlugin<F, InProcess>, Failed<Plugin>> {
+    let path = plugin.source().path().map(Path::to_owned);
     if let Some(saved) = saved
         && let Err(error) = check_saved_id(saved, &plugin.plugin_id(), "load")
     {
@@ -378,6 +393,7 @@ fn build_hosted<F: Float>(
     let hosting_data = InProcessData {
         local_plugin: Rc::new(RefCell::new(local)),
         origin,
+        path,
     };
     Ok(HostedPlugin {
         shared,
@@ -659,11 +675,11 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// [`restore`](Self::restore) are about the plugin's own state, which does not hold an ARA
     /// document.
     ///
-    /// What [`save`](Self::save) returns for it has no [path](SavedPlugin::path), as the plugin
-    /// does not say where it came from: set the one you loaded, with
-    /// [`with_path`](SavedPlugin::with_path), before you keep it. To bring one of your project
-    /// back, pass its [settings](SavedPlugin::settings) here, and [`restore`](Self::restore) it
-    /// before you make a node.
+    /// What [`save`](Self::save) returns has the file it was loaded from, as
+    /// [`Plugin::source`] says it, so to bring one of your project back, load its
+    /// [source](SavedPlugin::source) yourself, set it up, pass it here with the saved
+    /// [settings](SavedPlugin::settings), and [`restore`](Self::restore) what was saved before
+    /// you make a node.
     ///
     /// # Errors
     ///
@@ -767,10 +783,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
-        let origin = self.hosting_data.origin.as_ref();
-        let path = origin.and_then(|(source, _)| source.path().map(Path::to_owned));
         let saved = SavedPlugin {
-            path,
+            path: self.hosting_data.path.clone(),
             ..self.shared.saved_without_state()
         };
         let LocalPlugin {
@@ -948,13 +962,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             let saved = saving.wait()?;
             let state = saved.state;
             let mut plugin = loaded?;
+            let source = plugin.source().clone();
             if let Some(state) = &state {
-                plugin.restore(state, StatePurpose::Project)?;
+                let restored = plugin.restore(state, StatePurpose::Project);
+                restored.map_err(|error| error.with_plugin(&source))?;
             }
             let choice = shared.port_choice.lock().clone();
             let default = PortChoice::default();
-            let (mut activated, _) =
-                activate_or_fall_back::<F>(plugin, &config, &choice, &default)?;
+            let (mut activated, _) = activate_or_fall_back::<F>(plugin, &config, &choice, &default)
+                .map_err(|error| error.with_plugin(&source))?;
             set_pending_values(&mut activated.controller, state.as_ref());
             let mut local = local.borrow_mut();
             if shared.is_closed.load(Ordering::Acquire) {

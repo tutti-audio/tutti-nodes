@@ -52,7 +52,7 @@ impl NewerWrites {
 ///
 /// What the node has to do about it is done already: you only need the events your app shows or
 /// keeps.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum PluginEvent {
     /// Your user turned a knob in the plugin's window. The parameter has the value.

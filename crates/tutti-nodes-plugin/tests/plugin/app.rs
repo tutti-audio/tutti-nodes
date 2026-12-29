@@ -341,6 +341,35 @@ impl App {
         }
     }
 
+    /// Loads the test plugin by its path, hands it over, and returns its number and the path.
+    pub(crate) fn hand_over(&self, hosting: Hosting) -> (usize, Option<PathBuf>) {
+        self.on_main(move |main| {
+            let source = main.source(hosting.format);
+            let path = source.path().map(Path::to_owned);
+            let host = Host::new("tutti-nodes-plugin", "1");
+            let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+            let settings = PluginSettings::new();
+            let id = if hosting.in_server {
+                let server = main.new_server();
+                let mut loading = server.load(source, &host);
+                let (plugin, reports) = loading.wait_timeout(LIMIT).expect("it loads");
+                let queue = &main.work.queue;
+                let mut reply =
+                    HostedPlugin::<f32>::from_plugin(plugin, reports, config, settings, queue);
+                let (plugin, events) = reply.wait_timeout(LIMIT).expect("it is taken");
+                main.add_in_server(plugin, events)
+            } else {
+                let mut loading = in_process::Plugin::load(source, &host, main.marker);
+                let plugin = au::answer(&mut loading);
+                let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(
+                    plugin, config, settings,
+                );
+                main.add_in_process(reply.wait().expect("it is taken"))
+            };
+            (id, path)
+        })
+    }
+
     /// Hands over a plugin with `config`s that cannot be activated, each time what the failure
     /// before handed back, then with a good one. Returns why each failed.
     pub(crate) fn hand_over_until_it_is_taken(
@@ -348,7 +377,7 @@ impl App {
         hosting: Hosting,
         unusable: Vec<PluginSettings>,
         usable: HostedConfig,
-    ) -> Vec<ErrorKind> {
+    ) -> Vec<(ErrorKind, String)> {
         self.on_main(move |main| {
             let source = main.source(hosting.format);
             let host = Host::new("tutti-nodes-plugin", "1");
@@ -365,7 +394,8 @@ impl App {
                     let Err(WaitTimeoutError::Failed(failed)) = reply.wait_timeout(LIMIT) else {
                         panic!("it is refused");
                     };
-                    failures.push(failed.error().kind());
+                    let error = failed.error();
+                    failures.push((error.kind(), error.to_string()));
                     (plugin, reports) = failed.into_inner().expect("the server is there");
                 }
                 let queue = &main.work.queue;
@@ -384,7 +414,8 @@ impl App {
                     let Err(failed) = reply.wait() else {
                         panic!("it is refused");
                     };
-                    failures.push(failed.error().kind());
+                    let error = failed.error();
+                    failures.push((error.kind(), error.to_string()));
                     plugin = failed.into_inner().expect("an answer");
                 }
                 let settings = PluginSettings::new();
@@ -452,6 +483,12 @@ impl App {
     /// Loads the plugin `saved` names, as a project is opened, and returns its number or why it
     /// cannot be.
     pub(crate) fn open(&self, saved: SavedPlugin, hosting: Hosting) -> Result<usize, ErrorKind> {
+        let opened = self.try_open(saved, hosting);
+        opened.map_err(|error| error.kind())
+    }
+
+    /// As [`open`](Self::open), with the whole error.
+    pub(crate) fn try_open(&self, saved: SavedPlugin, hosting: Hosting) -> Result<usize, Error> {
         self.on_main(move |main| {
             let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
             let host = Host::new("tutti-nodes-plugin", "1");
@@ -461,7 +498,7 @@ impl App {
                     HostedPlugin::<f32>::load_saved(program, &saved, &host, config, queue);
                 match reply.wait_timeout(LIMIT) {
                     Ok((plugin, events)) => Box::new(InServerPlugin(plugin, events)),
-                    Err(WaitTimeoutError::Failed(error)) => return Err(error.kind()),
+                    Err(WaitTimeoutError::Failed(error)) => return Err(error),
                     Err(error) => panic!("no answer: {error}"),
                 }
             } else {
@@ -471,7 +508,7 @@ impl App {
                 );
                 match reply.wait() {
                     Ok(plugin) => Box::new(InProcessPlugin(plugin)),
-                    Err(error) => return Err(error.kind()),
+                    Err(error) => return Err(error),
                 }
             };
             Ok(main.add(plugin))
@@ -542,6 +579,11 @@ impl App {
     /// Asks for a restore and does not wait for it.
     pub(crate) fn start_restore(&self, plugin: usize, saved: SavedPlugin) -> Reply<NewerWrites> {
         self.on_main(move |main| main.plugin(plugin).restore(&saved))
+    }
+
+    /// Asks for a layout and does not wait for it.
+    pub(crate) fn ask_layout(&self, plugin: usize, layout: Layout) -> Reply<()> {
+        self.on_main(move |main| main.plugin(plugin).set_layout(layout))
     }
 
     /// Asks for a save and does not wait for it.
@@ -1130,7 +1172,6 @@ impl Main {
         self.add(Box::new(InProcessPlugin(plugin)))
     }
 
-    #[cfg(feature = "ara")]
     /// Keeps a plugin of a server that a case loaded itself, and returns its number.
     pub(crate) fn add_in_server<F: Float>(
         &mut self,

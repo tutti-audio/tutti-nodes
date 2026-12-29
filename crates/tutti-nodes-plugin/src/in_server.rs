@@ -36,7 +36,7 @@ use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id,
+    HostedConfig, HostedPlugin, Origin, PluginIdentity, PluginState, check_saved_id, named,
     no_origin_error, shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
@@ -229,8 +229,8 @@ struct SharedWithWork {
     last_known_state: Mutex<LastKnownState>,
     /// The server it runs in, where the crate has it: not for a plugin handed over.
     server: Mutex<Option<Server>>,
-    /// The file it was loaded from.
-    origin_path: Option<PathBuf>,
+    /// The file it was loaded from, which an Audio Unit has none of.
+    path: Option<PathBuf>,
     /// The marks asked of the plugin that it has not reached, each with the writes it is for.
     pending_value_marks: Mutex<VecDeque<(ValueMark, Stamp)>>,
     events: Arc<EventQueue>,
@@ -257,7 +257,7 @@ impl<F: Float> InServerData<F> {
             unfinished_changes: AtomicUsize::new(0),
             restores_asked: AtomicU64::new(0),
             last_known_state: Mutex::new(LastKnownState::default()),
-            origin_path: None,
+            path: None,
             pending_value_marks: Mutex::new(VecDeque::new()),
             server: Mutex::new(None),
             events,
@@ -410,6 +410,21 @@ fn build_when_loaded<F: Float>(
 
 /// Activates a loaded plugin and gives its work to `queue`.
 async fn build_hosted<F: Float>(
+    plugin: Plugin,
+    reports: Reports,
+    server: Option<Server>,
+    origin: Origin,
+    config: HostedConfig,
+    saved: Option<SavedPlugin>,
+    queue: WorkQueue,
+) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<ReturnedPlugin>> {
+    let source = plugin.source().clone();
+    let activating = activate_hosted(plugin, reports, server, origin, config, saved, queue);
+    activating.await.map_err(|failed| named(failed, &source))
+}
+
+/// What [`build_hosted`] does, with errors that do not name the plugin yet.
+async fn activate_hosted<F: Float>(
     mut plugin: Plugin,
     mut reports: Reports,
     server: Option<Server>,
@@ -418,6 +433,7 @@ async fn build_hosted<F: Float>(
     saved: Option<SavedPlugin>,
     queue: WorkQueue,
 ) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<ReturnedPlugin>> {
+    let path = plugin.source().path().map(Path::to_owned);
     if let Some(saved) = &saved
         && let Err(error) = check_saved_id(saved, &plugin.plugin_id(), "load")
     {
@@ -513,9 +529,7 @@ async fn build_hosted<F: Float>(
         unfinished_changes: AtomicUsize::new(0),
         restores_asked: AtomicU64::new(0),
         last_known_state: Mutex::new(LastKnownState { state, is_bypassed }),
-        origin_path: origin
-            .as_ref()
-            .and_then(|(source, _)| source.path().map(Path::to_owned)),
+        path,
         pending_value_marks: Mutex::new(VecDeque::new()),
         server: Mutex::new(server),
         events,
@@ -771,11 +785,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`restore`](Self::restore) are about the plugin's own state, which does not hold an ARA
     /// document.
     ///
-    /// What [`save`](Self::save) returns for it has no [path](SavedPlugin::path), as the plugin
-    /// does not say where it came from: set the one you loaded, with
-    /// [`with_path`](SavedPlugin::with_path), before you keep it. To bring one of your project
-    /// back, pass its [settings](SavedPlugin::settings) here, and [`restore`](Self::restore) it
-    /// before you make a node.
+    /// What [`save`](Self::save) returns has the file it was loaded from, as
+    /// [`Plugin::source`] says it, so to bring one of your project back, load its
+    /// [source](SavedPlugin::source) yourself, set it up, pass it here with the saved
+    /// [settings](SavedPlugin::settings), and [`restore`](Self::restore) what was saved before
+    /// you make a node.
     ///
     /// The plugin closes when its last handle and its last node are gone, and in its server a
     /// moment after that, not at once.
@@ -901,7 +915,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
         let follows_change = shared_with_work.requests.lock().is_some()
             && shared_with_work.unfinished_changes.load(Ordering::Acquire) > 0;
         if !follows_change {
-            let path = shared_with_work.origin_path.clone();
+            let path = shared_with_work.path.clone();
             match &mut *shared_with_work.controller.lock() {
                 ControllerSlot::Here(controller) => {
                     return ask_to_save(&self.shared, shared_with_work, controller, path);
@@ -1781,8 +1795,7 @@ impl<F: Float> PluginWork<F> {
     }
 
     fn path(&self) -> Option<PathBuf> {
-        let path = self.shared_with_work.origin_path.as_deref();
-        path.map(Path::to_owned)
+        self.shared_with_work.path.clone()
     }
 
     fn save(&mut self) -> Result<SavedPlugin, Error> {
@@ -1987,13 +2000,18 @@ impl<F: Float> PluginWork<F> {
         let saved = self.save()?;
         let state = saved.state;
         let (server, mut plugin, reports) = loading.wait()?;
+        let source = plugin.source().clone();
         if let Some(state) = &state {
-            plugin.restore(state, StatePurpose::Project).wait()?;
+            let restoring = plugin.restore(state, StatePurpose::Project);
+            restoring
+                .wait()
+                .map_err(|error| error.with_plugin(&source))?;
         }
         let choice = self.shared.port_choice.lock().clone();
         let default = PortChoice::default();
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
-        let (mut activated, _) = block_on(activating)?;
+        let (mut activated, _) =
+            block_on(activating).map_err(|error| error.with_plugin(&source))?;
         set_pending_values(&mut activated.controller, state.as_ref());
         let old_processor = self.take_processor(Absence::Restarting);
         if let (ControllerSlot::Here(old), Some(processor)) =

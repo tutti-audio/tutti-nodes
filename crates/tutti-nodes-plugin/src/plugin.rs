@@ -8,7 +8,7 @@ use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
 use tutti_plugin::PluginId;
 use tutti_plugin::{
-    Activation, Capacity, Error, ErrorKind, Host, Layout, PluginSource, ProcessMode, Setup,
+    Activation, Capacity, Error, ErrorKind, Failed, Host, Layout, PluginSource, ProcessMode, Setup,
 };
 use tutti_plugin_types::{PortConfig, PortConfigId};
 use tutti_units::SampleRate;
@@ -47,7 +47,7 @@ impl PluginInstanceId {
 /// Whether a hosted plugin plays, as [`HostedPlugin::state`](HostedPlugin) returns it.
 ///
 /// It has the shape of the state of a sound device and of a MIDI port.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum PluginState {
     /// It is loaded and its nodes play it.
@@ -398,6 +398,12 @@ pub(crate) fn skip_unsupported(bypassed: Result<(), Error>) -> Result<(), Error>
         Err(error) if error.kind() == ErrorKind::Unsupported => Ok(()),
         bypassed => bypassed,
     }
+}
+
+/// A failure whose error ends with the file and the id of `source`, as the errors of a load do.
+pub(crate) fn named<T>(failed: Failed<T>, source: &PluginSource) -> Failed<T> {
+    let (back, error) = failed.into_parts();
+    Failed::new(back, error.with_plugin(source))
 }
 
 /// The error of a saved value of another plugin than `id`.

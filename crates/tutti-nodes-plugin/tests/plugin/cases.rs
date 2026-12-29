@@ -1,6 +1,7 @@
 //! What the node does for its plugin, read in the audio and in what the test plugin recorded.
 
 use arc_lend::Publisher;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
@@ -108,6 +109,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_note_off_past_the_plugins_room_comes_in_the_next_block,
         a_count_of_the_nodes_is_not_counted_again_after_a_restart,
         a_plugin_that_is_not_taken_is_handed_back,
+        a_plugin_handed_over_is_saved_with_its_file,
+        a_load_that_fails_says_which_file,
         a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
@@ -222,6 +225,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         an_offline_render_loses_no_block_to_the_work,
         no_note_hangs_while_values_are_written,
         the_events_of_a_restart_are_played_after_it,
+        a_plugin_says_that_it_restarts,
     ];
     let mut trials = Vec::new();
     for hosting in Hosting::all() {
@@ -2579,6 +2583,70 @@ fn a_plugin_that_is_not_taken_is_handed_back(app: &App, hosting: Hosting) {
     let unusable = vec![PluginSettings::new().with_port_config(PortConfigId::new(987_654))];
     let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
     assert_eq!(failures.len(), 1);
+}
+
+/// The plugin says which file it came from, so the crate needs not to have loaded it.
+fn a_plugin_handed_over_is_saved_with_its_file(app: &App, hosting: Hosting) {
+    let (plugin, file) = app.hand_over(hosting);
+    let saved = app.save(plugin);
+    assert_eq!(saved.path, file);
+    let opened = app.open(saved, hosting).expect("it loads");
+    assert_eq!(app.save(opened).path, file);
+}
+
+/// After the file is loaded too: the state and the ports are refused by the plugin in it.
+fn a_load_that_fails_says_which_file(app: &App, hosting: Hosting) {
+    let (plugin, file) = app.hand_over(hosting);
+    let saved = app.save(plugin);
+    let names = file.map_or_else(|| saved.id.to_string(), |file| file.display().to_string());
+    let mut not_a_state = State::default();
+    not_a_state.component = b"not a state".to_vec();
+    let error = app.try_open(saved.with_state(not_a_state), hosting);
+    let error = error.expect_err("a refusal").to_string();
+    assert!(error.contains(&names), "{error}");
+    let unusable = vec![PluginSettings::new().with_port_config(PortConfigId::new(987_654))];
+    let render = RenderConfig::default();
+    let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
+    let error = &failures[0].1;
+    assert!(error.contains(&names), "{error}");
+}
+
+/// The test plugin's activation waits while a file beside it is there.
+fn a_plugin_says_that_it_restarts(app: &App, hosting: Hosting) {
+    // An Audio Unit has no file to put one beside.
+    if hosting.format == Format::Au {
+        return;
+    }
+    // A copy of its own: the gate holds every instance of a file.
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = app.install_apart(hosting.format, folder.path());
+    let mut apart = case(hosting, word::LEVEL);
+    apart.file = Some(file.clone());
+    apart.own_server = true;
+    let plugin = app.load::<f32>(&apart);
+    assert_eq!(app.plugin_state(plugin), "Running");
+    let beside = |suffix: &str| {
+        let mut path = file.clone().into_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    };
+    let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
+    std::fs::write(&gate, []).expect("a gate");
+
+    let layout = app.activation(plugin).layout().clone();
+    let mut restarted = app.ask_layout(plugin, layout);
+    let end = Instant::now() + LIMIT;
+    while !waiting.exists() {
+        assert!(Instant::now() < end, "it is not activated again");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(app.plugin_state(plugin), "Restarting");
+
+    std::fs::remove_file(&gate).expect("the gate opens");
+    restarted
+        .wait_timeout(LIMIT)
+        .expect("it is activated again");
+    assert_eq!(app.plugin_state(plugin), "Running");
 }
 
 /// As `restore` leaves it out, so does a load.

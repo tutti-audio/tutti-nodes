@@ -204,11 +204,9 @@
 //!   [`ProcessMode::Offline`](tutti_plugin::ProcessMode) in its [`HostedConfig`].
 //! - [`save`](HostedPlugin::save) and [`restore`](HostedPlugin::restore) are about the plugin's
 //!   own state. The document you store with its `DocumentController`, beside your project.
-//! - What [`save`](HostedPlugin::save) returns has no [path](SavedPlugin::path), as a plugin
-//!   does not say which file it came from, so [`load_saved`](HostedPlugin::load_saved) cannot
-//!   load a CLAP or VST 3 plugin from it. Keep the path yourself. To open the project again,
-//!   load and bind the plugin as above, hand it over with `saved.settings`, and
-//!   [`restore`](HostedPlugin::restore) what was saved.
+//! - To open the project again, load `saved.source()` yourself, bind it as above, hand it over
+//!   with `saved.settings`, and [`restore`](HostedPlugin::restore) what was saved.
+//!   [`load_saved`](HostedPlugin::load_saved) would load it unbound.
 //! - Drop every handle and every node of the [`HostedPlugin`] before you take the document apart.
 //!
 //! # Playing the song

@@ -2657,7 +2657,7 @@ none of its nodes is in a graph. No call on the app's thread shall wait for the 
 `a_layout_switches_a_port_and_is_kept`.
 
 <a id="n127"></a>**N127.** What `HostedPlugin::save` returns shall be enough to load the plugin again as it was, with
-no file beside it (`HostedPlugin::load_saved`), but for a plugin handed over, whose file it does not know, and it shall
+no file beside it (`HostedPlugin::load_saved`), a plugin handed over too, and it shall
 return it without a block being rendered, for a plugin that has ended too, then saying that the state is not of that
 moment (`SavedPlugin::has_current_state`). The value saved for a parameter under a control input shall be the one the
 app set: the state may have the moved one (not for a CLAP parameter that takes modulation), and loading writes the set
