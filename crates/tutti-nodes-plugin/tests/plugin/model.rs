@@ -422,7 +422,7 @@ impl Run<'_> {
             self.is_unnoticed = false;
             return;
         }
-        self.note(format_args!("reload, held at the activation"));
+        self.note(format_args!("reload, waiting at the activation"));
         let beside = |suffix: &str| {
             let mut path = file.as_os_str().to_owned();
             path.push(suffix);
