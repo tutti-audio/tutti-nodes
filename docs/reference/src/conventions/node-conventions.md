@@ -2580,7 +2580,8 @@ shall be refused: the node keeps the one it has, and counts it once (`Losses::re
 ## 1.23 The plugin node
 
 A `HostedPlugin` is a loaded CLAP, VST 3 or Audio Unit plugin, run in the app's process or in a server process that
-the audio thread waits for. A `PluginNode` plays it in a graph, and borrows it for each block.
+the audio thread waits for, or the placeholder of one that cannot be loaded. A `PluginNode` plays it in a graph, and
+borrows it for each block.
 
 <a id="n120"></a>**N120.** `PluginNode` shall have the ports its plugin was activated with, in the plugin's order:
 one audio input or output for each active audio port, with its channels, and one event input or output for each
@@ -2603,7 +2604,8 @@ given to the plugin when it is written.
 *Test* (`tutti-nodes-plugin`): `a_control_input_moves_its_parameter`; `a_plugin_at_rest_is_woken`.
 
 <a id="n122"></a>**N122.** The node of a plugin in a server shall wait for each block, and at most as long as the
-limit the app gave it. This is the exception R42 of the graph reference makes for a node whose sound another
+limit the app gave it, or, where it gave none, as long as the longest block lasts and at least 5 ms in real time, and
+10 s offline. This is the exception R42 of the graph reference makes for a node whose sound another
 process makes: the audio thread waits for it nowhere else, and the wait has a bound. A block that is not there by
 then, one the plugin fails, one of a server that has ended and one the node has to do without the plugin, as while
 it restarts, shall be silence. All are counted in the plugin's losses (`PluginLosses::blocks`), except those after
@@ -2631,23 +2633,36 @@ An event the node has still to send keeps it from resting. The node shall wake f
 `a_plugin_that_has_only_a_tail_and_makes_events_from_events_does_not_rest`; `a_plugin_at_rest_is_woken`; `a_plugin_at_rest_that_asks_for_a_block_gets_one`;
 `a_new_tail_is_taken_at_a_restart`.
 
-<a id="n124"></a>**N124.** The node shall not own the plugin: dropping the node leaves the plugin as it was, and the app
-deactivates it on the main thread by dropping its `HostedPlugin`, after which its nodes are silent. Of the nodes of
-one plugin, the one the graph took last shall play, so that replacing a node loses no block and keeps the notes. A
-second `prepare` shall be refused, and so shall a sample rate, a render mode or a longer block than the plugin was
-activated for. A plugin whose latency or ports change shall be silent until a node made for them replaces the old
-one (`PluginEvent::NeedsNewNode`). A node that cannot have the plugin for a block, as while it restarts, shall give
-it the events of that block at the start of the next one in which it can, in order, or else end every note it has
-sounding. A node that stops playing the plugin, or is removed, shall drop the events it kept and end those notes.
-The plugin's background work shall give the plugin its values only while none of its nodes is in a graph. No call on
-the app's thread shall wait for the plugin.
+<a id="n124"></a>**N124.** The node shall not own the plugin: dropping the node leaves the plugin as it was. A plugin of
+a server is a handle that clones, and its nodes keep it: it is closed once no handle and no node is left. A plugin in
+the app's process is closed by dropping it, on the main thread, after which its nodes are silent. Of the nodes of one
+plugin, the one the graph took last shall play, so that replacing a node loses no block and keeps the notes, and the
+app shall be told of any other that is processed (`PluginEvent::NodeSilenced`). A second `prepare` shall be refused,
+and so shall a sample rate, a render mode or a longer block than the plugin was activated for. A plugin whose latency
+or ports change shall be silent until a node made for them replaces the old one (`PluginEvent::NeedsNewNode`). A node
+that cannot have the plugin for a block, as while it restarts, shall give it the events of that block at the start of
+the next one in which it can, in order, or else end every note it has sounding. A node that stops playing the plugin,
+or is removed, shall drop the events it kept and end those notes. The plugin's background work shall give the plugin
+its values only while none of its nodes is in a graph. No call on the app's thread shall wait for the plugin.
 
 *Test* (`tutti-nodes-plugin`): `the_events_of_a_restart_are_played_after_it`;
 `a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
-`another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
+`another_configuration_is_refused`; `a_dropped_handle_leaves_a_node_of_a_server_playing`;
+`a_replaced_node_is_rendered_no_more`; `a_node_beside_another_is_told_of`;
 `a_held_note_goes_on`; `no_note_hangs_where_kept_events_pass_the_plugins_room`;
-`a_node_that_no_longer_plays_drops_what_it_kept`;
-`the_kept_events_of_a_removed_node_are_counted`; `the_kept_events_of_a_server_that_ended_are_counted`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
+`a_node_that_no_longer_plays_drops_what_it_kept`; `the_kept_events_of_a_removed_node_are_counted`;
+`the_kept_events_of_a_server_that_ended_are_counted`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`;
+`a_layout_switches_a_port_and_is_kept`; `a_node_without_a_limit_waits_about_a_block`.
+
+<a id="n127"></a>**N127.** What `HostedPlugin::save` returns shall be enough to load the plugin again as it was, with
+no file beside it, and it shall return it without a block being rendered, for a plugin that has ended too, then
+saying that the state is not of that moment (`SavedPlugin::is_current`). The state saved under a control input shall
+be the value of the cell, not the moved one. The placeholder of a saved plugin shall have its ports, pass its main
+input to its main output and be silent on the others, and save what it was made from.
+
+*Test* (`tutti-nodes-plugin`): `a_saved_plugin_is_loaded_as_it_was`; `a_plugin_is_saved_with_no_queue_served`;
+`an_ended_plugin_is_still_saved`; `a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal`;
+`what_another_plugin_saved_is_an_error`; `a_placeholder_stands_in_for_a_plugin`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
 at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the
