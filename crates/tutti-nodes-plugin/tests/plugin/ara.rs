@@ -151,7 +151,7 @@ enum Song {
 /// Waits for an answer of a server's ARA call.
 fn answer<T, E: std::fmt::Display>(mut reply: Reply<T, E>) -> T {
     reply
-        .recv_timeout(LIMIT)
+        .wait_timeout(LIMIT)
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -179,7 +179,7 @@ fn hand_over_a_bound_plugin(main: &mut Main, hosting: Hosting) -> usize {
         answer(renderer.add_region(REGION));
         let mut handed =
             HostedPlugin::<f32>::from_plugin(plugin, reports, config, &main.work.queue);
-        let (plugin, events) = handed.recv_timeout(LIMIT).expect("it is activated");
+        let (plugin, events) = handed.wait_timeout(LIMIT).expect("it is activated");
         let id = main.add_in_server(plugin, events);
         let song = Song::InServer {
             bound,
@@ -205,7 +205,7 @@ fn hand_over_a_bound_plugin(main: &mut Main, hosting: Hosting) -> usize {
         let mut renderer = plugin.ara_playback_renderer(&mut bound).expect("the role");
         renderer.add_region(REGION).expect("the region is added");
         let mut handed = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
-        let id = main.add_in_process(handed.try_recv().expect("it is activated at once"));
+        let id = main.add_in_process(handed.try_wait().expect("it is activated at once"));
         let song = Song::InProcess {
             bound,
             document,
@@ -230,9 +230,9 @@ fn tell_the_view(app: &App, plugin: usize) -> Result<(), AraErrorKind> {
             Song::InServer { bound, .. } => {
                 let mut view = bound.editor_view().expect("the role");
                 let mut reply = view.notify_selection(&selection);
-                match reply.recv_timeout(LIMIT) {
+                match reply.wait_timeout(LIMIT) {
                     Ok(()) => Ok(()),
-                    Err(server::RecvTimeoutError::Failed(error)) => Err(error.kind()),
+                    Err(server::WaitTimeoutError::Failed(error)) => Err(error.kind()),
                     Err(error) => panic!("no answer: {error}"),
                 }
             }
@@ -271,7 +271,7 @@ fn take_apart(app: &App, plugin: usize) {
                 let outcome = answer(edit.finish());
                 assert!(outcome.is_ok(), "{:?}", outcome.errors);
                 let mut closing = document.close();
-                let closed = closing.recv_timeout(LIMIT);
+                let closed = closing.wait_timeout(LIMIT);
                 assert!(closed.is_ok(), "nothing uses the document: {closed:?}");
                 let panicked = answer(initialized.close());
                 assert!(panicked.is_none(), "{panicked:?}");

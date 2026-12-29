@@ -39,7 +39,7 @@
 //!         .with_spawn(Duration::from_secs(10))
 //!         // A plugin that hangs in a block is ended.
 //!         .with_block(Duration::from_secs(5));
-//!     let server = Server::spawn(program, timeouts).recv()?;
+//!     let server = Server::spawn(program, timeouts).wait()?;
 //!     let host = Host::new("my app", "1.0");
 //!     let (plugin, events) = HostedPlugin::<f32>::load(
 //!         &server,
@@ -48,7 +48,7 @@
 //!         HostedConfig::new(&config),
 //!         &queue,
 //!     )
-//!     .recv()?;
+//!     .wait()?;
 //!
 //!     // Its parameters are cells, found by name, and saved and shown like those of any node.
 //!     let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;
@@ -157,18 +157,18 @@
 //!     let limit = Duration::from_secs(10);
 //!     let (mut loaded, reports) = server
 //!         .load("PitchEditor.clap", &Host::new("my app", "1.0"))
-//!         .recv_timeout(limit)?;
+//!         .wait_timeout(limit)?;
 //!     let renderer = Roles::PLAYBACK_RENDERER;
 //!     let mut bound = loaded
 //!         .bind_ara(document, renderer, renderer)
-//!         .recv_timeout(limit)?;
+//!         .wait_timeout(limit)?;
 //!     loaded
 //!         .ara_playback_renderer(&mut bound)?
 //!         .add_region(region)
-//!         .recv_timeout(limit)?;
+//!         .wait_timeout(limit)?;
 //!     let config = HostedConfig::new(&RenderConfig::default());
 //!     let (plugin, events) =
-//!         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).recv()?;
+//!         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).wait()?;
 //!     Ok((plugin, events, bound))
 //! }
 //! # }

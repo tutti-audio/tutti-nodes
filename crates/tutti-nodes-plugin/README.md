@@ -19,7 +19,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-plugin = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "9f42cac6ddf46c4362c227b97bb4e980f5082534" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "723e3fd414490641627dbf2a88780b15aeb31d03" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_spawn(Duration::from_secs(10))
         // A plugin that hangs in a block is ended.
         .with_block(Duration::from_secs(5));
-    let server = Server::spawn(program, timeouts).recv()?;
+    let server = Server::spawn(program, timeouts).wait()?;
     let host = Host::new("my app", "1.0");
     let (plugin, events) = HostedPlugin::<f32>::load(
         &server,
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         HostedConfig::new(&config),
         &queue,
     )
-    .recv()?;
+    .wait()?;
 
     // Its parameters are cells, found by name, and saved and shown like those of any node.
     let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;

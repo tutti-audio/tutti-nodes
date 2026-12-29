@@ -19,7 +19,7 @@ A part is called a *node*. Nodes live in an audio graph, from [tutti-graph](http
 [dependencies]
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "9f42cac6ddf46c4362c227b97bb4e980f5082534" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "723e3fd414490641627dbf2a88780b15aeb31d03" }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce" }
 ```
 

@@ -439,7 +439,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// [`try_next_event`](Self::try_next_event) now and then from here on.
     ///
     /// The reply is answered on this thread, the main thread: look at it with
-    /// [`try_recv`](Reply::try_recv) from your run loop, or await it there.
+    /// [`try_wait`](Reply::try_wait) from your run loop, or await it there.
     ///
     /// # Errors
     ///
@@ -457,7 +457,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     ///     let config = HostedConfig::new(&RenderConfig::default());
     ///     let host = Host::new("my app", "1.0");
     ///     let reply = HostedPlugin::<f32, InProcess>::load_in_process("Synth.clap", &host, config, main);
-    ///     let mut plugin = reply.recv()?;
+    ///     let mut plugin = reply.wait()?;
     ///     while let Some(event) = plugin.try_next_event() {
     ///         println!("{event:?}");
     ///     }
@@ -508,10 +508,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// fn load() -> Result<(), Box<dyn std::error::Error>> {
     ///     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
     ///     let host = Host::new("my app", "1.0");
-    ///     let loaded = in_process::Plugin::load("Synth.clap", &host, main).recv()?;
+    ///     let loaded = in_process::Plugin::load("Synth.clap", &host, main).wait()?;
     ///     // The plugin is not active yet: set it up.
     ///     let config = HostedConfig::new(&RenderConfig::default());
-    ///     let plugin = HostedPlugin::<f32, InProcess>::from_plugin_in_process(loaded, config).recv()?;
+    ///     let plugin = HostedPlugin::<f32, InProcess>::from_plugin_in_process(loaded, config).wait()?;
     ///     Ok(())
     /// }
     /// ```
@@ -634,7 +634,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         );
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
-            let state = state.recv()?;
+            let state = state.wait()?;
             let mut plugin = loaded?;
             plugin.restore(&state, StatePurpose::Project)?;
             let choice = shared.port_choice.lock().clone();
@@ -678,7 +678,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let Some((source, host)) = self.hosting_data.origin.clone() else {
             return Reply::ready(Err(no_origin_error("try_clone_offline")));
         };
-        let state = match self.save().recv() {
+        let state = match self.save().wait() {
             Ok(state) => state,
             Err(error) => return Reply::ready(Err(error)),
         };

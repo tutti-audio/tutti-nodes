@@ -14,7 +14,7 @@ pub(crate) fn source() -> PluginSource {
 /// Every plugin here is loaded when the call returns.
 pub(crate) fn answer<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> T {
     let reply = reply.borrow_mut();
-    reply.try_recv().expect("it loads")
+    reply.try_wait().expect("it loads")
 }
 
 /// The transcript in a state the test plugin saved.

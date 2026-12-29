@@ -16,7 +16,7 @@ use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
-use tutti_nodes_plugin::tutti_plugin::server::{RecvTimeoutError, Reply, Server, Timeouts};
+use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts, WaitTimeoutError};
 use tutti_nodes_plugin::tutti_plugin::{
     Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
     PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
@@ -348,12 +348,12 @@ impl App {
             if hosting.in_server {
                 let server = main.new_server();
                 let mut loading = server.load(source, &host);
-                let (mut plugin, mut reports) = loading.recv_timeout(LIMIT).expect("it loads");
+                let (mut plugin, mut reports) = loading.wait_timeout(LIMIT).expect("it loads");
                 for config in unusable {
                     let queue = &main.work.queue;
                     let mut reply =
                         HostedPlugin::<f32>::from_plugin(plugin, reports, config, queue);
-                    let Err(RecvTimeoutError::Failed(failed)) = reply.recv_timeout(LIMIT) else {
+                    let Err(WaitTimeoutError::Failed(failed)) = reply.wait_timeout(LIMIT) else {
                         panic!("it is refused");
                     };
                     failures.push(failed.error().kind());
@@ -361,21 +361,21 @@ impl App {
                 }
                 let queue = &main.work.queue;
                 let mut reply = HostedPlugin::<f32>::from_plugin(plugin, reports, usable, queue);
-                reply.recv_timeout(LIMIT).expect("it is taken");
+                reply.wait_timeout(LIMIT).expect("it is taken");
             } else {
                 let mut loading = in_process::Plugin::load(source, &host, main.marker);
                 let mut plugin = au::answer(&mut loading);
                 for config in unusable {
                     let reply =
                         HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
-                    let Err(failed) = reply.recv() else {
+                    let Err(failed) = reply.wait() else {
                         panic!("it is refused");
                     };
                     failures.push(failed.error().kind());
                     plugin = failed.into_inner().expect("an answer");
                 }
                 let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, usable);
-                reply.recv().expect("it is taken");
+                reply.wait().expect("it is taken");
             }
             failures
         })
@@ -385,14 +385,14 @@ impl App {
     pub(crate) fn save(&self, plugin: usize) -> State {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).save();
-            reply.recv().expect("a state")
+            reply.wait().expect("a state")
         })
     }
 
     pub(crate) fn restore(&self, plugin: usize, state: State) {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).restore(&state);
-            reply.recv().expect("it is restored");
+            reply.wait().expect("it is restored");
         });
     }
 
@@ -422,11 +422,11 @@ impl App {
     }
 
     pub(crate) fn select_port_config(&self, plugin: usize, id: PortConfigId) -> Result<(), Error> {
-        self.on_main(move |main| main.plugin(plugin).select_port_config(id).recv())
+        self.on_main(move |main| main.plugin(plugin).select_port_config(id).wait())
     }
 
     pub(crate) fn set_layout(&self, plugin: usize, layout: Layout) -> Result<(), Error> {
-        self.on_main(move |main| main.plugin(plugin).set_layout(layout).recv())
+        self.on_main(move |main| main.plugin(plugin).set_layout(layout).wait())
     }
 
     /// Loads a second instance to render offline, in a server of its own if it runs in one, and
@@ -458,7 +458,7 @@ impl App {
                 .reload(server.as_ref(), main.marker);
             match &server {
                 // The plugin's background work answers it.
-                Some(_) => reply.recv_timeout(LIMIT).expect("it reloads"),
+                Some(_) => reply.wait_timeout(LIMIT).expect("it reloads"),
                 // It is answered on this thread.
                 None => au::answer(&mut reply),
             }
@@ -478,7 +478,7 @@ impl App {
         let state = with_script(&before, word, script.values);
         self.on_main(move |main| {
             let reply = main.plugin(plugin).restore(&state);
-            reply.recv().expect("its script");
+            reply.wait().expect("its script");
         });
     }
 
@@ -497,7 +497,7 @@ impl App {
     pub(crate) fn save_within(&self, plugin: usize, limit: Duration) -> String {
         self.on_main(move |main| {
             let mut reply = main.plugin(plugin).save();
-            match reply.recv_timeout(limit) {
+            match reply.wait_timeout(limit) {
                 Ok(_) => "a state".to_owned(),
                 Err(error) => format!("{error:?}"),
             }
@@ -541,7 +541,7 @@ impl App {
     pub(crate) fn value_to_text(&self, plugin: usize, id: ParamId) -> Result<String, Error> {
         self.on_main(move |main| {
             let mut reply = main.plugin(plugin).value_to_text(id, normalized(0.5));
-            reply.recv_timeout(LIMIT).map_err(|error| {
+            reply.wait_timeout(LIMIT).map_err(|error| {
                 Error::new(
                     tutti_nodes_plugin::tutti_plugin::ErrorKind::TimedOut,
                     format!("{error:?}"),
@@ -623,8 +623,8 @@ impl App {
             std::thread::sleep(Duration::from_millis(100));
             let mut text = loaded.value_to_text(ParamId::new(0), normalized(0.5));
             server.kill();
-            let restart = restart.recv_timeout(Duration::from_secs(10));
-            let text = text.recv_timeout(Duration::from_secs(10));
+            let restart = restart.wait_timeout(Duration::from_secs(10));
+            let text = text.wait_timeout(Duration::from_secs(10));
             format!("restart: {restart:?}; text: {text:?}")
         })
     }
@@ -819,7 +819,7 @@ impl<F: Float> Loaded for InServerPlugin<F> {
     ) -> Box<dyn Loaded> {
         let server = server.expect("a server");
         let mut reply = self.0.try_clone_offline(server, queue);
-        let (plugin, events) = reply.recv_timeout(LIMIT).expect("it loads");
+        let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
         Box::new(Self(plugin, events))
     }
 
@@ -843,10 +843,10 @@ impl<F: Float> Loaded for InServerPlugin<F> {
 #[cfg(feature = "ara")]
 /// The kind of the error a call was answered with.
 fn kind_of<T>(reply: &mut Reply<T>) -> Result<(), ErrorKind> {
-    use tutti_nodes_plugin::tutti_plugin::server::RecvTimeoutError;
-    match reply.recv_timeout(LIMIT) {
+    use tutti_nodes_plugin::tutti_plugin::server::WaitTimeoutError;
+    match reply.wait_timeout(LIMIT) {
         Ok(_) => Ok(()),
-        Err(RecvTimeoutError::Failed(error)) => Err(error.kind()),
+        Err(WaitTimeoutError::Failed(error)) => Err(error.kind()),
         Err(error) => panic!("no answer: {error}"),
     }
 }
@@ -917,7 +917,7 @@ impl Main {
     fn new_server(&self) -> Server {
         let timeouts = Timeouts::new().with_spawn(LIMIT);
         let reply = Server::spawn(&self.program, timeouts);
-        reply.recv().expect("a server")
+        reply.wait().expect("a server")
     }
 
     fn plugin(&mut self, plugin: usize) -> &mut dyn Loaded {
@@ -984,7 +984,7 @@ impl Main {
             let program = &self.program;
             let spawn = || {
                 let timeouts = Timeouts::new().with_spawn(LIMIT);
-                Server::spawn(program, timeouts).recv().expect("a server")
+                Server::spawn(program, timeouts).wait().expect("a server")
             };
             let server = if case.own_server {
                 let before = child_processes();
@@ -998,7 +998,7 @@ impl Main {
             };
             let mut reply =
                 HostedPlugin::<F>::load(server, source, &host, config, &self.work.queue);
-            let (plugin, events) = reply.recv_timeout(LIMIT).expect("it loads");
+            let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
             Box::new(InServerPlugin(plugin, events))
         } else {
             let mut reply =

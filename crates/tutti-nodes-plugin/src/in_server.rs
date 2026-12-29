@@ -123,7 +123,7 @@ fn deactivate<F: Float>(
 ) -> Result<Deactivated<Plugin>, DeactivateError<F>> {
     match processor {
         PluginProcessor::InGraphSamples(processor) => {
-            controller.deactivate(processor).recv().map_err(|failed| {
+            controller.deactivate(processor).wait().map_err(|failed| {
                 let (kept, error) = failed.into_parts();
                 let kept = kept.map(|(c, p)| Box::new((c, PluginProcessor::InGraphSamples(p))));
                 (kept, error)
@@ -134,7 +134,7 @@ fn deactivate<F: Float>(
                 processor,
                 conversion_buffers,
             } = *converted;
-            controller.deactivate(processor).recv().map_err(|failed| {
+            controller.deactivate(processor).wait().map_err(|failed| {
                 let (kept, error) = failed.into_parts();
                 let kept = kept.map(|(controller, processor)| {
                     let converted = Box::new(ConvertedProcessor {
@@ -503,11 +503,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///         .with_spawn(Duration::from_secs(10))
     ///         // A plugin that hangs in a block is ended.
     ///         .with_block(Duration::from_secs(5));
-    ///     let server = Server::spawn(program, timeouts).recv()?;
+    ///     let server = Server::spawn(program, timeouts).wait()?;
     ///     let config = HostedConfig::new(&RenderConfig::default());
     ///     let host = Host::new("my app", "1.0");
     ///     let (plugin, events) =
-    ///         HostedPlugin::<f32>::load(&server, "Synth.clap", &host, config, queue).recv()?;
+    ///         HostedPlugin::<f32>::load(&server, "Synth.clap", &host, config, queue).wait()?;
     ///     let node = plugin.node(PluginNodeConfig::new(transport))?;
     ///     // Add the node to the graph and wire it. The plugin stays here.
     ///     Ok(())
@@ -565,11 +565,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///     let limit = Duration::from_secs(10);
     ///     let (loaded, reports) = server
     ///         .load("Synth.clap", &Host::new("my app", "1.0"))
-    ///         .recv_timeout(limit)?;
+    ///         .wait_timeout(limit)?;
     ///     // The plugin is not active yet: set it up.
     ///     let config = HostedConfig::new(&RenderConfig::default());
     ///     let (plugin, events) =
-    ///         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).recv()?;
+    ///         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).wait()?;
     ///     Ok(())
     /// }
     /// ```
@@ -602,7 +602,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
                         Some(controller) => ask(controller),
                         None => Reply::ready(Err(gone_error(call))),
                     };
-                    Box::new(move || reply_sender.send(asked.recv()))
+                    Box::new(move || reply_sender.send(asked.wait()))
                 }));
                 reply
             }
@@ -1325,7 +1325,7 @@ impl<F: Float> PluginWork<F> {
             let controller = slot.controller_here().ok_or_else(|| gone_error("save"))?;
             controller.save(StatePurpose::Project)
         };
-        let state = saving.recv()?;
+        let state = saving.wait()?;
         self.last_state = Some(state.clone());
         Ok(state)
     }
@@ -1342,7 +1342,7 @@ impl<F: Float> PluginWork<F> {
             shared.cells.write_reader.lock().writes.forget_writes();
             controller.restore(state, StatePurpose::Project)
         };
-        let restored = restoring.recv().and_then(|_| {
+        let restored = restoring.wait().and_then(|_| {
             let mut slot = shared_with_work.controller.lock();
             let controller = slot
                 .controller_here()
@@ -1388,9 +1388,9 @@ impl<F: Float> PluginWork<F> {
             Err(error) if error.kind() == ErrorKind::Gone => self.last_state.clone(),
             Err(error) => return Err(error),
         };
-        let (mut plugin, reports) = loading.recv()?;
+        let (mut plugin, reports) = loading.wait()?;
         if let Some(state) = &state {
-            plugin.restore(state, StatePurpose::Project).recv()?;
+            plugin.restore(state, StatePurpose::Project).wait()?;
         }
         let choice = self.shared.port_choice.lock().clone();
         let default = PortChoice::default();
