@@ -218,8 +218,8 @@ fn after_a_locate_the_first_frame_is_already_right() {
             setup.block(64);
             assert_eq!(setup.handle.prepared(), None, "it has not primed yet");
             setup.to(lead);
-            let count = setup.transport.current().locates();
-            assert_eq!(setup.handle.prepared(), Some(count));
+            let id = setup.transport.current().locate_id();
+            assert_eq!(setup.handle.prepared(), Some(id));
             setup.to(stopped_for);
             let roll = setup.frame();
             setup.roll_at(beat);

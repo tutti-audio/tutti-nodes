@@ -147,8 +147,8 @@ fn a_locate_waits_for_the_pages_its_priming_reads() {
     streamed.setup.to(2 * lead);
     assert_eq!(streamed.setup.handle.prepared(), None);
     streamed.to(4 * lead);
-    let count = streamed.setup.transport.current().locates();
-    assert_eq!(streamed.setup.handle.prepared(), Some(count));
+    let id = streamed.setup.transport.current().locate_id();
+    assert_eq!(streamed.setup.handle.prepared(), Some(id));
 
     let roll = streamed.setup.frame();
     streamed.setup.roll_at(0.5);

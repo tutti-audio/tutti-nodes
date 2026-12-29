@@ -44,7 +44,8 @@ pub(crate) struct ClipControlsCell<F: Float> {
     pub(crate) not_loaded: Counter<Samples>,
     pub(crate) unprepared_starts: Counter<Losses>,
     pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
-    pub(crate) ready_locate_count: Gauge<u64>,
+    /// The id of the move the processor is ready for, or 0, which is no id.
+    pub(crate) ready_locate_id: Gauge<u64>,
     /// Whether the node has had a processor.
     pub(crate) has_processor: AtomicBool,
 }
@@ -214,7 +215,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     pub(crate) fn is_ready(&self) -> bool {
         // Out of its graph, or with nothing to read for it, it will not be more ready: the graph
         // answers so too.
-        let is_removed = self.has_processor.load(Acquire) && self.ready_locate_count.is_closed();
+        let is_removed = self.has_processor.load(Acquire) && self.ready_locate_id.is_closed();
         if is_removed || self.stream_state.has_no_work() {
             return true;
         }
@@ -230,7 +231,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if self.stream_state.is_failed() && !self.stream_state.is_retrying() {
             return true;
         }
-        self.ready_locate_count.get() == self.transport.locates().get().wrapping_add(1)
+        self.ready_locate_id.get() == self.transport.locate_id().get().get()
     }
 }
 
@@ -273,7 +274,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
         not_loaded: starved,
         unprepared_starts: late_primings,
         transport_losses: shared_counter(),
-        ready_locate_count: prepared,
+        ready_locate_id: prepared,
         has_processor: AtomicBool::new(false),
     }))
 }

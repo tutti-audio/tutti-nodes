@@ -24,7 +24,7 @@ use tutti_nodes_clip::{
 use tutti_nodes_clip::{Transients, VocoderSettings};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Notifier, Notifiers};
-use tutti_timeline::Locates;
+use tutti_timeline::LocateId;
 use tutti_units::{Beat, BeatDuration, Frame, Gain, Losses, Samples};
 
 /// The audio of a value for a streamed clip: that of its source.
@@ -249,8 +249,8 @@ impl<A: Audio + Clone> ClipHandle<A> {
     }
 
     /// The locate the node is ready for.
-    pub(crate) fn prepared(&self) -> Option<Locates> {
-        self.controls.is_ready().then(|| self.transport.locates())
+    pub(crate) fn prepared(&self) -> Option<LocateId> {
+        self.controls.is_ready().then(|| self.transport.locate_id())
     }
 
     pub(crate) fn set_cues(&self, cues: &[Beat]) -> Result<(), ClipError> {

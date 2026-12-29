@@ -9,7 +9,7 @@ use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
-use tutti_timeline::{At, Command, Locates, Machine};
+use tutti_timeline::{At, Command, LocateId, Machine};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
 /// A streamed clip of a long ramp from beat 0, on a transport stopped there.
@@ -23,17 +23,17 @@ fn at_the_head(capacity: StreamCapacity) -> (Streaming, Machine) {
 }
 
 /// Gives `command` to the machine at frame `now`, publishes what it makes, and returns the
-/// locate count.
-fn give(streamed: &mut Streaming, machine: &mut Machine, now: usize, command: Command) -> Locates {
+/// id of the last move.
+fn give(streamed: &mut Streaming, machine: &mut Machine, now: usize, command: Command) -> LocateId {
     let now = Frame::new(now as u64);
     if let Some(transport) = machine.command(command, now).unwrap().transport {
         streamed.transport.publish(transport.clone());
     }
     machine.advance(now);
     let transport = machine.transport().clone();
-    let count = transport.locates();
+    let id = transport.locate_id();
     streamed.transport.publish(transport);
-    count
+    id
 }
 
 fn seek(to: f64) -> Command {
@@ -59,10 +59,10 @@ fn a_located_clip_is_prepared_once_its_pages_are_in() {
     out.block(64);
     assert_eq!(
         streamed.handle.prepared(),
-        Some(machine.transport().locates())
+        Some(machine.transport().locate_id())
     );
 
-    let count = give(&mut streamed, &mut machine, 64, seek(5.0));
+    let id = give(&mut streamed, &mut machine, 64, seek(5.0));
     out.block(64);
     assert_eq!(streamed.handle.prepared(), None, "nothing is loaded there");
     streamed.feeder.fill().unwrap();
@@ -71,7 +71,7 @@ fn a_located_clip_is_prepared_once_its_pages_are_in() {
     load(&mut streamed.feeder);
     assert_eq!(streamed.handle.prepared(), None, "sent is not taken in");
     out.block(64);
-    assert_eq!(streamed.handle.prepared(), Some(count));
+    assert_eq!(streamed.handle.prepared(), Some(id));
 
     let at = out.frame();
     give(
@@ -83,7 +83,7 @@ fn a_located_clip_is_prepared_once_its_pages_are_in() {
     run(&mut out, &mut streamed, at + 2_048, false);
     on_time(&out.out[0], at + 64..at + 2_048, at.wrapping_sub(120_000));
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
-    assert_eq!(streamed.handle.prepared(), Some(count), "rolling");
+    assert_eq!(streamed.handle.prepared(), Some(id), "rolling");
 }
 
 /// The margin is what a locate waits for, not the lookahead.
@@ -103,7 +103,7 @@ fn a_clip_is_prepared_with_its_margin_in() {
     out.block(64);
     assert_eq!(
         streamed.handle.prepared(),
-        Some(machine.transport().locates())
+        Some(machine.transport().locate_id())
     );
 }
 
@@ -122,7 +122,7 @@ fn a_clip_with_a_short_lookahead_is_prepared_with_that_in() {
     out.block(64);
     assert_eq!(
         streamed.handle.prepared(),
-        Some(machine.transport().locates())
+        Some(machine.transport().locate_id())
     );
 }
 
@@ -130,7 +130,7 @@ fn a_clip_with_a_short_lookahead_is_prepared_with_that_in() {
 #[test]
 fn a_set_while_stopped_prepares_a_streamed_clip_again() {
     let (mut streamed, machine) = at_the_head(short_sighted());
-    let count = machine.transport().locates();
+    let id = machine.transport().locate_id();
     let mut out = Rendering::over(&mut streamed.node);
     load(&mut streamed.feeder);
     out.block(64);
@@ -146,7 +146,7 @@ fn a_set_while_stopped_prepares_a_streamed_clip_again() {
     assert_eq!(streamed.handle.prepared(), None);
     load(&mut streamed.feeder);
     out.block(64);
-    assert_eq!(streamed.handle.prepared(), Some(count));
+    assert_eq!(streamed.handle.prepared(), Some(id));
 }
 
 /// Rolling, a seek to where nothing is loaded is not prepared until the pages have arrived, and
@@ -162,14 +162,14 @@ fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
         Command::Play { at: At::NextBlock },
     );
     run(&mut out, &mut streamed, 1_024, true);
-    let count = machine.transport().locates();
-    assert_eq!(streamed.handle.prepared(), Some(count));
-    let count = give(&mut streamed, &mut machine, 1_024, seek(5.0));
+    let id = machine.transport().locate_id();
+    assert_eq!(streamed.handle.prepared(), Some(id));
+    let id = give(&mut streamed, &mut machine, 1_024, seek(5.0));
     out.block(64);
     assert_eq!(streamed.handle.prepared(), None);
     load(&mut streamed.feeder);
     out.block(64);
-    assert_eq!(streamed.handle.prepared(), Some(count));
+    assert_eq!(streamed.handle.prepared(), Some(id));
 
     let source = MemorySource::new(ramps(LONG, 1));
     let transport = stopped(0.0);

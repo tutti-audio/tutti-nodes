@@ -833,10 +833,7 @@ fn a_seek_held_back_during_a_commit_is_read_and_heard_whole() {
                         .connect(Wire::audio(from, app.speaker))
                         .map_err(|error| error.to_string())
                 })?;
-            app.graph
-                .commit()
-                .map(|_| ())
-                .map_err(|error| error.to_string())
+            app.graph.commit().map_err(|error| error.to_string())
         },
     );
     committed.unwrap();

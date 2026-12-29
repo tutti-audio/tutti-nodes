@@ -11,7 +11,7 @@ use tutti_graph_controls::PublishedValueReader;
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_graph_transport::SyncedTransport;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
-use tutti_timeline::{Locates, Transport};
+use tutti_timeline::{LocateId, Transport};
 use tutti_units::{Frame, Samples};
 
 /// The frames composed ahead of what is emitted, and the most composed in one piece: the old side
@@ -83,13 +83,13 @@ pub(crate) trait ClipRenderer<F: Float, M: FrameSource<F>>: Send + 'static {
 
 /// Which roll of a transport an output frame is of. Its output frames count from the frame it
 /// started to play on, which a seek of it leaves where it is, so the seeks are told apart by
-/// their count. Two blocks are of one signal only if both are equal: whatever asks that asks it
+/// their ids. Two blocks are of one signal only if both are equal: whatever asks that asks it
 /// here.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TransportRoll {
     /// The frame it started to play on.
     pub(crate) since: Frame,
-    locates: Locates,
+    locate_id: LocateId,
 }
 
 impl TransportRoll {
@@ -97,7 +97,7 @@ impl TransportRoll {
     pub(crate) fn of(transport: &Transport) -> Option<Self> {
         transport.roll_frame().map(|since| Self {
             since,
-            locates: transport.locates(),
+            locate_id: transport.locate_id(),
         })
     }
 }
@@ -747,8 +747,8 @@ pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M
     pub(crate) spliced_output: SplicedOutput<F>,
     pub(crate) out_of_range: CounterWriter<Samples>,
     pub(crate) other_rate: CounterWriter<Samples>,
-    /// One past the locate count prepared for, or 0.
-    pub(crate) ready_locate_count: GaugeWriter<u64>,
+    /// The id of the move prepared for, or 0, which is no id.
+    pub(crate) ready_locate_id: GaugeWriter<u64>,
     /// What the last report of idle wakes for.
     pub(crate) sleep: WakeCondition,
 }
@@ -781,7 +781,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.other_rate.add(frames);
             self.spliced_output.clear();
             self.clip_renderer.clear();
-            self.ready_locate_count.set(0);
+            self.ready_locate_id.set(0);
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             io.report_idle();
             return;
@@ -843,9 +843,9 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                     stopped,
                     waits_for_pages,
                 ));
-        let count = transport_to_prepare_for(transport, next).locates().get();
-        self.ready_locate_count
-            .set(if ready { count.wrapping_add(1) } else { 0 });
+        let id = transport_to_prepare_for(transport, next).locate_id();
+        self.ready_locate_id
+            .set(if ready { id.get().get() } else { 0 });
         self.frame_source.note_block_end(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sounding_frame` says. A clip that is not prepared yet goes on

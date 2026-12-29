@@ -184,7 +184,7 @@ impl<F: ClipFloat> Clip<F> {
         let in_use = || PrepareError::failed(ClipError::InUse);
         let out_of_range = controls.out_of_range.reopen().ok_or_else(in_use)?;
         let other_rate = controls.other_rate.reopen().ok_or_else(in_use)?;
-        let mut prepared = controls.ready_locate_count.reopen().ok_or_else(in_use)?;
+        let mut prepared = controls.ready_locate_id.reopen().ok_or_else(in_use)?;
         // A processor that has not rendered is prepared for nothing, whatever the one before
         // was.
         prepared.set(0);
@@ -209,7 +209,7 @@ impl<F: ClipFloat> Clip<F> {
                 spliced_output: SplicedOutput::new(controls.channels.channels()),
                 out_of_range,
                 other_rate,
-                ready_locate_count: prepared,
+                ready_locate_id: prepared,
                 sleep: WakeCondition::UNTIL_PUBLICATION,
             },
         };

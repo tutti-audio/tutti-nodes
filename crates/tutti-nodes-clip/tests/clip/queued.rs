@@ -145,8 +145,8 @@ fn a_stopped_clip_is_prepared_for_the_place_it_plays_from_next() {
         let machine = queued(commands);
         let source = MemorySource::new(ramps(LONG, 1));
         let start = machine.transport().clone();
-        let last = start.at(Frame::new(u64::MAX)).locates();
-        assert_ne!(last, start.locates());
+        let last = start.at(Frame::new(u64::MAX)).locate_id();
+        assert_ne!(last, start.locate_id());
         let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), start);
         streamed.handle.set(whole(LONG)).unwrap();
         let mut out = Rendering::over(&mut streamed.node);

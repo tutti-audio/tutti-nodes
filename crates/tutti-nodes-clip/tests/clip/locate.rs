@@ -72,16 +72,16 @@ fn seek(to: f64) -> Command {
     }
 }
 
-/// Before a node has rendered it is prepared for nothing; then for the locate count of the
+/// Before a node has rendered it is prepared for nothing; then for the last move of the
 /// transport it rendered under, and again for each further locate. A node that idles wakes for
 /// one.
 #[test]
-fn prepared_reaches_the_locate_count() {
+fn prepared_reaches_the_id_of_the_last_move() {
     let mut session = Session::new(Machine::new(stopped(0.0)), vec![ramp_clip(0.0)]);
-    let count = session.machine.transport().locates();
+    let id = session.machine.transport().locate_id();
     assert_eq!(session.clips[0].handle.prepared(), None);
     session.to(64);
-    assert_eq!(session.clips[0].handle.prepared(), Some(count));
+    assert_eq!(session.clips[0].handle.prepared(), Some(id));
 
     session.clips[0].node.honour_idle(true);
     session.to(192);
@@ -90,8 +90,8 @@ fn prepared_reaches_the_locate_count() {
         session.give(seek(to));
         let frame = session.clips[0].frame();
         session.to(frame + 64);
-        let count = session.machine.transport().locates();
-        assert_eq!(session.clips[0].handle.prepared(), Some(count), "beat {to}");
+        let id = session.machine.transport().locate_id();
+        assert_eq!(session.clips[0].handle.prepared(), Some(id), "beat {to}");
         session.to(frame + 192);
     }
 }
@@ -101,11 +101,11 @@ fn prepared_reaches_the_locate_count() {
 fn a_set_while_stopped_prepares_again() {
     let mut session = Session::new(Machine::new(stopped(0.0)), vec![ramp_clip(0.0)]);
     session.to(64);
-    let count = session.machine.transport().locates();
+    let id = session.machine.transport().locate_id();
     session.clips[0].handle.set(ramp_clip(1.0)).unwrap();
     assert_eq!(session.clips[0].handle.prepared(), None);
     session.to(128);
-    assert_eq!(session.clips[0].handle.prepared(), Some(count));
+    assert_eq!(session.clips[0].handle.prepared(), Some(id));
 }
 
 /// A node prepared again is prepared for nothing until it renders, and one under a transport of
@@ -152,13 +152,13 @@ fn a_locate_rolls_once_every_clip_is_prepared_and_lands_on_its_frame() {
     session.to(64);
     session.give(seek(1.0));
     let now = session.now();
-    let count = session.machine.advance(now).unwrap().locates();
+    let id = session.machine.advance(now).unwrap().locate_id();
     let transport = session.machine.transport().clone();
     for setup in &mut session.clips {
         setup.publish(transport.clone());
     }
     let bound = Some(Samples::new(48_000));
-    let mut locate = Locate::new(count, Beat::new(1.0), 2, now, bound);
+    let mut locate = Locate::new(id, Beat::new(1.0), 2, now, bound);
     session.report(&mut locate);
     assert_eq!(
         locate.poll(now),
@@ -207,7 +207,7 @@ fn how_long_the_locate_took_changes_no_bit() {
 
 /// A seek and a tempo change queued on one frame: what the pending jump's runs could not show,
 /// the snapshot of that frame does, and the clip plays from it under the new tempo, crossfaded
-/// from where it was. It stays prepared: the seek's count is what it reports.
+/// from where it was. It stays prepared: the seek's id is what it reports.
 #[test]
 fn a_tempo_change_on_the_frame_of_a_jump_is_what_the_clip_plays() {
     // Half a second of source a beat: at its own speed at 120 BPM, at half speed at 60.
@@ -229,6 +229,6 @@ fn a_tempo_change_on_the_frame_of_a_jump_is_what_the_clip_plays() {
     let out = session.clips[0].mono_out();
     check(out, 0..1_000, |n| ramp(n, 0));
     check(out, 1_000..1_200, |n| mix(ramp(n, 0), after(n), n - 1_000));
-    let count = session.machine.transport().locates();
-    assert_eq!(session.clips[0].handle.prepared(), Some(count));
+    let id = session.machine.transport().locate_id();
+    assert_eq!(session.clips[0].handle.prepared(), Some(id));
 }

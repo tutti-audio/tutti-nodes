@@ -124,6 +124,8 @@ struct App {
     intent: Option<Intent>,
     /// The frames the clips taken out of the graph had left silent because pages were not loaded.
     lost: u64,
+    /// The seeks that took effect.
+    seeks: usize,
 }
 
 impl App {
@@ -159,6 +161,7 @@ impl App {
             sent: None,
             intent: None,
             lost: 0,
+            seeks: 0,
         })
     }
 
@@ -172,7 +175,10 @@ impl App {
 
     /// Ends the commands that are due.
     fn advance(&mut self) {
+        let moved = self.transport.transport().locate_id();
         self.transport.advance(Frame::new(self.now as u64));
+        // A move has an id of its own; a wrap of the loop is not one.
+        self.seeks += usize::from(self.transport.transport().locate_id() != moved);
     }
 
     /// The stretches of the song playback can reach from here within `ahead` frames: around the
@@ -311,12 +317,12 @@ impl App {
                     to: beat(to),
                     at: At::NextBlock,
                 })?;
-                // The count with the seek that waits.
-                let count = self.transport.source().locates();
+                // The id of the seek that waits.
+                let id = self.transport.source().locate_id();
                 let now = Frame::new(self.now as u64);
                 // The bound is for a source that never delivers; these are all in memory.
                 let bound = Some(Samples::new(RATE));
-                let locate = Locate::new(count, beat(to), self.live.len(), now, bound);
+                let locate = Locate::new(id, beat(to), self.live.len(), now, bound);
                 self.intent = Some(Intent::Locating(locate));
             }
             _ => {}
@@ -331,7 +337,7 @@ impl App {
         };
         for (place, clip) in self.live.values().enumerate() {
             let ready = clip.controls.is_ready();
-            locate.report(place, ready.then(|| self.transport.source().locates()))?;
+            locate.report(place, ready.then(|| self.transport.source().locate_id()))?;
         }
         if locate.poll(Frame::new(self.now as u64)).is_some() {
             self.intent = None;
@@ -431,6 +437,8 @@ struct Rendered {
     commands: Vec<(usize, Command)>,
     /// The transport at the end.
     transport: Transport,
+    /// The seeks that took effect.
+    seeks: usize,
     missing: u64,
     /// The blocks rendered with a clip not yet in the graph that could be needed within the
     /// lookahead.
@@ -464,6 +472,7 @@ fn render_near() -> Result<Rendered, Box<dyn Error>> {
         out,
         most,
         transport: app.transport.transport().clone(),
+        seeks: app.seeks,
         commands: app.commands,
         late,
     })
@@ -499,6 +508,7 @@ fn render_all(commands: &[(usize, Command)], lengths: usize) -> Result<Rendered,
         out,
         most: app.live.len(),
         transport: app.transport.transport().clone(),
+        seeks: app.seeks,
         commands: app.commands,
         late: 0,
     })
@@ -507,12 +517,17 @@ fn render_all(commands: &[(usize, Command)], lengths: usize) -> Result<Rendered,
 fn main() -> Result<(), Box<dyn Error>> {
     let near = render_near()?;
     println!(
-        "{CLIPS} clips, {} frames rendered, at most {} in the graph, {} frames missing, {} blocks with a clip late, {} seeks",
+        "{CLIPS} clips, {} frames rendered, at most {} in the graph, {} frames missing, {} blocks with a clip late, {} seeks, {} at the end",
         near.out.len(),
         near.most,
         near.missing,
         near.late,
-        near.transport.locates().get(),
+        near.seeks,
+        if near.transport.loop_region().is_some() {
+            "looping"
+        } else {
+            "not looping"
+        },
     );
     let all = render_all(&near.commands, near.out.len())?;
     let same = near
@@ -553,9 +568,8 @@ mod tests {
 
         // The script did what it says: two seeks moved the position, the loop wrapped between
         // them, and every half second but the locate's is heard.
-        let last = &near.transport;
-        assert_eq!(last.locates().get(), 2);
-        assert!(last.loop_region().is_some());
+        assert_eq!(near.seeks, 2);
+        assert!(near.transport.loop_region().is_some());
         let silent: Vec<usize> = near
             .out
             .chunks(RATE / 2)
