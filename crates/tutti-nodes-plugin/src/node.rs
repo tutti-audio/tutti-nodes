@@ -78,6 +78,10 @@ pub struct PluginNodeConfig {
     /// and at least 5 ms while playing, and 10 s for an offline render, which only a plugin that
     /// hangs runs out. While playing, a timeout well below the length of a block leaves the rest of
     /// the graph its time.
+    ///
+    /// A plugin that hangs makes the graph wait that long once, and its blocks are silent without
+    /// a wait from then on. With small blocks that one wait is several blocks long (5 ms is nearly
+    /// four blocks of 64 frames at 48 kHz), so that once everything the graph plays drops out.
     pub block_timeout: Option<Duration>,
     /// The parameters that get a control input, in the order of the inputs.
     ///

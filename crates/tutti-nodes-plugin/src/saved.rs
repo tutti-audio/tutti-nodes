@@ -16,11 +16,11 @@ use tutti_units::{Normalized, Semitones};
 ///
 /// # What is in it when the plugin has ended
 ///
-/// A plugin whose server has ended can still be saved.
-/// [`has_current_state`](Self::has_current_state) is then `false`, and the value has the last state
-/// known, which is the one of the latest load, `save` or `restore`, and the values of the
-/// parameters as they are now. What the user changed in the plugin's window after that state and
-/// that no parameter has, such as a sample chosen in it, is lost.
+/// A plugin that has ended can still be saved. [`has_current_state`](Self::has_current_state) is
+/// then `false`, and the value has the last state known, which is the one it was last saved or
+/// restored with, or else loaded with, or none, and the values of the parameters as they are now.
+/// What the user changed in the plugin's window after that state and that no parameter has, such as
+/// a sample chosen in it, is lost.
 ///
 /// # Examples
 ///

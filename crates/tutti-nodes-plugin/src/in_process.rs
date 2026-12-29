@@ -755,8 +755,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         local.events.pop_front()
     }
 
-    /// Returns everything to keep of the plugin in a project. The values you set before are in
-    /// it. The reply is answered when it returns.
+    /// Returns everything to keep of the plugin in a project, as
+    /// [that of a server](HostedPlugin::<F>::save) does, and the reply is answered when it
+    /// returns. A plugin that could not be activated again is saved with what was last known of
+    /// it.
     pub fn save(&self) -> Reply<SavedPlugin> {
         if let Some(saved) = &self.shared.placeholder {
             return Reply::ready(Ok(SavedPlugin::clone(saved)));

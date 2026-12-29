@@ -42,7 +42,7 @@ use crate::plugin::{
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::process::{LoadedInServer, PluginProcess};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
-use crate::saved::{PluginSettings, SavedPlugin};
+use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// Sends the answer of a queued call, once the lock of the controller is let go.
@@ -871,7 +871,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     }
 
     /// Returns everything to keep of the plugin in a project. The values you set before are in
-    /// it.
+    /// it: in the plugin's state, or [beside it](SavedParameter::is_unconfirmed) where the plugin
+    /// had not said that it had them, and then written over it on load. Saving changes nothing
+    /// that is heard.
     ///
     /// The plugin is asked itself, so the reply is answered with nothing rendered and no work
     /// queue served. It follows a [`restore`](Self::restore) or a change of ports that was asked
@@ -879,7 +881,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// after one of those is never answered.
     ///
     /// A plugin whose server has ended is saved too, with what was last known of it: see
-    /// [`SavedPlugin`].
+    /// [`SavedPlugin`]. One that ended before any save, and was loaded with no state, has no
+    /// state then; its parameters are kept. No state is taken at each load for this.
     pub fn save(&self) -> Reply<SavedPlugin> {
         if let Some(saved) = &self.shared.placeholder {
             return Reply::ready(Ok(SavedPlugin::clone(saved)));
@@ -905,8 +908,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
     }
 
     /// Gives the plugin what was saved from it: its ports, its state and its bypass. The values
-    /// you set before are replaced. A value you set while it runs wins: the reply names those
-    /// parameters.
+    /// you set before the call are replaced. One you set after it wins, also before the queue has
+    /// taken the request: the reply names those parameters.
     ///
     /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
     /// was loaded with. If the ports are then others, its nodes are silent and
@@ -930,7 +933,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
         let shared_with_work = &self.hosting_data.shared_with_work;
         // What was set before this call is replaced. What is set from here on stays written, or
         // is seen to be newer, and wins.
-        let since = shared_with_work.requests.lock().is_some().then(|| {
+        let is_served = shared_with_work.requests.lock().is_some();
+        let since = is_served.then(|| {
             let mut reader = self.shared.cells.write_reader.lock();
             reader.writes.forget_writes();
             reader.writes.stamp()
