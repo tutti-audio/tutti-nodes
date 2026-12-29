@@ -219,6 +219,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         the_kept_events_of_a_removed_node_are_counted,
         the_kept_events_of_a_server_that_ended_are_counted,
         a_value_a_block_did_not_process_is_saved,
+        an_answer_asked_for_before_a_restore_does_not_undo_it,
         a_value_of_a_block_that_is_running_is_saved_beside_the_state,
         a_note_of_a_block_during_a_restore_is_played_after_it,
         the_last_handle_ends_the_process_of_its_server
@@ -2421,6 +2422,80 @@ fn a_restore_never_made_keeps_what_was_written(app: &App, hosting: Hosting) {
     queue.close();
     assert!(restoring.wait_timeout(LIMIT).is_err(), "it is not restored");
     assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+}
+
+/// The values are asked for after two restores are, and before the work takes them: the answer is
+/// in when the second gives the plugin its state, and from before it.
+#[cfg(target_os = "linux")]
+fn an_answer_asked_for_before_a_restore_does_not_undo_it(app: &App, hosting: Hosting) {
+    // Only the test plugin's CLAP half changes its values when it loads a preset.
+    if hosting.format != Format::Clap {
+        return;
+    }
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let saved = model::served(&queue, || app.save(plugin));
+    let mut loading = app.load_preset(plugin);
+    loading.wait_timeout(LIMIT).expect("it is loaded");
+    // The work has a value to flush when it takes the notice, and only then asks for the values:
+    // the stopped server holds it in the flush while two restores are asked for. The first
+    // leaves the state alone, and waits for another flush; the server goes on there, so that the
+    // answer is in before the second gives the plugin its state.
+    app.set(plugin, hosting.param(MODE), 1.0);
+    app.signal_server(plugin, "-STOP");
+    let mut without_state = saved.clone();
+    without_state.state = None;
+    without_state.has_current_state = false;
+    let mode = hosting.param(MODE);
+    without_state.parameters.retain(|p| p.id == mode);
+    // By hand, so that nothing is done after the second restore but what the test says.
+    let serve = || {
+        queue.run_for(Duration::from_millis(1), |failure| {
+            panic!("{}", failure.error())
+        });
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let mut restoring = std::thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            let _replaced = app.start_restore(plugin, without_state);
+            let restoring = app.start_restore(plugin, saved);
+            std::thread::sleep(Duration::from_millis(650));
+            app.signal_server(plugin, "-CONT");
+            restoring
+        });
+        while !server.is_finished() {
+            serve();
+        }
+        server.join().expect("it was asked")
+    });
+    let end = Instant::now() + LIMIT;
+    while restoring.wait_timeout(Duration::ZERO).is_err() {
+        assert!(Instant::now() < end, "it is not restored");
+        serve();
+    }
+    // The values the work asks for from here on are not answered: what the cell says is what the
+    // restore and the answers that came with it left.
+    app.signal_server(plugin, "-STOP");
+    for _ in 0..20 {
+        serve();
+    }
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
+    app.signal_server(plugin, "-CONT");
+    for _ in 0..50 {
+        serve();
+    }
+    assert_eq!(cell.load(), normalized(0.25));
+    // The app was to be told of the values the preset changed.
+    let events = app.events(plugin);
+    let is_told = events
+        .iter()
+        .any(|event| matches!(event, PluginEvent::ValuesRead { .. }));
+    assert!(is_told, "{events:?}");
+    queue.close();
 }
 
 /// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer

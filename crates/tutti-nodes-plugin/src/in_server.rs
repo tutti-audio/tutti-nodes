@@ -1828,6 +1828,7 @@ impl<F: Float> PluginWork<F> {
     /// Makes the restore `number`. However it fails, the writes before its call have been
     /// forgotten and part of the state may have been taken: every value is written.
     fn restore(&mut self, saved: &SavedPlugin, number: u64) -> Result<NewerWrites, Error> {
+        self.drop_values_request();
         let mut held = None;
         let restored = self.restore_steps(saved, number, &mut held);
         if restored.is_err() {
@@ -1846,6 +1847,14 @@ impl<F: Float> PluginWork<F> {
             None => self.shared.wake_node_and_work(),
         }
         restored
+    }
+
+    /// Has the answer to a question asked before now go unheard, as what comes replaces the
+    /// values. Where the app is to be told of them, they are asked for again.
+    fn drop_values_request(&mut self) {
+        if let Some((_, _, is_told)) = self.values_request.take() {
+            self.must_read_values |= is_told;
+        }
     }
 
     fn restore_steps(
@@ -2081,7 +2090,7 @@ impl<F: Float> PluginWork<F> {
         drop(old_server);
         self.reports = reports;
         self.is_listening = false;
-        self.values_request = None;
+        self.drop_values_request();
         let restores = Arc::clone(&self.shared_with_work);
         self.shared.cells.write_over_state(&saved, since, || {
             restores.restores.lock().count != restores_before
