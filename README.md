@@ -118,7 +118,7 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 | Reading files a piece at a time, and converting their sample rate | [`tutti-nodes-stream`](crates/tutti-nodes-stream) |
 | Controls that a program and a signal can both move | [`tutti-nodes-control`](crates/tutti-nodes-control) |
 | Resting while there is nothing to play | [`tutti-nodes-idle`](crates/tutti-nodes-idle) |
-| Stopping a voice at once without a click | [`tutti-nodes-cut`](crates/tutti-nodes-cut) |
+| Stopping a voice at once without a click | [`tutti-dsp-splice`](https://github.com/tutti-audio/tutti-dsp/tree/main/crates/tutti-dsp-splice) |
 | Which voice of an instrument plays which note | [`tutti-voice-allocation`](crates/tutti-voice-allocation) |
 | MIDI effects without a graph | [`tutti-midi-effects`](https://github.com/tutti-audio/tutti-midi-effects) |
 
@@ -126,7 +126,7 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 
 The sound itself is computed by the crates of [tutti-dsp](https://github.com/tutti-audio/tutti-dsp), which you can also use without a graph.
 
-Nodes need the standard library and 64-bit atomics. `tutti-nodes-cut`, `tutti-nodes-idle` and `tutti-voice-allocation` need neither. Every crate builds for WebAssembly.
+Nodes need the standard library and 64-bit atomics. `tutti-nodes-idle` and `tutti-voice-allocation` need neither. Every crate builds for WebAssembly.
 
 What every node promises is in [the reference](docs/reference/src/README.md). The crates are not on crates.io yet. They need Rust 1.100 or later; that minimum is raised only in a minor release. To work on this repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

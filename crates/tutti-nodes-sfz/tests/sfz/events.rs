@@ -9,7 +9,7 @@ use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::midi1::{U7, U14};
 use tutti_ump::{Group, Message};
-use tutti_units::{Bpm, Losses, SampleRate, Samples};
+use tutti_units::{Amplitude, Bpm, Losses, SampleRate, Samples};
 
 use crate::support::*;
 
@@ -30,6 +30,20 @@ fn all_sound_off_fades_over_the_cut() {
         near(out[500 + k], level(0.5) * (fade - k) as f64 / fade as f64);
     }
     assert!(out[500 + fade..].iter().all(|&y| y == 0.0));
+}
+
+/// A fade is sound still to come, though no voice is left: a new level is reached in a line under
+/// it.
+#[test]
+fn a_new_level_under_a_fade_does_not_jump() {
+    let fade = CUT_FADE.get();
+    let mut rig = Rig::new(&tone(5, "key=60"), config(8));
+    rig.play_in(64, 128, &[on(0, 60), control(100, 120, 0)]);
+    rig.controls.level.store(Amplitude::clamped(0.25));
+    let out = rig.play_in(64, 64, &[]);
+    // The first frame of the line is still near the old level.
+    let old = level(0.5) * (fade - 28) as f64 / fade as f64;
+    assert!(out[0] > 0.9 * old, "{} for {old}", out[0]);
 }
 
 /// A voice that gave no frame has nothing to fade.

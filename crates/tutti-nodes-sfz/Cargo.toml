@@ -67,8 +67,8 @@ tutti-general-midi.workspace = true
 tutti-dsp-interpolation.workspace = true
 # The level cell and the cells of the instrument's own controllers.
 tutti-param.workspace = true
-# `CutFade`, the fade of a voice silenced at once.
-tutti-nodes-cut.workspace = true
+# `Splice`, the fade of a voice silenced at once.
+tutti-dsp-splice.workspace = true
 # The edge of an event input.
 tutti-voice-allocation.workspace = true
 # `Transport`, the song the tempo and the place are read from.

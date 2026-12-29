@@ -5,15 +5,15 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use core::ops::Range;
-use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Offset, Ramp};
+use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
+use tutti_dsp_interpolation::{Offset, Ramp, RampBlock};
+use tutti_dsp_splice::{Entry, Splice};
 use tutti_general_midi::master;
 use tutti_graph_node::{
     AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
     PrepareContext, PrepareError, Processor, RelativeRate,
 };
 use tutti_nodes_control::{Control, Ports};
-use tutti_nodes_cut::CutFade;
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_ump::midi1::{MidiChannel, U7};
@@ -534,7 +534,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
             acting_settings,
             modulations,
             stale_channels: [false; CHANNELS],
-            fade: CutFade::new(CUT_FADE),
+            fade: core::array::from_fn(|_| Splice::with_fade_length(ChannelCount::MONO, CUT_FADE)),
             mix: core::array::from_fn(|_| vec![F::ZERO; block]),
             settings,
             effect_settings: [F::ZERO; EFFECT_OUTPUTS],
@@ -583,8 +583,8 @@ struct Core<F, V: InstrumentVoice> {
     modulations: [Modulation; CHANNELS],
     /// The channels whose `acting_settings` is behind the allocator.
     stale_channels: [bool; CHANNELS],
-    /// The notes silenced at once, still fading out.
-    fade: CutFade<F, PLANES>,
+    /// The notes silenced at once, still fading out, on each plane of the outputs.
+    fade: [Splice<F>; PLANES],
     /// The voices summed on each plane of the outputs, before the level.
     mix: [Vec<F>; PLANES],
     /// The control outputs of the effect settings.
@@ -695,7 +695,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             Input::SystemReset => {
                 self.table.reset();
                 store_tuning(&mut self.table, self.tuning);
-                self.fade.clear();
+                self.fade.iter_mut().for_each(Splice::clear);
                 refresh(
                     self.table.allocator(),
                     &mut self.modulations,
@@ -865,7 +865,10 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
             }
             !played.voice.is_at_rest()
         });
-        fade.mix_into(mix);
+        for (fade, mix) in fade.iter_mut().zip(mix) {
+            let composed = fade.compose_in_place(&mut PlanesMut::mono(mix));
+            debug_assert!(composed.is_ok(), "a plane is one channel");
+        }
     }
 }
 
@@ -948,7 +951,7 @@ fn render_voice<'a, F: Float, V: InstrumentVoice>(
 /// Adds the note `played` sounds to the fades, as its channel had it and at the gain it has,
 /// before its voice is taken from it. A note that gave no frame has nothing to fade.
 fn fade_out<F: Float, V: InstrumentVoice>(
-    fade: &mut CutFade<F, PLANES>,
+    fade: &mut [Splice<F>; PLANES],
     note: &mut [Vec<F>; PLANES],
     modulations: &[Modulation; CHANNELS],
     acting_settings: &[ChannelSettings; CHANNELS],
@@ -967,11 +970,35 @@ fn fade_out<F: Float, V: InstrumentVoice>(
         key_pan: played.key_pan,
     };
     let voice = &mut played.voice;
-    let planes = render_voice(voice, &channel, context, note, CUT_FADE.get(), feed);
+    render_voice(voice, &channel, context, note, CUT_FADE.get(), feed);
     // A copy reads the gains from this frame on; the note's own are aimed anew.
     let mut master = played.master;
     let master = master.each_mut().map(|side| side.block(CUT_FADE));
-    fade.add(planes, |plane, frame| master[plane % 2].value_at(frame));
+    for (index, (fade, plane)) in fade.iter_mut().zip(note).enumerate() {
+        let plane = &mut plane[..CUT_FADE.get()];
+        apply_gain(plane, &master[index % 2]);
+        let jumped = fade.jump(Planes::mono(plane), Entry::Full);
+        debug_assert!(jumped.is_ok(), "one channel of the fade's length");
+    }
+}
+
+/// Multiplies each frame of `plane` by the gain that `gain` has on it.
+fn apply_gain<F: Float>(plane: &mut [F], gain: &RampBlock<f64>) {
+    // The gain moves for the first frames and then stays, so the rest takes one factor, which is
+    // faster than asking the ramp for every frame.
+    let (moving, steady) = plane.split_at_mut(gain.blended().get().min(plane.len()));
+    for (frame, sample) in moving.iter_mut().enumerate() {
+        *sample *= F::from_design(gain.value_at(frame));
+    }
+    let target = F::from_design(gain.target());
+    for sample in steady {
+        *sample *= target;
+    }
+}
+
+/// Returns whether a note silenced at once is still fading out.
+fn is_fading<F: Float>(fade: &[Splice<F>; PLANES]) -> bool {
+    fade.iter().any(Splice::is_fading)
 }
 
 impl<F: Float, V: InstrumentVoice, R: PatchReader<V>> Processor<F>
@@ -1005,7 +1032,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         if level != self.glide.target() {
             self.glide.retarget(level);
             // With nothing sounding before this block there is nothing to click.
-            if self.table.is_empty() && self.fade.is_empty() {
+            if self.table.is_empty() && !is_fading(&self.fade) {
                 self.glide.jump_to_target();
             }
         }
@@ -1090,7 +1117,7 @@ impl<F: Float, V: InstrumentVoice> Core<F, V> {
         // over hears the rest of it.
         if silent == [true; OUTPUTS]
             && self.table.is_empty()
-            && self.fade.is_empty()
+            && !is_fading(&self.fade)
             && !self.glide.is_moving()
         {
             // A setting moves only at an event, so it stands at what the last one left.

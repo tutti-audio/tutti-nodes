@@ -18,8 +18,6 @@ the runner's latency. Nothing a runner computes, such as a coefficient, a tail o
   how a published value is read.
 - `tutti-nodes-idle` is how a node goes to sleep. It is `no_std` and does not depend on the node interface, so it
   takes the block's length and whether it was quiet, never the graph's `Io`.
-- `tutti-nodes-cut` is the short fade of a voice an instrument cuts at once. It is a crate of its own because a
-  fade is no control, and `tutti-voice-allocation`, which picks the voice, renders no audio.
 - `tutti-nodes-stream` is recorded audio read by position, which the players share.
 
 **A pure crate**, `tutti-voice-allocation`, contains algorithms and nothing of the graph, which CI checks. It is

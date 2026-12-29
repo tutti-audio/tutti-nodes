@@ -19,8 +19,8 @@ In the stack, these crates depend on tutti-graph (the node interface), tutti-dsp
 Every crate is a directory of `crates/` named after it, and `testing/` holds what is never published. A name says what a
 crate is:
 
-- `tutti-nodes-<what>` is a node family, one crate each, or one of the three crates with no node that the families share
-  (`tutti-nodes-control`, `tutti-nodes-cut`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
+- `tutti-nodes-<what>` is a node family, one crate each, or one of the two crates with no node that the families share
+  (`tutti-nodes-control`, `tutti-nodes-idle`). `tutti-nodes-stream` has no node either: it is the recorded audio the
   players share. `tutti-nodes-cv`, `tutti-nodes-midi`, `tutti-nodes-instrument`,
   `tutti-nodes-sfz` and `tutti-nodes-soundfont` are the families whose nodes read what a MIDI packet says.
 - `tutti-voice-allocation` is a pure crate, with no node and nothing of the graph: the voices of a note-driven
@@ -32,7 +32,6 @@ Levels are computed from the normal and build dependencies, optional ones includ
 | Level | Crate | What it is |
 |---|---|---|
 | 0 | [`tutti-nodes-control`](crates/tutti-nodes-control) | `Control`: a cell, the control input that moves it on the node's `Declaration` and the range it stays in; `Control::modulation`, the input as a signal a dsp runner takes; `Grid`, the frames a control is read at, anchored to the output frame; `DesignedValues`, the values a design was last made for; `Setting`, a value the app sets and sees taken; `TransportPublisher`, the song's transport as the app changes it and synced nodes read it. std; depends on the node interface. |
-| 0 | [`tutti-nodes-cut`](crates/tutti-nodes-cut) | `CutFade`: the frames a voice cut at once would still have given, falling to silence, fades that overlap summed. No node; `no_std`. |
 | 0 | [`tutti-nodes-idle`](crates/tutti-nodes-idle) | `Idle` and `RingOut`: count silent input frames against a `Tail`, say when a node may report idle and clear its state in that call, keep the report through the calls it skips and say how many frames were skipped. `no_std`. |
 | 1 | [`tutti-nodes-plugin`](crates/tutti-nodes-plugin) | `HostedPlugin`, a CLAP, VST 3 or Audio Unit plugin of `tutti-plugin` as one value, in a server or in the app's process, with its parameters as cells, its state and its window; `PluginNode`, its place in a graph, which may be replaced while it plays: its audio and event ports, its MIDI both ways, the transport it is told and a control input for any of its parameters. std; empty on `wasm32`. |
 | 0 | [`tutti-nodes-inlet`](crates/tutti-nodes-inlet) | `Inlet`, the frames a producer writes into a ring played bit for bit; `FollowingInlet`, the same for a producer whose clock drifts, read through a sinc resampler (`rubato`) that a PI loop on the ring's fill steers within 1000 ppm; `EventInlet`, events placed at their frames. Each returns a writer for the producer; the following inlet also returns its readings (ratio, fill, losses, lead). std. |
@@ -72,7 +71,7 @@ Levels are computed from the normal and build dependencies, optional ones includ
 tutti-nodes is a set of crates in levels. A crate depends only on crates at a lower level, never on one beside it or above it.
 
 - **A level is computed from the dependencies:** a crate that depends on no other crate here is level 0, and any other is one above the highest it depends on, behind a feature or not. A dev-dependency does not count.
-- **A level-0 crate is a concept that several families share,** or a family that requires no other crate here. `tutti-nodes-control` is the rule for a control and its input, `tutti-nodes-cut` the fade of a voice cut at once, `tutti-nodes-idle` the rule for an idle report and `tutti-nodes-stream` the sources of recorded audio and their conversion to the session's rate; each is one concept, and none holds a node.
+- **A level-0 crate is a concept that several families share,** or a family that requires no other crate here. `tutti-nodes-control` is the rule for a control and its input, `tutti-nodes-idle` the rule for an idle report and `tutti-nodes-stream` the sources of recorded audio and their conversion to the session's rate; each is one concept, and none holds a node.
 - **A family crate holds the nodes over one area of tutti-dsp**, and no family depends on another family. `tutti-nodes-soundfont` is of the instrument family: a patch and a voice for `tutti-nodes-instrument`'s `Instrument`.
 - **No crate is a bag.** There is no `core`, `common` or `util` crate, and no crate only re-exports the others.
 - **A node crate holds adapters only.** The figure a design is built from (a coefficient, a tail) is the dsp crate's; the node clamps a control to the range it can play and nothing else.
@@ -85,4 +84,4 @@ A control of a node is a `tutti_param::Param<U>` cell that the node owns and an 
 
 Every dependency is declared once, in the root `[workspace.dependencies]`. `tutti-units`, `tutti-buffers`, `tutti-graph-node` (and `tutti-graph`, a dev-dependency of the feedback tests), `tutti-rt-metrics`, the `tutti-dsp` crates, the `tutti-midi-spec` crates (`tutti-ump`, and the receivers of the voice allocation), `tutti-midi-effects` and `flush-denormals` are git dependencies pinned by full revision until they are on crates.io, and crates.io refuses a crate with a git dependency, so these crates are published after them (release-plz publishes in dependency order). Every repository of the build takes the same revision of each upstream, the one tutti-graph and tutti-dsp build against, or the types of the node interface do not unify.
 
-`tutti-nodes-cut`, `tutti-nodes-idle` and `tutti-voice-allocation` are `no_std` and build for `x86_64-unknown-none` and for `thumbv7em-none-eabihf`, a target with no 64-bit atomics. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks the three targets.
+`tutti-nodes-idle` and `tutti-voice-allocation` are `no_std` and build for `x86_64-unknown-none` and for `thumbv7em-none-eabihf`, a target with no 64-bit atomics. `tutti-nodes-control` and the node crates need `std`, because the node interface does (`PrepareError::Failed` boxes a `std::error::Error`). Every crate builds for `wasm32-unknown-unknown`. CI checks the three targets.

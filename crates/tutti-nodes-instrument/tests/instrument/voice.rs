@@ -443,3 +443,29 @@ fn a_voice_reads_part_of_a_sequence_at_its_frame() {
     let want = |n| if n < 128 { 0.0 } else { 5.0 / 127.0 };
     assert_stream(&left, want, 1e-9, "CC 88");
 }
+
+/// A note cut while a gain of its own is still moving fades along that move, frame for frame.
+#[test]
+fn a_note_cut_while_the_master_gain_moves_fades_along_it() {
+    let render = |cut: bool| {
+        let mut events = vec![on(0, 60)];
+        // Master Volume (Universal Real Time, Device Control 01).
+        events.extend(sysex(
+            100,
+            &[0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 0x20, 0xF7],
+        ));
+        if cut {
+            events.push(control(150, 120, 0));
+        }
+        let [left, ..] = played(1, flat, events, 8);
+        left
+    };
+    let (whole, cut) = (render(false), render(true));
+    assert!((whole[150] - whole[300]).abs() > 0.05, "the gain moves");
+    let fade = CUT_FADE.get();
+    let expected = |n: usize| {
+        let fallen = n.saturating_sub(150).min(fade);
+        whole[n] * (fade - fallen) as f64 / fade as f64
+    };
+    assert_stream(&cut, expected, 1e-9, "left");
+}

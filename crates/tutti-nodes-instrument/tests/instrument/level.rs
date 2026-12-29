@@ -1,12 +1,12 @@
 //! How a change of the instrument's level is reached.
 
-use crate::support::{Level, centred, instrument_and_controls, off, on};
+use crate::support::{Level, centred, control, instrument_and_controls, off, on};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, EventInput, OutputFrame, RenderConfig,
 };
-use tutti_nodes_instrument::{InstrumentControls, MAX_LEVEL};
+use tutti_nodes_instrument::{CUT_FADE, InstrumentControls, MAX_LEVEL};
 use tutti_ump::Ump;
 use tutti_units::{Amplitude, Frame, Samples};
 
@@ -27,7 +27,11 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let (mut node, controls) = instrument_and_controls(8, Level::default());
+        Self::with_voice(Level::default())
+    }
+
+    fn with_voice(voice: Level) -> Self {
+        let (mut node, controls) = instrument_and_controls(8, voice);
         let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("prepares");
         rig.honour_idle(true);
         let declaration = rig.declaration();
@@ -172,6 +176,40 @@ fn a_glide_goes_on_past_the_end_of_its_note() {
         assert_from(&after[..64], 0, |_| 0.0);
         assert_from(&after[64..], 64 + 64, |k| full * line(1.0, 0.25, k));
     }
+}
+
+/// The fade of a note silenced at once is sound still to come, though no note is left: a new level
+/// is reached in a line under it.
+#[test]
+fn a_new_level_under_a_fading_note_is_reached_in_a_straight_line() {
+    let full = centred(&[60]);
+    let fade = CUT_FADE.get();
+    let mut rig = Rig::new();
+    rig.play(64, 128, &[on(0, 60), control(100, 120, 0)]);
+    rig.set(0.25);
+    let after = rig.play(64, 64, &[]);
+    assert_from(&after, 0, |k| {
+        let left = fade.saturating_sub(128 - 100 + k) as f64 / fade as f64;
+        full * left * line(1.0, 0.25, k)
+    });
+}
+
+/// A node does not rest while a note silenced at once still fades, even through a block in which
+/// the fade is silent: what it holds further on is heard.
+#[test]
+fn a_node_does_not_rest_before_its_fades_are_over() {
+    let full = centred(&[60]);
+    let fade = CUT_FADE.get();
+    // Silent for 130 frames: the fade begun at frame 70 is silent to the end of its block.
+    let mut rig = Rig::with_voice(Level::delayed(130));
+    let out = rig.play(64, 192, &[on(0, 60), control(70, 120, 0)]);
+    assert_from(&out, 0, |k| {
+        if (130..70 + fade).contains(&k) {
+            full * (70 + fade - k) as f64 / fade as f64
+        } else {
+            0.0
+        }
+    });
 }
 
 /// [`MAX_LEVEL`] bounds what the level input adds to.

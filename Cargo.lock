@@ -2593,16 +2593,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-nodes-cut"
-version = "0.1.0"
-dependencies = [
- "assert_no_alloc",
- "tutti-buffers",
- "tutti-graph-node",
- "tutti-units",
-]
-
-[[package]]
 name = "tutti-nodes-cv"
 version = "0.1.0"
 dependencies = [
@@ -2800,6 +2790,7 @@ dependencies = [
  "tutti-dsp-oscillator",
  "tutti-dsp-section",
  "tutti-dsp-spatial",
+ "tutti-dsp-splice",
  "tutti-dsp-synthesis",
  "tutti-events",
  "tutti-general-midi",
@@ -2808,7 +2799,6 @@ dependencies = [
  "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
- "tutti-nodes-cut",
  "tutti-nodes-inlet",
  "tutti-param",
  "tutti-rt-metrics",
@@ -3078,6 +3068,7 @@ dependencies = [
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
  "tutti-dsp-sample",
+ "tutti-dsp-splice",
  "tutti-events",
  "tutti-flac",
  "tutti-general-midi",
@@ -3090,7 +3081,6 @@ dependencies = [
  "tutti-music",
  "tutti-nodes-contract",
  "tutti-nodes-control",
- "tutti-nodes-cut",
  "tutti-nodes-cv",
  "tutti-nodes-delay",
  "tutti-nodes-gain",
