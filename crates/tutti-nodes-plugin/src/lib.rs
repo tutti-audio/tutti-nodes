@@ -47,7 +47,7 @@
 //!     )
 //!     .wait()?;
 //!
-//!     // Its parameters are cells, found by name, and saved and shown like those of any node.
+//!     // Its parameters are values found by name, and saved and shown like those of any node.
 //!     let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;
 //!     cutoff.store(tutti_nodes_plugin::tutti_units::Normalized::new(0.5).ok_or("a value")?);
 //!     let knob = plugin.controls().find_id("Cutoff").ok_or("no such parameter")?;

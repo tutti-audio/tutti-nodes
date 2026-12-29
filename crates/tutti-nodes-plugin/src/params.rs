@@ -176,17 +176,17 @@ impl fmt::Debug for ParamCells {
     }
 }
 
-/// The parameters of a [`HostedPlugin`](crate::HostedPlugin), each a cell you read and write.
+/// The parameters of a [`HostedPlugin`](crate::HostedPlugin), each a value you read and write.
 ///
-/// A *parameter* is one knob of the plugin. Its cell is a [`Param`] between 0 and 1, like the cell
+/// A *parameter* is one knob of the plugin. Its value is a [`Param`] between 0 and 1, like that
 /// behind any other knob: write it to turn the knob, read it to draw the knob. A write reaches the
 /// plugin with the next block of its node. With no node it reaches the plugin by itself. While a
 /// node is in a graph that is not being rendered, it waits for the next block; a
 /// [`save`](crate::HostedPlugin::save) has it all the same. When your user turns the knob in
-/// the plugin's window, or the plugin loads a preset, the cell follows. A write to a parameter the
-/// plugin takes no value for is dropped, and the cell keeps what you wrote.
+/// the plugin's window, or the plugin loads a preset, the value follows. A write to a parameter the
+/// plugin takes no value for is dropped, and the value stays the one you set.
 ///
-/// A clone is of the same cells. The names are those of the plugin when it was loaded, with its
+/// A clone is of the same values. The names are those of the plugin when it was loaded, with its
 /// groups before them, such as `Filter.Cutoff`. A name that two parameters have is followed by the
 /// id of all but one of them, such as `Gain#7`, so that each name finds one parameter.
 ///
@@ -214,7 +214,7 @@ pub struct PluginControls {
 }
 
 impl PluginControls {
-    /// Returns the cell of the first parameter named `name`.
+    /// Returns the value of the first parameter named `name`.
     #[must_use]
     pub fn find(&self, name: &str) -> Option<Param<Normalized>> {
         let mut parameters = self.cells.parameters.iter();
@@ -222,7 +222,7 @@ impl PluginControls {
         Some(self.cells.cell(index))
     }
 
-    /// Returns the cell of the parameter `id`.
+    /// Returns the value of the parameter `id`.
     #[must_use]
     pub fn find_by_id(&self, id: ParamId) -> Option<Param<Normalized>> {
         self.cells
@@ -246,7 +246,7 @@ impl PluginControls {
         Some(&self.cells.parameters[index].name)
     }
 
-    /// Returns every parameter, in the order of their ids: its id, name and cell.
+    /// Returns every parameter, in the order of their ids: its id, name and value.
     pub fn iter(&self) -> impl Iterator<Item = (ParamId, &str, Param<Normalized>)> {
         let parameters = self.cells.parameters.iter().enumerate();
         parameters

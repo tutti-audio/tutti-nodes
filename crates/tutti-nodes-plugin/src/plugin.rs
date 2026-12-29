@@ -191,7 +191,7 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
         PluginNode::new(&self.shared, S::node_keep_alive(&self.hosting_data), config)
     }
 
-    /// Returns the plugin's parameters, each a cell to read and write.
+    /// Returns the plugin's parameters, each a value to read and write.
     #[must_use]
     pub fn controls(&self) -> PluginControls {
         PluginControls {

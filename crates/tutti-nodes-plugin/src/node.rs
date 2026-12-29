@@ -81,10 +81,10 @@ pub struct PluginNodeConfig {
     pub block_timeout: Option<Duration>,
     /// The parameters that get a control input, in the order of the inputs.
     ///
-    /// Such a parameter is the value of its cell plus the signal at the input, where 1 is the
+    /// Such a parameter is the value the app set plus the signal at the input, where 1 is the
     /// parameter's whole range. The signal is read every 16 frames. A CLAP parameter that can be
     /// modulated gets the signal as modulation: its value, and what the plugin shows and saves,
-    /// stay the cell's.
+    /// stay the one set.
     pub control_inputs: Vec<ParamId>,
 }
 

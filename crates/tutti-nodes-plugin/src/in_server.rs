@@ -567,7 +567,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [controls](Self::controls) are the saved parameters.
     ///
     /// [`save`](Self::save) returns `saved` as it was given, so that nothing of the plugin is
-    /// lost when the project is saved again. A value you write to a cell meanwhile is not in it:
+    /// lost when the project is saved again. A value you set meanwhile is not in it:
     /// keep such values yourself. Calls that need the plugin answer [`ErrorKind::Gone`], and
     /// [`state`](Self::state) is [`PluginState::Placeholder`]. For a plugin in your own process,
     /// use [`placeholder_in_process`](HostedPlugin::<F, crate::InProcess>::placeholder_in_process).
@@ -838,12 +838,13 @@ impl<F: Float> HostedPlugin<F, InServer> {
         reply
     }
 
-    /// Returns everything to keep of the plugin in a project. What you wrote to its cells before
-    /// is in it.
+    /// Returns everything to keep of the plugin in a project. The values you set before are in
+    /// it.
     ///
     /// The plugin is asked itself, so the reply is answered with nothing rendered and no work
     /// queue served. It follows a [`restore`](Self::restore) or a change of ports that was asked
-    /// before and is not done, which the work queue makes.
+    /// before and is not done, which the work queue makes: if nobody serves the queue, a `save`
+    /// after one of those is never answered.
     ///
     /// A plugin whose server has ended is saved too, with what was last known of it: see
     /// [`SavedPlugin`].
@@ -871,15 +872,16 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.queue_request(WorkRequest::Save)
     }
 
-    /// Gives the plugin what was saved from it: its ports, its state and its bypass. What you
-    /// wrote to the cells before is replaced. What you write while it runs wins: the reply names
-    /// those cells.
+    /// Gives the plugin what was saved from it: its ports, its state and its bypass. The values
+    /// you set before are replaced. A value you set while it runs wins: the reply names those
+    /// parameters.
     ///
     /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
     /// was loaded with. If the ports are then others, its nodes are silent and
     /// [`PluginEvent::NeedsNewNode`] says so.
     ///
-    /// The reply is answered by the plugin's background work.
+    /// The reply is answered by the plugin's background work: never, if nobody serves the work
+    /// queue.
     ///
     /// # Errors
     ///
@@ -899,8 +901,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// Loads the plugin again in `process`, with the state it has. Use it after
     /// [`PluginEvent::NeedsReload`] or [`PluginEvent::Ended`].
     ///
-    /// A server that ended takes the plugin's state with it: the plugin then gets the state it
-    /// had when it was last loaded, saved or restored here, and the values in its cells. Save now
+    /// A server that ended takes the plugin's state with it: the plugin then gets the state it had
+    /// when it was last loaded, saved or restored here, and the values of its parameters. Save now
     /// and then to lose little.
     ///
     /// The plugin's nodes play on, unless it comes back with another latency or other ports.
@@ -1087,7 +1089,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.ask_controller("programs", Controller::programs)
     }
 
-    /// Loads a preset. Its values come into the cells, and
+    /// Loads a preset. Its values come into the parameters, and
     /// [`PluginEvent::ValuesRead`] says so.
     pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
         let (location, key) = (location.into(), key.map(str::to_owned));

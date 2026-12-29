@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .wait()?;
 
-    // Its parameters are cells, found by name, and saved and shown like those of any node.
+    // Its parameters are values found by name, and saved and shown like those of any node.
     let cutoff = plugin.controls().find("Cutoff").ok_or("no such parameter")?;
     cutoff.store(tutti_nodes_plugin::tutti_units::Normalized::new(0.5).ok_or("a value")?);
     let knob = plugin.controls().find_id("Cutoff").ok_or("no such parameter")?;
@@ -111,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-nodes/blob/main/crates/tutti-nodes-plugin/src/lib.rs) also says what to do when a plugin changes, and plays the song. Build it with `cargo doc --open -p tutti-nodes-plugin`.
 
-The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release. A browser runs no plugins: on `wasm32` the crate has `SavedPlugin`, so that a project is read and written there with its plugins kept. Audio Units run on macOS only.
+The crate needs the standard library, 64-bit atomics and Rust 1.100 or later; that minimum is raised only in a minor release. A browser runs no plugins: on `wasm32` the crate has only `SavedPlugin`, not the placeholder: an app there keeps each as it was read and writes it back with the project. Audio Units run on macOS only.
 
 ## License
 

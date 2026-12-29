@@ -17,7 +17,7 @@ use tutti_rt_lock::{Condvar, Mutex};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_units::{Latency, Losses};
 
-/// The parameters whose cells kept what the app wrote, while the plugin had other values.
+/// The parameters that kept the value your app set, while the plugin had another.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewerWrites {
     pub(crate) ids: Vec<ParamId>,
@@ -29,7 +29,7 @@ impl NewerWrites {
         self.ids.iter().copied()
     }
 
-    /// Returns whether the cell of `id` kept what you wrote.
+    /// Returns whether the parameter `id` kept the value you set.
     #[must_use]
     pub fn contains(&self, id: ParamId) -> bool {
         self.ids.contains(&id)
@@ -41,7 +41,7 @@ impl NewerWrites {
         self.ids.len()
     }
 
-    /// Returns whether every cell has the plugin's value.
+    /// Returns whether every parameter has the plugin's value.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
@@ -55,7 +55,7 @@ impl NewerWrites {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum PluginEvent {
-    /// Your user turned a knob in the plugin's window. The parameter's cell has the value.
+    /// Your user turned a knob in the plugin's window. The parameter has the value.
     Edit {
         /// The parameter.
         id: ParamId,
@@ -68,9 +68,9 @@ pub enum PluginEvent {
         /// The key of the silent node in its graph, or `None` for one rendered outside a graph.
         key: Option<NodeKey>,
     },
-    /// The plugin's values were read into the cells again, as after a preset.
+    /// The plugin's values were read into its parameters again, as after a preset.
     ValuesRead {
-        /// The cells that kept what you wrote, which is on its way to the plugin.
+        /// Those that kept the value you set, which is on its way to the plugin.
         newer_writes: NewerWrites,
     },
     /// The plugin was restarted, and goes on in the node it has.

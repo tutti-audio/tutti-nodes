@@ -727,8 +727,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         local.events.pop_front()
     }
 
-    /// Returns everything to keep of the plugin in a project. What you wrote to its cells before
-    /// is in it. The reply is answered when it returns.
+    /// Returns everything to keep of the plugin in a project. The values you set before are in
+    /// it. The reply is answered when it returns.
     pub fn save(&self) -> Reply<SavedPlugin> {
         if let Some(saved) = &self.shared.placeholder {
             return Reply::ready(Ok(SavedPlugin::clone(saved)));
@@ -754,9 +754,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         })
     }
 
-    /// Gives the plugin what was saved from it: its ports, its state and its bypass. What you
-    /// wrote to the cells before is replaced. The reply is answered when it returns, and names no
-    /// cell then.
+    /// Gives the plugin what was saved from it: its ports, its state and its bypass. The values
+    /// you set before are replaced. The reply is answered when it returns, and names no parameter
+    /// then.
     ///
     /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
     /// was loaded with.
@@ -1051,7 +1051,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         self.ask_controller("programs", Controller::programs)
     }
 
-    /// Loads a preset. Its values come into the cells as you call
+    /// Loads a preset. Its values come into the parameters as you call
     /// [`try_next_event`](Self::try_next_event).
     pub fn load_preset(&self, location: impl Into<PresetLocation>, key: Option<&str>) -> Reply<()> {
         self.ask_controller("load_preset", |c| c.load_preset(location, key))

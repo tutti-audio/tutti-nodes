@@ -10,17 +10,17 @@ use tutti_units::{Normalized, Semitones};
 /// Everything to keep of a plugin in a project.
 ///
 /// [`HostedPlugin::save`](crate::HostedPlugin::save) returns one. To load the plugin again as it
-/// was, pass it to [`HostedPlugin::load_saved`](crate::HostedPlugin::load_saved). With the `serde` feature it is
-/// written and read whole, in any format. The library puts no file beside it and keeps no path of
-/// its own.
+/// was, pass it to [`HostedPlugin::load_saved`](crate::HostedPlugin::load_saved). With the `serde`
+/// feature it is written and read whole, in any format. The library puts no file beside it and
+/// keeps no path of its own.
 ///
 /// # What is in it when the plugin has ended
 ///
-/// A plugin whose server has ended can still be saved. [`has_current_state`](Self::has_current_state) is then
-/// `false`, and the value has the last state known, which is the one of the latest load, `save` or
-/// `restore`, and the values of the parameters as they are now. What the user changed in the
-/// plugin's window after that state and that no parameter has, such as a sample chosen in it, is
-/// lost.
+/// A plugin whose server has ended can still be saved.
+/// [`has_current_state`](Self::has_current_state) is then `false`, and the value has the last state
+/// known, which is the one of the latest load, `save` or `restore`, and the values of the
+/// parameters as they are now. What the user changed in the plugin's window after that state and
+/// that no parameter has, such as a sample chosen in it, is lost.
 ///
 /// # Examples
 ///
@@ -152,7 +152,7 @@ pub struct SavedParameter {
     pub id: ParamId,
     /// Its name in [`PluginControls`](crate::PluginControls).
     pub name: String,
-    /// The value of its cell.
+    /// The value the app set.
     pub value: Normalized,
     /// Whether the plugin hides it from its users.
     pub is_hidden: bool,
