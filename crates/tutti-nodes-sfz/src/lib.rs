@@ -158,7 +158,7 @@
 //!
 //! A file that fails silences only the voices that read it past memory. The work reports it once, as
 //! a `WorkError` with the file's path, whose source is a [`Fault`], and opens it again when
-//! [`SfzControls::retry`] asks.A node prepared `Offline` reads for itself as it renders, so a
+//! [`SfzControls::retry`] asks. A node prepared `Offline` reads for itself as it renders, so a
 //! bounce has no work to run and is never late. It reports a file that fails as an error of the
 //! node, the same `WorkError`.
 //!

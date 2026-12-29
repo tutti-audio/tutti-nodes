@@ -2046,3 +2046,29 @@ fn a_clip_that_starts_to_roll_in_a_very_short_loop_is_ready() {
     setup.to(96_000);
     assert!(setup.handle.controls.is_ready());
 }
+
+/// A queued change takes the song to a short loop that it is already past: it will not go round
+/// that one, so the vocoder is still to take over, and the clip is not ready.
+#[test]
+fn a_clip_in_a_short_loop_that_a_queued_change_ends_is_not_ready() {
+    let length = 2_000.0 / BEAT as f64;
+    let mut setup = clip_test_setup(playing(0, 0.0), value(tone, 0.0));
+    setup.to(10_000);
+    let from = 12_000.0 / BEAT as f64;
+    setup.command(loop_of(Some((from, from + length))));
+    setup.to(48_000);
+    // Another short loop, behind where the song is, from half a second on.
+    let region = tutti_timeline::LoopRegion::new(Beat::new(0.0), Beat::new(length));
+    setup.command(Command::Loop {
+        region,
+        at: At::Frame(Frame::new(72_000)),
+    });
+    setup.seek(from + length / 2.0);
+    setup.to(60_000);
+    assert!(
+        !setup.handle.controls.is_ready(),
+        "ready before the loop is left"
+    );
+    setup.to(120_000);
+    assert!(setup.handle.controls.is_ready());
+}

@@ -681,6 +681,7 @@ impl<F: ClipFloat> ClipControls<F> {
     ///
     /// Ready means that waiting longer changes nothing. So a clip that keeps its pitch inside a
     /// loop too short to prime its vocoder for is ready too: it sounds, and goes on as it is.
+    /// In a loop a little longer the vocoder takes over in each lap, and this can come and go.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.controls.is_ready()
