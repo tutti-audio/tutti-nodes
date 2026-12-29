@@ -42,7 +42,7 @@ use crate::plugin::{
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::process::{LoadedInServer, PluginProcess};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
-use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
+use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// Sends the answer of a queued call, once the lock of the controller is let go.
@@ -870,10 +870,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
         reply
     }
 
-    /// Returns everything to keep of the plugin in a project. The values you set before are in
-    /// it: in the plugin's state, or [beside it](SavedParameter::is_unconfirmed) where the plugin
-    /// had not said that it had them, and then written over it on load. Saving changes nothing
-    /// that is heard.
+    /// Returns everything to keep of the plugin in a project. The values you set before are in it:
+    /// in the plugin's state, or [beside it](crate::SavedParameter::is_unconfirmed) where the
+    /// plugin had not said that it had them, and then written over it on load. Saving changes
+    /// nothing that is heard.
     ///
     /// The plugin is asked itself, so the reply is answered with nothing rendered and no work
     /// queue served. It follows a [`restore`](Self::restore) or a change of ports that was asked
