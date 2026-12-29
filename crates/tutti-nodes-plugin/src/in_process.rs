@@ -28,7 +28,7 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
     HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
-    shared_plugin, skip_unsupported, write_route,
+    shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
@@ -145,6 +145,21 @@ impl std::fmt::Debug for InProcessData {
 }
 
 impl InProcessData {
+    /// With no controller: every call that needs the plugin fails.
+    pub(crate) fn placeholder<P>(shared: &SharedPlugin<P>) -> Self {
+        let local = LocalPlugin {
+            controller: None,
+            events: VecDeque::new(),
+            follower: ValueFollower::default(),
+            sent_stamp_before: shared.cells.write_reader.lock().sent_stamp,
+            blocks_seen: 0,
+        };
+        Self {
+            local_plugin: Rc::new(RefCell::new(local)),
+            origin: None,
+        }
+    }
+
     pub(crate) fn close<F: Float>(&mut self, processor: Option<Processor<F>>) {
         if let Some(controller) = self.local_plugin.borrow_mut().controller.take() {
             match processor {
@@ -454,6 +469,20 @@ impl LocalPlugin {
 }
 
 impl<F: Float> HostedPlugin<F, InProcess> {
+    /// Creates a plugin that stands in for one that could not be loaded, as
+    /// [that of a server](HostedPlugin::<F>::placeholder) does.
+    #[must_use]
+    pub fn placeholder(saved: SavedPlugin) -> Self {
+        let shared = shared_placeholder(saved);
+        let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+        let hosting_data = InProcessData::placeholder(&shared);
+        Self {
+            shared,
+            config,
+            hosting_data,
+        }
+    }
+
     /// Loads the plugin `source` names into your own process, ready to play. Call
     /// [`try_next_event`](Self::try_next_event) now and then from here on.
     ///
@@ -598,6 +627,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns everything to keep of the plugin in a project. What you wrote to its cells before
     /// is in it. The reply is answered when it returns.
     pub fn save(&self) -> Reply<SavedPlugin> {
+        if let Some(saved) = &self.shared.placeholder {
+            return Reply::ready(Ok(SavedPlugin::clone(saved)));
+        }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
         let origin = self.hosting_data.origin.as_ref();
@@ -631,6 +663,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// [`ErrorKind::InvalidInput`] for what was saved from another plugin, and those of changing
     /// the ports and of restoring a state.
     pub fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites> {
+        if self.shared.placeholder.is_some() {
+            return Reply::ready(Err(gone_error("restore")));
+        }
         if let Err(error) = check_saved_id(saved, &self.shared.plugin_id, "restore") {
             return Reply::ready(Err(error));
         }
@@ -705,6 +740,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin_in_process),
     /// and those of saving, loading and activating a plugin.
     pub fn reload(&mut self, main: MainThreadMarker) -> Reply<()> {
+        if self.shared.placeholder.is_some() {
+            return Reply::ready(Err(gone_error("reload")));
+        }
         let Some((source, host)) = &self.hosting_data.origin else {
             return Reply::ready(Err(no_origin_error("reload")));
         };
@@ -892,6 +930,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// this never says [`PluginState::Restarting`].
     #[must_use]
     pub fn state(&self) -> PluginState {
+        if self.shared.placeholder.is_some() {
+            return PluginState::Placeholder;
+        }
         match self.shared.ended() {
             Some(error) => PluginState::Ended(error),
             None => PluginState::Running,

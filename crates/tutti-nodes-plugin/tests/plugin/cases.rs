@@ -148,6 +148,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_saved_plugin_is_loaded_as_it_was,
         what_another_plugin_saved_is_an_error,
         each_load_is_a_plugin_of_its_own,
+        a_placeholder_stands_in_for_a_plugin,
         #[cfg(feature = "serde")]
         a_saved_plugin_is_read_as_it_was_written,
     ];
@@ -1328,6 +1329,45 @@ fn each_load_is_a_plugin_of_its_own(app: &App, hosting: Hosting) {
     let other = app.load::<f32>(&case(hosting, word::LEVEL));
     assert!(app.are_told_apart(one, other));
     assert_eq!(app.plugin_state(one), "Running");
+}
+
+/// Its node has the plugin's ports and passes the sound of the main input, and it is saved as it
+/// was, whatever was written meanwhile.
+fn a_placeholder_stands_in_for_a_plugin(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let plugin = app.load::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let saved = app.save(plugin);
+    let activation = app.activation(plugin);
+    let names: Vec<_> = app.controls(plugin).params();
+    let names: Vec<_> = names.iter().map(|param| param.name().to_owned()).collect();
+    app.drop_plugin(plugin);
+
+    let stand_in = app.stand_in(saved.clone(), hosting);
+    assert_eq!(app.plugin_state(stand_in), "Placeholder");
+    assert_eq!(app.activation(stand_in).ports(), activation.ports());
+    assert_eq!(app.activation(stand_in).layout(), activation.layout());
+    let listed = app.controls(stand_in).params();
+    let listed: Vec<_> = listed.iter().map(|param| param.name().to_owned()).collect();
+    assert_eq!(listed, names);
+    let cell = app.find(stand_in, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
+    cell.store(normalized(0.75));
+    assert_eq!(app.save(stand_in), saved);
+    assert_eq!(app.restore_error(stand_in, saved), ErrorKind::Gone);
+
+    // With a control input, as the node it replaces had.
+    let mut config = case.node_config();
+    config.control_inputs = vec![hosting.param(GAIN)];
+    let (mut node, inputs) = app.node::<f32>(stand_in, config).expect("a node");
+    assert_eq!(inputs.len(), 1);
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    // Ports are numbered as they are declared: the main input is the first.
+    let main = Declaration::new().audio_input(ChannelMap::MONO);
+    let mut main_input = player.rig.audio_input_mut(main);
+    main_input.plane_mut(0)[..BLOCK].fill(0.5);
+    assert_eq!(player.play(&[]), [0.5; BLOCK]);
 }
 
 /// It is not loaded or restored into another plugin.

@@ -93,6 +93,8 @@ pub(crate) struct SharedPlugin<P> {
     /// Which plugin it is, and its name.
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    /// What the app gave, for a plugin that stands in for one that could not be loaded.
+    pub(crate) placeholder: Option<Box<SavedPlugin>>,
     /// The nodes found silent beside another and not yet told of.
     pub(crate) silenced: SilencedNodes,
     /// Why it plays no more, where it ended: the kind and reason of an error.
@@ -168,7 +170,7 @@ impl<P> fmt::Debug for SharedPlugin<P> {
 
 impl<P> SharedPlugin<P> {
     pub(crate) fn new(
-        processor: P,
+        processor: Option<P>,
         playing: PlayingPlugin,
         cells: Arc<ParamCells>,
         description: ActivatedPlugin,
@@ -182,7 +184,7 @@ impl<P> SharedPlugin<P> {
         let refused_values = Vec::with_capacity(cells.len());
         Self {
             lent_plugin: Mutex::new(LentPlugin {
-                processor: Some(processor),
+                processor,
                 absence: Absence::Restarting,
                 refused_values,
                 unwritten_stamp: None,
@@ -196,6 +198,7 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
+            placeholder: None,
             silenced: SilencedNodes::default(),
             ended: Mutex::new(None),
             groups_and_bend_range,

@@ -18,6 +18,7 @@ use crate::hosting::{Hosting, InServer};
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node::{NodeError, PluginNode, PluginNodeConfig};
 use crate::params::{ParamCells, PluginControls, WriteRoute};
+use crate::placeholder;
 use crate::port_choice::PortChoice;
 use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
@@ -32,6 +33,9 @@ pub enum PluginState {
     Running,
     /// It is being deactivated and activated again, or loaded again. Its nodes are silent.
     Restarting,
+    /// It stands in for a plugin that could not be loaded:
+    /// [`HostedPlugin::placeholder`](HostedPlugin::placeholder).
+    Placeholder,
     /// Its server ended, or it could not be activated again, and the error says which. Its nodes
     /// are silent until it is loaded again.
     Ended(Error),
@@ -336,7 +340,7 @@ pub(crate) fn shared_plugin<P>(
         counters.clone(),
     );
     Arc::new(SharedPlugin::new(
-        processor,
+        Some(processor),
         playing,
         cells,
         description,
@@ -347,6 +351,33 @@ pub(crate) fn shared_plugin<P>(
         (plugin_id, name),
         (counters, losses),
     ))
+}
+
+/// What a placeholder's handle shares: the saved ports and cells, and no plugin.
+pub(crate) fn shared_placeholder<P>(saved: SavedPlugin) -> Arc<SharedPlugin<P>> {
+    let description = placeholder::describe(&saved);
+    let (counters, losses) = PluginLosses::new();
+    let settings = &saved.settings;
+    let playing = PlayingPlugin::new(
+        &description,
+        settings.groups,
+        settings.bend_range,
+        counters.clone(),
+    );
+    let mut shared = SharedPlugin::new(
+        None,
+        playing,
+        placeholder::cells(&saved),
+        description,
+        (
+            PortChoice::default(),
+            (settings.groups, settings.bend_range),
+        ),
+        (saved.id.clone(), saved.name.clone()),
+        (counters, losses),
+    );
+    shared.placeholder = Some(Box::new(saved));
+    Arc::new(shared)
 }
 
 /// How a written value of each parameter gets to the plugin, from what it says it takes.

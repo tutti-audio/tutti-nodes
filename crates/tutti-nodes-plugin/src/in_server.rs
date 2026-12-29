@@ -37,7 +37,7 @@ use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
     HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
-    shared_plugin, skip_unsupported, write_route,
+    shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::process::{InItsServer, PluginProcess};
@@ -226,8 +226,34 @@ struct SharedWithWork {
 pub struct InServerData<F: Float> {
     shared: Arc<SharedPlugin<Processor<F>>>,
     shared_with_work: Arc<SharedWithWork>,
-    work: WorkHandle,
+    /// A placeholder has none.
+    work: Option<WorkHandle>,
     origin: Origin,
+}
+
+impl<F: Float> InServerData<F> {
+    /// With no controller, no work and no queue: every call that needs the plugin fails.
+    pub(crate) fn placeholder(shared: Arc<SharedPlugin<Processor<F>>>) -> Self {
+        let (events, _) = EventQueue::new(shared.counters.events.clone());
+        let shared_with_work = Arc::new(SharedWithWork {
+            controller: Mutex::new(ControllerSlot::Gone),
+            activation_answers: Mutex::new(ActivationAnswers::default()),
+            requests: Mutex::new(None),
+            unfinished_changes: AtomicUsize::new(0),
+            last_known: Mutex::new(LastKnown::default()),
+            origin_path: None,
+            pending_value_marks: Mutex::new(VecDeque::new()),
+            server: Mutex::new(None),
+            events,
+            is_closed: AtomicBool::new(false),
+        });
+        Self {
+            shared,
+            shared_with_work,
+            work: None,
+            origin: None,
+        }
+    }
 }
 
 impl<F: Float> std::fmt::Debug for InServerData<F> {
@@ -264,7 +290,9 @@ impl<F: Float> Drop for InServerData<F> {
         }
         *self.shared_with_work.requests.lock() = None;
         self.shared_with_work.events.close();
-        self.work.cancel();
+        if let Some(work) = &self.work {
+            work.cancel();
+        }
     }
 }
 
@@ -478,7 +506,7 @@ async fn build_hosted<F: Float>(
     let hosting_data = Arc::new(InServerData {
         shared: Arc::clone(&shared),
         shared_with_work,
-        work,
+        work: Some(work),
         origin,
     });
     Ok((
@@ -512,6 +540,40 @@ fn parameter_cells<F: Float>(
 }
 
 impl<F: Float> HostedPlugin<F, InServer> {
+    /// Creates a plugin that stands in for one that could not be loaded, from what was saved of
+    /// it, so that a project opens whole.
+    ///
+    /// Its node has the ports the plugin had, so its wires stay. It passes the sound of a main
+    /// input to the main output, and is silent without one. Its
+    /// [controls](Self::controls) are the saved parameters.
+    ///
+    /// [`save`](Self::save) returns `saved` as it was given, so that nothing of the plugin is
+    /// lost when the project is saved again. A value you write to a cell meanwhile is not in it:
+    /// keep such values yourself. Calls that need the plugin answer [`ErrorKind::Gone`], and
+    /// [`state`](Self::state) is [`PluginState::Placeholder`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_nodes_plugin::{HostedPlugin, SavedPlugin};
+    ///
+    /// fn stand_in(saved: SavedPlugin) {
+    ///     let plugin = HostedPlugin::<f32>::placeholder(saved);
+    ///     // Wire its node as you would the plugin's.
+    /// }
+    /// ```
+    #[must_use]
+    pub fn placeholder(saved: SavedPlugin) -> Self {
+        let shared = shared_placeholder(saved);
+        let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+        let hosting_data = Arc::new(InServerData::placeholder(Arc::clone(&shared)));
+        Self {
+            shared,
+            config,
+            hosting_data,
+        }
+    }
+
     /// Loads the plugin `source` names in `process`, ready to play: what has to be done for it
     /// from then on is background work of `queue`, so serve the queue. What happens to it comes
     /// as the second value.
@@ -682,6 +744,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// A plugin whose server has ended is saved too, with what was last known of it: see
     /// [`SavedPlugin`].
     pub fn save(&self) -> Reply<SavedPlugin> {
+        if let Some(saved) = &self.shared.placeholder {
+            return Reply::ready(Ok(SavedPlugin::clone(saved)));
+        }
         let shared_with_work = &self.hosting_data.shared_with_work;
         let follows_change = shared_with_work.requests.lock().is_some()
             && shared_with_work.unfinished_changes.load(Ordering::Acquire) > 0;
@@ -717,6 +782,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`ErrorKind::InvalidInput`] for what was saved from another plugin, and those of changing
     /// the ports and of restoring a state.
     pub fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites> {
+        if self.shared.placeholder.is_some() {
+            return Reply::ready(Err(gone_error("restore")));
+        }
         if let Err(error) = check_saved_id(saved, &self.shared.plugin_id, "restore") {
             return Reply::ready(Err(error));
         }
@@ -741,6 +809,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of
     /// loading and activating a plugin.
     pub fn reload(&self, process: impl Into<PluginProcess>) -> Reply<()> {
+        if self.shared.placeholder.is_some() {
+            return Reply::ready(Err(gone_error("reload")));
+        }
         let Some((source, host)) = &self.hosting_data.origin else {
             return Reply::ready(Err(no_origin_error("reload")));
         };
@@ -868,6 +939,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// found it. It never waits for the plugin.
     #[must_use]
     pub fn state(&self) -> PluginState {
+        if self.shared.placeholder.is_some() {
+            return PluginState::Placeholder;
+        }
         if let Some(error) = self.shared.ended() {
             return PluginState::Ended(error);
         }

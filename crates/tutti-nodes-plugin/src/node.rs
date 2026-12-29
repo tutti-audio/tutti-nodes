@@ -25,6 +25,7 @@ use crate::events_in::KeptEvents;
 use crate::hosting::{Hosting, InServer};
 use crate::param::ParamControl;
 use crate::params::ParamCells;
+use crate::placeholder;
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 use crate::song::transport_at;
 
@@ -222,7 +223,7 @@ enum SetupError {
 /// plugin's `audio_inputs`.
 fn cells_with_inputs(
     cells: &ParamCells,
-    accepts: &Accepts,
+    accepts: Option<&Accepts>,
     audio_inputs: usize,
     ids: &[ParamId],
 ) -> Result<Box<[usize]>, NodeError> {
@@ -234,7 +235,8 @@ fn cells_with_inputs(
         if indices.contains(&index) {
             return Err(NodeError::AlreadyAnInput(id));
         }
-        if let Err(kind) = accepts.check_automation(id)
+        if let Some(accepts) = accepts
+            && let Err(kind) = accepts.check_automation(id)
             && accepts.check_modulation(id).is_err()
         {
             return Err(NodeError::Refused { id, kind });
@@ -263,7 +265,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
         let audio_inputs = active_inputs(&description).count();
         let controlled = cells_with_inputs(
             &shared.cells,
-            &description.accepts,
+            shared.placeholder.is_none().then_some(&description.accepts),
             audio_inputs,
             &config.control_inputs,
         )?;
@@ -322,8 +324,12 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        self.check(cx).map_err(PrepareError::failed)?;
         let shared = &self.shared;
+        if shared.placeholder.is_some() {
+            let inputs = self.controlled_cells.len();
+            return Ok(placeholder::prepare(shared, &self.description, inputs));
+        }
+        self.check(cx).map_err(PrepareError::failed)?;
         let transport_losses = shared.counters.transport.clone();
         let mut transport = SyncedTransport::new(&self.config.transport, transport_losses, cx)
             .map_err(PrepareError::failed)?;
@@ -450,13 +456,14 @@ mod tests {
             ..Accepts::default()
         };
         let all_but_one = &ids[..MAX_PORTS_PER_KIND];
-        let taken = cells_with_inputs(&cells, &accepts, 0, all_but_one).expect("there is room");
+        let taken =
+            cells_with_inputs(&cells, Some(&accepts), 0, all_but_one).expect("there is room");
         assert_eq!(taken.len(), MAX_PORTS_PER_KIND);
-        let refused = cells_with_inputs(&cells, &accepts, 0, &ids);
+        let refused = cells_with_inputs(&cells, Some(&accepts), 0, &ids);
         let last = id(MAX_PORTS_PER_KIND);
         assert_eq!(refused, Err(NodeError::NoAudioInputLeft(last)));
         // The plugin's own inputs count.
-        let refused = cells_with_inputs(&cells, &accepts, 1, all_but_one);
+        let refused = cells_with_inputs(&cells, Some(&accepts), 1, all_but_one);
         let last = id(MAX_PORTS_PER_KIND - 1);
         assert_eq!(refused, Err(NodeError::NoAudioInputLeft(last)));
     }

@@ -267,6 +267,7 @@ mod node;
 mod node_rights;
 mod param;
 mod params;
+mod placeholder;
 mod plugin;
 mod port_choice;
 mod process;

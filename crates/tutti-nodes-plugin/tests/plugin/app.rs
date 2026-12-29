@@ -420,6 +420,21 @@ impl App {
         })
     }
 
+    /// Makes a placeholder of `saved` in the hosting of `hosting`, and returns its number.
+    pub(crate) fn stand_in(&self, saved: SavedPlugin, hosting: Hosting) -> usize {
+        self.on_main(move |main| {
+            if hosting.in_server {
+                // A placeholder has no events: the harness reads another queue's, which has ended.
+                main.add(Box::new(Placeholder(HostedPlugin::<f32>::placeholder(
+                    saved,
+                ))))
+            } else {
+                let plugin = HostedPlugin::<f32, InProcess>::placeholder(saved);
+                main.add_in_process(plugin)
+            }
+        })
+    }
+
     pub(crate) fn restore_error(&self, plugin: usize, saved: SavedPlugin) -> ErrorKind {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).restore(&saved);
@@ -743,6 +758,9 @@ fn boxed<F: Float, N: Node<F> + Send + 'static>(
 
 struct InProcessPlugin<F: Float>(HostedPlugin<F, InProcess>);
 
+/// A placeholder of a server's plugin, which no load gave events.
+struct Placeholder<F: Float>(HostedPlugin<F>);
+
 struct InServerPlugin<F: Float>(HostedPlugin<F>, PluginEvents);
 
 macro_rules! loaded {
@@ -838,6 +856,31 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
     }
 }
 
+impl<F: Float> Loaded for Placeholder<F> {
+    loaded!();
+
+    fn server(&self) -> Option<Server> {
+        self.0.server()
+    }
+
+    fn reload_in(&mut self, process: PluginProcess) -> Reply<()> {
+        self.0.reload(process)
+    }
+
+    fn reload(&mut self, server: Option<&Server>, _: MainThreadMarker) -> Reply<()> {
+        self.0.reload(server.expect("a server"))
+    }
+
+    fn try_next_event(&mut self) -> Option<PluginEvent> {
+        None
+    }
+
+    #[cfg(feature = "ara")]
+    fn load_again(&mut self, server: &Server, _: MainThreadMarker) -> Result<(), ErrorKind> {
+        kind_of(&mut self.0.reload(server))
+    }
+}
+
 impl<F: Float> Loaded for InServerPlugin<F> {
     loaded!();
 
@@ -913,7 +956,6 @@ impl Main {
         file.into()
     }
 
-    #[cfg(feature = "ara")]
     /// Keeps a plugin of this process that a case loaded itself, and returns its number.
     pub(crate) fn add_in_process<F: Float>(&mut self, plugin: HostedPlugin<F, InProcess>) -> usize {
         self.add(Box::new(InProcessPlugin(plugin)))
@@ -929,7 +971,6 @@ impl Main {
         self.add(Box::new(InServerPlugin(plugin, events)))
     }
 
-    #[cfg(feature = "ara")]
     fn add(&mut self, plugin: Box<dyn Loaded>) -> usize {
         let id = self.loaded;
         self.loaded += 1;
