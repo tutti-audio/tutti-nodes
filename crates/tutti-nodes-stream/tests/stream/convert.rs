@@ -234,7 +234,7 @@ fn a_sample_that_is_no_number_or_too_large_spoils_only_the_audio_around_it() {
         samples[BAD] = bad;
         let got = convert::<f32>(&samples, 44_100, 48_000);
         assert_eq!(got.len(), want.len(), "{bad}");
-        // Three blocks of 4,096 frames and a filter's length, at either side, are far enough.
+        // A bad sample spoils the output of two blocks of the FFT, 8,960 frames at these rates.
         let at = BAD * 160 / 147;
         assert_eq!(got[..at - 15_000], want[..at - 15_000], "before {bad}");
         assert_eq!(got[at + 15_000..], want[at + 15_000..], "after {bad}");
