@@ -16,15 +16,17 @@ use tutti_plugin::server::tutti_rt_notify::Notifier;
 use tutti_plugin_types::{Accepts, Activation, Setup};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
-use tutti_units::Tail;
+use tutti_ump::function_block::GroupsSpanned;
+use tutti_units::{Semitones, Tail};
 
 use crate::block::PlayingPlugin;
 use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node_rights::NodeRights;
-use crate::params::ParamCells;
+use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::HostedConfig;
 use crate::port_choice::{PortChoice, PortConfigs};
+use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
 
 /// What a node borrows for a block.
 #[derive(Debug)]
@@ -89,6 +91,10 @@ pub(crate) struct SharedPlugin<P> {
     /// Which plugin it is, and its name.
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    /// The groups and the bend range it was loaded with, which no restart changes.
+    groups_and_bend_range: (GroupsSpanned, Semitones),
+    /// The cells that the node prepared last has control inputs for.
+    pub(crate) cells_with_inputs: Mutex<Box<[usize]>>,
     /// Counts up when the plugin comes back with other ports or latency: a node made before is
     /// silent from then on.
     pub(crate) ports_and_latency_version: AtomicU32,
@@ -131,7 +137,7 @@ impl<P> SharedPlugin<P> {
         playing: PlayingPlugin,
         cells: Arc<ParamCells>,
         description: ActivatedPlugin,
-        port_choice: PortChoice,
+        (port_choice, groups_and_bend_range): (PortChoice, (GroupsSpanned, Semitones)),
         (plugin_id, name): (PluginId, String),
         (counters, losses): (LossCounters, PluginLosses),
     ) -> Self {
@@ -155,6 +161,8 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
+            groups_and_bend_range,
+            cells_with_inputs: Mutex::new(Box::default()),
             ports_and_latency_version: AtomicU32::new(0),
             tail_publisher: Mutex::new(tail),
             continuity: Continuity::new(),
@@ -174,13 +182,44 @@ impl<P> SharedPlugin<P> {
         }
     }
 
-    /// The number of a node that is being prepared, greater than those before.
+    /// Everything to keep of the plugin that is known here: all but its state, its file and its
+    /// bypass.
+    pub(crate) fn saved(&self) -> SavedPlugin {
+        let with_inputs = self.cells_with_inputs.lock().clone();
+        let parameters = self.cells.parameters.iter().enumerate();
+        let parameters = parameters
+            .filter(|(_, parameter)| parameter.write_route != WriteRoute::NotTaken)
+            .map(|(index, parameter)| SavedParameter {
+                id: parameter.id,
+                name: parameter.name.to_string(),
+                value: self.cells.cell(index).load(),
+                is_hidden: parameter.is_hidden,
+                has_control_input: with_inputs.contains(&index),
+            })
+            .collect();
+        let description = self.description.lock();
+        let (groups, bend_range) = self.groups_and_bend_range;
+        SavedPlugin {
+            name: self.name.clone(),
+            settings: PluginSettings {
+                port_config: description.port_configs.current,
+                layout: Some(description.activation.layout().clone()),
+                groups,
+                bend_range,
+            },
+            parameters,
+            ports: description.activation.ports().clone(),
+            ..SavedPlugin::new(self.plugin_id.clone())
+        }
+    }
+
     /// Says that the plugin is closed, and takes its processor to close it with.
     pub(crate) fn close(&self) -> Option<P> {
         self.is_closed.store(true, Ordering::Release);
         self.lent_plugin.lock().take_processor(Absence::Ended)
     }
 
+    /// The number of a node that is being prepared, greater than those before.
     pub(crate) fn next_node_number(&self) -> u64 {
         self.node_count.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -241,7 +280,7 @@ impl<P> SharedPlugin<P> {
                 .store(version, Ordering::Release);
             // No node made before plays it any more.
             self.rights.revoke_right();
-            let (groups, range) = (config.groups, config.bend_range);
+            let (groups, range) = (config.settings.groups, config.settings.bend_range);
             let counters = self.counters.clone();
             let mut playing = PlayingPlugin::new(&description, groups, range, counters);
             playing

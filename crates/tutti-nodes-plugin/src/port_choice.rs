@@ -25,6 +25,11 @@ pub(crate) enum PortChange {
     Unchanged,
     Select(PortConfigId),
     Layout(Layout),
+    /// The ports of a saved value.
+    Saved {
+        config: Option<PortConfigId>,
+        layout: Option<Layout>,
+    },
 }
 
 impl PortChange {
@@ -35,6 +40,7 @@ impl PortChange {
             Self::Unchanged => (None, before.layout.clone()),
             Self::Select(id) => (Some(*id), None),
             Self::Layout(layout) => (None, Some(layout.clone())),
+            Self::Saved { config, layout } => (*config, layout.clone()),
         };
         PortChoice { config, layout }
     }
@@ -48,7 +54,7 @@ impl PortChange {
         match self {
             // The plugin changed, and the layout may not fit it any more.
             Self::Unchanged => PortChoice::default(),
-            Self::Select(_) | Self::Layout(_) => PortChoice {
+            Self::Select(_) | Self::Layout(_) | Self::Saved { .. } => PortChoice {
                 config: current,
                 layout: before.layout.clone(),
             },
@@ -66,6 +72,10 @@ impl PortChange {
             Self::Layout(layout) => PortChoice {
                 config: before.config,
                 layout: Some(layout),
+            },
+            Self::Saved { config, layout } => PortChoice {
+                config: config.or(before.config),
+                layout,
             },
         }
     }

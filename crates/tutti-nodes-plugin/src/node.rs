@@ -374,6 +374,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             usize::try_from(capacity.notes.get()).unwrap_or(usize::MAX)
         };
         let kept_events = KeptEvents::new(event_inputs.len());
+        *shared.cells_with_inputs.lock() = self.controlled_cells.clone();
         shared.rights.add_node(self.ports_and_latency_version);
         let block = PluginBlock {
             shared: Arc::clone(shared),

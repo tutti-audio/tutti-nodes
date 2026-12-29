@@ -19,9 +19,11 @@ use tutti_nodes_contract::midi::{
 };
 use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
+#[cfg(feature = "serde")]
+use tutti_nodes_plugin::SavedPlugin;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::{
-    Direction, Format, Notice, PortConfigId, ProcessMode, State,
+    Direction, ErrorKind, Format, Notice, PortConfigId, ProcessMode, State,
 };
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
@@ -92,8 +94,8 @@ type Run = fn(&App, Hosting);
 
 /// Each case by its name.
 macro_rules! cases {
-    ($($run:ident),* $(,)?) => {
-        [$((stringify!($run), $run as Run)),*]
+    ($($(#[$attr:meta])* $run:ident),* $(,)?) => {
+        [$($(#[$attr])* (stringify!($run), $run as Run)),*]
     };
 }
 
@@ -106,6 +108,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
         a_control_input_moves_its_parameter,
+        a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal,
         a_control_that_is_refused_is_an_error,
         notes_reach_the_plugin_at_their_frames,
         sysex_reaches_the_plugin_whole,
@@ -142,6 +145,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_is_in_the_state_saved_with_no_block_run,
         a_restore_puts_the_values_into_the_cells,
         only_what_can_be_changed_is_listed,
+        a_saved_plugin_is_loaded_as_it_was,
+        what_another_plugin_saved_is_an_error,
+        #[cfg(feature = "serde")]
+        a_saved_plugin_is_read_as_it_was_written,
     ];
     // A CLAP plugin says itself when it is done.
     let with_a_tail_alone = cases![
@@ -151,7 +158,10 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     ];
     let of_clap_alone = cases![a_note_a_clap_plugin_writes_as_midi_ends];
     #[cfg(target_os = "linux")]
-    let of_linux = cases![the_work_rests_once_the_server_ended];
+    let of_linux = cases![
+        the_work_rests_once_the_server_ended,
+        a_plugin_is_saved_with_no_queue_served
+    ];
     #[cfg(not(target_os = "linux"))]
     let of_linux: [(&str, Run); 0] = [];
     // These stop the process of their server, so each runs alone.
@@ -179,6 +189,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_server_that_ended_is_silence,
         a_plugin_is_loaded_again_after_its_server_ended,
         what_is_asked_after_the_queue_closed_is_answered,
+        an_ended_plugin_is_still_saved,
         no_block_is_lost_to_the_work,
         a_write_waits_for_the_next_block_of_a_node,
         an_offline_render_loses_no_block_to_the_work,
@@ -250,7 +261,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         groups: GroupsSpanned::MIN,
         out_events: 2048,
         in_events: 2048,
-        state: None,
+        saved: None,
         script_value: 0.0,
     }
 }
@@ -380,6 +391,39 @@ impl<F: Float> Player<F> {
 
 fn note(message: ChannelVoice) -> Ump {
     midi2_ump(first_address(), message)
+}
+
+/// The sum of the value and the signal goes to the plugin alone, and is not what is kept.
+fn a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.inputs = vec![(GAIN, 0.5)];
+    let Made {
+        mut node,
+        plugin,
+        control_inputs: controls,
+        cells,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    player.rig.audio_input_mut(controls[0]).plane_mut(0)[..BLOCK].fill(0.25);
+    player.play(&[]);
+    // A restart reads every value of the plugin.
+    let layout = app.activation(plugin).layout().clone();
+    app.set_layout(plugin, layout).expect("the same layout");
+    for _ in 0..3 {
+        player.play(&[]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(cells[0].load(), normalized(0.5));
+    // A VST 3 state has the sum, so the saved value goes over it.
+    let saved = app.save(plugin);
+    app.drop_plugin(plugin);
+    case.saved = Some(saved);
+    case.inputs.clear();
+    let loaded = app.load::<f32>(&case);
+    let cell = app.find(loaded, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.5));
 }
 
 fn a_control_input_moves_its_parameter(app: &App, hosting: Hosting) {
@@ -1229,7 +1273,7 @@ fn a_write_is_in_the_state_saved_with_no_block_run(app: &App, hosting: Hosting) 
     let mut case = case(hosting, word::LEVEL);
     let Made { plugin, .. } = app.make::<f32>(&case);
     app.set(plugin, hosting.param(GAIN), 0.25);
-    case.state = Some(app.save(plugin));
+    case.saved = Some(app.save(plugin));
     app.drop_plugin(plugin);
     // A plugin loaded with the state has the value, and plays with it.
     let Made {
@@ -1238,6 +1282,59 @@ fn a_write_is_in_the_state_saved_with_no_block_run(app: &App, hosting: Hosting) 
     let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
     assert_eq!(cell.load(), normalized(0.25));
     assert_eq!(Player::new(&mut node).play(&[]), [-9.0; BLOCK]);
+}
+
+/// Its cells and its settings. The test plugin has no bypass, so a saved one is ignored.
+fn a_saved_plugin_is_loaded_as_it_was(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    let plugin = app.load::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let mut saved = app.save(plugin);
+    assert!(!saved.is_bypassed && saved.is_current);
+    let names: Vec<_> = saved.parameters.iter().map(|p| p.name.as_str()).collect();
+    assert!(
+        names.contains(&"Gain") && !names.contains(&"Meter"),
+        "{names:?}"
+    );
+    app.drop_plugin(plugin);
+    saved.is_bypassed = true;
+    case.saved = Some(saved.clone());
+    let loaded = app.load::<f32>(&case);
+    let again = app.save(loaded);
+    assert!(!again.is_bypassed);
+    assert_eq!(again.parameters, saved.parameters);
+    assert_eq!(again.settings, saved.settings);
+    assert_eq!(again.id, saved.id);
+    app.restore(loaded, saved);
+}
+
+#[cfg(feature = "serde")]
+fn a_saved_plugin_is_read_as_it_was_written(app: &App, hosting: Hosting) {
+    let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let saved = app.save(plugin);
+    let text = serde_json::to_string(&saved).expect("it is written");
+    let read: SavedPlugin = serde_json::from_str(&text).expect("it is read");
+    assert_eq!(read, saved);
+    app.restore(plugin, read);
+}
+
+/// It is not loaded or restored into another plugin.
+fn what_another_plugin_saved_is_an_error(app: &App, hosting: Hosting) {
+    let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
+    let mut saved = app.save(plugin);
+    saved.id = "clap:another".parse().expect("an id");
+    assert_eq!(
+        app.restore_error(plugin, saved.clone()),
+        ErrorKind::InvalidInput
+    );
+    let render = RenderConfig::default();
+    let failures = app.hand_over_until_it_is_taken(
+        hosting,
+        vec![HostedConfig::new(&render).with_saved(&saved)],
+        HostedConfig::new(&render),
+    );
+    assert_eq!(failures, [ErrorKind::InvalidInput]);
 }
 
 fn a_restore_puts_the_values_into_the_cells(app: &App, hosting: Hosting) {
@@ -1424,7 +1521,7 @@ fn a_second_instance_renders_offline_while_the_first_plays(app: &App, hosting: H
     app.set(plugin, hosting.param(GAIN), 0.25);
     assert_eq!(player.play(&[]), [-9.0; BLOCK]);
 
-    let clone = app.clone_offline(plugin, hosting);
+    let clone = app.clone_offline(plugin, &case);
     let cell = app.find(clone, hosting.param(GAIN)).expect("a gain");
     assert_eq!(cell.load(), normalized(0.25));
     let (mut offline, _) = app
@@ -1594,6 +1691,37 @@ fn what_is_asked_after_the_queue_closed_is_answered(app: &App, hosting: Hosting)
     std::thread::sleep(Duration::from_millis(100));
     let answer = app.save_within(plugin, Duration::from_secs(5));
     assert!(!answer.contains("Timeout"), "save: {answer}");
+}
+
+/// Nothing renders and nothing serves the queue: the state is asked of the plugin itself.
+#[cfg(target_os = "linux")]
+fn a_plugin_is_saved_with_no_queue_served(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let (plugin, _queue, _graph) = app.load_unserved::<f32>(&case);
+    assert_eq!(app.save_within(plugin, Duration::from_secs(5)), "a state");
+}
+
+fn an_ended_plugin_is_still_saved(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let plugin = app.load::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    app.kill_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    let saved = app.save(plugin);
+    assert!(!saved.is_current);
+    let gain = saved
+        .parameters
+        .iter()
+        .find(|p| p.id == hosting.param(GAIN));
+    assert_eq!(gain.expect("a gain").value, normalized(0.25));
+    // It loads with the value, over the older state.
+    app.drop_plugin(plugin);
+    case.saved = Some(saved);
+    let loaded = app.load::<f32>(&case);
+    let cell = app.find(loaded, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
+    assert!(app.save(loaded).is_current);
 }
 
 /// Its thread is read in `/proc`.
@@ -2119,8 +2247,9 @@ fn a_plugin_that_is_not_taken_is_handed_back(app: &App, hosting: Hosting) {
     let render = RenderConfig::default();
     let mut not_a_state = State::default();
     not_a_state.component = b"not a state".to_vec();
+    let fresh = app.fresh(hosting.format);
     let unusable = vec![
-        HostedConfig::new(&render).with_state(not_a_state),
+        HostedConfig::new(&render).with_saved(&fresh.clone().with_state(not_a_state)),
         HostedConfig::new(&render).with_port_config(PortConfigId::new(987_654)),
     ];
     let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
@@ -2131,9 +2260,10 @@ fn a_plugin_that_is_not_taken_is_handed_back(app: &App, hosting: Hosting) {
 fn a_value_the_plugin_no_longer_has_is_left_out(app: &App, hosting: Hosting) {
     let render = RenderConfig::default();
     let made = app.make::<f32>(&case(hosting, word::LEVEL));
-    let mut state = app.save(made.plugin);
+    let mut saved = app.save(made.plugin);
+    let mut state = saved.state.take().expect("a state");
     state.pending.push((ParamId::new(987_654), normalized(0.5)));
-    let config = HostedConfig::new(&render).with_state(state);
+    let config = HostedConfig::new(&render).with_saved(&saved.with_state(state));
     assert_eq!(
         app.hand_over_until_it_is_taken(hosting, Vec::new(), config),
         []

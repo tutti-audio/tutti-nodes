@@ -2994,6 +2994,8 @@ dependencies = [
  "libtest-mimic",
  "loom",
  "objc2-foundation",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tutti-buffers",

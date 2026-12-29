@@ -1,0 +1,163 @@
+use std::path::PathBuf;
+
+use tutti_midi_receiver::ChannelSettings;
+use tutti_plugin::param::ParamId;
+use tutti_plugin::{PluginId, PluginSource, State};
+use tutti_plugin_types::{Layout, PortConfigId, Ports};
+use tutti_ump::function_block::GroupsSpanned;
+use tutti_units::{Normalized, Semitones};
+
+/// Everything to keep of a plugin in a project.
+///
+/// [`HostedPlugin::save`](crate::HostedPlugin::save) returns one. To load the plugin again as it
+/// was, load [its source](Self::source) with
+/// [`HostedConfig::with_saved`](crate::HostedConfig::with_saved). With the `serde` feature it is
+/// written and read whole, in any format. The library puts no file beside it and keeps no path of
+/// its own.
+///
+/// # What is in it when the plugin has ended
+///
+/// A plugin whose server has ended can still be saved. [`is_current`](Self::is_current) is then
+/// `false`, and the value has the last state known, which is the one of the latest load, `save` or
+/// `restore`, and the values of the parameters as they are now. What the user changed in the
+/// plugin's window after that state and that no parameter has, such as a sample chosen in it, is
+/// lost.
+///
+/// # Examples
+///
+/// Loading a plugin as it was saved:
+///
+/// ```no_run
+/// use tutti_nodes_plugin::{HostedConfig, SavedPlugin};
+/// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
+///
+/// fn config(saved: &SavedPlugin) -> HostedConfig {
+///     HostedConfig::new(&RenderConfig::default()).with_saved(saved)
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct SavedPlugin {
+    /// Which plugin it is.
+    pub id: PluginId,
+    /// The file it was loaded from, or `None` for one the system finds by its id.
+    pub path: Option<PathBuf>,
+    /// The plugin's name, to show while it cannot be loaded.
+    pub name: String,
+    /// Who made it, where the plugin says.
+    pub vendor: Option<String>,
+    /// The version it had when it was saved, where the plugin says.
+    pub version: Option<String>,
+    /// The plugin's own state, or `None` where none was ever asked of it.
+    pub state: Option<State>,
+    /// What the app chose of how it is loaded.
+    pub settings: PluginSettings,
+    /// Whether it passed its input on without processing it. A plugin that cannot be bypassed
+    /// plays, whatever this says.
+    pub is_bypassed: bool,
+    /// Whether the state is of the moment of saving. It is `false` for a plugin that had ended.
+    pub is_current: bool,
+    /// The parameters that can be written, with their values.
+    pub parameters: Vec<SavedParameter>,
+    /// Its audio and event ports.
+    pub ports: Ports,
+}
+
+impl SavedPlugin {
+    /// Creates a value that loads the plugin `id` with its defaults.
+    ///
+    /// Use it for a state an app kept by itself, with [`with_state`](Self::with_state).
+    #[must_use]
+    pub fn new(id: PluginId) -> Self {
+        Self {
+            id,
+            path: None,
+            name: String::new(),
+            vendor: None,
+            version: None,
+            state: None,
+            settings: PluginSettings::default(),
+            is_bypassed: false,
+            is_current: true,
+            parameters: Vec::new(),
+            ports: Ports::default(),
+        }
+    }
+
+    /// Sets the file it is loaded from.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    /// Sets the plugin's own state.
+    #[must_use]
+    pub fn with_state(mut self, state: State) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// Returns what to load it from.
+    #[must_use]
+    pub fn source(&self) -> PluginSource {
+        match &self.path {
+            Some(path) => PluginSource::new(path).with_id(self.id.clone()),
+            None => PluginSource::from(self.id.clone()),
+        }
+    }
+
+    /// The values that the state does not have, to write over it: all of them for a state that is
+    /// not current, and else those a signal moves, of which the state has the moved value.
+    pub(crate) fn values_over_state(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
+        self.parameters
+            .iter()
+            .filter(|parameter| !self.is_current || parameter.has_control_input)
+            .map(|parameter| (parameter.id, parameter.value))
+    }
+}
+
+/// One parameter of a [`SavedPlugin`].
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct SavedParameter {
+    /// Which parameter it is.
+    pub id: ParamId,
+    /// Its name in [`PluginControls`](crate::PluginControls).
+    pub name: String,
+    /// The value of its cell.
+    pub value: Normalized,
+    /// Whether the plugin hides it from its users.
+    pub is_hidden: bool,
+    /// Whether a node had a control input for it, so that a signal moved it from this value.
+    pub has_control_input: bool,
+}
+
+/// What an app chooses of how a plugin is loaded, and keeps with its project.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct PluginSettings {
+    /// The port configuration, or `None` for the one the plugin starts with.
+    pub port_config: Option<PortConfigId>,
+    /// Which audio ports are on and their channels, or `None` for the plugin's defaults.
+    pub layout: Option<Layout>,
+    /// How many MIDI 2.0 groups each event input takes.
+    pub groups: GroupsSpanned,
+    /// How far a note's own pitch bend reaches.
+    pub bend_range: Semitones,
+}
+
+impl Default for PluginSettings {
+    /// The plugin's own ports, the first group, and a bend range of 48 semitones.
+    fn default() -> Self {
+        Self {
+            port_config: None,
+            layout: None,
+            groups: GroupsSpanned::MIN,
+            bend_range: ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
+        }
+    }
+}

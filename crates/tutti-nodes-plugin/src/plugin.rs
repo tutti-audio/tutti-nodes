@@ -5,10 +5,9 @@ use std::sync::Arc;
 
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
-use tutti_midi_receiver::ChannelSettings;
 use tutti_plugin::PluginId;
 use tutti_plugin::{
-    Activation, Capacity, Error, ErrorKind, Host, Layout, PluginSource, ProcessMode, Setup, State,
+    Activation, Capacity, Error, ErrorKind, Host, Layout, PluginSource, ProcessMode, Setup,
 };
 use tutti_plugin_types::{PortConfig, PortConfigId};
 use tutti_ump::function_block::GroupsSpanned;
@@ -20,6 +19,7 @@ use crate::losses::{LossCounters, PluginLosses};
 use crate::node::{NodeError, PluginNode, PluginNodeConfig};
 use crate::params::{ParamCells, PluginControls, WriteRoute};
 use crate::port_choice::PortChoice;
+use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// What a plugin is loaded with: what stays as it is for every node it has.
@@ -45,24 +45,10 @@ pub struct HostedConfig {
     pub mode: ProcessMode,
     /// How many events, parameter changes and notes fit in one block.
     pub capacity: Capacity,
-    /// The groups of each event input that are the plugin's.
-    ///
-    /// MIDI 2.0 has 16 *groups* of 16 channels each. The default is the first group alone. A
-    /// plugin has no groups: channel 1 of each group is channel 1 of the plugin. Messages of other
-    /// groups are counted in [`PluginLosses::unsupported`]. Each group takes a few hundred KiB.
-    pub groups: GroupsSpanned,
-    /// How far a full per-note pitch bend moves a note, until a message sets it. The default is
-    /// 48 semitones.
-    pub bend_range: Semitones,
-    /// The state the plugin is loaded with, as [`HostedPlugin::save`] gave it. It gets it before
-    /// it is activated, so its latency and ports are those of the state from the start.
-    pub state: Option<State>,
-    /// The port configuration to select before the plugin is activated, one of
-    /// [`HostedPlugin::port_configs`] as your project saved it. `None` leaves the plugin's.
-    pub port_config: Option<PortConfigId>,
-    /// The audio ports to activate the plugin with, as your project saved them. `None` is the
-    /// plugin's default ([`Layout::default_for`]).
-    pub layout: Option<Layout>,
+    /// What of this an app keeps with its project. The `with_` methods set it.
+    pub settings: PluginSettings,
+    /// What the plugin is loaded as, from [`with_saved`](Self::with_saved).
+    pub(crate) saved: Option<Box<SavedPlugin>>,
 }
 
 impl HostedConfig {
@@ -78,11 +64,8 @@ impl HostedConfig {
             max_block: render.max_block(),
             mode,
             capacity: Capacity::default(),
-            groups: GroupsSpanned::MIN,
-            bend_range: ChannelSettings::DEFAULT.per_note_pitch_bend_sensitivity(),
-            state: None,
-            port_config: None,
-            layout: None,
+            settings: PluginSettings::default(),
+            saved: None,
         }
     }
 
@@ -96,42 +79,48 @@ impl HostedConfig {
     /// Takes MIDI from the first `groups` groups of each event input.
     #[must_use]
     pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
-        self.groups = groups;
+        self.settings.groups = groups;
         self
     }
 
     /// Sets how far a full per-note pitch bend moves a note, until a message sets it.
     #[must_use]
     pub fn with_bend_range(mut self, range: Semitones) -> Self {
-        self.bend_range = range;
+        self.settings.bend_range = range;
         self
     }
 
-    /// Loads the plugin with `state`, as a project that is opened does.
+    /// Loads the plugin as it was saved: with its settings, its state and its bypass.
+    ///
+    /// It gets the state before it is activated, so its latency and ports are those of the state
+    /// from the start. It replaces [`settings`](Self::settings): call the `with_` methods after it
+    /// to change one. Loading another plugin than the saved one is an error,
+    /// [`ErrorKind::InvalidInput`].
     #[must_use]
-    pub fn with_state(mut self, state: State) -> Self {
-        self.state = Some(state);
+    pub fn with_saved(mut self, saved: &SavedPlugin) -> Self {
+        self.settings = saved.settings.clone();
+        self.saved = Some(Box::new(saved.clone()));
         self
     }
 
     /// Selects the port configuration `id` before the plugin is activated.
     #[must_use]
     pub fn with_port_config(mut self, id: PortConfigId) -> Self {
-        self.port_config = Some(id);
+        self.settings.port_config = Some(id);
         self
     }
 
     /// Activates the plugin with the audio ports of `layout`.
     #[must_use]
     pub fn with_layout(mut self, layout: Layout) -> Self {
-        self.layout = Some(layout);
+        self.settings.layout = Some(layout);
         self
     }
 
     pub(crate) fn port_choice(&self) -> PortChoice {
         PortChoice {
-            config: self.port_config,
-            layout: self.layout.clone(),
+            config: self.settings.port_config,
+            layout: self.settings.layout.clone(),
         }
     }
 
@@ -169,7 +158,8 @@ impl HostedConfig {
 /// other wires or other [settings](PluginNodeConfig), and no block is lost, sounding notes go on,
 /// and so do the notes the plugin plays itself. A second graph, or a second node, takes the plugin
 /// from the first, which ends the notes and is silent from then on. To hear it in two places, as in
-/// an export while it plays, use a second instance: [`try_clone_offline`](Self::try_clone_offline).
+/// an export while it plays, use a second instance: [save](Self::save) this one, and load it
+/// [from that](HostedConfig::with_saved).
 ///
 /// # While it restarts
 ///
@@ -320,8 +310,8 @@ pub(crate) fn shared_plugin<P>(
 ) -> Arc<SharedPlugin<P>> {
     let playing = PlayingPlugin::new(
         &description,
-        config.groups,
-        config.bend_range,
+        config.settings.groups,
+        config.settings.bend_range,
         counters.clone(),
     );
     Arc::new(SharedPlugin::new(
@@ -329,7 +319,10 @@ pub(crate) fn shared_plugin<P>(
         playing,
         cells,
         description,
-        config.port_choice(),
+        (
+            config.port_choice(),
+            (config.settings.groups, config.settings.bend_range),
+        ),
         (plugin_id, name),
         (counters, losses),
     ))
@@ -347,6 +340,26 @@ pub(crate) fn write_route(is_pushed: bool, is_set: bool) -> WriteRoute {
 /// What a plugin was loaded from, to load another like it. There is none for a plugin the app
 /// loaded and handed over.
 pub(crate) type Origin = Option<(PluginSource, Host)>;
+
+/// Makes a plugin that cannot be bypassed no error where a saved value says to bypass it: it
+/// plays.
+pub(crate) fn skip_unsupported(bypassed: Result<(), Error>) -> Result<(), Error> {
+    match bypassed {
+        Err(error) if error.kind() == ErrorKind::Unsupported => Ok(()),
+        bypassed => bypassed,
+    }
+}
+
+/// The error of a saved value of another plugin than `id`.
+pub(crate) fn check_saved_id(saved: &SavedPlugin, id: &PluginId, call: &str) -> Result<(), Error> {
+    if saved.id == *id {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::InvalidInput,
+        format!("{call}: saved from {}, and this plugin is {id}", saved.id),
+    ))
+}
 
 /// The error of a call that loads another plugin, where there is nothing to load it from.
 pub(crate) fn no_origin_error(call: &str) -> Error {

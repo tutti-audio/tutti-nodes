@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -11,7 +12,7 @@ use tutti_param::{ParamId, Stamp};
 use tutti_plugin::in_process::{self, Controller, Editor, Plugin, then_on_this_thread};
 use tutti_plugin::{
     Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName, PluginSource,
-    PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
@@ -26,10 +27,12 @@ use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, no_origin_error, shared_plugin, write_route,
+    HostedConfig, HostedPlugin, Origin, check_saved_id, no_origin_error, shared_plugin,
+    skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
+use crate::saved::SavedPlugin;
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// The processor of a plugin in your process.
@@ -257,7 +260,13 @@ fn build_hosted<F: Float>(
     origin: Origin,
     mut config: HostedConfig,
 ) -> Result<HostedPlugin<F, InProcess>, Failed<Plugin>> {
-    let state = config.state.take();
+    let saved = config.saved.take();
+    if let Some(saved) = &saved
+        && let Err(error) = check_saved_id(saved, &plugin.plugin_id(), "load")
+    {
+        return Err(Failed::new(plugin, error));
+    }
+    let state = saved.as_ref().and_then(|saved| saved.state.clone());
     if let Some(state) = &state
         && let Err(error) = plugin.restore(state, StatePurpose::Project)
     {
@@ -271,6 +280,16 @@ fn build_hosted<F: Float>(
     let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice());
     let mut activated = activated.map_err(|(plugin, error)| Failed::new(plugin, error))?;
     set_pending_values(&mut activated.controller, state.as_ref());
+    if let Some(saved) = &saved {
+        for (id, value) in saved.values_over_state() {
+            // One the plugin no longer has is left out.
+            let _ = activated.controller.set(id, value);
+        }
+        if saved.is_bypassed {
+            // It is loaded either way.
+            let _ = activated.controller.set_bypass(true);
+        }
+    }
     let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
     let cells = Arc::new(cells);
     let description = describe(&activated);
@@ -486,10 +505,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// it to an [ARA](crate#ara) document. What you did to it stays with it, also when it is
     /// activated again because the plugin asked or its ports changed.
     ///
-    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) and
-    /// [`try_clone_offline`](Self::try_clone_offline) answer with an error: load another, set it
-    /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
-    /// plugin's own state, which does not hold an ARA document.
+    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) answers
+    /// with an error: load another, set it up, and call this again. [`save`](Self::save) and
+    /// [`restore`](Self::restore) are about the plugin's own state, which does not hold an ARA
+    /// document.
     ///
     /// # Errors
     ///
@@ -573,32 +592,92 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         local.events.pop_front()
     }
 
-    /// Returns the plugin's state, to save with your project. What you wrote to its cells before
-    /// is in it.
-    pub fn save(&self) -> Reply<State> {
+    /// Returns everything to keep of the plugin in a project. What you wrote to its cells before
+    /// is in it. The reply is answered when it returns.
+    pub fn save(&self) -> Reply<SavedPlugin> {
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
-        let state = match local.controller.as_mut() {
-            Some(controller) => controller.save(StatePurpose::Project),
-            None => Err(gone_error("save")),
+        let origin = self.hosting_data.origin.as_ref();
+        let path = origin.and_then(|(source, _)| source.path().map(Path::to_owned));
+        let saved = SavedPlugin {
+            path,
+            ..self.shared.saved()
         };
-        Reply::ready(state)
+        Reply::ready(match local.controller.as_mut() {
+            Some(controller) => controller
+                .save(StatePurpose::Project)
+                .map(|state| SavedPlugin {
+                    state: Some(state),
+                    // A plugin that cannot say is not bypassed.
+                    is_bypassed: controller.is_bypassed().unwrap_or(false),
+                    ..saved
+                }),
+            None => Err(gone_error("save")),
+        })
     }
 
-    /// Gives the plugin a saved state, and reads its values into the cells. What you wrote before
-    /// is replaced. The reply is answered when it returns, and names no cell then.
-    pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
+    /// Gives the plugin what was saved from it: its ports, its state and its bypass. What you
+    /// wrote to the cells before is replaced. The reply is answered when it returns, and names no
+    /// cell then.
+    ///
+    /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
+    /// was loaded with.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] for what was saved from another plugin, and those of changing
+    /// the ports and of restoring a state.
+    pub fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites> {
+        if let Err(error) = check_saved_id(saved, &self.shared.plugin_id, "restore") {
+            return Reply::ready(Err(error));
+        }
+        Reply::ready(self.restore_saved(saved))
+    }
+
+    fn restore_saved(&self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
+        let before = self.shared.description.lock().clone();
+        let settings = &saved.settings;
+        let config = settings.port_config;
+        let config = config.filter(|&id| before.port_configs.current != Some(id));
+        let layout = settings.layout.clone();
+        let layout = layout.filter(|layout| before.activation.layout() != layout);
+        if config.is_some() || layout.is_some() {
+            self.change_ports(PortChange::Saved {
+                config: settings.port_config,
+                layout: settings.layout.clone(),
+            })
+            .wait()?;
+        }
+        let newer_writes = match &saved.state {
+            Some(state) => self.restore_state(state)?,
+            None => NewerWrites::default(),
+        };
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
+        let controller = local.controller.as_mut();
+        let bypassed = controller
+            .ok_or_else(|| gone_error("restore"))?
+            .set_bypass(saved.is_bypassed);
+        skip_unsupported(bypassed)?;
+        for (id, value) in saved.values_over_state() {
+            if let Some(index) = self.shared.cells.find_index(id) {
+                self.shared.cells.cell(index).store(value);
+            }
+        }
+        Ok(newer_writes)
+    }
+
+    fn restore_state(&self, state: &State) -> Result<NewerWrites, Error> {
         let shared = &self.shared;
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         let Some(controller) = local.controller.as_mut() else {
-            return Reply::ready(Err(gone_error("restore")));
+            return Err(gone_error("restore"));
         };
         // No block gives a written value while the plugin takes the state.
         shared.is_restoring.store(true, Ordering::Release);
         shared.cells.write_reader.lock().writes.forget_writes();
         if let Err(error) = controller.restore(state, StatePurpose::Project) {
             shared.is_restoring.store(false, Ordering::Release);
-            return Reply::ready(Err(error));
+            return Err(error);
         }
         let values = read_all_values(shared, controller);
         let since = shared.cells.write_reader.lock().writes.stamp();
@@ -607,10 +686,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
-        Reply::ready(Ok(match event {
+        Ok(match event {
             PluginEvent::ValuesRead { newer_writes } => newer_writes,
             _ => NewerWrites::default(),
-        }))
+        })
     }
 
     /// Loads the plugin again, with the state it has. Use it after
@@ -627,14 +706,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             return Reply::ready(Err(no_origin_error("reload")));
         };
         let loading = Plugin::load(source.clone(), host, main);
-        let state = self.save();
+        let saving = self.save();
         let (shared, local) = (
             Arc::clone(&self.shared),
             Rc::clone(&self.hosting_data.local_plugin),
         );
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
-            let state = state.wait()?;
+            let saved = saving.wait()?;
+            let state = saved.state.ok_or_else(|| gone_error("reload"))?;
             let mut plugin = loaded?;
             plugin.restore(&state, StatePurpose::Project)?;
             let choice = shared.port_choice.lock().clone();
@@ -642,6 +722,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             let (mut activated, _) =
                 activate_or_fall_back::<F>(plugin, &config, &choice, &default)?;
             set_pending_values(&mut activated.controller, Some(&state));
+            if saved.is_bypassed {
+                skip_unsupported(activated.controller.set_bypass(true))?;
+            }
             let mut local = local.borrow_mut();
             if shared.is_closed.load(Ordering::Acquire) {
                 return Err(gone_error("reload"));
@@ -660,46 +743,6 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
             local.install(&shared, &config, activated);
             Ok(())
-        })
-    }
-
-    /// Loads a second instance of the plugin, with the state and the values of this one, to render
-    /// offline: an export needs one while this one plays.
-    ///
-    /// A block that finds the plugin being restarted is silent, offline too. Read
-    /// [`losses().blocks`](crate::PluginLosses::blocks) of the clone after the render to learn
-    /// whether there was one.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin_in_process),
-    /// and those of saving, loading and activating a plugin.
-    pub fn try_clone_offline(&self, main: MainThreadMarker) -> Reply<Self> {
-        let Some((source, host)) = self.hosting_data.origin.clone() else {
-            return Reply::ready(Err(no_origin_error("try_clone_offline")));
-        };
-        let state = match self.save().wait() {
-            Ok(state) => state,
-            Err(error) => return Reply::ready(Err(error)),
-        };
-        let original = self.controls();
-        let mut config = self.config.clone().with_state(state);
-        config.mode = ProcessMode::Offline;
-        {
-            let description = self.shared.description.lock();
-            config.port_config = description.port_configs.current;
-            config.layout = Some(description.activation.layout().clone());
-        }
-        let cloning = Self::load_in_process(source, &host, config, main);
-        then_on_this_thread(cloning, move |clone| {
-            let clone = clone?;
-            let controls = clone.controls();
-            for (id, _, value) in original.iter() {
-                if let Some(cell) = controls.find_by_id(id) {
-                    cell.store(value.load());
-                }
-            }
-            Ok(clone)
         })
     }
 

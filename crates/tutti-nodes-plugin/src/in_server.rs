@@ -2,9 +2,10 @@
 
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
+use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,7 +20,7 @@ use tutti_plugin::server::{
 };
 use tutti_plugin::{
     Deactivated, EditorSize, Error, ErrorKind, Failed, Host, Layout, NoteName, Output,
-    PluginSource, PresetLocation, ProcessMode, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    PluginSource, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
@@ -35,10 +36,12 @@ use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, no_origin_error, shared_plugin, write_route,
+    HostedConfig, HostedPlugin, Origin, check_saved_id, no_origin_error, shared_plugin,
+    skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
+use crate::saved::SavedPlugin;
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
 
 /// Sends the answer of a queued call, once the lock of the controller is let go.
@@ -185,18 +188,33 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What the work is asked to do.
 enum WorkRequest {
-    Save(hosting::ReplySender<State, Error>),
-    Restore(Box<State>, hosting::ReplySender<NewerWrites, Error>),
+    Save(hosting::ReplySender<SavedPlugin, Error>),
+    Restore(Box<SavedPlugin>, hosting::ReplySender<NewerWrites, Error>),
     Reload(Reply<(Plugin, Reports)>, hosting::ReplySender<(), Error>),
     ChangePorts(PortChange, hosting::ReplySender<(), Error>),
 }
 
 /// What the `HostedPlugin` and its work share.
+/// What is left of a plugin once its server has ended.
+#[derive(Clone, Debug, Default)]
+struct LastKnown {
+    /// The state it was loaded with, last saved or last restored.
+    state: Option<State>,
+    is_bypassed: bool,
+}
+
 struct SharedWithWork {
     controller: Mutex<ControllerSlot>,
     activation_answers: Mutex<ActivationAnswers>,
     /// `None` once no work will take one: what is asked then is answered with an error at once.
     requests: Mutex<Option<VecDeque<WorkRequest>>>,
+    /// The restores and changes of ports that are queued or running: a save follows them.
+    unfinished_changes: AtomicUsize,
+    last_known: Mutex<LastKnown>,
+    /// The file it was loaded from.
+    origin_path: Option<PathBuf>,
+    /// The marks asked of the plugin that it has not reached, each with the writes it is for.
+    pending_value_marks: Mutex<VecDeque<(ValueMark, Stamp)>>,
     events: Arc<EventQueue>,
     is_closed: AtomicBool,
 }
@@ -326,15 +344,10 @@ type ReturnedPlugin = Option<(Plugin, Reports)>;
 fn build_when_loaded<F: Float>(
     loading: Reply<(Plugin, Reports)>,
     origin: Origin,
-    mut config: HostedConfig,
-    saving: Option<Reply<State>>,
+    config: HostedConfig,
     queue: WorkQueue,
 ) -> Reply<(HostedPlugin<F, InServer>, PluginEvents)> {
     let mut loading = Box::pin(async move {
-        // The state of the plugin this one is a copy of, where it is one.
-        if let Some(saving) = saving {
-            config.state = Some(saving.await?);
-        }
         let (plugin, reports) = loading.await?;
         let built = build_hosted(plugin, reports, origin, config, queue).await;
         built.map_err(Error::from)
@@ -350,7 +363,13 @@ async fn build_hosted<F: Float>(
     mut config: HostedConfig,
     queue: WorkQueue,
 ) -> Result<(HostedPlugin<F, InServer>, PluginEvents), Failed<ReturnedPlugin>> {
-    let state = config.state.take();
+    let saved = config.saved.take();
+    if let Some(saved) = &saved
+        && let Err(error) = check_saved_id(saved, &plugin.plugin_id(), "load")
+    {
+        return Err(Failed::new(Some((plugin, reports)), error));
+    }
+    let state = saved.as_ref().and_then(|saved| saved.state.clone());
     if let Some(state) = &state
         && let Err(error) = plugin.restore(state, StatePurpose::Project).await
     {
@@ -376,6 +395,16 @@ async fn build_hosted<F: Float>(
     // From here on, only a server that has ended makes this fail.
     let lost = |error| Failed::new(None, error);
     set_pending_values(&mut controller, state.as_ref());
+    let is_bypassed = saved.as_ref().is_some_and(|saved| saved.is_bypassed);
+    if let Some(saved) = &saved {
+        for (id, value) in saved.values_over_state() {
+            // One the plugin no longer has is left out.
+            let _ = controller.set(id, value);
+        }
+        if saved.is_bypassed {
+            skip_unsupported(controller.set_bypass(true).await).map_err(lost)?;
+        }
+    }
     let asked = controller.read_values().map_err(lost)?;
     let mut earlier = VecDeque::new();
     let values = loop {
@@ -410,6 +439,12 @@ async fn build_hosted<F: Float>(
         controller: Mutex::new(ControllerSlot::Here(controller)),
         activation_answers: Mutex::new(answers),
         requests: Mutex::new(Some(VecDeque::new())),
+        unfinished_changes: AtomicUsize::new(0),
+        last_known: Mutex::new(LastKnown { state, is_bypassed }),
+        origin_path: origin
+            .as_ref()
+            .and_then(|(source, _)| source.path().map(Path::to_owned)),
+        pending_value_marks: Mutex::new(VecDeque::new()),
         events,
         is_closed: AtomicBool::new(false),
     });
@@ -421,13 +456,11 @@ async fn build_hosted<F: Float>(
         is_listening: false,
         unhandled_reports: earlier,
         follower: ValueFollower::default(),
-        pending_value_marks: VecDeque::new(),
         value_marked_stamp: marked,
         values_request: None,
         must_read_values: false,
         flush_output,
         config: config.clone(),
-        last_state: state,
     }));
     let _ = shared.work_notifier.set(work.notifier().clone());
     // A write wakes the work, which gives it to the plugin if no block does.
@@ -525,7 +558,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
         let source = source.into();
         let loading = server.load(source.clone(), host);
         let origin = Some((source, host.clone()));
-        build_when_loaded(loading, origin, config, None, queue.clone())
+        build_when_loaded(loading, origin, config, queue.clone())
     }
 
     /// Takes a plugin you loaded in a server yourself, with the `reports` that came with it,
@@ -536,10 +569,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// it to an [ARA](crate#ara) document. What you did to it stays with it, also when it is
     /// activated again because the plugin asked or its ports changed.
     ///
-    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) and
-    /// [`try_clone_offline`](Self::try_clone_offline) answer with an error: load another, set it
-    /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
-    /// plugin's own state, which does not hold an ARA document.
+    /// The crate does not know how you loaded the plugin, so [`reload`](Self::reload) answers
+    /// with an error: load another, set it up, and call this again. [`save`](Self::save) and
+    /// [`restore`](Self::restore) are about the plugin's own state, which does not hold an ARA
+    /// document.
     ///
     /// The plugin closes when its last handle and its last node are gone, and in its server a
     /// moment after that, not at once.
@@ -613,6 +646,18 @@ impl<F: Float> HostedPlugin<F, InServer> {
         }
     }
 
+    /// As [`queue_request`](Self::queue_request), for what changes the plugin's state or ports.
+    fn queue_change<T>(
+        &self,
+        request: impl FnOnce(hosting::ReplySender<T, Error>) -> WorkRequest,
+    ) -> Reply<T> {
+        let shared_with_work = &self.hosting_data.shared_with_work;
+        shared_with_work
+            .unfinished_changes
+            .fetch_add(1, Ordering::AcqRel);
+        self.queue_request(request)
+    }
+
     fn queue_request<T>(
         &self,
         request: impl FnOnce(hosting::ReplySender<T, Error>) -> WorkRequest,
@@ -627,21 +672,56 @@ impl<F: Float> HostedPlugin<F, InServer> {
         reply
     }
 
-    /// Asks for the plugin's state, to save with your project. What you wrote to its cells before
+    /// Returns everything to keep of the plugin in a project. What you wrote to its cells before
     /// is in it.
     ///
-    /// The reply is answered by the plugin's background work.
-    pub fn save(&self) -> Reply<State> {
+    /// The plugin is asked itself, so the reply is answered with nothing rendered and no work
+    /// queue served. It follows a [`restore`](Self::restore) or a change of ports that was asked
+    /// before and is not done, which the work queue makes.
+    ///
+    /// A plugin whose server has ended is saved too, with what was last known of it: see
+    /// [`SavedPlugin`].
+    pub fn save(&self) -> Reply<SavedPlugin> {
+        let shared_with_work = &self.hosting_data.shared_with_work;
+        let follows_change = shared_with_work.requests.lock().is_some()
+            && shared_with_work.unfinished_changes.load(Ordering::Acquire) > 0;
+        if !follows_change {
+            let path = shared_with_work.origin_path.clone();
+            match &mut *shared_with_work.controller.lock() {
+                ControllerSlot::Here(controller) => {
+                    return ask_to_save(&self.shared, shared_with_work, controller, path);
+                }
+                ControllerSlot::Gone => {
+                    let saved = save_of_ended(&self.shared, shared_with_work, path);
+                    return Reply::ready(Ok(saved));
+                }
+                // The work restarts it, and saves it after.
+                ControllerSlot::Restarting(_) => {}
+            }
+        }
         self.queue_request(WorkRequest::Save)
     }
 
-    /// Gives the plugin a saved state, and reads its values into the cells. What you wrote before
-    /// is replaced. What you write while it runs wins: the reply names those cells.
+    /// Gives the plugin what was saved from it: its ports, its state and its bypass. What you
+    /// wrote to the cells before is replaced. What you write while it runs wins: the reply names
+    /// those cells.
+    ///
+    /// The groups and the bend range of the [settings](SavedPlugin::settings) stay as the plugin
+    /// was loaded with. If the ports are then others, its nodes are silent and
+    /// [`PluginEvent::NeedsNewNode`] says so.
     ///
     /// The reply is answered by the plugin's background work.
-    pub fn restore(&self, state: &State) -> Reply<NewerWrites> {
-        let state = Box::new(state.clone());
-        self.queue_request(|reply_sender| WorkRequest::Restore(state, reply_sender))
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidInput`] for what was saved from another plugin, and those of changing
+    /// the ports and of restoring a state.
+    pub fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites> {
+        if let Err(error) = check_saved_id(saved, &self.shared.plugin_id, "restore") {
+            return Reply::ready(Err(error));
+        }
+        let saved = Box::new(saved.clone());
+        self.queue_change(|reply_sender| WorkRequest::Restore(saved, reply_sender))
     }
 
     /// Loads the plugin again in `server`, with the state it has. Use it after
@@ -662,7 +742,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
             return Reply::ready(Err(no_origin_error("reload")));
         };
         let loading = server.load(source.clone(), host);
-        self.queue_request(|reply_sender| WorkRequest::Reload(loading, reply_sender))
+        self.queue_change(|reply_sender| WorkRequest::Reload(loading, reply_sender))
     }
 
     /// Selects one of the plugin's [port configurations](Self::port_configs). The plugin is
@@ -674,7 +754,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// The reply is answered by the plugin's background work. On an error the plugin is active
     /// as before.
     pub fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
-        self.queue_request(|reply_sender| {
+        self.queue_change(|reply_sender| {
             WorkRequest::ChangePorts(PortChange::Select(id), reply_sender)
         })
     }
@@ -689,7 +769,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// The reply is answered by the plugin's background work. On an error the plugin is active
     /// as before.
     pub fn set_layout(&self, layout: Layout) -> Reply<()> {
-        self.queue_request(|reply_sender| {
+        self.queue_change(|reply_sender| {
             WorkRequest::ChangePorts(PortChange::Layout(layout), reply_sender)
         })
     }
@@ -766,52 +846,6 @@ impl<F: Float> HostedPlugin<F, InServer> {
         })
     }
 
-    /// Loads a second instance of the plugin, in `server`, with the state and the values of this
-    /// one, to render offline: an export needs one while this one plays.
-    ///
-    /// Give it a server of its own: a crash of it would end the plugin that plays too.
-    ///
-    /// A block that finds the plugin being restarted is silent, offline too. Read
-    /// [`losses().blocks`](crate::PluginLosses::blocks) of the clone after the render to learn
-    /// whether there was one.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of
-    /// saving, loading and activating a plugin.
-    pub fn try_clone_offline(
-        &self,
-        server: &Server,
-        queue: &WorkQueue,
-    ) -> Reply<(Self, PluginEvents)> {
-        let mut config = self.config.clone();
-        config.mode = ProcessMode::Offline;
-        {
-            let description = self.shared.description.lock();
-            config.port_config = description.port_configs.current;
-            config.layout = Some(description.activation.layout().clone());
-        }
-        let Some((source, host)) = &self.hosting_data.origin else {
-            return Reply::ready(Err(no_origin_error("try_clone_offline")));
-        };
-        let loading = server.load(source.clone(), host);
-        let origin = self.hosting_data.origin.clone();
-        let saving = Some(self.save());
-        let loading = build_when_loaded::<F>(loading, origin, config, saving, queue.clone());
-        let original = self.controls();
-        let mut cloning = Box::pin(async move {
-            let (clone, events) = loading.await?;
-            let controls = clone.controls();
-            for (id, _, value) in original.iter() {
-                if let Some(cell) = controls.find_by_id(id) {
-                    cell.store(value.load());
-                }
-            }
-            Ok((clone, events))
-        });
-        hosting::from_poll(move |cx| cloning.as_mut().poll(cx))
-    }
-
     /// Returns the plugin's editor, its window, or `None` if it has none.
     #[must_use]
     pub fn editor(&self) -> Option<PluginEditor<'_, F>> {
@@ -858,6 +892,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
     pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
+        self.hosting_data
+            .shared_with_work
+            .last_known
+            .lock()
+            .is_bypassed = bypass;
         self.ask_controller("set_bypass", move |c| c.set_bypass(bypass))
     }
 
@@ -984,8 +1023,6 @@ struct PluginWork<F: Float> {
     is_listening: bool,
     unhandled_reports: VecDeque<Report>,
     follower: ValueFollower,
-    /// Marks asked for, each with the stamp of the values that had gone to the plugin before.
-    pending_value_marks: VecDeque<(ValueMark, Stamp)>,
     /// The stamp of the last values a mark was asked for.
     value_marked_stamp: Stamp,
     /// The values asked for, and the stamp of what the plugin had then.
@@ -994,9 +1031,102 @@ struct PluginWork<F: Float> {
     /// Where a flush puts what the plugin writes, which nobody hears.
     flush_output: Output,
     config: HostedConfig,
-    /// The state the plugin had when it was last loaded, saved or restored: what a reload gives
-    /// one whose server has ended.
-    last_state: Option<State>,
+}
+
+/// Gives the plugin the written values its blocks do not take: those of parameters that take no
+/// automation, and with `is_all` every one, for while no block runs and before a save.
+fn give_written_values<P>(
+    shared: &SharedPlugin<P>,
+    controller: &mut Controller,
+    pending_value_marks: &Mutex<VecDeque<(ValueMark, Stamp)>>,
+    is_all: bool,
+) {
+    let cells = &shared.cells;
+    if !cells.has_writes() || shared.is_restoring.load(Ordering::Acquire) {
+        return;
+    }
+    let mut mark = None;
+    let mut reader = cells.write_reader.lock();
+    reader.writes.drain(|index, value| {
+        let parameter = &cells.parameters[index];
+        match parameter.write_route {
+            WriteRoute::IntoBlock if !is_all => return false,
+            WriteRoute::NotTaken => return true,
+            WriteRoute::IntoBlock | WriteRoute::ByController => {}
+        }
+        // It fails only if the server has ended, or the plugin takes none after all.
+        if let Ok(given) = controller.set(parameter.id, Normalized::clamped(value)) {
+            mark = Some(given);
+        }
+        true
+    });
+    if let Some(mark) = mark {
+        let stamp = reader.writes.stamp();
+        pending_value_marks.lock().push_back((mark, stamp));
+    }
+}
+
+/// The saved value of a plugin whose server has ended.
+fn save_of_ended<F: Float>(
+    shared: &SharedPlugin<Processor<F>>,
+    shared_with_work: &SharedWithWork,
+    path: Option<PathBuf>,
+) -> SavedPlugin {
+    let last_known = shared_with_work.last_known.lock().clone();
+    SavedPlugin {
+        path,
+        state: last_known.state,
+        is_bypassed: last_known.is_bypassed,
+        is_current: false,
+        ..shared.saved()
+    }
+}
+
+/// Asks the plugin for its state, with what was written before it in it.
+fn ask_to_save<F: Float>(
+    shared: &Arc<SharedPlugin<Processor<F>>>,
+    shared_with_work: &Arc<SharedWithWork>,
+    controller: &mut Controller,
+    path: Option<PathBuf>,
+) -> Reply<SavedPlugin> {
+    // The state has what was set and has not reached the plugin.
+    give_written_values(
+        shared,
+        controller,
+        &shared_with_work.pending_value_marks,
+        true,
+    );
+    let saved = SavedPlugin {
+        path: path.clone(),
+        ..shared.saved()
+    };
+    let state = controller.save(StatePurpose::Project);
+    let is_bypassed = controller.is_bypassed();
+    let (shared, shared_with_work) = (Arc::clone(shared), Arc::clone(shared_with_work));
+    let mut saving = Box::pin(async move {
+        let state = match state.await {
+            Ok(state) => state,
+            Err(error) if error.kind() == ErrorKind::Gone => {
+                return Ok(save_of_ended(&shared, &shared_with_work, path));
+            }
+            Err(error) => return Err(error),
+        };
+        let was_bypassed = shared_with_work.last_known.lock().is_bypassed;
+        let is_bypassed = is_bypassed.await.unwrap_or_else(|error| {
+            // One that cannot be bypassed is not, and else what the app last said holds.
+            error.kind() != ErrorKind::Unsupported && was_bypassed
+        });
+        *shared_with_work.last_known.lock() = LastKnown {
+            state: Some(state.clone()),
+            is_bypassed,
+        };
+        Ok(SavedPlugin {
+            state: Some(state),
+            is_bypassed,
+            ..saved
+        })
+    });
+    hosting::from_poll(move |cx| saving.as_mut().poll(cx))
 }
 
 /// Waits for `future` on this thread.
@@ -1036,7 +1166,7 @@ impl<F: Float> PluginWork<F> {
             ControllerSlot::Gone
         );
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
-        !self.pending_value_marks.is_empty()
+        !self.shared_with_work.pending_value_marks.lock().is_empty()
             || (!is_gone && (self.shared.cells.has_writes() || (is_woken && self.is_unplayed())))
     }
 
@@ -1067,10 +1197,11 @@ impl<F: Float> PluginWork<F> {
                 }
             }
             Report::ValuesTaken(reached) => {
-                while let Some(&(mark, stamp)) = self.pending_value_marks.front()
+                let mut marks = self.shared_with_work.pending_value_marks.lock();
+                while let Some(&(mark, stamp)) = marks.front()
                     && mark <= reached
                 {
-                    self.pending_value_marks.pop_front();
+                    marks.pop_front();
                     self.shared.cells.write_reader.lock().processed_stamp = stamp;
                 }
             }
@@ -1080,7 +1211,7 @@ impl<F: Float> PluginWork<F> {
                 *self.shared_with_work.controller.lock() = ControllerSlot::Gone;
                 let processor = self.take_processor(Absence::Ended);
                 drop(processor);
-                self.pending_value_marks.clear();
+                self.shared_with_work.pending_value_marks.lock().clear();
                 self.values_request = None;
                 self.push_event(PluginEvent::Ended(exit));
             }
@@ -1213,7 +1344,7 @@ impl<F: Float> PluginWork<F> {
         }
         // The marks asked of the plugin as it was are never reached. What was sent to it is in
         // the plugin as it is now, or pending, which a read has too.
-        self.pending_value_marks.clear();
+        self.shared_with_work.pending_value_marks.lock().clear();
         self.values_request = None;
         {
             let mut reader = self.shared.cells.write_reader.lock();
@@ -1229,33 +1360,10 @@ impl<F: Float> PluginWork<F> {
     /// Gives the plugin the written values its blocks do not take: those of parameters that take
     /// no automation, and with `is_all` every one, for while no block runs.
     fn set_written_values(&mut self, is_all: bool) {
-        let shared_with_work = Arc::clone(&self.shared_with_work);
-        let mut slot = shared_with_work.controller.lock();
-        let Some(controller) = slot.controller_here() else {
-            return;
-        };
-        let cells = &self.shared.cells;
-        if !cells.has_writes() || self.shared.is_restoring.load(Ordering::Acquire) {
-            return;
-        }
-        let mut mark = None;
-        let mut reader = cells.write_reader.lock();
-        reader.writes.drain(|index, value| {
-            let parameter = &cells.parameters[index];
-            match parameter.write_route {
-                WriteRoute::IntoBlock if !is_all => return false,
-                WriteRoute::NotTaken => return true,
-                WriteRoute::IntoBlock | WriteRoute::ByController => {}
-            }
-            // It fails only if the server has ended, or the plugin takes none after all.
-            if let Ok(given) = controller.set(parameter.id, Normalized::clamped(value)) {
-                mark = Some(given);
-            }
-            true
-        });
-        if let Some(mark) = mark {
-            let stamp = reader.writes.stamp();
-            self.pending_value_marks.push_back((mark, stamp));
+        let mut slot = self.shared_with_work.controller.lock();
+        if let Some(controller) = slot.controller_here() {
+            let marks = &self.shared_with_work.pending_value_marks;
+            give_written_values(&self.shared, controller, marks, is_all);
         }
     }
 
@@ -1299,14 +1407,18 @@ impl<F: Float> PluginWork<F> {
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
             && let Ok(mark) = controller.value_mark()
         {
-            self.pending_value_marks.push_back((mark, sent));
+            let mut marks = self.shared_with_work.pending_value_marks.lock();
+            marks.push_back((mark, sent));
         }
     }
 
     fn request_values(&mut self) {
         let must_read = self.must_read_values || !self.follower.values_to_read.is_empty();
         // Once the plugin has all that was sent, so that no older value of it is read.
-        if !must_read || self.values_request.is_some() || !self.pending_value_marks.is_empty() {
+        if !must_read
+            || self.values_request.is_some()
+            || !self.shared_with_work.pending_value_marks.lock().is_empty()
+        {
             return;
         }
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
@@ -1319,21 +1431,67 @@ impl<F: Float> PluginWork<F> {
         }
     }
 
-    fn save(&mut self) -> Result<State, Error> {
-        // What was written before is to be in the state: the state has what was set and has not
-        // reached the plugin.
-        self.set_written_values(true);
-        let saving = {
-            let mut slot = self.shared_with_work.controller.lock();
-            let controller = slot.controller_here().ok_or_else(|| gone_error("save"))?;
-            controller.save(StatePurpose::Project)
-        };
-        let state = saving.wait()?;
-        self.last_state = Some(state.clone());
-        Ok(state)
+    fn path(&self) -> Option<PathBuf> {
+        let path = self.shared_with_work.origin_path.as_deref();
+        path.map(Path::to_owned)
     }
 
-    fn restore(&mut self, state: &State) -> Result<NewerWrites, Error> {
+    fn save(&mut self) -> Result<SavedPlugin, Error> {
+        let saving = {
+            let mut slot = self.shared_with_work.controller.lock();
+            match &mut *slot {
+                ControllerSlot::Here(controller) => ask_to_save(
+                    &self.shared,
+                    &self.shared_with_work,
+                    controller,
+                    self.path(),
+                ),
+                ControllerSlot::Restarting(_) => return Err(gone_error("save")),
+                ControllerSlot::Gone => Reply::ready(Ok(save_of_ended(
+                    &self.shared,
+                    &self.shared_with_work,
+                    self.path(),
+                ))),
+            }
+        };
+        saving.wait()
+    }
+
+    fn restore(&mut self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
+        let before = self.shared.description.lock().clone();
+        let settings = &saved.settings;
+        let config = settings.port_config;
+        let config = config.filter(|&id| before.port_configs.current != Some(id));
+        let layout = settings.layout.clone();
+        let layout = layout.filter(|layout| before.activation.layout() != layout);
+        if config.is_some() || layout.is_some() {
+            self.restart(PortChange::Saved {
+                config: settings.port_config,
+                layout: settings.layout.clone(),
+            })?;
+        }
+        let newer_writes = match &saved.state {
+            Some(state) => self.restore_state(state)?,
+            None => NewerWrites::default(),
+        };
+        let bypassing = {
+            let mut slot = self.shared_with_work.controller.lock();
+            let controller = slot
+                .controller_here()
+                .ok_or_else(|| gone_error("restore"))?;
+            controller.set_bypass(saved.is_bypassed)
+        };
+        skip_unsupported(bypassing.wait())?;
+        self.shared_with_work.last_known.lock().is_bypassed = saved.is_bypassed;
+        for (id, value) in saved.values_over_state() {
+            if let Some(index) = self.shared.cells.find_index(id) {
+                self.shared.cells.cell(index).store(value);
+            }
+        }
+        Ok(newer_writes)
+    }
+
+    fn restore_state(&mut self, state: &State) -> Result<NewerWrites, Error> {
         let shared = Arc::clone(&self.shared);
         let shared_with_work = Arc::clone(&self.shared_with_work);
         let restoring = {
@@ -1353,7 +1511,7 @@ impl<F: Float> PluginWork<F> {
             controller.read_values()
         });
         if restored.is_ok() {
-            self.last_state = Some(state.clone());
+            self.shared_with_work.last_known.lock().state = Some(state.clone());
         }
         let kept = restored.and_then(|asked| {
             // Writes from here on are the app's, and newer than what is read.
@@ -1372,7 +1530,7 @@ impl<F: Float> PluginWork<F> {
             };
             let event = self.follower.follow_values(&shared, &values, since);
             shared.cells.write_reader.lock().processed_stamp = since;
-            self.pending_value_marks.clear();
+            self.shared_with_work.pending_value_marks.lock().clear();
             match event {
                 PluginEvent::ValuesRead { newer_writes } => Ok(newer_writes),
                 _ => Ok(NewerWrites::default()),
@@ -1386,11 +1544,8 @@ impl<F: Float> PluginWork<F> {
 
     fn reload(&mut self, loading: Reply<(Plugin, Reports)>) -> Result<(), Error> {
         // The state it has now, or had last if its server has ended.
-        let state = match self.save() {
-            Ok(state) => Some(state),
-            Err(error) if error.kind() == ErrorKind::Gone => self.last_state.clone(),
-            Err(error) => return Err(error),
-        };
+        let saved = self.save()?;
+        let state = saved.state;
         let (mut plugin, reports) = loading.wait()?;
         if let Some(state) = &state {
             plugin.restore(state, StatePurpose::Project).wait()?;
@@ -1400,6 +1555,9 @@ impl<F: Float> PluginWork<F> {
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
         set_pending_values(&mut activated.controller, state.as_ref());
+        if saved.is_bypassed {
+            skip_unsupported(activated.controller.set_bypass(true).wait())?;
+        }
         let old_processor = self.take_processor(Absence::Restarting);
         if let (ControllerSlot::Here(old), Some(processor)) =
             (self.take_controller(), old_processor)
@@ -1408,7 +1566,7 @@ impl<F: Float> PluginWork<F> {
         }
         self.reports = reports;
         self.is_listening = false;
-        self.pending_value_marks.clear();
+        self.shared_with_work.pending_value_marks.lock().clear();
         self.values_request = None;
         {
             let cells = &self.shared.cells;
@@ -1422,13 +1580,29 @@ impl<F: Float> PluginWork<F> {
         Ok(())
     }
 
+    /// Says that a change is made, before its reply, so that a save after it asks the plugin.
+    fn finish_change(&self) {
+        let unfinished = &self.shared_with_work.unfinished_changes;
+        unfinished.fetch_sub(1, Ordering::AcqRel);
+    }
+
     fn handle_request(&mut self, request: WorkRequest) {
         match request {
             WorkRequest::Save(reply_sender) => reply_sender.send(self.save()),
-            WorkRequest::Restore(state, reply_sender) => reply_sender.send(self.restore(&state)),
-            WorkRequest::Reload(loading, reply_sender) => reply_sender.send(self.reload(loading)),
+            WorkRequest::Restore(saved, reply_sender) => {
+                let restored = self.restore(&saved);
+                self.finish_change();
+                reply_sender.send(restored);
+            }
+            WorkRequest::Reload(loading, reply_sender) => {
+                let reloaded = self.reload(loading);
+                self.finish_change();
+                reply_sender.send(reloaded);
+            }
             WorkRequest::ChangePorts(change, reply_sender) => {
-                reply_sender.send(self.restart(change))
+                let changed = self.restart(change);
+                self.finish_change();
+                reply_sender.send(changed);
             }
         }
     }
@@ -1502,7 +1676,8 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
         self.set_written_values(false);
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
         // A value mark is reached by a block or a flush: with no node, by a flush alone.
-        let is_waiting = self.shared.cells.has_writes() || !self.pending_value_marks.is_empty();
+        let is_waiting = self.shared.cells.has_writes()
+            || !self.shared_with_work.pending_value_marks.lock().is_empty();
         if (is_waiting || is_woken)
             && !self.shared.is_restoring.load(Ordering::Acquire)
             && self.is_unplayed()

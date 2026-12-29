@@ -105,7 +105,10 @@
 //! - To read and write its parameters, use [`HostedPlugin::controls`].
 //! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
 //! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].
-//! - To export while it plays, use [`HostedPlugin::try_clone_offline`].
+//! - To export while it plays, [save](HostedPlugin::save) it and load that
+//!   [a second time](HostedConfig::with_saved), with
+//!   [`ProcessMode::Offline`](tutti_plugin::ProcessMode) in the config and, for a plugin in a
+//!   server, a server of its own.
 //! - To set a plugin up before it is activated, such as to use [ARA](#ara), load it yourself and
 //!   hand it to [`HostedPlugin::from_plugin`].
 //! - To choose its audio ports, such as to switch a sidechain on, use
@@ -181,10 +184,9 @@
 //! - Which regions it renders cannot be changed any more: the playback renderer needs the plugin
 //!   itself, which the [`HostedPlugin`] now has. What is in the regions you edit in the document as
 //!   before.
-//! - [`reload`](HostedPlugin::reload) and [`try_clone_offline`](HostedPlugin::try_clone_offline)
-//!   answer with an error, as another instance would not be bound. For an export, load a second
-//!   plugin, bind it, and hand it over with [`ProcessMode::Offline`](tutti_plugin::ProcessMode)
-//!   in its [`HostedConfig`].
+//! - [`reload`](HostedPlugin::reload) answers with an error, as another instance would not be
+//!   bound. For an export, load a second plugin, bind it, and hand it over with
+//!   [`ProcessMode::Offline`](tutti_plugin::ProcessMode) in its [`HostedConfig`].
 //! - [`save`](HostedPlugin::save) and [`restore`](HostedPlugin::restore) are about the plugin's
 //!   own state. The document you store with its `DocumentController`, beside your project.
 //! - Drop every handle and every node of the [`HostedPlugin`] before you take the document apart.
@@ -269,6 +271,7 @@ mod plugin;
 mod port_choice;
 mod processor;
 mod rest;
+mod saved;
 mod shared_plugin;
 mod song;
 
@@ -279,6 +282,7 @@ pub use losses::PluginLosses;
 pub use node::{NodeError, PluginNode, PluginNodeConfig};
 pub use params::PluginControls;
 pub use plugin::{HostedConfig, HostedPlugin};
+pub use saved::{PluginSettings, SavedParameter, SavedPlugin};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

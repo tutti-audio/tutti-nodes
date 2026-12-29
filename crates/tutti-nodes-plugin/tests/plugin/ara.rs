@@ -323,9 +323,7 @@ fn a_bound_plugin_plays_and_stays_bound(app: &App, hosting: Hosting) {
 
 fn a_plugin_handed_over_is_not_loaded_again(app: &App, hosting: Hosting) {
     let plugin = app.on_main(move |main| hand_over_a_bound_plugin(main, hosting));
-    let (reload, clone) = app.load_again(plugin);
-    assert_eq!(reload, Err(ErrorKind::Unsupported));
-    assert_eq!(clone, Err(ErrorKind::Unsupported));
+    assert_eq!(app.load_again(plugin), Err(ErrorKind::Unsupported));
     // The plugin is as before.
     play(app, plugin);
     assert_eq!(tell_the_view(app, plugin), Ok(()));

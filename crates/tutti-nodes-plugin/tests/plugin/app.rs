@@ -24,7 +24,7 @@ use tutti_nodes_plugin::tutti_plugin::{
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig,
+    PluginEvents, PluginLosses, PluginNodeConfig, SavedPlugin,
 };
 use tutti_param::Param;
 use tutti_rt_lock::RwLock;
@@ -79,7 +79,7 @@ pub(crate) struct Main {
     server_processes: HashMap<usize, String>,
     folder: tempfile::TempDir,
     plugins: HashMap<usize, Box<dyn Loaded>>,
-    states: HashMap<Format, State>,
+    states: HashMap<Format, SavedPlugin>,
     loaded: usize,
     /// What a case keeps on this thread beside a plugin, such as its ARA document. Dropped after the plugins.
     #[cfg(feature = "ara")]
@@ -181,8 +181,8 @@ pub(crate) struct Case {
     /// The events the plugin sends in a block.
     pub(crate) out_events: u32,
     pub(crate) in_events: u32,
-    /// The state to load the plugin with, in place of one with the script.
-    pub(crate) state: Option<State>,
+    /// What to load the plugin from, in place of a state with the script.
+    pub(crate) saved: Option<SavedPlugin>,
     /// The value of the test plugin's `Script` parameter in the state it is loaded with.
     pub(crate) script_value: f64,
 }
@@ -381,31 +381,44 @@ impl App {
         })
     }
 
-    /// The plugin's state.
-    pub(crate) fn save(&self, plugin: usize) -> State {
+    pub(crate) fn save(&self, plugin: usize) -> SavedPlugin {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).save();
-            reply.wait().expect("a state")
+            reply.wait().expect("it is saved")
         })
     }
 
-    pub(crate) fn restore(&self, plugin: usize, state: State) {
+    pub(crate) fn restore(&self, plugin: usize, saved: SavedPlugin) {
         self.on_main(move |main| {
-            let reply = main.plugin(plugin).restore(&state);
+            let reply = main.plugin(plugin).restore(&saved);
             reply.wait().expect("it is restored");
         });
     }
 
+    /// The state of the plugin of `saved`.
+    pub(crate) fn state(&self, plugin: usize) -> State {
+        self.save(plugin).state.expect("a state")
+    }
+
+    /// What loads the test plugin of `format` with nothing done to it.
+    pub(crate) fn fresh(&self, format: Format) -> SavedPlugin {
+        self.on_main(move |main| main.fresh(format))
+    }
+
+    pub(crate) fn restore_error(&self, plugin: usize, saved: SavedPlugin) -> ErrorKind {
+        self.on_main(move |main| {
+            let reply = main.plugin(plugin).restore(&saved);
+            reply.wait().expect_err("it is refused").kind()
+        })
+    }
+
     #[cfg(feature = "ara")]
-    /// Asks the plugin to be loaded again and to be cloned, and returns why not.
-    pub(crate) fn load_again(
-        &self,
-        plugin: usize,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
+    /// Asks the plugin to be loaded again, and returns why not.
+    pub(crate) fn load_again(&self, plugin: usize) -> Result<(), ErrorKind> {
         self.on_main(move |main| {
             let server = main.new_server();
             let loaded = main.plugins.get_mut(&plugin).expect("a loaded plugin");
-            loaded.load_again(&server, &main.work.queue, main.marker)
+            loaded.load_again(&server, main.marker)
         })
     }
 
@@ -429,21 +442,15 @@ impl App {
         self.on_main(move |main| main.plugin(plugin).set_layout(layout).wait())
     }
 
-    /// Loads a second instance to render offline, in a server of its own if it runs in one, and
-    /// returns its number.
-    pub(crate) fn clone_offline(&self, plugin: usize, hosting: Hosting) -> usize {
-        self.on_main(move |main| {
-            let id = main.loaded;
-            main.loaded += 1;
-            let server = hosting.in_server.then(|| main.new_server());
-            let original = main.plugins.get(&plugin).expect("a loaded plugin");
-            let clone = original.clone_offline(server.as_ref(), &main.work.queue, main.marker);
-            main.plugins.insert(id, clone);
-            if let Some(server) = server {
-                main.servers.insert(id, server);
-            }
-            id
-        })
+    /// Saves the plugin and loads it a second time to render offline, in a server of its own if
+    /// it runs in one, and returns its number.
+    pub(crate) fn clone_offline(&self, plugin: usize, case: &Case) -> usize {
+        let saved = self.save(plugin);
+        let mut case = case.clone();
+        case.saved = Some(saved);
+        case.mode = ProcessMode::Offline;
+        case.own_server = case.hosting.in_server;
+        self.load::<f32>(&case)
     }
 
     /// Loads the plugin again, in a server of its own if it runs in one.
@@ -472,14 +479,12 @@ impl App {
     /// Restores the plugin's state with the script `word`, and with `ask` as the value of its
     /// `Script` parameter, which makes it tell its host something.
     pub(crate) fn script(&self, plugin: usize, word: u32, ask: f64) {
-        let before = self.save(plugin);
-        let mut script = saved(&before);
+        let mut before = self.save(plugin);
+        let state = before.state.expect("a state");
+        let mut script = transcript_of(&state);
         script.values[4] = ask;
-        let state = with_script(&before, word, script.values);
-        self.on_main(move |main| {
-            let reply = main.plugin(plugin).restore(&state);
-            reply.wait().expect("its script");
-        });
+        before.state = Some(with_script(&state, word, script.values));
+        self.restore(plugin, before);
     }
 
     /// Loads a plugin whose queue belongs to a graph of its own, then drops that graph.
@@ -552,9 +557,9 @@ impl App {
 
     /// Saves the plugin and drops it, and returns what it recorded.
     pub(crate) fn finish(&self, plugin: usize) -> Saved {
-        let state = self.save(plugin);
+        let state = self.state(plugin);
         self.drop_plugin(plugin);
-        saved(&state)
+        transcript_of(&state)
     }
 
     #[cfg(target_os = "linux")]
@@ -674,15 +679,10 @@ trait Loaded {
     fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
     fn try_next_event(&mut self) -> Option<PluginEvent>;
     #[cfg(feature = "ara")]
-    /// What reloading it and cloning it answer, `server` being for a plugin in one.
-    fn load_again(
-        &mut self,
-        server: &Server,
-        queue: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>);
-    fn save(&self) -> Reply<State>;
-    fn restore(&self, state: &State) -> Reply<NewerWrites>;
+    /// What reloading it answers, `server` being for a plugin in one.
+    fn load_again(&mut self, server: &Server, main: MainThreadMarker) -> Result<(), ErrorKind>;
+    fn save(&self) -> Reply<SavedPlugin>;
+    fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites>;
     fn port_configs(&self) -> Vec<PortConfig>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
     fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String>;
@@ -690,13 +690,6 @@ trait Loaded {
     fn is_converted_to_f32(&self) -> bool;
     /// Loads it again: in `server` if it is in one.
     fn reload(&mut self, server: Option<&Server>, main: MainThreadMarker) -> Reply<()>;
-    /// A second instance, to render offline, loaded and ready.
-    fn clone_offline(
-        &self,
-        server: Option<&Server>,
-        queue: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> Box<dyn Loaded>;
 }
 
 type AnyBox = Box<dyn Any + Send>;
@@ -740,12 +733,12 @@ macro_rules! loaded {
             self.0.activation()
         }
 
-        fn save(&self) -> Reply<State> {
+        fn save(&self) -> Reply<SavedPlugin> {
             self.0.save()
         }
 
-        fn restore(&self, state: &State) -> Reply<NewerWrites> {
-            self.0.restore(state)
+        fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites> {
+            self.0.restore(saved)
         }
 
         fn port_configs(&self) -> Vec<PortConfig> {
@@ -777,30 +770,13 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
         self.0.reload(main)
     }
 
-    fn clone_offline(
-        &self,
-        _: Option<&Server>,
-        _: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> Box<dyn Loaded> {
-        let mut reply = self.0.try_clone_offline(main);
-        Box::new(Self(au::answer(&mut reply)))
-    }
-
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.0.try_next_event()
     }
 
     #[cfg(feature = "ara")]
-    fn load_again(
-        &mut self,
-        _: &Server,
-        _: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
-        let mut reload = self.0.reload(main);
-        let mut clone = self.0.try_clone_offline(main);
-        (kind_of(&mut reload), kind_of(&mut clone))
+    fn load_again(&mut self, _: &Server, main: MainThreadMarker) -> Result<(), ErrorKind> {
+        kind_of(&mut self.0.reload(main))
     }
 }
 
@@ -811,32 +787,13 @@ impl<F: Float> Loaded for InServerPlugin<F> {
         self.0.reload(server.expect("a server"))
     }
 
-    fn clone_offline(
-        &self,
-        server: Option<&Server>,
-        queue: &WorkQueue,
-        _: MainThreadMarker,
-    ) -> Box<dyn Loaded> {
-        let server = server.expect("a server");
-        let mut reply = self.0.try_clone_offline(server, queue);
-        let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
-        Box::new(Self(plugin, events))
-    }
-
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.1.try_next()
     }
 
     #[cfg(feature = "ara")]
-    fn load_again(
-        &mut self,
-        server: &Server,
-        queue: &WorkQueue,
-        _: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
-        let mut reload = self.0.reload(server);
-        let mut clone = self.0.try_clone_offline(server, queue);
-        (kind_of(&mut reload), kind_of(&mut clone))
+    fn load_again(&mut self, server: &Server, _: MainThreadMarker) -> Result<(), ErrorKind> {
+        kind_of(&mut self.0.reload(server))
     }
 }
 
@@ -851,7 +808,7 @@ fn kind_of<T>(reply: &mut Reply<T>) -> Result<(), ErrorKind> {
     }
 }
 
-fn saved(state: &State) -> Saved {
+fn transcript_of(state: &State) -> Saved {
     transcript::parse(&au::transcript(&state.component)).expect("the test plugin's state")
 }
 
@@ -941,28 +898,31 @@ impl Main {
         file.into()
     }
 
-    /// The state of the test plugin of `format` with nothing done to it.
-    fn fresh_state(&mut self, format: Format) -> State {
-        if let Some(state) = self.states.get(&format) {
-            return state.clone();
+    /// What loads the test plugin of `format` with nothing done to it.
+    fn fresh(&mut self, format: Format) -> SavedPlugin {
+        if let Some(saved) = self.states.get(&format) {
+            return saved.clone();
         }
         let source = self.source(format);
         let host = Host::new("tutti-nodes-plugin", "1");
         let mut plugin = au::answer(in_process::Plugin::load(source, &host, self.marker));
         let state = plugin.save(StatePurpose::Project).expect("a state");
-        self.states.insert(format, state.clone());
-        state
+        let saved = SavedPlugin::new(plugin.plugin_id()).with_state(state);
+        self.states.insert(format, saved.clone());
+        saved
     }
 
     fn load<F: Float>(&mut self, case: &Case) -> usize {
         let format = case.hosting.format;
-        let state = match &case.state {
-            Some(state) => state.clone(),
+        let saved = match &case.saved {
+            Some(saved) => saved.clone(),
             None => {
-                let before = self.fresh_state(format);
-                let mut values = saved(&before).values;
+                let mut saved = self.fresh(format);
+                let before = saved.state.expect("a state");
+                let mut values = transcript_of(&before).values;
                 values[4] = case.script_value;
-                with_script(&before, case.word, values)
+                saved.state = Some(with_script(&before, case.word, values));
+                saved
             }
         };
         let source = self.source(format);
@@ -973,10 +933,11 @@ impl Main {
             events: NonZeroU32::new(case.in_events).expect("one or more"),
             ..Capacity::default()
         };
+        // What the case says goes over what was saved.
         let mut config = HostedConfig::new(&render)
+            .with_saved(&saved)
             .with_capacity(capacity)
-            .with_groups(case.groups)
-            .with_state(state);
+            .with_groups(case.groups);
         config.mode = case.mode;
         let id = self.loaded;
         self.loaded += 1;
