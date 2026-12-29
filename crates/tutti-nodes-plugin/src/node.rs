@@ -11,7 +11,7 @@ use tutti_dsp_interpolation::Offset;
 use tutti_graph_controls::{Control, Ports, PublishedValueReader};
 use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
-    Processor, RenderMode,
+    Processor, RenderConfig, RenderMode,
 };
 use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_param::Param;
@@ -27,6 +27,17 @@ use crate::param::ParamControl;
 use crate::params::ParamCells;
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 use crate::song::transport_at;
+
+/// How long a block of a server is waited for where the app says nothing.
+fn default_block_limit(config: &RenderConfig) -> Duration {
+    if config.mode() == RenderMode::Offline {
+        return Duration::from_secs(10);
+    }
+    let frames = config.max_block().samples().get();
+    // A block is at most some thousands of frames, which `f64` has exactly.
+    let block = Duration::from_secs_f64(frames as f64 / config.sample_rate().get());
+    block.max(Duration::from_millis(5))
+}
 
 /// What one node of a plugin is made from: what may differ from one node to the next.
 ///
@@ -62,10 +73,11 @@ pub struct PluginNodeConfig {
     /// process is called directly, and this says nothing about it.
     ///
     /// A block that is not there by then is silent and counted, and so are the next ones until
-    /// the plugin is done with it. While playing, choose a limit well below the length of a block:
-    /// the rest of the graph needs time too. To export a song, choose one that only a plugin that
-    /// hangs runs out, such as ten seconds.
-    pub block_limit: Duration,
+    /// the plugin is done with it. `None`, the default, is the length of the graph's largest block
+    /// and at least 5 ms while playing, and 10 s for an offline render, which only a plugin that
+    /// hangs runs out. While playing, a limit well below the length of a block leaves the rest of
+    /// the graph its time.
+    pub block_limit: Option<Duration>,
     /// The parameters that get a control input, in the order of the inputs.
     ///
     /// Such a parameter is the value of its cell plus the signal at the input, where 1 is the
@@ -77,13 +89,13 @@ pub struct PluginNodeConfig {
 
 impl PluginNodeConfig {
     /// Creates the config of a node that follows `transport`, with no control input, not
-    /// recording, and half a second for a block of a server.
+    /// recording, and the [block limit](Self::block_limit) left to the graph.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> Self {
         Self {
             transport: transport.into(),
             recording: Param::new(false),
-            block_limit: Duration::from_millis(500),
+            block_limit: None,
             control_inputs: Vec::new(),
         }
     }
@@ -98,7 +110,7 @@ impl PluginNodeConfig {
     /// Sets how long a block of a plugin in a server is waited for.
     #[must_use]
     pub fn with_block_limit(mut self, limit: Duration) -> Self {
-        self.block_limit = limit;
+        self.block_limit = Some(limit);
         self
     }
 
@@ -381,7 +393,10 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             node_number: shared.next_node_number(),
             ports_and_latency_version: self.ports_and_latency_version,
             node: NodeBlock {
-                limit: self.config.block_limit,
+                limit: self
+                    .config
+                    .block_limit
+                    .unwrap_or_else(|| default_block_limit(cx.config())),
                 audio_inputs,
                 audio_outputs,
                 event_inputs,

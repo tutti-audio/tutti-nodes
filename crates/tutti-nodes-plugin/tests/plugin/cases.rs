@@ -1,7 +1,7 @@
 //! What the node does for its plugin, read in the audio and in what the test plugin recorded.
 
 use arc_lend::Publisher;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libtest_mimic::Trial;
 use tutti_buffers::{ChannelMap, Float};
@@ -184,6 +184,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let of_clap_in_a_server = cases![a_value_set_with_no_node_is_flushed];
     let in_a_server = cases![
         a_late_block_is_silent_and_counted,
+        a_node_without_a_limit_waits_about_a_block,
         a_late_block_with_a_change_is_one_lost_block,
         a_limit_without_end_waits_for_the_block,
         the_notes_of_a_server_that_ended_are_ended,
@@ -1396,6 +1397,23 @@ fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {
     app.kill_server(plugin);
 }
 
+/// A plugin that hangs costs about a block, not half a second.
+fn a_node_without_a_limit_waits_about_a_block(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::HANG);
+    case.own_server = true;
+    let plugin = app.load::<f32>(&case);
+    let mut config = case.node_config();
+    config.block_limit = None;
+    let (mut node, _) = app.node::<f32>(plugin, config).expect("a node");
+    let mut player = Player::new(&mut node);
+    let started = Instant::now();
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    let waited = started.elapsed();
+    assert!(waited < Duration::from_millis(400), "{waited:?}");
+    assert_eq!(app.losses(plugin).blocks.get(), Losses::late(1));
+    app.kill_server(plugin);
+}
+
 /// The plugin is not called again in a block it was late in, nor reset, and what comes after the
 /// change goes with the next block.
 fn a_late_block_with_a_change_is_one_lost_block(app: &App, hosting: Hosting) {
@@ -1930,7 +1948,7 @@ fn a_plugin_that_does_not_answer_holds_up_no_call(app: &App, hosting: Hosting) {
             send_signal(&process, "-KILL");
         }
     });
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     app.check_writable(plugin);
     app.call_without_waiting(plugin);
     app.drop_plugin(plugin);
