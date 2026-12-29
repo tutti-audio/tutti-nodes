@@ -26,6 +26,7 @@ use crate::hosting::{Hosting, InServer};
 use crate::param::ParamControl;
 use crate::params::ParamCells;
 use crate::placeholder;
+use crate::plugin::NodeVersion;
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 use crate::song::transport_at;
 
@@ -281,6 +282,18 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
             description,
             ports_and_latency_version,
         })
+    }
+
+    /// Returns what this node is made for, as the plugin was when you built it. Read it before
+    /// you add the node to a graph, and compare it with
+    /// [`HostedPlugin::node_version`](crate::HostedPlugin::node_version) to see whether the node
+    /// can still play the plugin.
+    #[must_use]
+    pub fn version(&self) -> NodeVersion {
+        NodeVersion {
+            instance: self.shared.instance_id,
+            count: self.ports_and_latency_version,
+        }
     }
 
     /// Returns the control input of the parameter `id`, to wire a signal to, or `None` if the

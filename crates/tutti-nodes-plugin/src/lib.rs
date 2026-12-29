@@ -331,7 +331,7 @@ pub use node::{NodeError, PluginNode, PluginNodeConfig};
 #[cfg(not(target_family = "wasm"))]
 pub use params::PluginControls;
 #[cfg(not(target_family = "wasm"))]
-pub use plugin::{HostedConfig, HostedPlugin, PluginInstanceId, PluginState};
+pub use plugin::{HostedConfig, HostedPlugin, NodeVersion, PluginInstanceId, PluginState};
 #[cfg(not(target_family = "wasm"))]
 pub use process::PluginProcess;
 pub use saved::{PluginSettings, SavedParameter, SavedPlugin};

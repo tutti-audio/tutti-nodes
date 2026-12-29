@@ -50,8 +50,19 @@ impl NewerWrites {
 
 /// Something that happened to a plugin, which you may want to know.
 ///
-/// What the node has to do about it is done already: you only need the events your app shows or
-/// keeps.
+/// Most events only inform: what the node had to do is done, and you need the ones your app shows
+/// or keeps. Three ask something of you:
+///
+/// - [`NeedsNewNode`](Self::NeedsNewNode): the node is silent until you replace it with a new one
+///   from [`HostedPlugin::node`](crate::HostedPlugin::node), and wire that.
+/// - [`NeedsReload`](Self::NeedsReload): call
+///   [`HostedPlugin::reload`](crate::HostedPlugin::reload).
+/// - [`Ended`](Self::Ended): the plugin is silent until you reload it, which puts it in another
+///   server. A plugin you handed over cannot be reloaded: load it again.
+///
+/// Of the others, [`NodeSilenced`](Self::NodeSilenced) says that you have a node too many, and
+/// after [`Failed`](Self::Failed) the plugin is silent if
+/// [`HostedPlugin::state`](crate::HostedPlugin::state) says that it ended.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum PluginEvent {
@@ -78,6 +89,8 @@ pub enum PluginEvent {
     Restarted,
     /// The plugin came back with another latency or other ports. The node it had is silent: make a
     /// new one with [`HostedPlugin::node`](crate::HostedPlugin::node).
+    /// [`HostedPlugin::node_version`](crate::HostedPlugin::node_version) differs from the node's
+    /// from then on.
     NeedsNewNode {
         /// The latency now.
         latency: Latency,

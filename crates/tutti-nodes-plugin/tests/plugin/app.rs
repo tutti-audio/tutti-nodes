@@ -14,6 +14,7 @@ use std::{fs, thread};
 use libtest_mimic::{Arguments, Trial};
 use tutti_buffers::Float;
 use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_plugin::NodeVersion;
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts, WaitTimeoutError};
@@ -309,6 +310,10 @@ impl App {
 
     pub(crate) fn load_preset(&self, plugin: usize) -> Reply<()> {
         self.on_main(move |main| main.plugin(plugin).load_preset())
+    }
+
+    pub(crate) fn node_versions(&self, plugin: usize) -> (NodeVersion, NodeVersion) {
+        self.on_main(move |main| main.plugin(plugin).node_versions())
     }
 
     pub(crate) fn controls(&self, plugin: usize) -> PluginControls {
@@ -913,6 +918,8 @@ trait Loaded {
     fn controls(&self) -> PluginControls;
     /// Has a CLAP plugin load one of its own presets.
     fn load_preset(&self) -> Reply<()>;
+    /// What the plugin says a node is made for, and what a node built now says of itself.
+    fn node_versions(&self) -> (NodeVersion, NodeVersion);
     fn losses(&self) -> PluginLosses;
     fn activation(&self) -> Activation;
     #[cfg(target_os = "linux")]
@@ -984,6 +991,13 @@ macro_rules! loaded {
         fn load_preset(&self) -> Reply<()> {
             let location = tutti_nodes_plugin::tutti_plugin::PresetLocation::Plugin;
             self.0.load_preset(location, Some("warm"))
+        }
+
+        fn node_versions(&self) -> (NodeVersion, NodeVersion) {
+            let song = Publisher::new(tutti_nodes_contract::song::Song::Stopped.transport());
+            let config = PluginNodeConfig::new(&song);
+            let node = self.0.node(config).expect("a node");
+            (self.0.node_version(), node.version())
         }
 
         fn losses(&self) -> PluginLosses {

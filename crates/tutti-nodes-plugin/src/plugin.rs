@@ -130,6 +130,14 @@ impl HostedConfig {
     }
 }
 
+/// What a [`PluginNode`] is made for, as [`HostedPlugin::node_version`] and
+/// [`PluginNode::version`] return it: a plugin, with the ports and latency it then has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NodeVersion {
+    pub(crate) instance: PluginInstanceId,
+    pub(crate) count: u32,
+}
+
 /// A plugin that is loaded and ready to play, as one value: the plugin itself, its parameters and
 /// what you ask of it. A node of a graph borrows it for each block.
 ///
@@ -201,6 +209,32 @@ pub struct HostedPlugin<F: Float = f32, S: Hosting = InServer> {
 }
 
 impl<F: Float, S: Hosting> HostedPlugin<F, S> {
+    /// Returns what a node of this plugin is made for now. A node whose
+    /// [`version`](PluginNode::version) is another one is silent for good: make a new one.
+    ///
+    /// It changes when the plugin comes back with other ports or latency, also where they are
+    /// later what they were before. [`PluginEvent::NeedsNewNode`](crate::PluginEvent) says when.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_nodes_plugin::{HostedPlugin, PluginNode};
+    ///
+    /// fn needs_a_new_node(plugin: &HostedPlugin, node: &PluginNode) -> bool {
+    ///     node.version() != plugin.node_version()
+    /// }
+    /// ```
+    #[must_use]
+    pub fn node_version(&self) -> NodeVersion {
+        NodeVersion {
+            instance: self.shared.instance_id,
+            count: self
+                .shared
+                .ports_and_latency_version
+                .load(Ordering::Acquire),
+        }
+    }
+
     /// Creates a node that runs this plugin, to add to a graph.
     ///
     /// Make one whenever its ports, its wires or its settings change, and replace the old one

@@ -154,6 +154,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_note_off_without_room_is_sent_later,
         a_restart_goes_on_in_the_node_it_has,
         a_new_latency_asks_for_a_new_node,
+        a_latency_that_comes_back_is_another_node_version,
         a_dropped_handle_leaves_a_node_of_a_server_playing,
         a_write_is_in_the_state_saved_with_no_block_run,
         a_restore_puts_the_values_into_the_cells,
@@ -1309,6 +1310,24 @@ fn a_new_latency_asks_for_a_new_node(app: &App, hosting: Hosting) {
         .expect("a new node");
     let rig = NodeRig::prepare(&mut new, RenderConfig::default()).expect("it prepares");
     assert_eq!(rig.declaration().latency().get().get(), 137);
+}
+
+fn a_latency_that_comes_back_is_another_node_version(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let plugin = app.load::<f32>(&case);
+    let needs_a_node = |event: &PluginEvent| matches!(event, PluginEvent::NeedsNewNode { .. });
+    let (made_for, node) = app.node_versions(plugin);
+    assert_eq!(made_for, node);
+    let latency = app.activation(plugin).latency();
+    app.script(plugin, word::DELAY, ASK_LATENCY);
+    app.wait_for(plugin, needs_a_node);
+    assert_ne!(app.node_versions(plugin).0, node);
+    app.script(plugin, word::LEVEL, ASK_LATENCY);
+    app.wait_for(plugin, needs_a_node);
+    assert_eq!(app.activation(plugin).latency(), latency);
+    let (made_for, new) = app.node_versions(plugin);
+    assert_eq!(made_for, new);
+    assert_ne!(made_for, node);
 }
 
 /// A node keeps a plugin of a server, so the app may drop its handle. A plugin of this process
