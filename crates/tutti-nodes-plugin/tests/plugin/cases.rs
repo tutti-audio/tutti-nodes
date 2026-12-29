@@ -242,6 +242,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_restored_state_is_what_an_ended_plugin_is_saved_with,
         a_write_after_a_restore_was_asked_for_wins,
         a_write_taken_by_a_block_before_a_queued_restore_ran_wins,
+        a_write_after_two_queued_restores_wins,
+        the_values_of_a_replaced_restore_do_not_win,
         a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again,
         a_save_follows_a_restore_that_is_queued,
         a_plugin_runs_in_a_process_it_starts,
@@ -2318,6 +2320,65 @@ fn a_restore_asked_while_a_plugin_is_loaded_again_is_kept(app: &App, hosting: Ho
     let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
     assert_eq!(player.play(&[]), [-9.0; BLOCK]);
     assert_eq!(gain.load(), normalized(0.25));
+    queue.close();
+}
+
+/// Both restores wait in an unserved queue: the later one replaces what was set before it, and
+/// neither what was set after.
+fn a_write_after_two_queued_restores_wins(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    let [first, second] = [0.25, 0.5].map(|value| {
+        app.set(plugin, hosting.param(GAIN), value);
+        player.play(&[]);
+        model::served(&queue, || app.save(plugin))
+    });
+    let mut restoring = app.start_restore(plugin, first);
+    let mut restoring_again = app.start_restore(plugin, second);
+    let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    gain.store(normalized(0.75));
+    player.play(&[]);
+    player.play(&[]);
+    model::served(&queue, || {
+        restoring.wait_timeout(LIMIT).expect("it is restored");
+        restoring_again
+            .wait_timeout(LIMIT)
+            .expect("it is restored again");
+    });
+    assert_eq!(gain.load(), normalized(0.75));
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+    queue.close();
+}
+
+/// The earlier restore is of a save that has its values over its state: they are replaced by the
+/// later restore, as its state is.
+fn the_values_of_a_replaced_restore_do_not_win(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    let [mut first, second] = [0.25, 0.5].map(|value| {
+        app.set(plugin, hosting.param(GAIN), value);
+        player.play(&[]);
+        model::served(&queue, || app.save(plugin))
+    });
+    // As what was saved of a plugin that had ended.
+    first.has_current_state = false;
+    let mut restoring = app.start_restore(plugin, first);
+    let mut restoring_again = app.start_restore(plugin, second);
+    model::served(&queue, || {
+        restoring.wait_timeout(LIMIT).expect("it is restored");
+        restoring_again
+            .wait_timeout(LIMIT)
+            .expect("it is restored again");
+    });
+    let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    assert_eq!(gain.load(), normalized(0.5));
     queue.close();
 }
 

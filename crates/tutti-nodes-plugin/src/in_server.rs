@@ -5,7 +5,7 @@ use std::future::{Future, poll_fn};
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -193,7 +193,7 @@ enum WorkRequest {
     Save(hosting::ReplySender<SavedPlugin, Error>),
     Restore(
         Box<SavedPlugin>,
-        RestoreRequestTime,
+        u64,
         hosting::ReplySender<NewerWrites, Error>,
     ),
     Reload(Reply<LoadedInServer>, hosting::ReplySender<(), Error>),
@@ -208,16 +208,20 @@ struct LastKnownState {
     is_bypassed: bool,
 }
 
-/// When a restore was asked for.
-#[derive(Clone, Copy, Debug)]
-struct RestoreRequestTime {
-    /// The stamp of the writes then, or `None` where no work was left to take it.
+/// The restores asked for so far. Taken under the lock of the cells' writes where both are, so
+/// that a restore forgets the writes before it and is counted at once.
+#[derive(Clone, Copy, Debug, Default)]
+struct RestoresAsked {
+    /// The number of the latest: one asked later replaces what an earlier one leaves.
+    count: u64,
+    /// The stamp of the writes at the latest, or `None` where no work was left to take it.
+    /// What is written from then on wins over every restore still to run.
     since: Option<Stamp>,
-    number: u64,
 }
 
 /// What the `HostedPlugin` and its work share. The order of its locks is that of
-/// [`SharedPlugin`]: `controller` first, and none of the others with another.
+/// [`SharedPlugin`]: `controller` first, and none of the others with another, except
+/// `restores`.
 struct SharedWithWork {
     controller: Mutex<ControllerSlot>,
     activation_answers: Mutex<ActivationAnswers>,
@@ -225,8 +229,7 @@ struct SharedWithWork {
     requests: Mutex<Option<VecDeque<WorkRequest>>>,
     /// The restores and changes of ports that are queued or running: a save follows them.
     unfinished_changes: AtomicUsize,
-    /// The restores asked so far: one asked later replaces what an earlier one leaves.
-    restores_asked: AtomicU64,
+    restores: Mutex<RestoresAsked>,
     last_known_state: Mutex<LastKnownState>,
     /// The server it runs in, where the crate has it: not for a plugin handed over.
     server: Mutex<Option<Server>>,
@@ -254,7 +257,7 @@ impl<F: Float> InServerData<F> {
             activation_answers: Mutex::new(ActivationAnswers::default()),
             requests: Mutex::new(None),
             unfinished_changes: AtomicUsize::new(0),
-            restores_asked: AtomicU64::new(0),
+            restores: Mutex::new(RestoresAsked::default()),
             last_known_state: Mutex::new(LastKnownState::default()),
             path: None,
             server: Mutex::new(None),
@@ -530,7 +533,7 @@ async fn activate_hosted<F: Float>(
         activation_answers: Mutex::new(answers),
         requests: Mutex::new(Some(VecDeque::new())),
         unfinished_changes: AtomicUsize::new(0),
-        restores_asked: AtomicU64::new(0),
+        restores: Mutex::new(RestoresAsked::default()),
         last_known_state: Mutex::new(LastKnownState { state, is_bypassed }),
         path,
         server: Mutex::new(server),
@@ -975,25 +978,23 @@ impl<F: Float> HostedPlugin<F, InServer> {
         // What was set before this call is replaced. What is set from here on stays written, or
         // is seen to be newer, and wins.
         let is_served = shared_with_work.requests.lock().is_some();
-        let count = || {
-            shared_with_work
-                .restores_asked
-                .fetch_add(1, Ordering::AcqRel)
-                + 1
+        let count = |since| {
+            let mut restores = shared_with_work.restores.lock();
+            restores.count += 1;
+            restores.since = since;
+            restores.count
         };
-        let (since, number) = if is_served {
+        let number = if is_served {
             let mut writes = self.shared.cells.writes.lock();
             writes.forget_writes();
             // Nor is what a block had, or was refused, given again.
             self.shared.cells.forget_blocks();
-            // Under the lock, for a reload to see the count and the forgotten writes together.
-            (Some(writes.stamp()), count())
+            let since = writes.stamp();
+            count(Some(since))
         } else {
-            (None, count())
+            count(None)
         };
-        self.queue_change(|reply_sender| {
-            WorkRequest::Restore(saved, RestoreRequestTime { since, number }, reply_sender)
-        })
+        self.queue_change(|reply_sender| WorkRequest::Restore(saved, number, reply_sender))
     }
 
     /// Loads the plugin again in `process`, with the state it has. Use it after
@@ -1824,11 +1825,7 @@ impl<F: Float> PluginWork<F> {
         saving.wait()
     }
 
-    fn restore(
-        &mut self,
-        saved: &SavedPlugin,
-        request_time: RestoreRequestTime,
-    ) -> Result<NewerWrites, Error> {
+    fn restore(&mut self, saved: &SavedPlugin, number: u64) -> Result<NewerWrites, Error> {
         let before = self.shared.description.lock().clone();
         let settings = &saved.settings;
         let config = settings.port_config;
@@ -1843,7 +1840,7 @@ impl<F: Float> PluginWork<F> {
         }
         // No node plays it until it has the state and what goes over it.
         let held = self.take_processor(Absence::Restoring);
-        let restored = self.restore_without_nodes(saved, request_time);
+        let restored = self.restore_without_nodes(saved, number);
         if let Some(processor) = held {
             self.return_processor_to_nodes(processor, restored.is_err());
         }
@@ -1854,11 +1851,11 @@ impl<F: Float> PluginWork<F> {
     fn restore_without_nodes(
         &mut self,
         saved: &SavedPlugin,
-        request_time: RestoreRequestTime,
+        number: u64,
     ) -> Result<NewerWrites, Error> {
         // No block gives a written value from here until the state is taken.
         self.shared.is_restoring.store(true, Ordering::Release);
-        let newer = self.keep_newer_writes(request_time);
+        let newer = self.keep_newer_writes();
         // No block has the plugin, and what the others had is replaced.
         self.shared.cells.forget_blocks();
         let mut newer_writes = match &saved.state {
@@ -1881,14 +1878,21 @@ impl<F: Float> PluginWork<F> {
                 && !newer_writes.contains(id)
                 && !self.shared.cells.writes.lock().is_written(index)
             {
-                self.shared.cells.cell(index).store(value);
+                self.give_over_state(index, value, number)?;
             }
         }
         // After every value: that of its bypass parameter may be from before it was bypassed.
         if let Some(is_bypassed) = saved.is_bypassed
             && !is_bypass_newer
         {
-            if !self.shared.cells.write_bypass(is_bypassed) {
+            let value = if is_bypassed {
+                Normalized::MAX
+            } else {
+                Normalized::MIN
+            };
+            if let Some(index) = self.shared.cells.bypass_index() {
+                self.give_over_state(index, value, number)?;
+            } else {
                 let bypassing = {
                     let mut slot = self.shared_with_work.controller.lock();
                     let controller = slot
@@ -1903,15 +1907,48 @@ impl<F: Float> PluginWork<F> {
         Ok(newer_writes)
     }
 
-    /// Has the values set since the restore was asked for given to the plugin again, and returns
-    /// their parameters: a block may have taken one, and the state is about to replace it.
-    fn keep_newer_writes(&self, request_time: RestoreRequestTime) -> Vec<ParamId> {
-        let latest = self.shared_with_work.restores_asked.load(Ordering::Acquire);
-        let Some(since) = request_time.since.filter(|_| request_time.number == latest) else {
-            return Vec::new();
-        };
+    /// Gives the plugin the value of the cell `index` that the restore `number` has beside its
+    /// state. Where a later restore has been asked for it is not written: a write would be kept
+    /// over that one's state.
+    fn give_over_state(
+        &mut self,
+        index: usize,
+        value: Normalized,
+        number: u64,
+    ) -> Result<(), Error> {
+        let cells = &self.shared.cells;
+        {
+            let writes = cells.writes.lock();
+            if self.shared_with_work.restores.lock().count == number {
+                cells.cell(index).store(value);
+                return Ok(());
+            }
+            if writes.is_written(index) {
+                return Ok(());
+            }
+        }
+        {
+            let mut slot = self.shared_with_work.controller.lock();
+            let controller = slot
+                .controller_here()
+                .ok_or_else(|| gone_error("restore"))?;
+            skip_unsupported(controller.set(cells.parameters[index].id, value).map(drop))?;
+        }
+        let mut writes = cells.writes.lock();
+        let since = writes.stamp();
+        // Not a write; a cell written meanwhile keeps the app's.
+        writes.follow(index, value.get(), since);
+        Ok(())
+    }
+
+    /// Has the values set since the latest restore was asked for given to the plugin again, and
+    /// returns their parameters: a block may have taken one, and a state is about to replace it.
+    fn keep_newer_writes(&self) -> Vec<ParamId> {
         let cells = &self.shared.cells;
         let mut writes = cells.writes.lock();
+        let Some(since) = self.shared_with_work.restores.lock().since else {
+            return Vec::new();
+        };
         let mut newer = Vec::new();
         for (index, parameter) in cells.parameters.iter().enumerate() {
             if parameter.write_route != WriteRoute::NotTaken
@@ -2000,8 +2037,7 @@ impl<F: Float> PluginWork<F> {
         // The state it has now, or had last if its server has ended. The old instance takes
         // what is written until the new one is there.
         let since = self.shared.cells.writes.lock().stamp();
-        let restores = &self.shared_with_work.restores_asked;
-        let restores_before = restores.load(Ordering::Acquire);
+        let restores_before = self.shared_with_work.restores.lock().count;
         let saved = self.save()?;
         let state = saved.state.clone();
         let (server, mut plugin, reports) = loading.wait()?;
@@ -2032,7 +2068,7 @@ impl<F: Float> PluginWork<F> {
         self.values_request = None;
         let restores = Arc::clone(&self.shared_with_work);
         self.shared.cells.write_over_state(&saved, since, || {
-            restores.restores_asked.load(Ordering::Acquire) != restores_before
+            restores.restores.lock().count != restores_before
         });
         self.follower.read_again(self.shared.cells.len());
         let controller = self.install(activated, saved.is_bypassed == Some(true));
@@ -2049,8 +2085,8 @@ impl<F: Float> PluginWork<F> {
     fn handle_request(&mut self, request: WorkRequest) {
         match request {
             WorkRequest::Save(reply_sender) => reply_sender.send(self.save()),
-            WorkRequest::Restore(saved, request_time, reply_sender) => {
-                let restored = self.restore(&saved, request_time);
+            WorkRequest::Restore(saved, number, reply_sender) => {
+                let restored = self.restore(&saved, number);
                 self.finish_change();
                 reply_sender.send(restored);
             }

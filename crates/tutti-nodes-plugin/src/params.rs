@@ -31,6 +31,7 @@
 //! | a save | the state has it | first given to the controller, so the state has it | written over the state | written over the state |
 //! | a restore, from the call on | the saved value | forgotten | forgotten | forgotten |
 //! | a write after that call | written | written | written | written |
+//! | a later restore, before that one has run | the later one's, and what is written after its call wins over both | | | |
 //! | a restore that fails | written: every value, as part of the state may have been taken | | | |
 //! | a preset is loaded from the app | the preset's | given to the controller first, and replaced | as taken | given to the controller first, and replaced |
 //! | the plugin edits it, before a restore loads the state | the state replaces it | | | |
