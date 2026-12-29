@@ -86,7 +86,7 @@
 //!         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
 //!     });
 //!     for event in events {
-//!         println!("{event:?}"); // until the plugin is dropped
+//!         println!("{event:?}"); // until the plugin closes
 //!     }
 //!     audio.join().map_err(|_| "the audio thread panicked")?;
 //!     Ok(())
@@ -187,7 +187,7 @@
 //!   in its [`HostedConfig`].
 //! - [`save`](HostedPlugin::save) and [`restore`](HostedPlugin::restore) are about the plugin's
 //!   own state. The document you store with its `DocumentController`, beside your project.
-//! - Drop the [`HostedPlugin`] before you take the document apart.
+//! - Drop every handle and every node of the [`HostedPlugin`] before you take the document apart.
 //!
 //! # Playing the song
 //!

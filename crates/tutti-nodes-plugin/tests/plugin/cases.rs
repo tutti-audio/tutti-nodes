@@ -138,7 +138,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_note_off_without_room_is_sent_later,
         a_restart_goes_on_in_the_node_it_has,
         a_new_latency_asks_for_a_new_node,
-        a_dropped_plugin_leaves_its_node_silent,
+        a_dropped_handle_leaves_a_node_of_a_server_playing,
         a_write_is_in_the_state_saved_with_no_block_run,
         a_restore_puts_the_values_into_the_cells,
         only_what_can_be_changed_is_listed,
@@ -538,9 +538,11 @@ fn the_plugins_events_reach_the_graph(app: &App, hosting: Hosting) {
 }
 
 fn a_note_a_clap_plugin_writes_as_midi_ends(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::MIDI_NOTES);
+    case.own_server = true;
     let Made {
         mut node, plugin, ..
-    } = app.make::<f32>(&case(hosting, word::MIDI_NOTES));
+    } = app.make::<f32>(&case);
     let mut player = Player::new(&mut node);
     player.play(&[]);
     // The test plugin's `Mode::MidiNotes`: key 60 is released by a Note On of velocity 0, key 61 by a Note Off.
@@ -554,7 +556,7 @@ fn a_note_a_clap_plugin_writes_as_midi_ends(app: &App, hosting: Hosting) {
         ]
     );
     // Neither is left sounding, so a plugin that goes away has no note to be ended for it.
-    app.drop_plugin(plugin);
+    end_plugin(app, hosting, plugin);
     player.play(&[]);
     assert_eq!(player.notes_out(), []);
 }
@@ -1209,15 +1211,18 @@ fn a_new_latency_asks_for_a_new_node(app: &App, hosting: Hosting) {
     assert_eq!(rig.declaration().latency().get().get(), 137);
 }
 
-fn a_dropped_plugin_leaves_its_node_silent(app: &App, hosting: Hosting) {
+/// A node keeps a plugin of a server, so the app may drop its handle. A plugin of this process
+/// cannot leave its thread, and ends with the handle.
+fn a_dropped_handle_leaves_a_node_of_a_server_playing(app: &App, hosting: Hosting) {
     let Made {
         mut node, plugin, ..
     } = app.make::<f32>(&case(hosting, word::LEVEL));
     let mut player = Player::new(&mut node);
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
     app.drop_plugin(plugin);
-    assert_eq!(player.play(&[]), [0.0; BLOCK]);
-    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+    let want = if hosting.in_server { -6.0 } else { 0.0 };
+    assert_eq!(player.play(&[]), [want; BLOCK]);
+    assert_eq!(player.play(&[]), [want; BLOCK]);
 }
 
 fn a_write_is_in_the_state_saved_with_no_block_run(app: &App, hosting: Hosting) {
@@ -1319,7 +1324,34 @@ fn the_notes_of_a_server_that_ended_are_ended(app: &App, hosting: Hosting) {
 }
 
 fn the_notes_of_a_plugin_that_was_dropped_are_ended(app: &App, hosting: Hosting) {
-    ends_its_notes(app, &case(hosting, word::EMIT), App::drop_plugin);
+    let case = case(hosting, word::EMIT);
+    // A plugin of a server is kept by its node: dropping the handle ends nothing.
+    if hosting.in_server {
+        let Made {
+            mut node, plugin, ..
+        } = app.make::<f32>(&case);
+        let mut player = Player::new(&mut node);
+        player.play(&[]);
+        player.play(&[]);
+        let playing = player.notes_out();
+        assert_ne!(playing, []);
+        app.drop_plugin(plugin);
+        player.play(&[]);
+        assert_eq!(player.notes_out(), playing);
+    } else {
+        ends_its_notes(app, &case, App::drop_plugin);
+    }
+}
+
+/// Takes a plugin away from under its node: drops one of this process, and ends the server of
+/// one that has its own, whose node would keep it after a drop.
+fn end_plugin(app: &App, hosting: Hosting, plugin: usize) {
+    if hosting.in_server {
+        app.kill_server(plugin);
+        app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    } else {
+        app.drop_plugin(plugin);
+    }
 }
 
 /// Plays a plugin that sounds notes, ends it with `end`, and reads that each note is ended once.
@@ -1464,6 +1496,7 @@ fn a_note_off_without_room_is_sent_later(app: &App, hosting: Hosting) {
     let mut case = case(hosting, word::EMIT);
     // The room of a block of 512 frames, which eight blocks of 64 share: the plugin's events fill it early.
     case.out_events = 40;
+    case.own_server = true;
     let Made {
         mut node, plugin, ..
     } = app.make::<f32>(&case);
@@ -1489,7 +1522,7 @@ fn a_note_off_without_room_is_sent_later(app: &App, hosting: Hosting) {
         notes > 0 && refused > 0,
         "{notes} notes, {refused} events refused"
     );
-    app.drop_plugin(plugin);
+    end_plugin(app, hosting, plugin);
     assert_eq!(play(16).0, 0);
 }
 

@@ -204,10 +204,11 @@ impl EventQueue {
 
 /// The events of a plugin in a server, as they happen.
 ///
-/// A stream: await it, or wait with [`wait_next`](Self::wait_next) or a `for` loop. It ends when the
-/// `HostedPlugin` is dropped. The last 1024 you have not read are kept, and older ones are counted
-/// in [`PluginLosses::events`](crate::PluginLosses::events). Drop it if you want none: nothing
-/// then piles up.
+/// A stream: await it, or wait with [`wait_next`](Self::wait_next) or a `for` loop. It ends when
+/// the plugin closes: when its last handle and its last node are gone. The last 1024 you have not
+/// read are kept, and older ones are counted in
+/// [`PluginLosses::events`](crate::PluginLosses::events). Drop it if you want none: nothing then
+/// piles up.
 ///
 /// # Examples
 ///

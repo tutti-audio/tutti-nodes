@@ -175,6 +175,12 @@ impl<P> SharedPlugin<P> {
     }
 
     /// The number of a node that is being prepared, greater than those before.
+    /// Says that the plugin is closed, and takes its processor to close it with.
+    pub(crate) fn close(&self) -> Option<P> {
+        self.is_closed.store(true, Ordering::Release);
+        self.lent_plugin.lock().take_processor(Absence::Ended)
+    }
+
     pub(crate) fn next_node_number(&self) -> u64 {
         self.node_count.fetch_add(1, Ordering::Relaxed) + 1
     }

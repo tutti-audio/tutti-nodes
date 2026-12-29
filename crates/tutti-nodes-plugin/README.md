@@ -101,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
     });
     for event in events {
-        println!("{event:?}"); // until the plugin is dropped
+        println!("{event:?}"); // until the plugin closes
     }
     audio.join().map_err(|_| "the audio thread panicked")?;
     Ok(())

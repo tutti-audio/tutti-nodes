@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
@@ -21,7 +20,7 @@ use crate::losses::{LossCounters, PluginLosses};
 use crate::node::{NodeError, PluginNode, PluginNodeConfig};
 use crate::params::{ParamCells, PluginControls, WriteRoute};
 use crate::port_choice::PortChoice;
-use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
+use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
 /// What a plugin is loaded with: what stays as it is for every node it has.
 ///
@@ -172,14 +171,22 @@ impl HostedConfig {
 /// from the first, which ends the notes and is silent from then on. To hear it in two places, as in
 /// an export while it plays, use a second instance: [`try_clone_offline`](Self::try_clone_offline).
 ///
-/// # Dropping
+/// # While it restarts
 ///
 /// While the plugin restarts its nodes are silent. The events at their inputs meanwhile go to it
 /// with the first block after, up to 1024 of each node; past that every note it has sounding is
 /// ended there, so that none hangs.
 ///
-/// Dropping it closes the plugin, off the audio thread, after the block that has it. A node still
-/// in a graph is silent from then on, and ends the notes the plugin had sounding on its wires.
+/// # Handles and dropping
+///
+/// A `HostedPlugin` of a server is a handle: a clone is of the same plugin, and it is `Send` and
+/// `Sync`. Its nodes keep the plugin too, so you may drop every handle once a node is in a graph,
+/// and the plugin plays on. It closes, off the audio thread, when its last handle and its last node
+/// are gone, and its events end then.
+///
+/// A plugin in your own process stays on the thread it was made on, so no node can keep it and it
+/// is not `Clone`. Dropping it closes it after the block that has it. A node of it still in a graph
+/// is silent from then on, and ends the notes the plugin had sounding on its wires.
 ///
 /// # A plugin that hangs
 ///
@@ -211,7 +218,7 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
     ///
     /// [`NodeError`] if the config asks for a control input the plugin cannot have.
     pub fn node(&self, config: PluginNodeConfig) -> Result<PluginNode<F, S>, NodeError> {
-        PluginNode::new(&self.shared, config)
+        PluginNode::new(&self.shared, S::node_hold(&self.hosting_data), config)
     }
 
     /// Returns the plugin's parameters, each a cell to read and write.
@@ -278,11 +285,19 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
 
 impl<F: Float, S: Hosting> Drop for HostedPlugin<F, S> {
     fn drop(&mut self) {
-        self.shared.is_closed.store(true, Ordering::Release);
-        let mut lent = self.shared.lent_plugin.lock();
-        let processor = lent.take_processor(Absence::Ended);
-        drop(lent);
-        S::close(&mut self.hosting_data, processor);
+        let shared = &self.shared;
+        S::drop_handle(&mut self.hosting_data, || shared.close());
+    }
+}
+
+/// Another handle of the same plugin: what one changes, the others see.
+impl<F: Float> Clone for HostedPlugin<F, InServer> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            config: self.config.clone(),
+            hosting_data: Arc::clone(&self.hosting_data),
+        }
     }
 }
 

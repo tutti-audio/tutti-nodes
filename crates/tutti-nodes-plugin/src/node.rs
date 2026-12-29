@@ -1,5 +1,6 @@
 //! [`PluginNode`]: what the app adds to the graph.
 
+use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -161,6 +162,8 @@ impl PluginNodeConfig {
 /// frames rendered, and the graph's output latency after them.
 pub struct PluginNode<F: Float = f32, S: Hosting = InServer> {
     shared: Arc<SharedPlugin<S::Processor<F>>>,
+    /// Keeps the plugin open while the node is there.
+    plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
     config: PluginNodeConfig,
     /// The indices of the cells of `config.control_inputs`.
     controlled_cells: Box<[usize]>,
@@ -240,6 +243,7 @@ fn active_inputs(description: &ActivatedPlugin) -> impl Iterator<Item = ChannelM
 impl<F: Float, S: Hosting> PluginNode<F, S> {
     pub(crate) fn new(
         shared: &Arc<SharedPlugin<S::Processor<F>>>,
+        plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
         config: PluginNodeConfig,
     ) -> Result<Self, NodeError> {
         let description = shared.description.lock().clone();
@@ -253,6 +257,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
         )?;
         Ok(Self {
             shared: Arc::clone(shared),
+            plugin_hold,
             config,
             controlled_cells: controlled,
             description,
@@ -393,6 +398,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             kept_events,
             is_offline: cx.config().mode() == RenderMode::Offline,
             is_counted: true,
+            _plugin_hold: self.plugin_hold.clone(),
         };
         Ok(ports.finish(block))
     }

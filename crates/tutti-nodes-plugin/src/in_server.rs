@@ -203,10 +203,10 @@ struct SharedWithWork {
 
 /// What a `HostedPlugin` in a server keeps beside what its nodes borrow.
 pub struct InServerData<F: Float> {
+    shared: Arc<SharedPlugin<Processor<F>>>,
     shared_with_work: Arc<SharedWithWork>,
     work: WorkHandle,
     origin: Origin,
-    _sample: std::marker::PhantomData<fn() -> F>,
 }
 
 impl<F: Float> std::fmt::Debug for InServerData<F> {
@@ -222,8 +222,10 @@ fn gone_error(call: &str) -> Error {
     )
 }
 
-impl<F: Float> InServerData<F> {
-    pub(crate) fn close(&mut self, processor: Option<Processor<F>>) {
+impl<F: Float> Drop for InServerData<F> {
+    /// The last handle and the last node are gone: the plugin is closed.
+    fn drop(&mut self) {
+        let processor = self.shared.close();
         self.shared_with_work
             .is_closed
             .store(true, Ordering::Release);
@@ -435,12 +437,12 @@ async fn build_hosted<F: Float>(
         .lock()
         .writes
         .set_notifier(work.notifier().clone());
-    let hosting_data = InServerData {
+    let hosting_data = Arc::new(InServerData {
+        shared: Arc::clone(&shared),
         shared_with_work,
         work,
         origin,
-        _sample: std::marker::PhantomData,
-    };
+    });
     Ok((
         HostedPlugin {
             shared,
@@ -539,7 +541,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// up, and call this again. [`save`](Self::save) and [`restore`](Self::restore) are about the
     /// plugin's own state, which does not hold an ARA document.
     ///
-    /// Dropping the `HostedPlugin` closes the plugin in its server a moment later, not at once.
+    /// The plugin closes when its last handle and its last node are gone, and in its server a
+    /// moment after that, not at once.
     /// Until then an edit of an ARA document that removes what the plugin plays answers
     /// [`ErrorKind::Busy`]: try it again. The bound instance's calls answer [`ErrorKind::Gone`]
     /// once it is closed.
@@ -873,7 +876,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
 /// The editor of a plugin in a server, its window: [`HostedPlugin::editor`].
 ///
 /// Each call asks the server. The window stays open when this value is dropped: close it with
-/// [`close`](Self::close), or drop the plugin.
+/// [`close`](Self::close). It closes with the plugin too.
 pub struct PluginEditor<'a, F: Float> {
     plugin: &'a HostedPlugin<F, InServer>,
 }

@@ -28,6 +28,14 @@ mod table;
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+/// A handle of a plugin of a server may be cloned and go to any thread.
+#[cfg(not(target_family = "wasm"))]
+const _: fn() = || {
+    fn is_handle<T: Clone + Send + Sync>() {}
+    is_handle::<tutti_nodes_plugin::HostedPlugin<f32>>();
+    is_handle::<tutti_nodes_plugin::HostedPlugin<f64>>();
+};
+
 #[cfg(not(target_family = "wasm"))]
 fn main() {
     app::run(|app| {

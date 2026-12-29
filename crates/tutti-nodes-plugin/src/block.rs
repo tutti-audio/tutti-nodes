@@ -1,5 +1,6 @@
 //! What the node does in a block.
 
+use std::any::Any;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard};
@@ -59,6 +60,8 @@ pub(crate) struct PluginBlock<P> {
     pub(crate) written_indices: Vec<usize>,
     /// It has run the plugin since it last lost the right to.
     pub(crate) has_run_plugin: bool,
+    /// Keeps the plugin open while this processor is there. Dropped after [`Drop::drop`] here.
+    pub(crate) _plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 /// What a block takes of its node: its ports, and what it reads through them.
