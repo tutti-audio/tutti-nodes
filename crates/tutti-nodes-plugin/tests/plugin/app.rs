@@ -496,6 +496,36 @@ impl App {
         opened.map_err(|error| error.kind())
     }
 
+    /// Why the file at `path`, which is no plugin, is not loaded.
+    pub(crate) fn load_error(&self, path: PathBuf, hosting: Hosting) -> String {
+        self.on_main(move |main| {
+            let config = HostedConfig::new(&tutti_graph_node::RenderConfig::default());
+            let host = Host::new("tutti-nodes-plugin", "1");
+            let settings = PluginSettings::new();
+            if hosting.in_server {
+                let (program, queue) = (&main.program, &main.work.queue);
+                let mut reply =
+                    HostedPlugin::<f32>::load(program, path, &host, config, settings, queue);
+                match reply.wait_timeout(LIMIT) {
+                    Err(WaitTimeoutError::Failed(error)) => error.to_string(),
+                    _ => panic!("it is refused"),
+                }
+            } else {
+                let reply = HostedPlugin::<f32, InProcess>::load_in_process(
+                    path,
+                    &host,
+                    config,
+                    settings,
+                    main.marker,
+                );
+                match reply.wait() {
+                    Err(error) => error.to_string(),
+                    Ok(_) => panic!("it is refused"),
+                }
+            }
+        })
+    }
+
     /// As [`open`](Self::open), with the whole error.
     pub(crate) fn try_open(&self, saved: SavedPlugin, hosting: Hosting) -> Result<usize, Error> {
         self.on_main(move |main| {

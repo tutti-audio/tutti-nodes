@@ -2896,6 +2896,17 @@ fn a_load_that_fails_says_which_file(app: &App, hosting: Hosting) {
     let failures = app.hand_over_until_it_is_taken(hosting, unusable, HostedConfig::new(&render));
     let error = &failures[0].1;
     assert!(error.contains(&names), "{error}");
+    // An Audio Unit has no file.
+    if hosting.format != Format::Au {
+        let extension = if hosting.format == Format::Clap {
+            "clap"
+        } else {
+            "vst3"
+        };
+        let nowhere = PathBuf::from(format!("/no-such-folder/Missing.{extension}"));
+        let error = app.load_error(nowhere.clone(), hosting);
+        assert!(error.contains(&nowhere.display().to_string()), "{error}");
+    }
 }
 
 /// The test plugin's activation waits while a file beside it is there.
