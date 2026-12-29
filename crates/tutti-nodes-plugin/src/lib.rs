@@ -15,12 +15,10 @@
 //!
 //! ```no_run
 //! use std::thread;
-//! use std::time::Duration;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
-//! use tutti_nodes_plugin::tutti_plugin::server::{Server, Timeouts};
 //! use tutti_nodes_plugin::tutti_timeline::Transport;
 //! use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 //! use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
@@ -35,14 +33,10 @@
 //!     let queue = parts.work_queue;
 //!     let work = queue.clone();
 //!     thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
-//!     let timeouts = Timeouts::new()
-//!         .with_spawn(Duration::from_secs(10))
-//!         // A plugin that hangs in a block is ended.
-//!         .with_block(Duration::from_secs(5));
-//!     let server = Server::spawn(program, timeouts).wait()?;
+//!     // It runs in a process of its own: hand `load` a `Server` instead to share one.
 //!     let host = Host::new("my app", "1.0");
 //!     let (plugin, events) = HostedPlugin::<f32>::load(
-//!         &server,
+//!         &program,
 //!         "Synth.clap",
 //!         &host,
 //!         HostedConfig::new(&config),
@@ -102,6 +96,10 @@
 //! - To run a plugin in a process of its own, so that a crash does not take your program down, use
 //!   [`HostedPlugin::load`].
 //! - To run it inside your own process, use [`HostedPlugin::load_in_process`].
+//! - To run several plugins in one process, which then end together, start a
+//!   [`Server`](tutti_plugin::server::Server) and hand it to [`HostedPlugin::load`].
+//! - To open a project whose plugin cannot be loaded, use a
+//!   [placeholder](HostedPlugin::placeholder), which keeps its wires and what was saved of it.
 //! - To read and write its parameters, use [`HostedPlugin::controls`].
 //! - To move a parameter with a signal, use [`PluginNodeConfig::with_control_input`].
 //! - To keep it with your project, use [`HostedPlugin::save`] and [`HostedPlugin::restore`].

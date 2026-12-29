@@ -28,12 +28,10 @@ Load a synthesizer plugin, send it to a speaker, and let a slow wave turn one of
 
 ```rust,no_run
 use std::thread;
-use std::time::Duration;
 use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
-use tutti_nodes_plugin::tutti_plugin::server::{Server, Timeouts};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_units::{Amplitude, Bpm, Hz};
@@ -50,14 +48,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let queue = parts.work_queue;
     let work = queue.clone();
     thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
-    let timeouts = Timeouts::new()
-        .with_spawn(Duration::from_secs(10))
-        // A plugin that hangs in a block is ended.
-        .with_block(Duration::from_secs(5));
-    let server = Server::spawn(program, timeouts).wait()?;
+    // It runs in a process of its own: hand `load` a `Server` instead to share one.
     let host = Host::new("my app", "1.0");
     let (plugin, events) = HostedPlugin::<f32>::load(
-        &server,
+        &program,
         "Synth.clap",
         &host,
         HostedConfig::new(&config),
