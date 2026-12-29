@@ -511,6 +511,28 @@ impl App {
         })
     }
 
+    /// Restores on the main thread and runs `meanwhile` on this one until it is answered.
+    pub(crate) fn restore_while(
+        &self,
+        plugin: usize,
+        saved: SavedPlugin,
+        mut meanwhile: impl FnMut(),
+    ) {
+        let (answer, answered) = channel();
+        let job = move |main: &mut Main| {
+            let reply = main.plugin(plugin).restore(&saved);
+            let _ = answer.send(reply.wait().map(drop));
+        };
+        self.0.send(Box::new(job)).expect("the main thread runs");
+        let restored = loop {
+            meanwhile();
+            if let Ok(restored) = answered.try_recv() {
+                break restored;
+            }
+        };
+        restored.expect("it is restored");
+    }
+
     /// Asks for a restore and does not wait for it.
     pub(crate) fn start_restore(&self, plugin: usize, saved: SavedPlugin) -> Reply<NewerWrites> {
         self.on_main(move |main| main.plugin(plugin).restore(&saved))

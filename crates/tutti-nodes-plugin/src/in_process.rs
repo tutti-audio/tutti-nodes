@@ -509,7 +509,7 @@ impl LocalPlugin {
         if refused.is_none() {
             *shared.port_choice.lock() = change.choice_once_changed(before);
         }
-        self.install(shared, config, activated);
+        self.install(shared, config, activated, false);
         self.read_values_into_cells(shared);
         refused.map_or(Ok(()), Err)
     }
@@ -520,10 +520,20 @@ impl LocalPlugin {
         shared: &SharedPlugin<Processor<F>>,
         config: &HostedConfig,
         activated: NewActivation<F>,
+        is_bypassed: bool,
     ) {
         let description = describe(&activated);
         let mut processor = activated.processor;
-        self.controller = Some(activated.controller);
+        let mut controller = activated.controller;
+        if is_bypassed {
+            // After the values: that of its bypass parameter may be from before it was bypassed.
+            // A plugin that cannot be bypassed plays.
+            self.controller = Some(controller);
+            self.give_all(shared, config, &mut processor);
+            controller = self.controller.take().expect("it was just put there");
+            let _ = controller.set_bypass(true);
+        }
+        self.controller = Some(controller);
         self.give_all(shared, config, &mut processor);
         // It is dropped here where the plugin was, and its halves with it.
         if let Ok(event) = shared.install_processor(processor, config, description) {
@@ -937,9 +947,6 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             let (mut activated, _) =
                 activate_or_fall_back::<F>(plugin, &config, &choice, &default)?;
             set_pending_values(&mut activated.controller, state.as_ref());
-            if saved.is_bypassed == Some(true) {
-                skip_unsupported(activated.controller.set_bypass(true))?;
-            }
             let mut local = local.borrow_mut();
             if shared.is_closed.load(Ordering::Acquire) {
                 return Err(gone_error("reload"));
@@ -956,7 +963,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
                     reader.writes.resend(index);
                 }
             }
-            local.install(&shared, &config, activated);
+            let is_bypassed = saved.is_bypassed == Some(true);
+            local.install(&shared, &config, activated, is_bypassed);
             Ok(())
         })
     }

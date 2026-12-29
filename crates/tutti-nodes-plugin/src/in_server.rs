@@ -1563,7 +1563,7 @@ impl<F: Float> PluginWork<F> {
     ///
     /// The plugin has every value the app holds before a node plays it: a block takes what was
     /// written only if it gets the cells' lock, and only so many values.
-    fn install(&mut self, activated: NewActivation<F>) -> Option<Controller> {
+    fn install(&mut self, activated: NewActivation<F>, is_bypassed: bool) -> Option<Controller> {
         let NewActivation {
             mut controller,
             mut processor,
@@ -1586,6 +1586,11 @@ impl<F: Float> PluginWork<F> {
             true,
             &[],
         );
+        // After the values: that of its bypass parameter may be from before it was bypassed. A
+        // plugin that cannot be bypassed plays.
+        if is_bypassed {
+            let _ = controller.set_bypass(true).wait();
+        }
         let flushes = flushes_needed(&controller, &self.config.capacity);
         deliver_values(&mut processor, &mut self.flush_output, flushes);
         match self
@@ -1665,7 +1670,7 @@ impl<F: Float> PluginWork<F> {
             reader.processed_stamp = reader.sent_stamp;
             self.value_marked_stamp = reader.sent_stamp;
         }
-        let controller = self.install(activated);
+        let controller = self.install(activated, false);
         self.put_controller(controller);
         self.must_read_values = true;
         refused.map_or(Ok(()), Err)
@@ -1954,9 +1959,6 @@ impl<F: Float> PluginWork<F> {
         let activating = activate_or_fall_back::<F>(plugin, &self.config, &choice, &default);
         let (mut activated, _) = block_on(activating)?;
         set_pending_values(&mut activated.controller, state.as_ref());
-        if saved.is_bypassed == Some(true) {
-            skip_unsupported(activated.controller.set_bypass(true).wait())?;
-        }
         let old_processor = self.take_processor(Absence::Restarting);
         if let (ControllerSlot::Here(old), Some(processor)) =
             (self.take_controller(), old_processor)
@@ -1977,7 +1979,7 @@ impl<F: Float> PluginWork<F> {
                 reader.writes.resend(index);
             }
         }
-        let controller = self.install(activated);
+        let controller = self.install(activated, saved.is_bypassed == Some(true));
         self.put_controller(controller);
         Ok(())
     }

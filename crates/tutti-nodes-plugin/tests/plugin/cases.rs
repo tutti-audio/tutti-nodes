@@ -157,7 +157,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_bypass_is_saved_and_brought_back,
         a_moved_plugin_is_loaded_from_its_new_path,
         saves_beside_writes_all_come_back,
-        a_restored_plugin_with_a_driven_parameter_has_its_value_in_its_first_block,
+        a_restore_never_plays_the_state_alone,
         a_save_leaves_a_driven_parameter_as_it_sounds,
         a_restore_brings_back_the_ports_it_was_saved_with,
         a_plugin_that_could_not_restart_is_saved_after_it_ended,
@@ -210,6 +210,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         an_ended_plugin_is_still_saved,
         a_restored_state_is_what_an_ended_plugin_is_saved_with,
         a_write_after_a_restore_was_asked_for_wins,
+        a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again,
         a_save_follows_a_restore_that_is_queued,
         a_plugin_runs_in_a_process_it_starts,
         no_block_is_lost_to_the_work,
@@ -1937,7 +1938,7 @@ fn a_bypass_is_saved_and_brought_back(app: &App, hosting: Hosting) {
     app.restore(plugin, of_nothing);
     assert!(app.is_bypassed(plugin));
 
-    app.restore(plugin, playing);
+    app.restore(plugin, playing.clone());
     assert!(!app.is_bypassed(plugin));
     app.restore(plugin, bypassed.clone());
     assert!(app.is_bypassed(plugin));
@@ -1948,7 +1949,15 @@ fn a_bypass_is_saved_and_brought_back(app: &App, hosting: Hosting) {
     app.reload(plugin);
     assert!(app.is_bypassed(plugin));
 
-    let opened = app.open(bypassed, hosting).expect("it loads");
+    let opened = app.open(bypassed.clone(), hosting).expect("it loads");
+    assert!(app.is_bypassed(opened));
+
+    // With a state from before it was bypassed, which does not have the bypass.
+    let mut apart = playing;
+    apart.is_bypassed = Some(true);
+    app.restore(plugin, apart.clone());
+    assert!(app.is_bypassed(plugin));
+    let opened = app.open(apart, hosting).expect("it loads");
     assert!(app.is_bypassed(opened));
 }
 
@@ -2551,35 +2560,49 @@ fn saves_beside_writes_all_come_back(app: &App, hosting: Hosting) {
     }
 }
 
-fn a_restored_plugin_with_a_driven_parameter_has_its_value_in_its_first_block(
-    app: &App,
-    hosting: Hosting,
-) {
-    let mut case = case(hosting, word::LEVEL);
-    case.inputs = vec![(GAIN, 0.25)];
-    let saved = {
+fn a_restore_never_plays_the_state_alone(app: &App, hosting: Hosting) {
+    // The values that go over the state: that of a parameter a signal moves, and every one of a
+    // state that is not of the moment.
+    for is_driven in [true, false] {
+        let mut case = case(hosting, word::LEVEL);
+        case.own_server = hosting.in_server;
+        if is_driven {
+            case.inputs = vec![(GAIN, 0.25)];
+        }
+        // The state has .25, and the value beside it is .75.
+        let saved = {
+            let Made {
+                mut node, plugin, ..
+            } = app.make::<f32>(&case);
+            app.set(plugin, hosting.param(GAIN), 0.25);
+            Player::new(&mut node).play(&[]);
+            let mut saved = app.save(plugin);
+            app.drop_plugin(plugin);
+            saved.has_current_state = is_driven;
+            let gain = saved
+                .parameters
+                .iter_mut()
+                .find(|p| p.id == hosting.param(GAIN))
+                .expect("a gain");
+            assert_eq!(gain.has_control_input, is_driven);
+            gain.value = normalized(0.75);
+            saved
+        };
         let Made {
             mut node, plugin, ..
         } = app.make::<f32>(&case);
-        Player::new(&mut node).play(&[]);
-        let mut saved = app.save(plugin);
-        app.drop_plugin(plugin);
-        let gain = saved
-            .parameters
-            .iter_mut()
-            .find(|p| p.id == hosting.param(GAIN))
-            .expect("a gain");
-        assert!(gain.has_control_input);
-        gain.value = normalized(0.75);
-        saved
-    };
-    let Made {
-        mut node, plugin, ..
-    } = app.make::<f32>(&case);
-    let mut player = Player::new(&mut node);
-    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
-    app.restore(plugin, saved);
-    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+        app.set(plugin, hosting.param(GAIN), 0.5);
+        let mut player = Player::new(&mut node);
+        assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+        for _ in 0..20 {
+            app.restore_while(plugin, saved.clone(), || {
+                let heard = player.play(&[])[0];
+                // Before it, silent for it, or after it: never -9, the state alone.
+                assert!([-6.0, 0.0, -3.0].contains(&heard), "{heard} {is_driven}");
+            });
+            assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+        }
+    }
 }
 
 fn a_save_leaves_a_driven_parameter_as_it_sounds(app: &App, hosting: Hosting) {
@@ -2777,4 +2800,18 @@ fn the_last_handle_ends_the_process_of_its_server(app: &App, hosting: Hosting) {
         }
         drop(unserved);
     }
+}
+
+fn a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.script_value = EXTRA_FLAGS;
+    case.own_server = true;
+    let plugin = app.load::<f32>(&case);
+    app.save(plugin);
+    // The state that was saved last does not have it.
+    app.set_bypass(plugin, true);
+    app.kill_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    app.reload(plugin);
+    assert!(app.is_bypassed(plugin));
 }
