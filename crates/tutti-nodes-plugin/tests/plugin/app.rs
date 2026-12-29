@@ -19,13 +19,14 @@ use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts, WaitTimeoutError};
 use tutti_nodes_plugin::tutti_plugin::{
     Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
-    PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
+    PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, TrackInfo,
+    in_process,
 };
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig, PluginProcess, PluginSettings, PluginState,
-    SavedPlugin,
+    PluginEvents, PluginInstanceId, PluginLosses, PluginNodeConfig, PluginProcess, PluginSettings,
+    PluginState, SavedPlugin,
 };
 use tutti_param::Param;
 use tutti_rt_lock::RwLock;
@@ -419,13 +420,18 @@ impl App {
         self.on_main(move |main| format!("{:?}", main.plugin(plugin).state()))
     }
 
-    /// Whether a handle is equal to itself and not to the handle of another load.
-    pub(crate) fn are_told_apart(&self, one: usize, other: usize) -> bool {
-        self.on_main(move |main| {
-            let one_of = main.plugins.get(&one).expect("a loaded plugin");
-            let other_of = main.plugins.get(&other).expect("a loaded plugin");
-            one_of.is_one_plugin(one_of.as_any()) && !one_of.is_one_plugin(other_of.as_any())
-        })
+    pub(crate) fn instance_id(&self, plugin: usize) -> PluginInstanceId {
+        self.on_main(move |main| main.plugin(plugin).instance_id())
+    }
+
+    pub(crate) fn set_track(&self, plugin: usize) {
+        let mut reply = self.on_main(move |main| main.plugin(plugin).set_track());
+        reply.wait_timeout(LIMIT).expect("it is told");
+    }
+
+    /// The ids of two handles of the plugin, which a clone of a server's makes.
+    pub(crate) fn ids_of_handles(&self, plugin: usize) -> Vec<PluginInstanceId> {
+        self.on_main(move |main| main.plugin(plugin).ids_of_handles())
     }
 
     /// Makes a placeholder of `saved` in the hosting of `hosting`, and returns its number.
@@ -872,9 +878,10 @@ trait Loaded {
     /// The server it runs in, for one in a server.
     fn server(&self) -> Option<Server>;
     fn reload_in(&mut self, process: PluginProcess) -> Reply<()>;
-    fn as_any(&self) -> &dyn Any;
-    /// Whether `other` is a handle to the same plugin.
-    fn is_one_plugin(&self, other: &dyn Any) -> bool;
+    fn instance_id(&self) -> PluginInstanceId;
+    /// The ids of the handle and of a clone of it, where the plugin has clones.
+    fn ids_of_handles(&self) -> Vec<PluginInstanceId>;
+    fn set_track(&self) -> Reply<()>;
     fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites>;
     fn port_configs(&self) -> Vec<PortConfig>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
@@ -908,6 +915,14 @@ struct InServerPlugin<F: Float>(HostedPlugin<F>, PluginEvents);
 
 macro_rules! loaded {
     () => {
+        fn instance_id(&self) -> PluginInstanceId {
+            self.0.instance_id()
+        }
+
+        fn set_track(&self) -> Reply<()> {
+            self.0.set_track(&TrackInfo::default())
+        }
+
         fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError> {
             let ids = config.control_inputs.clone();
             let node = self.0.node(config)?;
@@ -933,15 +948,6 @@ macro_rules! loaded {
 
         fn state(&self) -> PluginState {
             self.0.state()
-        }
-
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-
-        fn is_one_plugin(&self, other: &dyn Any) -> bool {
-            let other = other.downcast_ref::<Self>();
-            other.is_some_and(|other| self.0.ptr_eq(&other.0))
         }
 
         fn save(&self) -> Reply<SavedPlugin> {
@@ -985,6 +991,10 @@ macro_rules! loaded {
 impl<F: Float> Loaded for InProcessPlugin<F> {
     loaded!();
 
+    fn ids_of_handles(&self) -> Vec<PluginInstanceId> {
+        vec![self.0.instance_id()]
+    }
+
     fn reload(&mut self, _: Option<&Server>, main: MainThreadMarker) -> Reply<()> {
         self.0.reload(main)
     }
@@ -1010,6 +1020,10 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
 impl<F: Float> Loaded for Placeholder<F> {
     loaded!();
 
+    fn ids_of_handles(&self) -> Vec<PluginInstanceId> {
+        vec![self.0.instance_id(), self.0.clone().instance_id()]
+    }
+
     fn server(&self) -> Option<Server> {
         self.0.server()
     }
@@ -1034,6 +1048,10 @@ impl<F: Float> Loaded for Placeholder<F> {
 
 impl<F: Float> Loaded for InServerPlugin<F> {
     loaded!();
+
+    fn ids_of_handles(&self) -> Vec<PluginInstanceId> {
+        vec![self.0.instance_id(), self.0.clone().instance_id()]
+    }
 
     fn reload(&mut self, server: Option<&Server>, _: MainThreadMarker) -> Reply<()> {
         self.0.reload(server.expect("a server"))
@@ -1068,11 +1086,11 @@ fn kind_of<T>(reply: &mut Reply<T>) -> Result<(), ErrorKind> {
     }
 }
 
-fn transcript_of(state: &State) -> Saved {
+pub(crate) fn transcript_of(state: &State) -> Saved {
     transcript::parse(&au::transcript(&state.component)).expect("the test plugin's state")
 }
 
-fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> State {
+pub(crate) fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> State {
     let mut state = State::default();
     let script = transcript::encode(&Saved {
         word,

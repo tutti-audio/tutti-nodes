@@ -26,6 +26,7 @@ use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node_rights::NodeRights;
 use crate::params::{ParamCells, WriteRoute};
+use crate::plugin::PluginInstanceId;
 use crate::plugin::{HostedConfig, PluginIdentity};
 use crate::port_choice::{PortChoice, PortConfigs};
 use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
@@ -91,6 +92,7 @@ pub(crate) struct ActivatedPlugin {
 /// `lent_plugin` before `ended`. The audio thread only tries `lent_plugin`, and then
 /// `write_reader`.
 pub(crate) struct SharedPlugin<P> {
+    pub(crate) instance_id: PluginInstanceId,
     pub(crate) lent_plugin: Mutex<LentPlugin<P>>,
     pub(crate) cells: Arc<ParamCells>,
     pub(crate) description: Mutex<ActivatedPlugin>,
@@ -197,6 +199,7 @@ impl<P> SharedPlugin<P> {
         let controlled = Vec::with_capacity(tutti_graph_node::MAX_PORTS_PER_KIND);
         let refused_values = Vec::with_capacity(cells.len());
         Self {
+            instance_id: PluginInstanceId::next(),
             lent_plugin: Mutex::new(LentPlugin {
                 processor,
                 absence: Absence::Restarting,

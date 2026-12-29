@@ -68,7 +68,8 @@ pub enum PluginEvent {
         /// The key of the silent node in its graph, or `None` for one rendered outside a graph.
         key: Option<NodeKey>,
     },
-    /// The plugin's values were read into its parameters again, as after a preset.
+    /// The plugin's values were read into its parameters again, as after a preset. It comes once
+    /// for each time the plugin said that its values changed, or was restarted.
     ValuesRead {
         /// Those that kept the value you set, which is on its way to the plugin.
         newer_writes: NewerWrites,

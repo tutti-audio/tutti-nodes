@@ -2664,8 +2664,10 @@ app set: the state may have the moved one (not for a CLAP parameter that takes m
 value over it. Every value the app set before the save shall be in it: one the plugin has not said it has shall be
 written over the state on load. A save shall change nothing that is heard. A value set after a restore was asked for
 shall win over the restored one, and no block shall be rendered with the restored state and not the values that go over
-it. A saved value that says nothing of the bypass shall leave it as it is. The placeholder of a saved plugin shall have
-its ports, pass its main input to its main output and be silent on the others, and save what it was made from.
+it. A read of the plugin's values shall be asked again only once something has reached the plugin, and the app shall be
+told of one once for each time the plugin said its values changed or was restarted. A saved value that says nothing of
+the bypass shall leave it as it is. The placeholder of a saved plugin shall have its ports, pass its main input to its
+main output and be silent on the others, and save what it was made from.
 
 *Test* (`tutti-nodes-plugin`): `a_saved_plugin_is_loaded_as_it_was`; `a_plugin_is_saved_with_no_queue_served`;
 `an_ended_plugin_is_still_saved`; `a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal`;
@@ -2677,7 +2679,9 @@ its ports, pass its main input to its main output and be silent on the others, a
 `a_write_after_a_restore_was_asked_for_wins`; `a_save_follows_a_restore_that_is_queued`;
 `a_restore_never_plays_the_state_alone`; `a_restore_brings_back_the_ports_it_was_saved_with`;
 `a_restored_plugin_has_the_saved_values_in_its_first_block`; `the_last_handle_ends_the_process_of_its_server`;
-`a_placeholder_passes_no_input_but_the_main_one`.
+`a_placeholder_passes_no_input_but_the_main_one`;
+`a_restore_under_a_silent_node_settles`; `each_time_the_plugin_says_its_values_changed_is_told_once`;
+`a_value_on_its_way_is_read_again_only_once_something_has_reached_the_plugin`; `each_load_is_a_plugin_of_its_own`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
 at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the

@@ -1328,8 +1328,9 @@ struct PluginWork<F: Float> {
     follower: ValueFollower,
     /// The stamp of the last values a mark was asked for.
     value_marked_stamp: Stamp,
-    /// The values asked for, and the stamp of what the plugin had then.
-    values_request: Option<(ValueMark, Stamp)>,
+    /// The values asked for, the stamp of what the plugin had then, and whether the app is to be
+    /// told that they were read.
+    values_request: Option<(ValueMark, Stamp, bool)>,
     must_read_values: bool,
     /// Where a flush puts what the plugin writes, which nobody hears.
     flush_output: Output,
@@ -1497,12 +1498,15 @@ impl<F: Float> PluginWork<F> {
                 }
             }
             Report::ValuesRead { at, values } => {
-                if let Some((asked, since)) = self.values_request
+                if let Some((asked, since, is_told)) = self.values_request
                     && asked == at
                 {
                     self.values_request = None;
-                    let event = self.follower.follow_values(&self.shared, &values, since);
-                    self.push_event(event);
+                    let newer_writes = self.follower.follow_values(&self.shared, &values, since);
+                    // What is read again for a value on its way is nothing the app is told.
+                    if is_told {
+                        self.push_event(PluginEvent::ValuesRead { newer_writes });
+                    }
                 }
             }
             Report::ValuesTaken(reached) => {
@@ -1675,14 +1679,23 @@ impl<F: Float> PluginWork<F> {
         if refused.is_none() {
             *self.shared.port_choice.lock() = change.choice_once_changed(before);
         }
-        // The marks asked of the plugin as it was are never reached. What was sent to it is in
-        // the plugin as it is now, or pending, which a read has too.
-        self.shared_with_work.pending_value_marks.lock().clear();
+        // The marks asked of the plugin as it was are never reached. What they are for, and what
+        // was sent to it since, is in the plugin as it is now, or pending, which a read has too.
+        // What it is known to have never goes back: a value from before would then be read for
+        // ever.
+        let mut marks = self.shared_with_work.pending_value_marks.lock();
+        let last_marked = marks.back().map(|&(_, stamp)| stamp);
+        marks.clear();
+        drop(marks);
         self.values_request = None;
         {
             let mut reader = self.shared.cells.write_reader.lock();
-            reader.processed_stamp = reader.sent_stamp;
-            self.value_marked_stamp = reader.sent_stamp;
+            if reader.sent_stamp != self.value_marked_stamp {
+                reader.processed_stamp = reader.sent_stamp;
+                self.value_marked_stamp = reader.sent_stamp;
+            } else if let Some(stamp) = last_marked {
+                reader.processed_stamp = stamp;
+            }
         }
         let controller = self.install(activated, false);
         self.put_controller(controller);
@@ -1757,13 +1770,13 @@ impl<F: Float> PluginWork<F> {
         {
             return;
         }
+        let since = self.shared.cells.write_reader.lock().processed_stamp;
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here()
+            && self.follower.is_read_due(self.must_read_values, since)
             && let Ok(asked) = controller.read_values()
         {
-            let since = self.shared.cells.write_reader.lock().processed_stamp;
-            self.values_request = Some((asked, since));
+            self.values_request = Some((asked, since, self.must_read_values));
             self.must_read_values = false;
-            self.follower.values_to_read.clear();
         }
     }
 
@@ -1951,13 +1964,17 @@ impl<F: Float> PluginWork<F> {
                     Some(report) => self.unhandled_reports.push_back(report),
                 }
             };
-            let event = self.follower.follow_values(&shared, &values, since);
-            shared.cells.write_reader.lock().processed_stamp = since;
-            self.shared_with_work.pending_value_marks.lock().clear();
-            match event {
-                PluginEvent::ValuesRead { newer_writes } => Ok(newer_writes),
-                _ => Ok(NewerWrites::default()),
+            let newer_writes = self.follower.follow_values(&shared, &values, since);
+            // The plugin has all up to here, and nothing from before is on its way: a restart
+            // that follows is to count from here, or what was forgotten is read for ever.
+            {
+                let mut reader = shared.cells.write_reader.lock();
+                reader.sent_stamp = since;
+                reader.processed_stamp = since;
             }
+            self.value_marked_stamp = since;
+            self.shared_with_work.pending_value_marks.lock().clear();
+            Ok(newer_writes)
         });
         shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);

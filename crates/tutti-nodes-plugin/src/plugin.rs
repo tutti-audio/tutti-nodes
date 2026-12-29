@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_buffers::{Float, MaxBlock};
 use tutti_graph_node::{RenderConfig, RenderMode, Running};
@@ -21,6 +22,27 @@ use crate::placeholder;
 use crate::port_choice::PortChoice;
 use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+
+/// Which loaded plugin it is, as [`HostedPlugin::instance_id`] returns it.
+///
+/// A [`PluginId`] names the product, which you may load many times; this names one of them. No two
+/// loaded plugins or placeholders of a process have the same, also not one after the other. Every
+/// handle of a plugin has its, and [`reload`](HostedPlugin::reload) keeps it. It is of no use in
+/// another run of your program, so do not save it.
+///
+/// Keep it beside a plugin's [events](crate::PluginEvents), or in your own tables, to find which
+/// plugin an event is of without a handle, which would keep the plugin open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PluginInstanceId(u64);
+
+impl PluginInstanceId {
+    /// One no plugin of the process has had.
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        // At a thousand million loads a second it comes round after 500 years.
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// Whether a hosted plugin plays, as [`HostedPlugin::state`](HostedPlugin) returns it.
 ///
@@ -212,16 +234,18 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
         self.shared.description.lock().is_converted
     }
 
-    /// Returns whether `self` and `other` are handles to one plugin.
-    #[must_use]
-    pub fn ptr_eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.shared, &other.shared)
-    }
-
-    /// Returns which plugin this is.
+    /// Returns which product this is: the same for every time it is loaded. See
+    /// [`instance_id`](Self::instance_id) for this one.
     #[must_use]
     pub fn plugin_id(&self) -> PluginId {
         self.shared.plugin_id.clone()
+    }
+
+    /// Returns which loaded plugin this is: two handles have the same one where they are of one
+    /// plugin.
+    #[must_use]
+    pub fn instance_id(&self) -> PluginInstanceId {
+        self.shared.instance_id
     }
 
     /// Returns the plugin's name, to show to your user.

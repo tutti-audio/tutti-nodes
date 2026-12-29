@@ -24,6 +24,8 @@ pub(crate) enum NoticeAction {
 #[derive(Debug, Default)]
 pub(crate) struct ValueFollower {
     pub(crate) values_to_read: BTreeSet<usize>,
+    /// What the plugin had at the last read of every value.
+    read_at: Option<Stamp>,
 }
 
 impl ValueFollower {
@@ -50,14 +52,26 @@ impl ValueFollower {
         is_followed
     }
 
-    /// Follows every value of `values`, and returns the event that says which cells kept the
-    /// app's.
+    /// Whether to read every value again now, as `is_asked` when the plugin said that they
+    /// changed, or it was restarted, and else for the cells that kept the app's value. `since`
+    /// stamps what the plugin has: those cells are read again only once that has moved, as a
+    /// read before then brings the same.
+    pub(crate) fn is_read_due(&mut self, is_asked: bool, since: Stamp) -> bool {
+        let is_due = is_asked || (!self.values_to_read.is_empty() && self.read_at != Some(since));
+        if is_due {
+            self.read_at = Some(since);
+            self.values_to_read.clear();
+        }
+        is_due
+    }
+
+    /// Follows every value of `values`, and returns which cells kept the app's.
     pub(crate) fn follow_values<P>(
         &mut self,
         shared: &SharedPlugin<P>,
         values: &[(ParamId, Normalized)],
         since: Stamp,
-    ) -> PluginEvent {
+    ) -> NewerWrites {
         let mut newer = NewerWrites::default();
         for &(id, value) in values {
             if !self.follow_value(shared, id, value, since) {
@@ -65,9 +79,7 @@ impl ValueFollower {
             }
         }
         newer.ids.sort_unstable();
-        PluginEvent::ValuesRead {
-            newer_writes: newer,
-        }
+        newer
     }
 
     /// Takes `notice`, and returns the event for the app and what the hosting has to do.
@@ -105,5 +117,33 @@ impl ValueFollower {
                 (Some(PluginEvent::Notice(notice)), asked)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ValueFollower;
+    use crate::params::ParamCells;
+
+    #[test]
+    fn a_value_on_its_way_is_read_again_only_once_something_has_reached_the_plugin() {
+        let cells = ParamCells::new(Vec::new());
+        let mut reader = cells.write_reader.lock();
+        let first = reader.writes.stamp();
+        let mut follower = ValueFollower::default();
+        follower.values_to_read.insert(0);
+        let mut reads = 0;
+        for _ in 0..100 {
+            reads += usize::from(follower.is_read_due(false, first));
+            // It came back older than what the app wrote.
+            follower.values_to_read.insert(0);
+        }
+        assert_eq!(reads, 1);
+        reader.writes.forget_writes();
+        let later = reader.writes.stamp();
+        assert!(later != first);
+        assert!(follower.is_read_due(false, later));
+        // What the plugin says is read at once.
+        assert!(follower.is_read_due(true, later));
     }
 }

@@ -411,8 +411,8 @@ impl LocalPlugin {
         };
         let values = read_all_values(shared, controller);
         let since = shared.cells.write_reader.lock().sent_stamp;
-        let event = self.follower.follow_values(shared, &values, since);
-        self.push(shared, event);
+        let newer_writes = self.follower.follow_values(shared, &values, since);
+        self.push(shared, PluginEvent::ValuesRead { newer_writes });
     }
 
     /// Sets on the controller the written values the plugin's blocks do not take: those of
@@ -737,13 +737,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
                 NoticeAction::Nothing => {}
             }
         }
+        let since = shared.cells.write_reader.lock().processed_stamp;
         let values_to_read: Vec<usize> = local.follower.values_to_read.iter().copied().collect();
-        for index in values_to_read {
-            let id = shared.cells.parameters[index].id;
-            let value = local.controller.as_mut().and_then(|c| c.value(id).ok());
-            if let Some(value) = value {
-                let since = shared.cells.write_reader.lock().processed_stamp;
-                local.follower.follow_value(&shared, id, value, since);
+        if local.follower.is_read_due(false, since) {
+            for index in values_to_read {
+                let id = shared.cells.parameters[index].id;
+                let value = local.controller.as_mut().and_then(|c| c.value(id).ok());
+                if let Some(value) = value {
+                    local.follower.follow_value(&shared, id, value, since);
+                }
             }
         }
         let blocks = shared.blocks_run.load(Ordering::Acquire);
@@ -903,16 +905,20 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         }
         let values = read_all_values(shared, controller);
         let since = shared.cells.write_reader.lock().writes.stamp();
-        let event = local.follower.follow_values(shared, &values, since);
-        shared.cells.write_reader.lock().processed_stamp = since;
+        let newer_writes = local.follower.follow_values(shared, &values, since);
+        // The plugin has all up to here, and nothing from before is on its way: a restart
+        // that follows is to count from here, or what was forgotten is read for ever.
+        {
+            let mut reader = shared.cells.write_reader.lock();
+            reader.sent_stamp = since;
+            reader.processed_stamp = since;
+        }
+        local.sent_stamp_before = since;
         local.last_known_state = Some(state.clone());
         shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
-        Ok(match event {
-            PluginEvent::ValuesRead { newer_writes } => newer_writes,
-            _ => NewerWrites::default(),
-        })
+        Ok(newer_writes)
     }
 
     /// Loads the plugin again, with the state it has. Use it after

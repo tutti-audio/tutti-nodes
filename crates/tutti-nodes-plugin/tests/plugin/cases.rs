@@ -83,6 +83,8 @@ const ASK_PROCESS: f64 = 14.0 / 255.0;
 const OFFER_PORT_CONFIGS: f64 = 103.0 / 255.0;
 /// Has the test plugin flag more of its parameters, one of them as its bypass.
 const EXTRA_FLAGS: f64 = 70.0 / 255.0;
+/// Told the track, the plugin changes `Gain` and says its values changed.
+const VALUES_AT_TRACK: f64 = 101.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
 /// The frames of the tail the test plugin reports.
@@ -150,6 +152,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_saved_plugin_is_loaded_as_it_was,
         what_another_plugin_saved_is_an_error,
         each_load_is_a_plugin_of_its_own,
+        each_time_the_plugin_says_its_values_changed_is_told_once,
+        a_restore_under_a_silent_node_settles,
         a_placeholder_stands_in_for_a_plugin,
         a_loaded_plugin_has_the_saved_values_in_its_first_block,
         a_restored_plugin_has_the_saved_values_in_its_first_block,
@@ -1357,10 +1361,64 @@ fn a_saved_plugin_is_read_as_it_was_written(app: &App, hosting: Hosting) {
 }
 
 fn each_load_is_a_plugin_of_its_own(app: &App, hosting: Hosting) {
-    let one = app.load::<f32>(&case(hosting, word::LEVEL));
-    let other = app.load::<f32>(&case(hosting, word::LEVEL));
-    assert!(app.are_told_apart(one, other));
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = hosting.in_server;
+    let one = app.load::<f32>(&case);
+    let other = app.load::<f32>(&case);
+    let [first, second] = [one, other].map(|plugin| app.instance_id(plugin));
+    assert!(first < second, "{first:?} {second:?}");
+    assert!(app.ids_of_handles(one).iter().all(|&id| id == first));
     assert_eq!(app.plugin_state(one), "Running");
+
+    app.reload(one);
+    assert_eq!(app.instance_id(one), first);
+
+    // Loaded as the dropped one was, and at what may be its address: another.
+    let saved = app.save(one);
+    app.drop_plugin(one);
+    case.saved = Some(saved.clone());
+    let again = app.load::<f32>(&case);
+    assert!(app.instance_id(again) > second);
+    let stand_ins = [(), ()].map(|()| app.stand_in(saved.clone(), hosting));
+    let [one, other] = stand_ins.map(|plugin| app.instance_id(plugin));
+    assert!(app.instance_id(again) < one && one < other);
+    let ids = app.ids_of_handles(stand_ins[0]);
+    assert!(ids.iter().all(|&id| id == one));
+}
+
+/// One event for each time the plugin says its values changed.
+fn each_time_the_plugin_says_its_values_changed_is_told_once(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    // Told the track, it moves its `Gain` to .25 and says its values changed.
+    case.script_value = VALUES_AT_TRACK;
+    let plugin = app.load::<f32>(&case);
+    let settle = || {
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(5));
+            events.extend(app.events(plugin));
+        }
+        events
+    };
+    settle();
+    for _ in 0..3 {
+        app.set_track(plugin);
+        let events = settle();
+        let said = events.iter().filter(|event| {
+            matches!(
+                event,
+                PluginEvent::Notice(Notice::ParamsChanged { values: true, .. })
+            )
+        });
+        let said = said.count();
+        let read = events
+            .iter()
+            .filter(|event| matches!(event, PluginEvent::ValuesRead { .. }));
+        assert!(said > 0, "{events:?}");
+        assert!((1..=said).contains(&read.count()), "{events:?}");
+    }
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.25));
 }
 
 /// Its node has the plugin's ports and passes the sound of the main input, and it is saved as it
@@ -2814,4 +2872,47 @@ fn a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again(app: &App, hosting:
     app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
     app.reload(plugin);
     assert!(app.is_bypassed(plugin));
+}
+
+/// A restore that changes the latency leaves the node silent until the app makes a new one:
+/// the values get to the plugin without it, and nothing is asked of the plugin again and again.
+fn a_restore_under_a_silent_node_settles(app: &App, hosting: Hosting) {
+    // With the silent node rendered, and with nothing rendered at all.
+    for is_rendered in [true, false] {
+        let case = case(hosting, word::LEVEL);
+        let Made {
+            mut node, plugin, ..
+        } = app.make::<f32>(&case);
+        let mut player = Player::new(&mut node);
+        app.set(plugin, hosting.param(GAIN), 0.25);
+        player.play(&[]);
+        let mut saved = app.save(plugin);
+        let state = saved.state.expect("a state");
+        let mut values = app::transcript_of(&state).values;
+        values[4] = ASK_LATENCY;
+        saved.state = Some(app::with_script(&state, word::DELAY, values));
+        app.restore(plugin, saved);
+        app.wait_for(plugin, |event| {
+            matches!(event, PluginEvent::NeedsNewNode { .. })
+        });
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            if is_rendered {
+                player.play(&[]);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            events.extend(app.events(plugin));
+        }
+        let read = events
+            .iter()
+            .filter(|event| matches!(event, PluginEvent::ValuesRead { .. }));
+        assert!(read.count() <= 1, "{events:?}");
+        let after = app.save(plugin);
+        let unconfirmed: Vec<_> = after
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.is_unconfirmed)
+            .collect();
+        assert!(unconfirmed.is_empty(), "{unconfirmed:?}");
+    }
 }
