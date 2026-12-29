@@ -2773,10 +2773,11 @@ fn a_write_after_a_restore_was_asked_for_wins(app: &App, hosting: Hosting) {
     assert!(newer.contains(hosting.param(GAIN)), "{newer:?}");
     let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
     assert_eq!(cell.load(), normalized(0.5));
-    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
-    assert_eq!(Player::new(&mut node).play(&[]), [-6.0; BLOCK]);
+    // The work may still be flushing what was set, and a block beside that is silent.
     queue.close();
     thread.join().expect("the queue ends");
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    assert_eq!(Player::new(&mut node).play(&[]), [-6.0; BLOCK]);
 }
 
 fn a_save_follows_a_restore_that_is_queued(app: &App, hosting: Hosting) {
