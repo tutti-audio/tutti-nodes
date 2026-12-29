@@ -497,6 +497,63 @@ impl App {
         })
     }
 
+    /// Saves, and ends the process where no answer comes: the thread that does not answer is the
+    /// main thread, which every case needs.
+    pub(crate) fn save_or_die(&self, plugin: usize) -> SavedPlugin {
+        let (answer, answered) = channel();
+        let job = move |main: &mut Main| {
+            let _ = answer.send(main.plugin(plugin).save().wait().expect("it is saved"));
+        };
+        self.0.send(Box::new(job)).expect("the main thread runs");
+        answered.recv_timeout(LIMIT).unwrap_or_else(|_| {
+            eprintln!("a save never came back: the main thread waits for good");
+            std::process::exit(101);
+        })
+    }
+
+    /// Asks for a restore and does not wait for it.
+    pub(crate) fn start_restore(&self, plugin: usize, saved: SavedPlugin) -> Reply<NewerWrites> {
+        self.on_main(move |main| main.plugin(plugin).restore(&saved))
+    }
+
+    /// Asks for a save and does not wait for it.
+    pub(crate) fn ask_save(&self, plugin: usize) -> Reply<SavedPlugin> {
+        self.on_main(move |main| main.plugin(plugin).save())
+    }
+
+    /// Loads a plugin again that may not take it: why, if so.
+    pub(crate) fn try_reload(&self, plugin: usize) -> Result<(), ErrorKind> {
+        self.on_main(move |main| {
+            let server = main.servers.contains_key(&plugin);
+            let server = server.then(|| main.new_server());
+            let mut reply = main
+                .plugins
+                .get_mut(&plugin)
+                .expect("a loaded plugin")
+                .reload(server.as_ref(), main.marker);
+            let reloaded = match &server {
+                Some(_) => match reply.wait_timeout(LIMIT) {
+                    Ok(()) => Ok(()),
+                    Err(WaitTimeoutError::Failed(error)) => Err(error.kind()),
+                    Err(error) => panic!("no answer: {error}"),
+                },
+                None => au::answer_of(reply).map_err(|error| error.kind()),
+            };
+            if let Some(server) = server {
+                main.servers.insert(plugin, server);
+            }
+            reloaded
+        })
+    }
+
+    /// The events that have come and not been taken.
+    pub(crate) fn events(&self, plugin: usize) -> Vec<PluginEvent> {
+        self.on_main(move |main| {
+            let plugin = main.plugin(plugin);
+            std::iter::from_fn(|| plugin.try_next_event()).collect()
+        })
+    }
+
     pub(crate) fn restore_error(&self, plugin: usize, saved: SavedPlugin) -> ErrorKind {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).restore(&saved);
@@ -756,7 +813,7 @@ pub(crate) fn send_signal(process: &str, signal: &str) {
 }
 
 /// The processes this one has started, where the system says: `/proc` does on Linux.
-fn child_processes() -> std::collections::HashSet<String> {
+pub(crate) fn child_processes() -> std::collections::HashSet<String> {
     let Ok(threads) = std::fs::read_dir("/proc/self/task") else {
         return Default::default();
     };

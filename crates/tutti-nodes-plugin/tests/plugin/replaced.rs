@@ -339,6 +339,16 @@ fn a_node_beside_another_is_told_of(app: &App, hosting: Hosting) {
         other => panic!("{other:?}"),
     };
     assert_eq!(key, Some(PLUGIN));
+    // Told once, however many blocks it is silent.
+    for _ in 0..3 {
+        song.play();
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let again = app.events(plugin);
+    let again = again
+        .iter()
+        .filter(|event| matches!(event, PluginEvent::NodeSilenced { .. }));
+    assert_eq!(again.count(), 0);
 }
 
 fn the_node_made_last_sounds(app: &App, hosting: Hosting) {

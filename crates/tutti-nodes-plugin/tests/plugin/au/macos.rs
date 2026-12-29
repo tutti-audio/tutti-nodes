@@ -2,7 +2,7 @@
 
 use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_nodes_plugin::tutti_plugin::in_process::Reply;
-use tutti_nodes_plugin::tutti_plugin::{Format, PluginId, PluginSource, TryWaitError};
+use tutti_nodes_plugin::tutti_plugin::{Error, Format, PluginId, PluginSource, TryWaitError};
 
 use crate::app::LIMIT;
 
@@ -20,12 +20,17 @@ pub(crate) fn source() -> PluginSource {
 
 /// Runs this thread's event loop until the plugin is loaded, as an app's does.
 pub(crate) fn answer<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> T {
+    answer_of(reply.borrow_mut()).unwrap_or_else(|error| panic!("it does not load: {error}"))
+}
+
+/// The answer of a load that may fail.
+pub(crate) fn answer_of<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> Result<T, Error> {
     let reply = reply.borrow_mut();
     let end = NSDate::dateWithTimeIntervalSinceNow(LIMIT.as_secs_f64());
     loop {
         match reply.try_wait() {
-            Ok(answer) => return answer,
-            Err(TryWaitError::Failed(error)) => panic!("it does not load: {error}"),
+            Ok(answer) => return Ok(answer),
+            Err(TryWaitError::Failed(error)) => return Err(error),
             Err(TryWaitError::Pending) => {
                 assert!(end.timeIntervalSinceNow() > 0.0, "no answer");
                 let soon = NSDate::dateWithTimeIntervalSinceNow(0.002);

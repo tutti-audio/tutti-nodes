@@ -23,7 +23,7 @@ use tutti_nodes_contract::song::Song;
 use tutti_nodes_plugin::SavedPlugin;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::{
-    Direction, ErrorKind, Format, Notice, PortConfigId, ProcessMode, State,
+    Direction, ErrorKind, Format, Notice, PortConfigId, PortRole, ProcessMode, State,
 };
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
@@ -156,6 +156,12 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_plugin_loaded_again_has_its_values_in_its_first_block,
         a_bypass_is_saved_and_brought_back,
         a_moved_plugin_is_loaded_from_its_new_path,
+        saves_beside_writes_all_come_back,
+        a_restored_plugin_with_a_driven_parameter_has_its_value_in_its_first_block,
+        a_save_leaves_a_driven_parameter_as_it_sounds,
+        a_restore_brings_back_the_ports_it_was_saved_with,
+        a_plugin_that_could_not_restart_is_saved_after_it_ended,
+        a_placeholder_passes_no_input_but_the_main_one,
         #[cfg(feature = "serde")]
         a_saved_plugin_is_read_as_it_was_written,
     ];
@@ -184,7 +190,9 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_node_that_no_longer_plays_drops_what_it_kept,
         a_restart_whose_server_ends_answers_its_calls,
         the_kept_events_of_a_removed_node_are_counted,
-        the_kept_events_of_a_server_that_ended_are_counted
+        the_kept_events_of_a_server_that_ended_are_counted,
+        a_value_a_block_did_not_process_is_saved,
+        the_last_handle_ends_the_process_of_its_server
     ];
     #[cfg(not(target_os = "linux"))]
     let that_stop_their_server: [(&str, Run); 0] = [];
@@ -200,6 +208,9 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_plugin_is_loaded_again_after_its_server_ended,
         what_is_asked_after_the_queue_closed_is_answered,
         an_ended_plugin_is_still_saved,
+        a_restored_state_is_what_an_ended_plugin_is_saved_with,
+        a_write_after_a_restore_was_asked_for_wins,
+        a_save_follows_a_restore_that_is_queued,
         a_plugin_runs_in_a_process_it_starts,
         no_block_is_lost_to_the_work,
         a_write_waits_for_the_next_block_of_a_node,
@@ -1464,7 +1475,8 @@ fn a_node_without_a_limit_waits_about_a_block(app: &App, hosting: Hosting) {
     let started = Instant::now();
     assert_eq!(player.play(&[]), [0.0; BLOCK]);
     let waited = started.elapsed();
-    assert!(waited < Duration::from_millis(400), "{waited:?}");
+    // The least limit is 5 ms: what is beyond it is room for a loaded machine.
+    assert!(waited < Duration::from_millis(150), "{waited:?}");
     assert_eq!(app.losses(plugin).blocks.get(), Losses::late(1));
     app.kill_server(plugin);
 }
@@ -1910,6 +1922,7 @@ fn a_plugin_loaded_again_has_its_values_in_its_first_block(app: &App, hosting: H
 fn a_bypass_is_saved_and_brought_back(app: &App, hosting: Hosting) {
     let mut bypassable = case(hosting, word::LEVEL);
     bypassable.script_value = EXTRA_FLAGS;
+    bypassable.own_server = hosting.in_server;
     let plugin = app.load::<f32>(&bypassable);
     let playing = app.save(plugin);
     assert_eq!(playing.is_bypassed, Some(false));
@@ -1927,6 +1940,12 @@ fn a_bypass_is_saved_and_brought_back(app: &App, hosting: Hosting) {
     app.restore(plugin, playing);
     assert!(!app.is_bypassed(plugin));
     app.restore(plugin, bypassed.clone());
+    assert!(app.is_bypassed(plugin));
+
+    app.reload(plugin);
+    assert!(app.is_bypassed(plugin));
+
+    app.reload(plugin);
     assert!(app.is_bypassed(plugin));
 
     let opened = app.open(bypassed, hosting).expect("it loads");
@@ -2513,5 +2532,249 @@ fn only_what_can_be_changed_is_listed(app: &App, hosting: Hosting) {
     assert_eq!(listed, ["Gain", "Mode", "Voices.Filter.Tone"]);
     for unlisted in [METER, HIDDEN] {
         assert!(app.find(plugin, hosting.param(unlisted)).is_some());
+    }
+}
+
+fn saves_beside_writes_all_come_back(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case(hosting, word::LEVEL));
+    let mut player = Player::new(&mut node);
+    // Enough for a save to meet the work that takes an answer, several times over.
+    for turn in 0..8000 {
+        let value = if turn % 2 == 0 { 0.25 } else { 0.5 };
+        app.set(plugin, hosting.param(GAIN), value);
+        if turn % 4 == 0 {
+            player.play(&[]);
+        }
+        app.save_or_die(plugin);
+    }
+}
+
+fn a_restored_plugin_with_a_driven_parameter_has_its_value_in_its_first_block(
+    app: &App,
+    hosting: Hosting,
+) {
+    let mut case = case(hosting, word::LEVEL);
+    case.inputs = vec![(GAIN, 0.25)];
+    let saved = {
+        let Made {
+            mut node, plugin, ..
+        } = app.make::<f32>(&case);
+        Player::new(&mut node).play(&[]);
+        let mut saved = app.save(plugin);
+        app.drop_plugin(plugin);
+        let gain = saved
+            .parameters
+            .iter_mut()
+            .find(|p| p.id == hosting.param(GAIN))
+            .expect("a gain");
+        assert!(gain.has_control_input);
+        gain.value = normalized(0.75);
+        saved
+    };
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    app.restore(plugin, saved);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+}
+
+fn a_save_leaves_a_driven_parameter_as_it_sounds(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.inputs = vec![(GAIN, 0.25)];
+    let Made {
+        mut node,
+        plugin,
+        control_inputs,
+        ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    let mut signal = player.rig.audio_input_mut(control_inputs[0]);
+    signal.plane_mut(0)[..BLOCK].fill(0.25);
+    player.play(&[]);
+    // The signal adds to the value; the CLAP test plugin records it and does not apply it.
+    let heard = player.play(&[]);
+    let is_applied = hosting.format != Format::Clap;
+    assert_eq!(heard, [if is_applied { -6.0 } else { -9.0 }; BLOCK]);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    app.save(plugin);
+    for _ in 0..3 {
+        assert_eq!(player.play(&[]), heard);
+    }
+}
+
+fn a_restore_brings_back_the_ports_it_was_saved_with(app: &App, hosting: Hosting) {
+    let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
+    let before = app.activation(plugin);
+    let saved = app.save(plugin);
+    let layout = before.layout().clone();
+    let channels = layout.inputs()[1].is_none().then_some(ChannelMap::MONO);
+    let other = layout
+        .clone()
+        .with(Direction::Input, 1, channels)
+        .expect("an aux input");
+    app.set_layout(plugin, other).expect("the port is switched");
+    assert_ne!(app.activation(plugin).layout(), &layout);
+    app.restore(plugin, saved);
+    assert_eq!(app.activation(plugin).layout(), &layout);
+    assert_eq!(app.activation(plugin).ports(), before.ports());
+}
+
+fn a_placeholder_passes_no_input_but_the_main_one(app: &App, hosting: Hosting) {
+    let case = case(hosting, word::LEVEL);
+    let plugin = app.load::<f32>(&case);
+    let mut saved = app.save(plugin);
+    app.drop_plugin(plugin);
+    // As of a plugin whose first input is a sidechain.
+    saved.ports.audio_inputs[0].role = PortRole::Aux;
+    let stand_in = app.stand_in(saved, hosting);
+    let (mut node, _) = app
+        .node::<f32>(stand_in, case.node_config())
+        .expect("a node");
+    let mut player = Player::new(&mut node);
+    player.silent = false;
+    let first = Declaration::new().audio_input(ChannelMap::MONO);
+    player.rig.audio_input_mut(first).plane_mut(0)[..BLOCK].fill(0.5);
+    assert_eq!(player.play(&[]), [0.0; BLOCK]);
+}
+
+fn a_plugin_that_could_not_restart_is_saved_after_it_ended(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = hosting.in_server;
+    let plugin = app.load::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    // From here on the plugin refuses to be activated.
+    app.script(plugin, word::LEVEL | 1 << 6, 0.0);
+    let layout = app.activation(plugin).layout().clone();
+    app.set_layout(plugin, layout)
+        .expect_err("it does not activate");
+    assert!(app.plugin_state(plugin).starts_with("Ended"));
+    let saved = app.save(plugin);
+    assert!(!saved.has_current_state && saved.state.is_some());
+    let gain = saved
+        .parameters
+        .iter()
+        .find(|p| p.id == hosting.param(GAIN));
+    assert_eq!(gain.expect("a gain").value, normalized(0.25));
+    // It is loaded again to be asked for the same state, which it refuses to run with: an
+    // error of that, and not of a plugin that is closed.
+    assert!(matches!(app.try_reload(plugin), Err(kind) if kind != ErrorKind::Gone));
+}
+
+fn a_restored_state_is_what_an_ended_plugin_is_saved_with(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let plugin = app.load::<f32>(&case);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let first = app.save(plugin);
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    app.save(plugin);
+    app.restore(plugin, first.clone());
+    app.kill_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    assert_eq!(app.save(plugin).state, first.state);
+}
+
+fn a_write_after_a_restore_was_asked_for_wins(app: &App, hosting: Hosting) {
+    let saved = saved_with_a_newer_gain(app, hosting);
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let mut reply = app.start_restore(plugin, saved);
+    app.set(plugin, hosting.param(GAIN), 0.5);
+    let served = queue.clone();
+    let thread = std::thread::spawn(move || served.run(|failure| panic!("{}", failure.error())));
+    let newer = reply.wait_timeout(LIMIT).expect("it is restored");
+    assert!(newer.contains(hosting.param(GAIN)), "{newer:?}");
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(cell.load(), normalized(0.5));
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    assert_eq!(Player::new(&mut node).play(&[]), [-6.0; BLOCK]);
+    queue.close();
+    thread.join().expect("the queue ends");
+}
+
+fn a_save_follows_a_restore_that_is_queued(app: &App, hosting: Hosting) {
+    let saved = saved_with_a_newer_gain(app, hosting);
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let restored = app.start_restore(plugin, saved);
+    let mut reply = app.ask_save(plugin);
+    let served = queue.clone();
+    let thread = std::thread::spawn(move || served.run(|failure| panic!("{}", failure.error())));
+    let after = reply.wait_timeout(LIMIT).expect("it is saved");
+    let gain = after
+        .parameters
+        .iter()
+        .find(|p| p.id == hosting.param(GAIN));
+    assert_eq!(gain.expect("a gain").value, normalized(0.75));
+    drop(restored);
+    queue.close();
+    thread.join().expect("the queue ends");
+}
+
+#[cfg(target_os = "linux")]
+fn a_value_a_block_did_not_process_is_saved(app: &App, hosting: Hosting) {
+    // Written before the late block, which takes it, and written during it, which is refused.
+    for is_taken in [true, false] {
+        let mut case = case(hosting, word::LEVEL);
+        case.own_server = true;
+        case.limit = Duration::from_millis(2);
+        let Made {
+            mut node, plugin, ..
+        } = app.make::<f32>(&case);
+        app.set(plugin, hosting.param(GAIN), 0.25);
+        let mut player = Player::new(&mut node);
+        player.play(&[]);
+        app.save(plugin);
+        app.signal_server(plugin, "-STOP");
+        if is_taken {
+            app.set(plugin, hosting.param(GAIN), 0.75);
+            player.play(&[]);
+        } else {
+            player.play(&[]);
+            app.set(plugin, hosting.param(GAIN), 0.75);
+            player.play(&[]);
+        }
+        let process = app.server_process(plugin);
+        let resumed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            send_signal(&process, "-CONT");
+        });
+        let saved = app.save(plugin);
+        resumed.join().expect("it goes on");
+        let loaded = app.open(saved, hosting).expect("it loads");
+        let cell = app.find(loaded, hosting.param(GAIN)).expect("a gain");
+        assert_eq!(cell.load(), normalized(0.75), "taken: {is_taken}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn the_last_handle_ends_the_process_of_its_server(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.new_process = true;
+    for is_served in [true, false] {
+        let before = app::child_processes();
+        let (plugin, unserved) = if is_served {
+            (app.load::<f32>(&case), None)
+        } else {
+            let (plugin, queue, graph) = app.load_unserved::<f32>(&case);
+            (plugin, Some((queue, graph)))
+        };
+        let started = app::child_processes();
+        let started: Vec<_> = started.difference(&before).collect();
+        assert_eq!(started.len(), 1, "a server of its own");
+        app.drop_plugin(plugin);
+        let deadline = Instant::now() + LIMIT;
+        while app::child_processes().contains(started[0]) {
+            assert!(Instant::now() < deadline, "served: {is_served}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(unserved);
     }
 }
