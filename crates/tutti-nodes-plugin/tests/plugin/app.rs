@@ -187,6 +187,8 @@ pub(crate) struct Case {
     pub(crate) new_process: bool,
     /// The value of the test plugin's `Script` parameter in the state it is loaded with.
     pub(crate) script_value: f64,
+    /// How many parameter values a block takes, where a case wants few.
+    pub(crate) param_changes: Option<u32>,
 }
 
 impl Case {
@@ -1035,11 +1037,14 @@ impl Main {
         let source = self.source(format);
         let host = Host::new("tutti-nodes-plugin", "1");
         let render = tutti_graph_node::RenderConfig::default();
-        let capacity = Capacity {
+        let mut capacity = Capacity {
             out_events: NonZeroU32::new(case.out_events).expect("one or more"),
             events: NonZeroU32::new(case.in_events).expect("one or more"),
             ..Capacity::default()
         };
+        if let Some(values) = case.param_changes {
+            capacity.param_changes = NonZeroU32::new(values).expect("one or more");
+        }
         // What the case says goes over what was saved.
         let mut config = HostedConfig::new(&render)
             .with_saved(&saved)

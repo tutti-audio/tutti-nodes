@@ -440,7 +440,7 @@ impl<P> PluginBlock<P> {
     }
 
     /// Returns the lent plugin, or `None` where something else has it. An offline block waits for
-    /// it, and for a flush to give the processor back.
+    /// it, and for a flush or a restore to give the processor back.
     fn borrow_plugin<'a>(
         &self,
         shared: &'a SharedPlugin<P>,
@@ -450,7 +450,7 @@ impl<P> PluginBlock<P> {
                 Some(lent)
                     if !self.is_offline
                         || lent.processor.is_some()
-                        || lent.absence != Absence::Flushing =>
+                        || !matches!(lent.absence, Absence::Flushing | Absence::Restoring) =>
                 {
                     return Some(lent);
                 }
@@ -627,7 +627,7 @@ impl<P> PluginBlock<P> {
             }
             match absence {
                 // A flush is over before long, and the plugin's notes go on.
-                Absence::Flushing => self.keep_events(io),
+                Absence::Flushing | Absence::Restoring => self.keep_events(io),
                 // It restarts: its notes end here, once.
                 Absence::Restarting => {
                     self.keep_events(io);

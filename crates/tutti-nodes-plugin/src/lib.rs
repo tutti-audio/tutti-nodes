@@ -230,8 +230,9 @@
 //! # Platform support
 //!
 //! The crate needs the standard library and 64-bit atomics. A browser runs no plugins: on
-//! `wasm32` the crate has [`SavedPlugin`] and what is in it, so that a project is read and written
-//! there with its plugins kept, and nothing else. Audio Units run on macOS only.
+//! `wasm32` the crate has [`SavedPlugin`] and what is in it and nothing else, not the
+//! placeholder: an app there keeps each as it was read and writes it back with the project, so that
+//! a project edited in a browser loses no plugin. Audio Units run on macOS only.
 //!
 //! # Types from other crates
 //!

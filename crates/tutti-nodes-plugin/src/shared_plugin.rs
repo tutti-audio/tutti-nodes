@@ -58,6 +58,8 @@ pub(crate) enum Absence {
     Restarting,
     /// Its background work is giving it its values: a bounded wait.
     Flushing,
+    /// It is taking a saved value: no block plays the state without what goes over it.
+    Restoring,
     /// Its server ended, or it could not be activated again.
     Ended,
 }

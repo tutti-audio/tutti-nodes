@@ -11,8 +11,8 @@ use tutti_buffers::Float;
 use tutti_param::{ParamId, Stamp};
 use tutti_plugin::in_process::{self, Controller, Editor, Plugin, then_on_this_thread};
 use tutti_plugin::{
-    Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName, PluginSource,
-    PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
+    Capacity, Deactivated, Error, ErrorKind, Failed, Host, Layout, MainThreadMarker, NoteName,
+    Output, PluginSource, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
 use tutti_plugin_types::{
@@ -45,6 +45,32 @@ impl<F: Float> Processor<F> {
             Self::InGraphSamples(processor) => processor.accepts(),
             Self::Converted(converted) => converted.processor.accepts(),
         }
+    }
+}
+
+/// Gives the plugin what was set on `controller`, with flushes, before `processor` plays a block:
+/// a block carries only so many values.
+fn deliver_values<F: Float>(
+    controller: &Controller,
+    processor: &mut Processor<F>,
+    capacity: &Capacity,
+) {
+    let per_flush = capacity.param_changes.get() as usize;
+    let flushes = controller.pending().len().div_ceil(per_flush);
+    if flushes == 0 {
+        return;
+    }
+    let mut out = Output::new(capacity);
+    for _ in 0..flushes {
+        let flushed = match processor {
+            PluginProcessor::InGraphSamples(processor) => processor.flush(&mut out),
+            PluginProcessor::Converted(converted) => converted.processor.flush(&mut out),
+        };
+        // One that fails leaves the values for the next block.
+        if flushed.is_err() {
+            break;
+        }
+        out.clear();
     }
 }
 
@@ -311,6 +337,12 @@ fn build_hosted<F: Float>(
         }
     }
     let cells = parameter_cells(&mut activated.controller, &activated.processor, &infos);
+    // No node plays it before it has what was set.
+    deliver_values(
+        &activated.controller,
+        &mut activated.processor,
+        &config.capacity,
+    );
     let cells = Arc::new(cells);
     let description = describe(&activated);
     let NewActivation {
@@ -465,10 +497,26 @@ impl LocalPlugin {
         activated: NewActivation<F>,
     ) {
         let description = describe(&activated);
+        let mut processor = activated.processor;
         self.controller = Some(activated.controller);
+        self.give_all(shared, config, &mut processor);
         // It is dropped here where the plugin was, and its halves with it.
-        if let Ok(event) = shared.install_processor(activated.processor, config, description) {
+        if let Ok(event) = shared.install_processor(processor, config, description) {
             self.push(shared, event);
+        }
+    }
+
+    /// Gives the plugin every value the app holds before a node plays `processor`: a block takes
+    /// what was written only if it gets the cells' lock, and only so many values.
+    fn give_all<F: Float>(
+        &mut self,
+        shared: &SharedPlugin<Processor<F>>,
+        config: &HostedConfig,
+        processor: &mut Processor<F>,
+    ) {
+        self.set_written_values(shared, true);
+        if let Some(controller) = &self.controller {
+            deliver_values(controller, processor, &config.capacity);
         }
     }
 }
@@ -691,6 +739,21 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             })
             .wait()?;
         }
+        // No node plays it until it has the state and what goes over it.
+        let held = self
+            .shared
+            .lent_plugin
+            .lock()
+            .take_processor(Absence::Restoring);
+        let restored = self.restore_held(saved);
+        if let Some(processor) = held {
+            self.give_back(processor, restored.is_err());
+        }
+        restored
+    }
+
+    /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
+    fn restore_held(&self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
         let newer_writes = match &saved.state {
             Some(state) => self.restore_state(state)?,
             None => NewerWrites::default(),
@@ -707,6 +770,22 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
         }
         Ok(newer_writes)
+    }
+
+    /// Gives the nodes back the processor a restore held, once the plugin has every value the app
+    /// holds. After a restore that failed, part of the state may have been taken: all of them.
+    fn give_back(&self, mut processor: Processor<F>, has_failed: bool) {
+        let cells = &self.shared.cells;
+        if has_failed {
+            let mut reader = cells.write_reader.lock();
+            for index in 0..cells.len() {
+                reader.writes.resend(index);
+            }
+        }
+        let mut local = self.hosting_data.local_plugin.borrow_mut();
+        local.give_all(&self.shared, &self.config, &mut processor);
+        self.shared.lent_plugin.lock().processor = Some(processor);
+        self.shared.wake_node_and_work();
     }
 
     fn restore_state(&self, state: &State) -> Result<NewerWrites, Error> {

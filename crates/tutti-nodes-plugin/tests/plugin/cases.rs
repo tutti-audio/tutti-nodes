@@ -149,6 +149,9 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         what_another_plugin_saved_is_an_error,
         each_load_is_a_plugin_of_its_own,
         a_placeholder_stands_in_for_a_plugin,
+        a_loaded_plugin_has_the_saved_values_in_its_first_block,
+        a_restored_plugin_has_the_saved_values_in_its_first_block,
+        a_plugin_loaded_again_has_its_values_in_its_first_block,
         #[cfg(feature = "serde")]
         a_saved_plugin_is_read_as_it_was_written,
     ];
@@ -268,6 +271,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         saved: None,
         new_process: false,
         script_value: 0.0,
+        param_changes: None,
     }
 }
 
@@ -1816,6 +1820,79 @@ fn an_ended_plugin_is_still_saved(app: &App, hosting: Hosting) {
     let cell = app.find(loaded, hosting.param(GAIN)).expect("a gain");
     assert_eq!(cell.load(), normalized(0.25));
     assert!(app.save(loaded).is_current);
+}
+
+const MODE: u32 = 1;
+
+/// A case whose blocks take one parameter value each: a value that is only queued for a block
+/// arrives in a later one, so what the first block renders shows whether the plugin had it before.
+fn one_value_a_block(hosting: Hosting) -> Case {
+    let mut case = case(hosting, word::LEVEL);
+    case.param_changes = Some(1);
+    case.own_server = hosting.in_server;
+    case
+}
+
+/// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer
+/// than it. `Gain` is the last of its parameters, after others that are given too.
+fn saved_with_a_newer_gain(app: &App, hosting: Hosting) -> tutti_nodes_plugin::SavedPlugin {
+    let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    let mut saved = app.save(plugin);
+    saved.is_current = false;
+    let gain = hosting.param(GAIN);
+    let at = saved.parameters.iter().position(|p| p.id == gain);
+    let mut parameter = saved.parameters.remove(at.expect("a gain"));
+    parameter.value = normalized(0.75);
+    saved.parameters.push(parameter);
+    app.drop_plugin(plugin);
+    saved
+}
+
+/// Writes `Gain` and another parameter and plays a block, which takes `Gain` alone: the other one
+/// is the first to be given from then on.
+fn write_two_values(app: &App, hosting: Hosting, plugin: usize, player: &mut Player<f32>) {
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    app.set(plugin, hosting.param(MODE), 1.0);
+    player.play(&[]);
+}
+
+fn a_loaded_plugin_has_the_saved_values_in_its_first_block(app: &App, hosting: Hosting) {
+    let mut case = one_value_a_block(hosting);
+    case.saved = Some(saved_with_a_newer_gain(app, hosting));
+    let Made { mut node, .. } = app.make::<f32>(&case);
+    assert_eq!(Player::new(&mut node).play(&[]), [-3.0; BLOCK]);
+}
+
+fn a_restored_plugin_has_the_saved_values_in_its_first_block(app: &App, hosting: Hosting) {
+    let saved = saved_with_a_newer_gain(app, hosting);
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&one_value_a_block(hosting));
+    let mut player = Player::new(&mut node);
+    write_two_values(app, hosting, plugin, &mut player);
+    app.restore(plugin, saved);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+}
+
+fn a_plugin_loaded_again_has_its_values_in_its_first_block(app: &App, hosting: Hosting) {
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&one_value_a_block(hosting));
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    player.play(&[]);
+    // The state it is loaded with again has -9 dB.
+    app.save(plugin);
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    app.set(plugin, hosting.param(MODE), 1.0);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+    if hosting.in_server {
+        app.kill_server(plugin);
+        app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    }
+    app.reload(plugin);
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
 }
 
 /// Its thread is read in `/proc`.

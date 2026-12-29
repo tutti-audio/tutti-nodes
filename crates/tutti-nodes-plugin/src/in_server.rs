@@ -19,7 +19,7 @@ use tutti_plugin::server::{
     self, Controller, Editor, Plugin, Reply, Report, Reports, Server, ValueMark,
 };
 use tutti_plugin::{
-    Deactivated, EditorSize, Error, ErrorKind, Failed, Host, Layout, NoteName, Output,
+    Capacity, Deactivated, EditorSize, Error, ErrorKind, Failed, Host, Layout, NoteName, Output,
     PluginSource, PresetLocation, ProgramList, Setup, State, StatePurpose, TrackInfo,
 };
 use tutti_plugin_types::rgb::RGBA8;
@@ -420,7 +420,7 @@ async fn build_hosted<F: Float>(
     let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice()).await;
     let NewActivation {
         mut controller,
-        processor,
+        mut processor,
         setup,
         port_configs,
     } = match activated {
@@ -467,7 +467,10 @@ async fn build_hosted<F: Float>(
         is_converted: matches!(processor, PluginProcessor::Converted(_)),
         ports_and_latency_version: 0,
     };
-    let flush_output = Output::new(&description.setup.capacity);
+    let mut flush_output = Output::new(&description.setup.capacity);
+    // No node plays it before it has what was set.
+    let flushes = flushes_needed(&controller, &config.capacity);
+    deliver_values(&mut processor, &mut flush_output, flushes);
     let answers = ActivationAnswers::new(&mut controller);
     let losses = PluginLosses::new();
     let shared = shared_plugin(processor, &config, description, identity, cells, losses);
@@ -1125,13 +1128,35 @@ impl<F: Float> PluginEditor<'_, F> {
 }
 
 /// Has the plugin take what it was set, with no block.
-fn flush<F: Float>(processor: &mut server::Processor<F>, out: &mut Output) {
+fn flush<F: Float>(processor: &mut server::Processor<F>, out: &mut Output) -> bool {
     if processor.flush().is_err() {
-        return;
+        return false;
     }
     // A flush that does not come back in time is taken up by the next block.
-    let _ = processor.recv_deadline(Instant::now() + FLUSH_TIMEOUT, &mut [], out);
+    let back = processor.recv_deadline(Instant::now() + FLUSH_TIMEOUT, &mut [], out);
     out.clear();
+    back.is_ok()
+}
+
+/// How many flushes, or blocks, carry the values the plugin of `controller` was set and does not
+/// have: one carries only so many.
+fn flushes_needed(controller: &Controller, capacity: &Capacity) -> usize {
+    let per_flush = capacity.param_changes.get() as usize;
+    controller.pending().len().div_ceil(per_flush)
+}
+
+/// Gives the plugin what was set, with `flushes` flushes, before `processor` plays a block.
+fn deliver_values<F: Float>(processor: &mut Processor<F>, out: &mut Output, flushes: usize) {
+    for _ in 0..flushes {
+        let is_back = match processor {
+            PluginProcessor::InGraphSamples(processor) => flush(processor, out),
+            PluginProcessor::Converted(converted) => flush(&mut converted.processor, out),
+        };
+        // One that fails leaves the values for the next block.
+        if !is_back {
+            break;
+        }
+    }
 }
 
 /// The background work of one plugin in a server.
@@ -1380,10 +1405,13 @@ impl<F: Float> PluginWork<F> {
     /// Gives the nodes the processor of a new activation.
     ///
     /// Returns the controller, or `None` where the plugin was dropped meanwhile and is closed.
+    ///
+    /// The plugin has every value the app holds before a node plays it: a block takes what was
+    /// written only if it gets the cells' lock, and only so many values.
     fn install(&mut self, activated: NewActivation<F>) -> Option<Controller> {
         let NewActivation {
-            controller,
-            processor,
+            mut controller,
+            mut processor,
             setup,
             port_configs,
         } = activated;
@@ -1396,6 +1424,14 @@ impl<F: Float> PluginWork<F> {
             accepts: processor.accepts().clone(),
             setup,
         };
+        give_written_values(
+            &self.shared,
+            &mut controller,
+            &self.shared_with_work.pending_value_marks,
+            true,
+        );
+        let flushes = flushes_needed(&controller, &self.config.capacity);
+        deliver_values(&mut processor, &mut self.flush_output, flushes);
         match self
             .shared
             .install_processor(processor, &self.config, description)
@@ -1505,7 +1541,9 @@ impl<F: Float> PluginWork<F> {
         };
         self.shared.is_work_woken.store(false, Ordering::Release);
         match &mut processor {
-            PluginProcessor::InGraphSamples(processor) => flush(processor, &mut self.flush_output),
+            PluginProcessor::InGraphSamples(processor) => {
+                flush(processor, &mut self.flush_output);
+            }
             PluginProcessor::Converted(converted) => {
                 flush(&mut converted.processor, &mut self.flush_output);
             }
@@ -1592,6 +1630,17 @@ impl<F: Float> PluginWork<F> {
                 layout: settings.layout.clone(),
             })?;
         }
+        // No node plays it until it has the state and what goes over it.
+        let held = self.take_processor(Absence::Restoring);
+        let restored = self.restore_held(saved);
+        if let Some(processor) = held {
+            self.give_back(processor, restored.is_err());
+        }
+        restored
+    }
+
+    /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
+    fn restore_held(&mut self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
         let newer_writes = match &saved.state {
             Some(state) => self.restore_state(state)?,
             None => NewerWrites::default(),
@@ -1611,6 +1660,33 @@ impl<F: Float> PluginWork<F> {
             }
         }
         Ok(newer_writes)
+    }
+
+    /// Gives the nodes back the processor a restore held, once the plugin has every value the app
+    /// holds. After a restore that failed, part of the state may have been taken: all of them.
+    fn give_back(&mut self, mut processor: Processor<F>, has_failed: bool) {
+        let cells = &self.shared.cells;
+        if has_failed {
+            let mut reader = cells.write_reader.lock();
+            for index in 0..cells.len() {
+                reader.writes.resend(index);
+            }
+        }
+        let mut flushes = 0;
+        // Not held over the flushes, for the app's calls take this lock.
+        if let Some(controller) = self.shared_with_work.controller.lock().controller_here() {
+            let marks = &self.shared_with_work.pending_value_marks;
+            give_written_values(&self.shared, controller, marks, true);
+            flushes = flushes_needed(controller, &self.config.capacity);
+        }
+        deliver_values(&mut processor, &mut self.flush_output, flushes);
+        let mut lent = self.shared.lent_plugin.lock();
+        // The plugin may have been dropped meanwhile: then the processor is, here.
+        if !self.shared.is_closed.load(Ordering::Acquire) {
+            lent.processor = Some(processor);
+        }
+        drop(lent);
+        self.shared.wake_node_and_work();
     }
 
     fn restore_state(&mut self, state: &State) -> Result<NewerWrites, Error> {
