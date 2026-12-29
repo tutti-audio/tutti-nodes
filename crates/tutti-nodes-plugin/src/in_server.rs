@@ -953,8 +953,11 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// was loaded with. If the ports are then others, its nodes are silent and
     /// [`PluginEvent::NeedsNewNode`] says so.
     ///
-    /// The reply is answered by the plugin's background work: never, if nobody serves the work
-    /// queue.
+    /// The plugin's background work does it. Its nodes are silent while the plugin loads the
+    /// state, which takes as long as a load does at most: 300 s unless the
+    /// [server](PluginProcess) sets another limit, and without end for a server made
+    /// `without_load`. If nobody serves the work queue, the restore does not begin: the plugin
+    /// sounds as before, and the reply is never answered.
     ///
     /// # Errors
     ///

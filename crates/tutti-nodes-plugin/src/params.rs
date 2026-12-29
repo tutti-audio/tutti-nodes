@@ -33,19 +33,28 @@
 //! | a write after that call | written | written | written | written |
 //! | a restore that fails | written: every value, as part of the state may have been taken | | | |
 //! | a preset is loaded from the app | the preset's | given to the controller first, and replaced | as taken | given to the controller first, and replaced |
-//! | the plugin edits it while a restore is on its way | the restore replaces it | | | |
+//! | the plugin edits it, before a restore loads the state | the state replaces it | | | |
+//! | the plugin edits it, while it loads the state | the edit beats the state, and a value written over the state beats the edit | | | |
+//! | the plugin edits it during a restore that fails, or that says nothing of it | the edit stands | | | |
 //! | a restart, of the same plugin | stays | stays | stays | stays |
 //! | a reload, into a new instance | has it from the state | written | written | written |
 //! | the plugin's server ends | the cell stays, and a save writes every cell over the last state known | | | |
 //!
-//! A value written over a state (the `values_over_state` of a `SavedPlugin`) is stored in its cell, so it is written and follows
-//! this table from there. A saved state that is not of the moment of its save has every value
-//! over it.
+//! A value written over a state (the `values_over_state` of a `SavedPlugin`) is stored in its cell,
+//! so it is written and follows this table from there. A saved state that is not of the moment of
+//! its save has every value over it.
+//!
+//! A cell under a control input is read from the plugin only after a restore: else the plugin has
+//! the value with the signal on it. An edit in the plugin's window moves it all the same.
+//!
+//! What a plugin in your process changes by itself reaches its cell and its blocks when the app
+//! next calls `try_next_event`.
 //!
 //! The bypass of a CLAP or VST 3 plugin is one of these values, that of its bypass parameter:
 //! `set_bypass` writes its cell, and what a restore or a load says of the bypass is written after
 //! every other value. An Audio Unit's bypass is no parameter: the unit is given it during the
-//! call, and it is kept beside its state.
+//! call, and it is kept beside its state. A preset replaces a bypass that had not reached the
+//! plugin, as it does any value.
 //!
 //! # What has a stamp
 //!

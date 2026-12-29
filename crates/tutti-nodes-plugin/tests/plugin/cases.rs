@@ -2910,7 +2910,9 @@ fn a_plugin_says_that_it_restarts(app: &App, hosting: Hosting) {
     let mut apart = case(hosting, word::LEVEL);
     apart.file = Some(file.clone());
     apart.own_server = true;
-    let plugin = app.load::<f32>(&apart);
+    // A queue of its own: the gate holds the thread that serves it, and the other tests wait for
+    // theirs on the main thread, which would then not come to open the gate.
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&apart);
     assert_eq!(app.plugin_state(plugin), "Running");
     let beside = |suffix: &str| {
         let mut path = file.clone().into_os_string();
@@ -2920,20 +2922,22 @@ fn a_plugin_says_that_it_restarts(app: &App, hosting: Hosting) {
     let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
     std::fs::write(&gate, []).expect("a gate");
 
-    let layout = app.activation(plugin).layout().clone();
-    let mut restarted = app.ask_layout(plugin, layout);
-    let end = Instant::now() + LIMIT;
-    while !waiting.exists() {
-        assert!(Instant::now() < end, "it is not activated again");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(app.plugin_state(plugin), "Restarting");
+    model::served(&queue, || {
+        let layout = app.activation(plugin).layout().clone();
+        let mut restarted = app.ask_layout(plugin, layout);
+        let end = Instant::now() + LIMIT;
+        while !waiting.exists() {
+            assert!(Instant::now() < end, "it is not activated again");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.plugin_state(plugin), "Restarting");
 
-    std::fs::remove_file(&gate).expect("the gate opens");
-    restarted
-        .wait_timeout(LIMIT)
-        .expect("it is activated again");
-    assert_eq!(app.plugin_state(plugin), "Running");
+        std::fs::remove_file(&gate).expect("the gate opens");
+        restarted
+            .wait_timeout(LIMIT)
+            .expect("it is activated again");
+        assert_eq!(app.plugin_state(plugin), "Running");
+    });
 }
 
 /// As `restore` leaves it out, so does a load.
