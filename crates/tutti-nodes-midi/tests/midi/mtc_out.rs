@@ -102,5 +102,5 @@ fn a_published_transport_starts_and_stops_the_time_code_in_a_graph() {
     session.publish(stopped());
     let heard = read(&chain.render(20));
     assert_eq!(heard, [(11_776, vec![0x7E, 0x7F, 0x7E, 0x00])]);
-    assert_eq!(readings.losses.get().total(), 0);
+    assert_eq!(readings.losses().messages.total(), 0);
 }

@@ -3,11 +3,12 @@
 
 use tutti_nodes_contract::midi::note_number;
 use tutti_nodes_midi::{
-    ChannelMap, Kind, MidiFilter, Pass, Routes, Set, Transpose, VelocityCurve, VelocityLaw,
+    Arpeggiator, ChannelMap, Kind, MidiDelay, MidiFilter, NoteRepeat, Pass, Routes, Set,
+    SyncedNoteLosses, Transpose, VelocityCurve, VelocityLaw,
 };
 use tutti_ump::midi1::channel_voice;
-use tutti_ump::{Ump, midi1::MidiChannel};
-use tutti_units::{Losses, Semitones, Velocity};
+use tutti_ump::{Address, Group, Message, Ump, midi1::MidiChannel};
+use tutti_units::{Hz, Losses, Seconds, Semitones, Velocity};
 
 use crate::support::{Chain, cc, channel, off, on, on2, one, seven};
 
@@ -27,7 +28,7 @@ fn a_note_off_ends_what_its_note_on_started_after_the_shift_changed_in_a_graph()
         chain.render(1),
         [(2_600, on(58, 90)), (2_700, off(62)), (2_800, off(58))]
     );
-    assert_eq!(controls.readings.losses.get(), Losses::ZERO);
+    assert_eq!(controls.losses().notes, Losses::ZERO);
 }
 
 #[test]
@@ -95,7 +96,7 @@ fn a_filter_passes_the_note_off_of_a_note_it_kept_in_a_graph() {
     chain.send(602, on(64, 100));
     assert_eq!(chain.render(1), [(600, off(64))]);
     // Note 40 and the second note 64.
-    assert_eq!(controls.readings.unmapped.get(), Losses::lost(2));
+    assert_eq!(controls.losses().unmapped, Losses::lost(2));
     let none = Pass {
         kinds: Set::from_iter([Kind::Note]),
         ..Pass::default()
@@ -119,7 +120,7 @@ fn a_note_off_with_no_note_on_is_counted_and_not_sent() {
     let mut chain = Chain::new(vec![Box::new(node)], 64);
     chain.send(0, off(60));
     assert_eq!(chain.render(1), []);
-    assert_eq!(controls.readings.unmatched_note_offs.get(), Losses::lost(1));
+    assert_eq!(controls.losses().unmatched_note_offs, Losses::lost(1));
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn a_note_past_the_capacity_is_refused_and_counted() {
     chain.send(0, on(60, 1));
     chain.send(1, on(61, 1));
     assert_eq!(chain.render(1), [(0, on(60, 1))]);
-    assert_eq!(controls.readings.losses.get(), Losses::refused(1));
+    assert_eq!(controls.losses().notes, Losses::refused(1));
 }
 
 /// Three short notes each ended by All Notes Off, in one block: nine events out, where the rate of
@@ -152,7 +153,7 @@ fn a_refused_note_off_keeps_the_node_awake_until_it_is_sent() {
     assert_eq!(heard.last(), Some(&(512, zero_velocity_off)));
     // The third All Notes Off is refused, and its Note Off is late.
     assert_eq!(
-        controls.readings.losses.get(),
+        controls.losses().notes,
         Losses::refused(1) + Losses::late(1)
     );
 }
@@ -180,5 +181,57 @@ fn a_velocity_curve_keeps_each_protocol_to_its_meaning_of_zero() {
         .set(VelocityLaw::Fixed(Velocity::new(1.0).unwrap()));
     chain.send(1_000, on2(61, 0));
     assert_eq!(chain.render(1), [(1_000, on2(61, u16::MAX))]);
-    assert_eq!(controls.readings.losses.get(), Losses::ZERO);
+    assert_eq!(controls.losses(), Losses::ZERO);
+}
+
+/// A Note Off on the second Group, which a node that plays in steps passes on as it came.
+fn off_of_another_group() -> Ump {
+    let address = Address {
+        group: Group::new(1).unwrap(),
+        channel: MidiChannel::MIN,
+    };
+    let off = channel_voice::Message::note_off(note_number(60), seven(64));
+    Message::midi1(address, off).into()
+}
+
+/// Two keys on a node with room for one, and a Note Off with no Note On.
+fn step_losses(node: Box<dyn tutti_graph::Node<f32>>, losses: impl Fn() -> SyncedNoteLosses) {
+    let mut chain = Chain::new(vec![node], 64);
+    chain.send(1, on(60, 100));
+    chain.send(2, on(64, 100));
+    chain.send(3, off_of_another_group());
+    chain.render(1);
+    let losses = losses();
+    assert_eq!(losses.notes, Losses::evicted(1));
+    assert_eq!(losses.unmapped, Losses::ZERO);
+    assert_eq!(losses.unmatched_note_offs, Losses::lost(1));
+    assert_eq!(losses.transport, Losses::ZERO);
+}
+
+#[test]
+fn an_arpeggiator_counts_an_evicted_key_and_a_note_off_with_no_note_on() {
+    let (node, controls) = Arpeggiator::free(Hz::new(8.0), 1);
+    step_losses(Box::new(node.with_capacity(1)), move || controls.losses());
+}
+
+#[test]
+fn a_note_repeat_counts_an_evicted_key_and_a_note_off_with_no_note_on() {
+    let (node, controls) = NoteRepeat::free(Hz::new(8.0));
+    step_losses(Box::new(node.with_capacity(1)), move || controls.losses());
+}
+
+#[test]
+fn a_midi_delay_counts_the_echoes_past_its_room_and_a_note_off_with_no_note_on() {
+    let (node, controls) = MidiDelay::free(Seconds::new(0.25));
+    controls.repeats.store(3);
+    // Room for the Note On and Note Off of one echo.
+    let mut chain = Chain::new(vec![Box::new(node.with_capacity(2))], 64);
+    chain.send(1, on(60, 100));
+    chain.send(2, off(61));
+    chain.render(1);
+    let losses = controls.losses();
+    assert_eq!(losses.notes, Losses::refused(2));
+    assert_eq!(losses.unmapped, Losses::ZERO);
+    assert_eq!(losses.unmatched_note_offs, Losses::lost(1));
+    assert_eq!(losses.transport, Losses::ZERO);
 }

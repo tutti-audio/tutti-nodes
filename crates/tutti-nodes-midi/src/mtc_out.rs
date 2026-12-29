@@ -107,9 +107,10 @@ use tutti_timeline::Transport;
 /// // Beat 0 is one hour.
 /// let labels = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
 /// let origin = TimeCode::new(Rate::Fps25, labels).unwrap();
-/// let (mut node, _readings) = MtcOut::new(&session, origin);
+/// let (mut node, readings) = MtcOut::new(&session, origin);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(matches!(heard[0].1.decode(), Ok(Message::SysEx7(..))));
+/// assert_eq!(readings.losses(), Default::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -124,20 +125,45 @@ pub struct MtcOut {
 /// count.
 #[derive(Clone, Debug, Controls)]
 pub struct MtcOutReadings {
-    /// The messages the output refused: [`MtcCounts::refused`].
     #[controls(skip)]
-    pub losses: SharedCounter<Losses>,
+    messages: SharedCounter<Losses>,
+    #[controls(skip)]
+    transport_losses: SharedCounter<Losses>,
+}
+
+impl MtcOutReadings {
+    /// Returns what the node did not send or follow.
+    ///
+    /// # Examples
+    ///
+    /// See [`MtcOut`](crate::MtcOut#examples).
+    #[must_use]
+    pub fn losses(&self) -> MtcOutLosses {
+        MtcOutLosses {
+            messages: self.messages.get(),
+            transport: self.transport_losses.get(),
+        }
+    }
+}
+
+/// What an [`MtcOut`] did not send or follow.
+///
+/// Each count is from when the node was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct MtcOutLosses {
+    /// The messages the output refused: [`MtcCounts::refused`].
+    pub messages: Losses,
     /// Transport changes the node did not follow.
     ///
-    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
-    #[controls(skip)]
-    pub transport_losses: SharedCounter<Losses>,
+    /// As for [`SyncedNoteLosses`](crate::SyncedNoteLosses::transport).
+    pub transport: Losses,
 }
 
 /// What the node adds to: the writers behind a [`MtcOutReadings`].
 #[derive(Clone, Debug)]
 struct MtcOutCounters {
-    losses: SharedCounterWriter<Losses>,
+    messages: SharedCounterWriter<Losses>,
     transport_losses: SharedCounterWriter<Losses>,
 }
 
@@ -149,14 +175,14 @@ impl MtcOut {
     /// See [`MtcOut`] for an example.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>, origin: TimeCode) -> (Self, MtcOutReadings) {
-        let (losses_writer, losses) = shared_counter();
+        let (messages_writer, messages) = shared_counter();
         let (transport_losses_writer, transport_losses) = shared_counter();
         let counters = MtcOutCounters {
-            losses: losses_writer,
+            messages: messages_writer,
             transport_losses: transport_losses_writer,
         };
         let readings = MtcOutReadings {
-            losses,
+            messages,
             transport_losses,
         };
         let node = Self {
@@ -244,7 +270,7 @@ impl<F: Float> Processor<F> for MtcOutProcessor {
         let now = self.effect.counts();
         if now != self.seen {
             self.counters
-                .losses
+                .messages
                 .add(Losses::refused(now.refused - self.seen.refused));
             self.seen = now;
         }

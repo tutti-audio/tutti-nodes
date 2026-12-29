@@ -9,7 +9,6 @@ use tutti_nodes_contract::{
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_nodes_midi::{Arpeggiator, ClockOut, MidiClip, MidiDelay, MtcOut, NoteRepeat};
-use tutti_rt_metrics::SharedCounter;
 use tutti_ump::Ump;
 use tutti_units::{Beat, BeatDuration, Losses, SampleRate};
 
@@ -23,24 +22,28 @@ const AGAIN: u64 = 60_000;
 
 type Made = (Box<dyn Node<f64>>, Box<dyn Fn() -> Losses>);
 
-/// Reads a node's count of the transports it did not follow.
-fn reads(counter: SharedCounter<Losses>) -> Box<dyn Fn() -> Losses> {
-    Box::new(move || counter.get())
-}
-
 fn arpeggiator(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = Arpeggiator::synced(transport, BeatDuration::new(0.25), 7);
-    (Box::new(node), reads(controls.readings.transport_losses))
+    (
+        Box::new(node),
+        Box::new(move || controls.losses().transport),
+    )
 }
 
 fn note_repeat(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = NoteRepeat::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), reads(controls.readings.transport_losses))
+    (
+        Box::new(node),
+        Box::new(move || controls.losses().transport),
+    )
 }
 
 fn midi_delay(transport: &Publisher<Transport>) -> Made {
     let (node, controls) = MidiDelay::synced(transport, BeatDuration::new(0.25));
-    (Box::new(node), reads(controls.readings.transport_losses))
+    (
+        Box::new(node),
+        Box::new(move || controls.losses().transport),
+    )
 }
 
 fn midi_clip(transport: &Publisher<Transport>) -> Made {
@@ -65,13 +68,19 @@ fn midi_clip(transport: &Publisher<Transport>) -> Made {
 
 fn clock_out(transport: &Publisher<Transport>) -> Made {
     let (node, readings) = ClockOut::new(transport);
-    (Box::new(node), reads(readings.transport_losses))
+    (
+        Box::new(node),
+        Box::new(move || readings.losses().transport),
+    )
 }
 
 fn mtc_out(transport: &Publisher<Transport>) -> Made {
     let origin = TimeCode::from_frame_count(0, Rate::Fps25);
     let (node, readings) = MtcOut::new(transport, origin);
-    (Box::new(node), reads(readings.transport_losses))
+    (
+        Box::new(node),
+        Box::new(move || readings.losses().transport),
+    )
 }
 
 /// Makes a node that reads `transport`.

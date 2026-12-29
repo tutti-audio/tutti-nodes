@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::readings::{NoteCounters, NoteReadings};
+use crate::readings::{NoteCounters, NoteLosses, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{
     Declaration, EventOutput, EventWriter, FixedRate, Io, Node, PrepareContext, PrepareError,
@@ -199,7 +199,7 @@ fn is_other_notes_or_place(
 /// What a [`MidiClip`] did not send as the clip had it.
 ///
 /// Each count is from when the node was made.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct MidiClipLosses {
     /// The Note Ons and other messages refused, and the Note Offs sent late.
@@ -208,7 +208,7 @@ pub struct MidiClipLosses {
     /// of the clip end notes before their own Note Off, so these are not all faults.
     pub unmatched_note_offs: Losses,
     /// Changes of the transport the node did not follow, as for
-    /// [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
+    /// [`SyncedNoteLosses`](crate::SyncedNoteLosses::transport).
     pub transport: Losses,
 }
 
@@ -569,9 +569,14 @@ impl MidiClipControls {
     /// See [`MidiClipControls`](Self#examples).
     #[must_use]
     pub fn losses(&self) -> MidiClipLosses {
+        let NoteLosses {
+            notes,
+            unmatched_note_offs,
+            ..
+        } = self.cell.notes.losses();
         MidiClipLosses {
-            notes: self.cell.notes.losses.get(),
-            unmatched_note_offs: self.cell.notes.unmatched_note_offs.get(),
+            notes,
+            unmatched_note_offs,
             transport: self.cell.transport_losses.get(),
         }
     }

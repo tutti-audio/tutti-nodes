@@ -77,9 +77,11 @@
 //!
 //! A node's `new` returns the node and its controls (or its counts). Store a value in a control
 //! from any thread. A setting that is not a number is a [`Setting`]: setting it allocates, so do
-//! it off the audio thread. Every node reads its settings at the start of each call. No node has a
-//! control input. A [`MidiClip`] takes its notes and one config for where they are:
-//! [`MidiClipControls::set_notes`], or [`MidiClipControls::set`] for the config alone.
+//! it off the audio thread. What a node lost is the `losses()` of its controls.
+//!
+//! Every node reads its settings at the start of each call. No node has a control input. A
+//! [`MidiClip`] takes its notes and one config for where they are: [`MidiClipControls::set_notes`],
+//! or [`MidiClipControls::set`] for the config alone.
 //!
 //! Every node but [`ToMidi1`] and [`ToMidi2`] keeps each packet in its version of MIDI.
 //!
@@ -166,20 +168,20 @@ pub const KEY_CAPACITY: usize = 32;
 /// The events a [`MidiClip`] has room for in each largest block, unless made with another number.
 pub const CLIP_EVENTS: u32 = 1024;
 
-pub use arpeggiator::{Arpeggiator, ArpeggiatorControls, ArpeggiatorReadings};
+pub use arpeggiator::{Arpeggiator, ArpeggiatorControls};
 pub use channel_map::{ChannelMap, ChannelMapControls};
 pub use clock::{IntervalControl, StepControl};
-pub use clock_out::{ClockOut, ClockOutReadings};
+pub use clock_out::{ClockOut, ClockOutLosses, ClockOutReadings};
 pub use filter::{MidiFilter, MidiFilterControls};
 pub use midi_clip::{MidiClip, MidiClipControls, MidiClipLosses};
-pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls, MidiDelayReadings};
-pub use mtc_out::{MtcOut, MtcOutReadings};
-pub use note_repeat::{NoteRepeat, NoteRepeatControls, NoteRepeatReadings};
-pub use readings::NoteReadings;
-pub use to_midi1::{ToMidi1, ToMidi1Readings};
+pub use midi_delay::{ECHO_EVENTS, MidiDelay, MidiDelayControls};
+pub use mtc_out::{MtcOut, MtcOutLosses, MtcOutReadings};
+pub use note_repeat::{NoteRepeat, NoteRepeatControls};
+pub use readings::{NoteLosses, SyncedNoteLosses};
+pub use to_midi1::{ToMidi1, ToMidi1Losses, ToMidi1Readings};
 pub use to_midi2::{ToMidi2, ToMidi2Readings};
 pub use transpose::{Transpose, TransposeControls};
-pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
+pub use velocity::{VelocityCurve, VelocityCurveControls};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

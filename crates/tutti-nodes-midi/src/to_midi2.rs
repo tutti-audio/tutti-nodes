@@ -93,10 +93,11 @@ const CHANNELS: u32 = 256;
 /// #     Ok(heard)
 /// # }
 ///
-/// let (mut node, _readings) = ToMidi2::new(Seconds::new(0.1));
+/// let (mut node, readings) = ToMidi2::new(Seconds::new(0.1));
 /// let pressed = Ump::masked([0x2090_3C7F, 0, 0, 0]); // MIDI 1.0: note 60, velocity 127
 /// let heard = play(&mut node, &[pressed], 1)?;
 /// assert_eq!(heard[0].1.words()[..2], [0x4090_3C00, 0xFFFF_0000]);
+/// assert_eq!(readings.losses().total(), 0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -109,12 +110,23 @@ pub struct ToMidi2 {
 /// The counts of a [`ToMidi2`]. A clone reads the same count.
 #[derive(Clone, Debug, Controls)]
 pub struct ToMidi2Readings {
-    /// What was lost since the node was made.
+    #[controls(skip)]
+    losses: SharedCounter<Losses>,
+}
+
+impl ToMidi2Readings {
+    /// Returns what the node lost since it was made.
     ///
     /// That is a Data Entry that a Reset All Controllers discarded, the packets the output refused,
     /// and the Note Ons past the node's capacity.
-    #[controls(skip)]
-    pub losses: SharedCounter<Losses>,
+    ///
+    /// # Examples
+    ///
+    /// See [`ToMidi2`](crate::ToMidi2#examples).
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.losses.get()
+    }
 }
 
 impl ToMidi2 {

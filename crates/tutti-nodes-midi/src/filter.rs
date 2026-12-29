@@ -1,6 +1,6 @@
 //! [`MidiFilter`].
 
-use crate::readings::{NoteCounters, NoteReadings};
+use crate::readings::{NoteCounters, NoteLosses, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Pass;
@@ -100,9 +100,20 @@ pub struct MidiFilterControls {
     /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
     pub pass: Setting<Pass>,
-    /// What the node refused, dropped and could not match.
     #[controls(skip)]
-    pub readings: NoteReadings,
+    readings: NoteReadings,
+}
+
+impl MidiFilterControls {
+    /// Returns what the node refused, dropped and could not match.
+    ///
+    /// # Examples
+    ///
+    /// See [`Transpose::with_capacity`](crate::Transpose::with_capacity) for an example.
+    #[must_use]
+    pub fn losses(&self) -> NoteLosses {
+        self.readings.losses()
+    }
 }
 
 impl MidiFilter {

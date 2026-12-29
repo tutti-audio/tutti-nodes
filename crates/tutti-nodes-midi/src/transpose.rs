@@ -1,6 +1,6 @@
 //! [`Transpose`].
 
-use crate::readings::{NoteCounters, NoteReadings};
+use crate::readings::{NoteCounters, NoteLosses, NoteReadings};
 use tutti_buffers::Float;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_midi_effects::Transposition;
@@ -96,9 +96,20 @@ pub struct Transpose {
 pub struct TransposeControls {
     /// The shift, for the notes that start from the next call on.
     pub semitones: Param<Semitones>,
-    /// What the node refused, dropped and could not match.
     #[controls(skip)]
-    pub readings: NoteReadings,
+    readings: NoteReadings,
+}
+
+impl TransposeControls {
+    /// Returns what the node refused, dropped and could not match.
+    ///
+    /// # Examples
+    ///
+    /// See [`Transpose::with_capacity`](crate::Transpose::with_capacity) for an example.
+    #[must_use]
+    pub fn losses(&self) -> NoteLosses {
+        self.readings.losses()
+    }
 }
 
 impl Transpose {
@@ -181,7 +192,7 @@ impl Transpose {
     /// let mut node = node.with_capacity(1);
     /// let heard = play(&mut node, &[note_on(60), note_on(61)], 1)?;
     /// assert_eq!(started(&heard), [(0, 60)]); // the second note did not fit
-    /// assert_eq!(controls.readings.losses.get(), Losses::refused(1));
+    /// assert_eq!(controls.losses().notes, Losses::refused(1));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]

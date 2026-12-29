@@ -1,6 +1,6 @@
 //! [`NoteRepeat`].
 
-use crate::readings::{NoteCounters, NoteReadings};
+use crate::readings::{NoteCounters, NoteReadings, SyncedNoteLosses};
 use core::ops::Range;
 
 use tutti_buffers::Float;
@@ -88,17 +88,6 @@ pub struct NoteRepeat {
     transport_losses: SharedCounterWriter<Losses>,
 }
 
-/// The counts of a [`NoteRepeat`]. A clone reads the same counts.
-#[derive(Clone, Debug)]
-pub struct NoteRepeatReadings {
-    /// What the node refused and sent late.
-    pub notes: NoteReadings,
-    /// Transport changes the node did not follow.
-    ///
-    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
-    pub transport_losses: SharedCounter<Losses>,
-}
-
 /// The settings and counts of a [`NoteRepeat`].
 #[derive(Clone, Debug, Controls)]
 pub struct NoteRepeatControls {
@@ -106,9 +95,22 @@ pub struct NoteRepeatControls {
     pub step: StepControl,
     /// How long each note is, as a fraction of its step.
     pub gate: Param<Normalized>,
-    /// The counts of the node.
     #[controls(skip)]
-    pub readings: NoteRepeatReadings,
+    notes: NoteReadings,
+    #[controls(skip)]
+    transport_losses: SharedCounter<Losses>,
+}
+
+impl NoteRepeatControls {
+    /// Returns what the node refused, dropped, could not match and did not follow.
+    ///
+    /// # Examples
+    ///
+    /// See [`NoteRepeat`](crate::NoteRepeat#examples).
+    #[must_use]
+    pub fn losses(&self) -> SyncedNoteLosses {
+        self.notes.synced_losses(&self.transport_losses)
+    }
 }
 
 impl NoteRepeat {
@@ -158,10 +160,6 @@ impl NoteRepeat {
     fn new(source: Source<Hz>, step: StepControl) -> (Self, NoteRepeatControls) {
         let (counters, notes) = NoteReadings::new();
         let (transport_losses, transport_count) = shared_counter();
-        let readings = NoteRepeatReadings {
-            notes,
-            transport_losses: transport_count,
-        };
         let node = Self {
             source,
             gate: Param::new(RepeatSettings::default().gate),
@@ -173,7 +171,8 @@ impl NoteRepeat {
         let controls = NoteRepeatControls {
             step,
             gate: node.gate.clone(),
-            readings,
+            notes,
+            transport_losses: transport_count,
         };
         (node, controls)
     }

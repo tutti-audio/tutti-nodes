@@ -91,9 +91,10 @@ use tutti_param::Controls;
 /// #     Ok(heard)
 /// # }
 ///
-/// let (mut node, _readings) = ToMidi1::new(Translation::Default);
+/// let (mut node, readings) = ToMidi1::new(Translation::Default);
 /// let heard = play(&mut node, &[note_on(60)], 1)?;
 /// assert_eq!(heard[0].1.words()[0], 0x2090_3C7F); // note 60, velocity 127
+/// assert_eq!(readings.losses(), Default::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -107,19 +108,44 @@ pub struct ToMidi1 {
 /// count.
 #[derive(Clone, Debug, Controls)]
 pub struct ToMidi1Readings {
-    /// The messages that have no MIDI 1.0 form, and were not sent.
     #[controls(skip)]
-    pub untranslatable: SharedCounter<Losses>,
+    untranslatable: SharedCounter<Losses>,
+    #[controls(skip)]
+    messages: SharedCounter<Losses>,
+}
+
+impl ToMidi1Readings {
+    /// Returns what the node did not send.
+    ///
+    /// # Examples
+    ///
+    /// See [`ToMidi1`](crate::ToMidi1#examples).
+    #[must_use]
+    pub fn losses(&self) -> ToMidi1Losses {
+        ToMidi1Losses {
+            messages: self.messages.get(),
+            untranslatable: self.untranslatable.get(),
+        }
+    }
+}
+
+/// What a [`ToMidi1`] did not send.
+///
+/// Each count is from when the node was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ToMidi1Losses {
     /// The packets the output refused, and the Note Ons past the node's capacity.
-    #[controls(skip)]
-    pub losses: SharedCounter<Losses>,
+    pub messages: Losses,
+    /// The messages that have no MIDI 1.0 form, and were not sent.
+    pub untranslatable: Losses,
 }
 
 /// What the node adds to: the writers behind a [`ToMidi1Readings`].
 #[derive(Clone, Debug)]
 struct ToMidi1Counters {
     untranslatable: SharedCounterWriter<Losses>,
-    losses: SharedCounterWriter<Losses>,
+    messages: SharedCounterWriter<Losses>,
 }
 
 impl ToMidi1 {
@@ -130,14 +156,14 @@ impl ToMidi1 {
     #[must_use]
     pub fn new(extremes: Translation) -> (Self, ToMidi1Readings) {
         let (untranslatable_writer, untranslatable) = shared_counter();
-        let (losses_writer, losses) = shared_counter();
+        let (messages_writer, messages) = shared_counter();
         let counters = ToMidi1Counters {
             untranslatable: untranslatable_writer,
-            losses: losses_writer,
+            messages: messages_writer,
         };
         let readings = ToMidi1Readings {
             untranslatable,
-            losses,
+            messages,
         };
         let node = Self {
             extremes,
@@ -212,7 +238,7 @@ impl<F: Float> Processor<F> for ToMidi1Processor {
                 .add(Losses::refused(untranslatable));
         }
         if refused > 0 {
-            self.counters.losses.add(Losses::refused(refused));
+            self.counters.messages.add(Losses::refused(refused));
         }
         io.report_idle();
     }

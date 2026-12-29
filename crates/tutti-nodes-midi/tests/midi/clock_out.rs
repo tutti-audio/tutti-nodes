@@ -88,8 +88,8 @@ fn a_published_transport_starts_and_stops_the_clocks_in_a_graph() {
     // The stop is read at frame 13 312.
     session.publish(stopped());
     assert_eq!(chain.render(20), [(13_312, real_time(RealTime::Stop))]);
-    assert_eq!(readings.losses.get().total(), 0);
-    assert_eq!(readings.unplaced.get().total(), 0);
+    assert_eq!(readings.losses().messages.total(), 0);
+    assert_eq!(readings.losses().unplaced.total(), 0);
 }
 
 #[test]
@@ -155,4 +155,26 @@ fn a_latency_that_grows_under_a_clock_out_sends_the_place_again() {
         real_time(RealTime::Continue),
     ];
     assert_eq!(out[stop..stop + 3], again, "{out:?}");
+}
+
+/// A Song Position Pointer has 14 bits of sixteenth notes: none reaches beat 10 000.
+#[test]
+fn a_start_past_the_last_song_position_is_counted_as_unplaced() {
+    let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+    let far = Transport::new(
+        tempo,
+        Default::default(),
+        SampleRate::HZ_48000,
+        Samples::new(512),
+    )
+    .with_playback(Playback::Playing {
+        since: Frame::ZERO,
+        from: Beat::new(10_000.0),
+    })
+    .unwrap();
+    let (node, readings) = ClockOut::new(Publisher::new(far));
+    let mut chain = Chain::new(vec![Box::new(node)], 16);
+    chain.render(1);
+    assert_eq!(readings.losses().unplaced.total(), 1);
+    assert_eq!(readings.losses().messages.total(), 0);
 }

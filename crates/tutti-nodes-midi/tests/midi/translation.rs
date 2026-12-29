@@ -52,7 +52,7 @@ fn a_midi1_stream_comes_back_from_midi2_as_it_was() {
     }
     let heard: Vec<Ump> = chain.render(2).into_iter().map(|(_, e)| e).collect();
     assert_eq!(heard, sent);
-    assert_eq!(readings.untranslatable.get(), Losses::ZERO);
+    assert_eq!(readings.losses().untranslatable, Losses::ZERO);
 }
 
 /// A MIDI 1.0 Note On at velocity 0 is a Note Off of velocity 0x8000 in MIDI 2.0 (D.3.1), which is
@@ -149,8 +149,8 @@ fn what_has_no_midi1_form_is_counted_and_what_has_no_protocol_passes() {
     chain.send(10, clock);
     chain.send(11, on(60, 5));
     assert_eq!(chain.render(1), [(10, clock), (11, on(60, 5))]);
-    assert_eq!(readings.untranslatable.get(), Losses::refused(3));
-    assert_eq!(readings.losses.get(), Losses::ZERO);
+    assert_eq!(readings.losses().untranslatable, Losses::refused(3));
+    assert_eq!(readings.losses().messages, Losses::ZERO);
 }
 
 /// The pitch bend range 12 semitones and 0 cents, as the Registered Controller it is in MIDI 2.0.
@@ -177,7 +177,7 @@ fn a_data_entry_with_no_lsb_is_sent_at_the_end_of_its_timeout() {
     chain.send(100, cc(100, 0));
     chain.send(200, cc(6, 12));
     assert_eq!(chain.render(3), [(680, bend_range(0))]);
-    assert_eq!(readings.losses.get(), Losses::ZERO);
+    assert_eq!(readings.losses(), Losses::ZERO);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_data_entry_a_reset_all_controllers_discards_is_counted_and_never_sent() {
         ),
     );
     assert_eq!(chain.render(4), [(2, reset)]);
-    assert_eq!(readings.losses.get(), Losses::lost(1));
+    assert_eq!(readings.losses(), Losses::lost(1));
 }
 
 #[test]
@@ -235,5 +235,16 @@ fn a_midi2_control_change_the_protocol_ignores_is_not_passed_on() {
         chain.send(frame, change(number));
     }
     assert_eq!(chain.render(4), [(8, change(7))]);
-    assert_eq!(readings.losses.get(), Losses::ZERO);
+    assert_eq!(readings.losses(), Losses::ZERO);
+}
+
+#[test]
+fn a_note_past_the_capacity_of_a_to_midi1_is_counted_as_a_message() {
+    let (node, readings) = ToMidi1::new(Translation::Default);
+    let mut chain = Chain::new(vec![Box::new(node.with_capacity(1))], 64);
+    chain.send(10, on(60, 100));
+    chain.send(20, on(64, 100));
+    assert_eq!(chain.render(1), [(10, on(60, 100))]);
+    assert_eq!(readings.losses().messages, Losses::refused(1));
+    assert_eq!(readings.losses().untranslatable, Losses::ZERO);
 }

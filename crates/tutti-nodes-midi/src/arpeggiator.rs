@@ -1,6 +1,6 @@
 //! [`Arpeggiator`].
 
-use crate::readings::{NoteCounters, NoteReadings};
+use crate::readings::{NoteCounters, NoteReadings, SyncedNoteLosses};
 use core::ops::Range;
 
 use tutti_buffers::Float;
@@ -84,10 +84,11 @@ use tutti_graph_transport::TransportSource;
 /// #     Ok(heard)
 /// # }
 ///
-/// let (mut node, _controls) = Arpeggiator::free(Hz::new(8.0), 1);
+/// let (mut node, controls) = Arpeggiator::free(Hz::new(8.0), 1);
 /// let heard = play(&mut node, &[note_on(60), note_on(64)], 24)?;
 /// let keys: Vec<u8> = started(&heard).iter().map(|&(_, key)| key).collect();
 /// assert_eq!(keys, [60, 64, 60]); // up, and around again
+/// assert_eq!(controls.losses(), Default::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -102,18 +103,6 @@ pub struct Arpeggiator {
     keys: usize,
     counters: NoteCounters,
     transport_losses: SharedCounterWriter<Losses>,
-}
-
-/// The counts of an [`Arpeggiator`]. A clone reads the same counts.
-#[derive(Clone, Debug)]
-pub struct ArpeggiatorReadings {
-    /// What the node refused and sent late.
-    pub notes: NoteReadings,
-    /// Transport changes the node did not follow.
-    ///
-    /// Changes published after their frame was rendered count as lost, and transports at another
-    /// rate than the graph's as refused. A free node reads no transport.
-    pub transport_losses: SharedCounter<Losses>,
 }
 
 /// The settings and counts of an [`Arpeggiator`].
@@ -132,9 +121,22 @@ pub struct ArpeggiatorControls {
     pub gate: Param<Normalized>,
     /// Whether a chord keeps playing after its keys come up.
     pub latch: Param<bool>,
-    /// The counts of the node.
     #[controls(skip)]
-    pub readings: ArpeggiatorReadings,
+    notes: NoteReadings,
+    #[controls(skip)]
+    transport_losses: SharedCounter<Losses>,
+}
+
+impl ArpeggiatorControls {
+    /// Returns what the node refused, dropped, could not match and did not follow.
+    ///
+    /// # Examples
+    ///
+    /// See [`Arpeggiator`](crate::Arpeggiator#examples).
+    #[must_use]
+    pub fn losses(&self) -> SyncedNoteLosses {
+        self.notes.synced_losses(&self.transport_losses)
+    }
 }
 
 impl Arpeggiator {
@@ -203,10 +205,6 @@ impl Arpeggiator {
         let settings = ArpSettings::default();
         let (counters, notes) = NoteReadings::new();
         let (transport_losses, transport_count) = shared_counter();
-        let readings = ArpeggiatorReadings {
-            notes,
-            transport_losses: transport_count,
-        };
         let node = Self {
             source,
             pattern: Setting::new(settings.pattern),
@@ -225,7 +223,8 @@ impl Arpeggiator {
             octaves: node.octaves.clone(),
             gate: node.gate.clone(),
             latch: node.latch.clone(),
-            readings,
+            notes,
+            transport_losses: transport_count,
         };
         (node, controls)
     }

@@ -101,12 +101,13 @@ use tutti_timeline::Transport;
 ///     .unwrap();
 /// let session = TransportPublisher::new(transport);
 ///
-/// let (mut node, _readings) = ClockOut::new(&session);
+/// let (mut node, readings) = ClockOut::new(&session);
 /// let heard = play(&mut node, &[], 1)?;
 /// assert!(heard.iter().any(|(_, packet)| matches!(
 ///     packet.decode(),
 ///     Ok(Message::System(_, System::RealTime(RealTime::TimingClock)))
 /// )));
+/// assert_eq!(readings.losses(), Default::default());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -120,23 +121,50 @@ pub struct ClockOut {
 /// same count.
 #[derive(Clone, Debug, Controls)]
 pub struct ClockOutReadings {
+    #[controls(skip)]
+    messages: SharedCounter<Losses>,
+    #[controls(skip)]
+    unplaced: SharedCounter<Losses>,
+    #[controls(skip)]
+    transport_losses: SharedCounter<Losses>,
+}
+
+impl ClockOutReadings {
+    /// Returns what the node did not send or follow.
+    ///
+    /// # Examples
+    ///
+    /// See [`ClockOut`](crate::ClockOut#examples).
+    #[must_use]
+    pub fn losses(&self) -> ClockOutLosses {
+        ClockOutLosses {
+            messages: self.messages.get(),
+            unplaced: self.unplaced.get(),
+            transport: self.transport_losses.get(),
+        }
+    }
+}
+
+/// What a [`ClockOut`] did not send or follow.
+///
+/// Each count is from when the node was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ClockOutLosses {
     /// The messages the output refused: [`ClockCounts::refused`].
-    #[controls(skip)]
-    pub losses: SharedCounter<Losses>,
+    pub messages: Losses,
     /// The starts of playback that no Song Position Pointer can reach: [`ClockCounts::unplaced`].
-    #[controls(skip)]
-    pub unplaced: SharedCounter<Losses>,
+    pub unplaced: Losses,
     /// Transport changes the node did not follow.
     ///
-    /// As for [`ArpeggiatorReadings`](crate::ArpeggiatorReadings::transport_losses).
-    #[controls(skip)]
-    pub transport_losses: SharedCounter<Losses>,
+    /// As for [`SyncedNoteLosses`](crate::SyncedNoteLosses::transport).
+    pub transport: Losses,
 }
 
 /// What the node adds to: the writers behind a [`ClockOutReadings`].
 #[derive(Clone, Debug)]
 struct ClockOutCounters {
-    losses: SharedCounterWriter<Losses>,
+    messages: SharedCounterWriter<Losses>,
     unplaced: SharedCounterWriter<Losses>,
     transport_losses: SharedCounterWriter<Losses>,
 }
@@ -147,16 +175,16 @@ impl ClockOut {
     /// See [`ClockOut`] for an example.
     #[must_use]
     pub fn new(transport: impl Into<TransportSource>) -> (Self, ClockOutReadings) {
-        let (losses_writer, losses) = shared_counter();
+        let (messages_writer, messages) = shared_counter();
         let (unplaced_writer, unplaced) = shared_counter();
         let (transport_losses_writer, transport_losses) = shared_counter();
         let counters = ClockOutCounters {
-            losses: losses_writer,
+            messages: messages_writer,
             unplaced: unplaced_writer,
             transport_losses: transport_losses_writer,
         };
         let readings = ClockOutReadings {
-            losses,
+            messages,
             unplaced,
             transport_losses,
         };
@@ -257,7 +285,7 @@ impl<F: Float> Processor<F> for ClockOutProcessor {
         let now = self.effect.counts();
         if now != self.seen {
             self.counters
-                .losses
+                .messages
                 .add(now.refused.saturating_sub(self.seen.refused));
             self.counters
                 .unplaced

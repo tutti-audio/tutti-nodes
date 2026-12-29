@@ -84,10 +84,11 @@ use tutti_graph_controls::{PublishedValueReader, Setting};
 /// #     Ok(heard)
 /// # }
 ///
-/// let (mut node, _controls) = VelocityCurve::new(VelocityLaw::Scale(Gain::new(0.5)));
+/// let (mut node, controls) = VelocityCurve::new(VelocityLaw::Scale(Gain::new(0.5)));
 /// let heard = play(&mut node, &[note_on(60)], 1)?;
 /// // Half of the top velocity, in the second word of a MIDI 2.0 Note On.
 /// assert!((heard[0].1.words()[1] >> 16).abs_diff(0x8000) <= 1);
+/// assert_eq!(controls.losses().total(), 0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
@@ -95,14 +96,6 @@ pub struct VelocityCurve {
     law: Setting<VelocityLaw>,
     capacity: usize,
     losses: SharedCounterWriter<Losses>,
-}
-
-/// The counts of a [`VelocityCurve`]. A clone reads the same count.
-#[derive(Clone, Debug)]
-pub struct VelocityCurveReadings {
-    /// The events the output refused, and the Note Ons past the node's capacity, since the node was
-    /// made.
-    pub losses: SharedCounter<Losses>,
 }
 
 /// The settings and counts of a [`VelocityCurve`].
@@ -113,9 +106,21 @@ pub struct VelocityCurveControls {
     /// Setting it allocates and frees, so do not do that on the audio thread.
     #[controls(skip)]
     pub law: Setting<VelocityLaw>,
-    /// The counts of the node.
     #[controls(skip)]
-    pub readings: VelocityCurveReadings,
+    losses: SharedCounter<Losses>,
+}
+
+impl VelocityCurveControls {
+    /// Returns what the node did not send: the events the output refused, and the Note Ons past
+    /// the node's capacity, since the node was made.
+    ///
+    /// # Examples
+    ///
+    /// See [`VelocityCurve`](crate::VelocityCurve#examples).
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        self.losses.get()
+    }
 }
 
 impl VelocityCurve {
@@ -140,7 +145,7 @@ impl VelocityCurve {
         };
         let controls = VelocityCurveControls {
             law: node.law.clone(),
-            readings: VelocityCurveReadings { losses },
+            losses,
         };
         (node, controls)
     }
