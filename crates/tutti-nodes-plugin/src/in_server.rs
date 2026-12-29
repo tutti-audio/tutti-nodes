@@ -570,19 +570,30 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// lost when the project is saved again. A value you set meanwhile is not in it:
     /// keep such values yourself. Calls that need the plugin answer [`ErrorKind::Gone`], and
     /// [`state`](Self::state) is [`PluginState::Placeholder`]. For a plugin in your own process,
-    /// use [`placeholder_in_process`](HostedPlugin::<F, crate::InProcess>::placeholder_in_process).
+    /// use [`placeholder_in_process`](HostedPlugin::placeholder_in_process).
     ///
     /// A plugin that has only moved, or is elsewhere on this computer than on the one the project
-    /// was made on, needs no placeholder: see [`load_saved`](Self::load_saved).
+    /// was made on, needs no placeholder: see [`load_saved`](Self::load_saved). The
+    /// [path](SavedPlugin::path) is that of one computer, and can hold the name of its user.
     ///
     /// # Examples
     ///
     /// ```no_run
+    /// use std::path::PathBuf;
     /// use tutti_nodes_plugin::{HostedPlugin, SavedPlugin};
     ///
-    /// fn stand_in(saved: SavedPlugin) {
-    ///     let plugin = HostedPlugin::<f32>::placeholder(saved);
-    ///     // Wire its node as you would the plugin's.
+    /// /// `found` is what your scan says of `saved.id` on this computer.
+    /// fn open(saved: SavedPlugin, found: Option<PathBuf>) {
+    ///     match found {
+    ///         // It is here: load this with `load_saved`.
+    ///         Some(path) => {
+    ///             let moved = saved.with_path(path);
+    ///         }
+    ///         None => {
+    ///             let plugin = HostedPlugin::<f32>::placeholder(saved);
+    ///             // Wire its node as you would the plugin's.
+    ///         }
+    ///     }
     /// }
     /// ```
     #[must_use]

@@ -44,7 +44,7 @@ pub enum PluginState {
 /// How the graph a plugin plays in runs, and how much a block of it holds.
 ///
 /// What an app chooses of the plugin itself, and keeps with its project, is in
-/// [`PluginSettings`](crate::PluginSettings).
+/// [`PluginSettings`].
 ///
 /// # Examples
 ///

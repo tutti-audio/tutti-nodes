@@ -148,7 +148,7 @@
 //! # mod example {
 //! use std::time::Duration;
 //! use tutti_graph::WorkQueue;
-//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginEvents};
+//! use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginEvents, PluginSettings};
 //! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 //! use tutti_nodes_plugin::tutti_plugin::Host;
 //! use tutti_nodes_plugin::tutti_plugin::ara::{PlaybackRegionId, Roles};
@@ -176,8 +176,9 @@
 //!         .add_region(region)
 //!         .wait_timeout(limit)?;
 //!     let config = HostedConfig::new(&RenderConfig::default());
+//!     let settings = PluginSettings::new();
 //!     let (plugin, events) =
-//!         HostedPlugin::<f32>::from_plugin(loaded, reports, config, queue).wait()?;
+//!         HostedPlugin::<f32>::from_plugin(loaded, reports, config, settings, queue).wait()?;
 //!     Ok((plugin, events, bound))
 //! }
 //! # }
