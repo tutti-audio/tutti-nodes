@@ -201,16 +201,18 @@ impl HostedConfig {
 ///
 /// A plugin in a server that hangs keeps the audio thread waiting for the node's
 /// [`block_limit`](PluginNodeConfig::block_limit) once, and is silent from then on. The server
-/// ends it once it has been in one block for longer than
-/// [`Timeouts::with_block`](tutti_plugin::server::Timeouts::with_block) allows, and then
-/// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. A server has no such limit unless
-/// you give it one: without it the plugin stays silent until you end the server.
+/// is ended once the plugin has been in one block, or one call, for longer than its
+/// [`Timeouts`](tutti_plugin::server::Timeouts) allow, and then
+/// [`PluginEvent::Ended`](crate::PluginEvent::Ended) follows. They have limits from the start: 10
+/// seconds for a block and 30 for a call. One you take away, such as with
+/// [`without_block`](tutti_plugin::server::Timeouts::without_block), leaves such a plugin silent,
+/// or waited for, until you end the server.
 ///
 /// A plugin that hangs outside a block, such as while it is asked for its state, keeps the thread
 /// that serves your work queue waiting, and with it the work of every plugin of that queue. Your
-/// own thread waits for nothing.
-/// [`Timeouts::with_call`](tutti_plugin::server::Timeouts::with_call) ends such a server too. So
-/// give both limits.
+/// own thread waits for nothing. An item of the plugin's [menu](HostedPlugin::run_menu_item) has
+/// no limit, as its reply comes when the user has closed the dialog: end the
+/// [server](Self::server) of one that hangs there.
 pub struct HostedPlugin<F: Float = f32, S: Hosting = InServer> {
     pub(crate) shared: Arc<SharedPlugin<S::Processor<F>>>,
     pub(crate) config: HostedConfig,
