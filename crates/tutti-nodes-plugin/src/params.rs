@@ -1,12 +1,13 @@
 //! The parameters of a plugin as cells: what the app writes, what goes to the plugin, and what
 //! comes back from it.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
 use tutti_param::{Controls, Param, ParamBank, ParamList, ParamWrites, Stamp, bank};
 use tutti_plugin::param::ParamId;
-use tutti_plugin_types::ParamInfo;
+use tutti_plugin_types::{ParamFlags, ParamInfo};
 use tutti_rt_lock::Mutex;
 use tutti_units::Normalized;
 
@@ -25,8 +26,27 @@ pub(crate) enum WriteRoute {
 #[derive(Debug)]
 pub(crate) struct Parameter {
     pub(crate) id: ParamId,
-    name: Box<str>,
+    pub(crate) name: Box<str>,
     pub(crate) write_route: WriteRoute,
+    pub(crate) is_hidden: bool,
+}
+
+impl Parameter {
+    /// Whether the app can change it and is to show and save it.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.write_route != WriteRoute::NotTaken && !self.is_hidden
+    }
+}
+
+/// What one parameter's cell is made from.
+#[derive(Debug)]
+pub(crate) struct NewParameter {
+    pub(crate) id: ParamId,
+    /// With the names of its groups before it.
+    pub(crate) name: String,
+    pub(crate) value: Normalized,
+    pub(crate) write_route: WriteRoute,
+    pub(crate) is_hidden: bool,
 }
 
 /// The cells of a plugin's parameters.
@@ -50,28 +70,52 @@ pub(crate) struct WriteReader {
 
 impl ParamCells {
     /// The cells of `parameters`, each with its value now and how a write gets to the plugin.
-    pub(crate) fn new(mut parameters: Vec<(&ParamInfo, Normalized, WriteRoute)>) -> Self {
-        parameters.sort_by_key(|(info, ..)| info.id());
-        let (bank, writes) = bank(parameters.iter().map(|(_, value, _)| value.get()));
+    /// The cells of the parameters as the plugin describes them.
+    pub(crate) fn new(parameters: Vec<(&ParamInfo, Normalized, WriteRoute)>) -> Self {
         let parameters = parameters
             .into_iter()
-            .map(|(info, _, write_route)| {
+            .map(|(info, value, write_route)| {
                 let mut name = String::new();
                 for group in info.group() {
                     name.push_str(group);
                     name.push('.');
                 }
                 name.push_str(info.name());
-                Parameter {
+                let read_only = info.flags().contains(ParamFlags::READ_ONLY);
+                NewParameter {
                     id: info.id(),
-                    name: name.into(),
-                    write_route,
+                    name,
+                    value,
+                    write_route: if read_only {
+                        WriteRoute::NotTaken
+                    } else {
+                        write_route
+                    },
+                    is_hidden: info.flags().contains(ParamFlags::HIDDEN),
                 }
             })
             .collect();
+        Self::from_parameters(parameters)
+    }
+
+    /// The cells of `parameters`. A name that another has too is given the parameter's id after
+    /// it, such as `Gain#7`: the listed parameter with the lowest id keeps the plain name.
+    pub(crate) fn from_parameters(mut parameters: Vec<NewParameter>) -> Self {
+        parameters.sort_by_key(|parameter| parameter.id);
+        let (bank, writes) = bank(parameters.iter().map(|parameter| parameter.value.get()));
+        let mut parameters: Vec<_> = parameters
+            .into_iter()
+            .map(|parameter| Parameter {
+                id: parameter.id,
+                name: parameter.name.into(),
+                write_route: parameter.write_route,
+                is_hidden: parameter.is_hidden,
+            })
+            .collect();
+        make_names_unique(&mut parameters);
         let stamp = writes.stamp();
         Self {
-            parameters,
+            parameters: parameters.into(),
             bank,
             write_reader: Mutex::new(WriteReader {
                 writes,
@@ -98,6 +142,21 @@ impl ParamCells {
 
     pub(crate) fn has_writes(&self) -> bool {
         self.bank.has_writes()
+    }
+}
+
+fn make_names_unique(parameters: &mut [Parameter]) {
+    let mut taken = HashSet::new();
+    // The listed ones take their names first: they are the ones a name is used for.
+    for is_listed in [true, false] {
+        let of_this_kind = parameters
+            .iter_mut()
+            .filter(|parameter| parameter.is_listed() == is_listed);
+        for parameter in of_this_kind {
+            while !taken.insert(parameter.name.clone()) {
+                parameter.name = format!("{}#{}", parameter.name, parameter.id.get()).into();
+            }
+        }
     }
 }
 
@@ -128,7 +187,14 @@ impl fmt::Debug for ParamCells {
 /// plugin takes no value for is dropped, and the cell keeps what you wrote.
 ///
 /// A clone is of the same cells. The names are those of the plugin when it was loaded, with its
-/// groups before them, such as `Filter.Cutoff`.
+/// groups before them, such as `Filter.Cutoff`. A name that two parameters have is followed by the
+/// id of all but one of them, such as `Gain#7`, so that each name finds one parameter.
+///
+/// # Which parameters are listed
+///
+/// [`Controls::list`] has what an app shows and saves: the parameters that can be written and that
+/// the plugin does not hide. [`iter`](Self::iter) and [`find_by_id`](Self::find_by_id) reach the
+/// others too, such as a meter.
 ///
 /// # Examples
 ///
@@ -202,17 +268,48 @@ impl PluginControls {
 
 impl Controls for PluginControls {
     fn list(&self, list: &mut ParamList) {
-        for (_, name, cell) in self.iter() {
-            list.field(name, &cell);
+        for (index, parameter) in self.cells.parameters.iter().enumerate() {
+            if parameter.is_listed() {
+                list.field(&parameter.name, &self.cells.cell(index));
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tutti_plugin_types::{ParamFlags, ParamRange};
+    use tutti_plugin_types::ParamRange;
 
     use super::*;
+
+    #[test]
+    fn a_name_that_two_parameters_have_is_told_apart_by_the_id() {
+        let parameter = |id, name: &str, write_route| NewParameter {
+            id: ParamId::new(id),
+            name: name.to_owned(),
+            value: Normalized::MIN,
+            write_route,
+            is_hidden: false,
+        };
+        let cells = ParamCells::from_parameters(vec![
+            parameter(9, "Gain", WriteRoute::IntoBlock),
+            parameter(7, "Gain", WriteRoute::IntoBlock),
+            // A meter does not take the plain name from a knob, whatever its id.
+            parameter(1, "Gain", WriteRoute::NotTaken),
+        ]);
+        let controls = PluginControls {
+            cells: Arc::new(cells),
+        };
+        let names: Vec<_> = controls
+            .iter()
+            .map(|(id, name, _)| (id.get(), name))
+            .collect();
+        assert_eq!(names, [(1, "Gain#1"), (7, "Gain"), (9, "Gain#9")]);
+        let listed: Vec<_> = controls.params();
+        let listed: Vec<_> = listed.iter().map(|param| param.name()).collect();
+        assert_eq!(listed, ["Gain", "Gain#9"]);
+        assert_eq!(controls.find_id("Gain"), Some(ParamId::new(7)));
+    }
 
     #[test]
     fn a_value_written_after_the_plugins_was_asked_for_is_kept() {

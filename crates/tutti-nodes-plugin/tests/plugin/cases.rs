@@ -26,7 +26,7 @@ use tutti_nodes_plugin::tutti_plugin::{
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_nodes_plugin::tutti_timeline::{At, Command, Machine, Playback, StopMode, Transport};
 use tutti_nodes_plugin::{HostedConfig, NodeError, PluginEvent};
-use tutti_param::Param;
+use tutti_param::{Controls, Param};
 #[cfg(target_os = "linux")]
 use tutti_rt_seqlock::Generation;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
@@ -67,6 +67,8 @@ pub(crate) mod word {
 
 /// `Gain`, -12 to 0 dB; it can be modulated in CLAP.
 pub(crate) const GAIN: u32 = 0;
+const METER: u32 = 2;
+const HIDDEN: u32 = 3;
 /// Its value, of 255, tells the plugin what to do.
 const SCRIPT: u32 = 4;
 /// Restored as its value, of 255, this makes the plugin ask for a restart.
@@ -139,6 +141,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_dropped_plugin_leaves_its_node_silent,
         a_write_is_in_the_state_saved_with_no_block_run,
         a_restore_puts_the_values_into_the_cells,
+        only_what_can_be_changed_is_listed,
     ];
     // A CLAP plugin says itself when it is done.
     let with_a_tail_alone = cases![
@@ -2102,4 +2105,16 @@ fn a_value_the_plugin_no_longer_has_is_left_out(app: &App, hosting: Hosting) {
         app.hand_over_until_it_is_taken(hosting, Vec::new(), config),
         []
     );
+}
+
+/// What the app lists to save and to show: not a meter, which it cannot change, and not what the
+/// plugin hides.
+fn only_what_can_be_changed_is_listed(app: &App, hosting: Hosting) {
+    let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
+    let listed = app.controls(plugin).params();
+    let listed: Vec<_> = listed.iter().map(|param| param.name().to_owned()).collect();
+    assert_eq!(listed, ["Gain", "Mode", "Voices.Filter.Tone"]);
+    for unlisted in [METER, HIDDEN] {
+        assert!(app.find(plugin, hosting.param(unlisted)).is_some());
+    }
 }
