@@ -1,7 +1,7 @@
 //! The converted audio against the signal it is at the new rate, and what a conversion
 //! refuses.
 //!
-//! The figures are measured on the resampler (`rubato` 5.1.1's `Fft`, a `BlackmanHarris2`
+//! The figures are measured on the resampler (`rubato` 5.2.0's `Fft`, a `BlackmanHarris2`
 //! window, a block of at least 4096 frames at the lower rate), at a sine of amplitude 0.5 away
 //! from its ends: up to 0.99 of the lower Nyquist frequency the output is within 7e-10 of the
 //! analytic sine in `f64` and 1.9e-6 in `f32`; above the new Nyquist frequency what comes out
@@ -221,6 +221,24 @@ fn a_source_at_the_sinks_rate_comes_out_bit_for_bit() {
     session_rate_is_untouched(&narrow, |x| u64::from(x.to_bits()));
     let wide: Vec<f64> = narrow.iter().map(|&x| f64::from(x) / 3.0).collect();
     session_rate_is_untouched(&wide, f64::to_bits);
+}
+
+/// A damaged file can hold any bits. What is not near them comes out as it does without them.
+#[test]
+fn a_sample_that_is_no_number_or_too_large_spoils_only_the_audio_around_it() {
+    const BAD: usize = 50_000;
+    let clean = sine(440.0, 44_100, 100_000);
+    let want = convert::<f32>(&clean, 44_100, 48_000);
+    for bad in [f64::NAN, f64::INFINITY, f64::from(f32::MAX)] {
+        let mut samples = clean.clone();
+        samples[BAD] = bad;
+        let got = convert::<f32>(&samples, 44_100, 48_000);
+        assert_eq!(got.len(), want.len(), "{bad}");
+        // Three blocks of 4,096 frames and a filter's length, at either side, are far enough.
+        let at = BAD * 160 / 147;
+        assert_eq!(got[..at - 15_000], want[..at - 15_000], "before {bad}");
+        assert_eq!(got[at + 15_000..], want[at + 15_000..], "after {bad}");
+    }
 }
 
 #[test]

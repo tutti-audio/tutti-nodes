@@ -180,6 +180,6 @@ thiserror = "2"
 # The resamplers, with every feature off here; a crate turns on what it uses. `tutti-nodes-inlet` takes `Async::new_sinc`, which
 # needs none; `tutti-nodes-stream` takes `Fft`, behind `fft_resampler`. The `log` feature stays off: nothing logs on the audio
 # thread.
-rubato = { version = "5.1.1", default-features = false }
+rubato = { version = "5.2.0", default-features = false }
 # The range contract every range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.0.0" }

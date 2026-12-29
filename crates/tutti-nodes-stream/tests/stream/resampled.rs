@@ -45,6 +45,19 @@ fn reading_it_through_gives_what_a_conversion_of_the_whole_source_gives() {
 }
 
 #[test]
+fn a_sample_that_is_no_number_or_too_large_does_not_end_the_reading() {
+    for bad in [f64::NAN, f64::INFINITY, f64::from(f32::MAX)] {
+        let mut samples = sine(440.0, 44_100, 30_000);
+        samples[15_000] = bad;
+        let source = MemorySource::new(mono::<f32>(&samples, 44_100));
+        let mut resampled = ResampledSource::new(source, rate(48_000)).unwrap();
+        let all = read(&mut resampled, 1_000, usize::MAX);
+        assert_eq!(all.len(), resampled.frames().get(), "{bad}");
+        assert!(all.last().is_some_and(|last| last.is_finite()), "{bad}");
+    }
+}
+
+#[test]
 fn a_read_after_a_seek_is_bit_for_bit_what_reading_from_the_start_gives() {
     let samples = sine(997.0, 48_000, 40_000);
     let source = MemorySource::new(mono::<f32>(&samples, 48_000));
