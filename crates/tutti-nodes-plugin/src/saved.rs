@@ -91,9 +91,15 @@ pub struct SavedPlugin {
 }
 
 impl SavedPlugin {
-    /// Creates a value that loads the plugin `id` with its defaults.
+    /// Creates a value of the plugin `id` with nothing but its defaults.
     ///
-    /// Use it for a state an app kept by itself, with [`with_state`](Self::with_state).
+    /// That is all [`load_saved`](crate::HostedPlugin::load_saved) needs for an Audio Unit. A
+    /// CLAP or VST 3 plugin also needs the file it is in: give it
+    /// [`with_path`](Self::with_path).
+    ///
+    /// Use it for a state an app kept by itself, with [`with_state`](Self::with_state). Where the
+    /// project kept no id, [load](crate::HostedPlugin::load) the plugin from its file and then
+    /// restore `SavedPlugin::new(plugin.plugin_id()).with_state(state)`.
     #[must_use]
     pub fn new(id: PluginId) -> Self {
         Self {

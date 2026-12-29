@@ -192,7 +192,7 @@ enum WorkRequest {
     Save(hosting::ReplySender<SavedPlugin, Error>),
     Restore(
         Box<SavedPlugin>,
-        AskedAt,
+        RestoreRequestTime,
         hosting::ReplySender<NewerWrites, Error>,
     ),
     Reload(Reply<LoadedInServer>, hosting::ReplySender<(), Error>),
@@ -209,7 +209,7 @@ struct LastKnownState {
 
 /// When a restore was asked for.
 #[derive(Clone, Copy, Debug)]
-struct AskedAt {
+struct RestoreRequestTime {
     /// The stamp of the writes then, or `None` where no work was left to take it.
     since: Option<Stamp>,
     number: u64,
@@ -635,7 +635,9 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///
     /// The queue is your graph's, [`GraphParts::work_queue`](tutti_graph::GraphParts::work_queue),
     /// or one of your own. With a queue that nobody serves, this works, but
-    /// [`restore`](Self::restore) is never answered, nor is a [`save`](Self::save) after it.
+    /// [`restore`](Self::restore), [`reload`](Self::reload),
+    /// [`select_port_config`](Self::select_port_config) and [`set_layout`](Self::set_layout) are
+    /// never answered, nor is a [`save`](Self::save) after any of them.
     ///
     /// A queue closes when its graph is dropped, and then the plugin gets no more work: the events
     /// end, restarts no longer happen, and [`restore`](Self::restore), [`reload`](Self::reload)
@@ -704,21 +706,29 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// # Examples
     ///
     /// ```no_run
-    /// use std::path::PathBuf;
     /// use tutti_graph::WorkQueue;
     /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, SavedPlugin};
     /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
     /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
+    /// use tutti_nodes_plugin::tutti_plugin::scan::{Database, Scanner};
     ///
-    /// /// `found` is what your scan says of the plugin's id on this computer.
     /// fn open(
     ///     program: &ChildProgram,
     ///     queue: &WorkQueue,
     ///     saved: SavedPlugin,
-    ///     found: Option<PathBuf>,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let saved = match found {
-    ///         Some(path) => saved.with_path(path),
+    ///     // What is installed on this computer. An app keeps the database and scans now and
+    ///     // then, not for each plugin it opens.
+    ///     let mut database = Database::new();
+    ///     let scanner = Scanner::new(program, "scan-state")?.with_standard_folders();
+    ///     for _step in scanner.scan(&mut database) {}
+    ///     // An Audio Unit has no record: the system finds it by its id.
+    ///     let record = database
+    ///         .plugins()
+    ///         .find(|found| found.plugin.id == saved.id)
+    ///         .and_then(|found| found.record);
+    ///     let saved = match record {
+    ///         Some(record) => saved.with_path(&record.file.path),
     ///         None => saved,
     ///     };
     ///     let config = HostedConfig::new(&RenderConfig::default());
@@ -944,7 +954,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
             .fetch_add(1, Ordering::AcqRel)
             + 1;
         self.queue_change(|reply_sender| {
-            WorkRequest::Restore(saved, AskedAt { since, number }, reply_sender)
+            WorkRequest::Restore(saved, RestoreRequestTime { since, number }, reply_sender)
         })
     }
 
@@ -1393,7 +1403,7 @@ fn ask_to_save<F: Float>(
         controller,
         &shared_with_work.pending_value_marks,
         true,
-        &shared.driven_cells(),
+        &shared.cells_under_control_inputs(),
     );
     let saved = SavedPlugin {
         path: path.clone(),
@@ -1683,7 +1693,7 @@ impl<F: Float> PluginWork<F> {
     /// Gives the plugin the written values its blocks do not take: those of parameters that take
     /// no automation, and with `is_all` every one, for while no block runs.
     fn set_written_values(&mut self, is_all: bool) {
-        let driven = self.shared.driven_cells();
+        let driven = self.shared.cells_under_control_inputs();
         let mut slot = self.shared_with_work.controller.lock();
         if let Some(controller) = slot.controller_here() {
             let marks = &self.shared_with_work.pending_value_marks;
@@ -1783,7 +1793,11 @@ impl<F: Float> PluginWork<F> {
         saving.wait()
     }
 
-    fn restore(&mut self, saved: &SavedPlugin, asked_at: AskedAt) -> Result<NewerWrites, Error> {
+    fn restore(
+        &mut self,
+        saved: &SavedPlugin,
+        request_time: RestoreRequestTime,
+    ) -> Result<NewerWrites, Error> {
         let before = self.shared.description.lock().clone();
         let settings = &saved.settings;
         let config = settings.port_config;
@@ -1798,22 +1812,22 @@ impl<F: Float> PluginWork<F> {
         }
         // No node plays it until it has the state and what goes over it.
         let held = self.take_processor(Absence::Restoring);
-        let restored = self.restore_held(saved, asked_at);
+        let restored = self.restore_without_nodes(saved, request_time);
         if let Some(processor) = held {
-            self.give_back(processor, restored.is_err());
+            self.return_processor_to_nodes(processor, restored.is_err());
         }
         restored
     }
 
     /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
-    fn restore_held(
+    fn restore_without_nodes(
         &mut self,
         saved: &SavedPlugin,
-        asked_at: AskedAt,
+        request_time: RestoreRequestTime,
     ) -> Result<NewerWrites, Error> {
         // No block gives a written value from here until the state is taken.
         self.shared.is_restoring.store(true, Ordering::Release);
-        let newer = self.keep_newer_writes(asked_at);
+        let newer = self.keep_newer_writes(request_time);
         let mut newer_writes = match &saved.state {
             Some(state) => self.restore_state(state)?,
             None => {
@@ -1854,9 +1868,9 @@ impl<F: Float> PluginWork<F> {
 
     /// Has the values set since the restore was asked for given to the plugin again, and returns
     /// their parameters: a block may have taken one, and the state is about to replace it.
-    fn keep_newer_writes(&self, asked_at: AskedAt) -> Vec<ParamId> {
+    fn keep_newer_writes(&self, request_time: RestoreRequestTime) -> Vec<ParamId> {
         let latest = self.shared_with_work.restores_asked.load(Ordering::Acquire);
-        let Some(since) = asked_at.since.filter(|_| asked_at.number == latest) else {
+        let Some(since) = request_time.since.filter(|_| request_time.number == latest) else {
             return Vec::new();
         };
         let cells = &self.shared.cells;
@@ -1873,9 +1887,10 @@ impl<F: Float> PluginWork<F> {
         newer
     }
 
-    /// Gives the nodes back the processor a restore held, once the plugin has every value the app
-    /// holds. After a restore that failed, part of the state may have been taken: all of them.
-    fn give_back(&mut self, mut processor: Processor<F>, has_failed: bool) {
+    /// Returns to the nodes the processor taken from them for a restore, once the plugin has every
+    /// value the app holds. After a restore that failed, part of the state may have been taken: all
+    /// of them.
+    fn return_processor_to_nodes(&mut self, mut processor: Processor<F>, has_failed: bool) {
         let cells = &self.shared.cells;
         if has_failed {
             let mut reader = cells.write_reader.lock();
@@ -1997,8 +2012,8 @@ impl<F: Float> PluginWork<F> {
     fn handle_request(&mut self, request: WorkRequest) {
         match request {
             WorkRequest::Save(reply_sender) => reply_sender.send(self.save()),
-            WorkRequest::Restore(saved, asked_at, reply_sender) => {
-                let restored = self.restore(&saved, asked_at);
+            WorkRequest::Restore(saved, request_time, reply_sender) => {
+                let restored = self.restore(&saved, request_time);
                 self.finish_change();
                 reply_sender.send(restored);
             }

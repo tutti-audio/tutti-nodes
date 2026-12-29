@@ -2635,17 +2635,17 @@ An event the node has still to send keeps it from resting. The node shall wake f
 `a_new_tail_is_taken_at_a_restart`.
 
 <a id="n124"></a>**N124.** The node shall not own the plugin: dropping one leaves the plugin and its other nodes as
-they were. A plugin of a server is a handle that clones, and its nodes keep it open: it is closed once no handle and
-no node is left. A plugin in
-the app's process is closed by dropping it, on the main thread, after which its nodes are silent. Of the nodes of one
-plugin, the one the graph took last shall play, so that replacing a node loses no block and keeps the notes, and the
-app shall be told of any other that is processed (`PluginEvent::NodeSilenced`), up to four of them at a time. A second `prepare` shall be refused,
-and so shall a sample rate, a render mode or a longer block than the plugin was activated for. A plugin whose latency
-or ports change shall be silent until a node made for them replaces the old one (`PluginEvent::NeedsNewNode`). A node
-that cannot have the plugin for a block, as while it restarts, shall give it the events of that block at the start of
-the next one in which it can, in order, or else end every note it has sounding. A node that stops playing the plugin,
-or is removed, shall drop the events it kept and end those notes. The plugin's background work shall give the plugin
-its values only while none of its nodes is in a graph. No call on the app's thread shall wait for the plugin.
+they were, while a handle or another node is left. A plugin of a server is a handle that clones, and its nodes keep it
+open: it is closed once no handle and no node is left. A plugin in the app's process is closed by dropping it, on the
+main thread, after which its nodes are silent. Of the nodes of one plugin, the one the graph took last shall play, so
+that replacing a node loses no block and keeps the notes, and the app shall be told of any other that is processed
+(`PluginEvent::NodeSilenced`), up to four of them at a time. A second `prepare` shall be refused, and so shall a sample
+rate, a render mode or a longer block than the plugin was activated for. A plugin whose latency or ports change shall
+be silent until a node made for them replaces the old one (`PluginEvent::NeedsNewNode`). A node that cannot have the
+plugin for a block, as while it restarts, shall give it the events of that block at the start of the next one in which
+it can, in order, or else end every note it has sounding. A node that stops playing the plugin, or is removed, shall
+drop the events it kept and end those notes. The plugin's background work shall give the plugin its values only while
+none of its nodes is in a graph. No call on the app's thread shall wait for the plugin.
 
 *Test* (`tutti-nodes-plugin`): `the_events_of_a_restart_are_played_after_it`;
 `a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
@@ -2657,14 +2657,15 @@ its values only while none of its nodes is in a graph. No call on the app's thre
 `a_layout_switches_a_port_and_is_kept`.
 
 <a id="n127"></a>**N127.** What `HostedPlugin::save` returns shall be enough to load the plugin again as it was, with
-no file beside it (`HostedPlugin::load_saved`), and it shall return it without a block being rendered, for a plugin that
-has ended too, then saying that the state is not of that moment (`SavedPlugin::has_current_state`). The value saved for a
-parameter under a control input shall be the one the app set: the state has the moved one, and loading writes the set
+no file beside it (`HostedPlugin::load_saved`), but for a plugin handed over, whose file it does not know, and it shall
+return it without a block being rendered, for a plugin that has ended too, then saying that the state is not of that
+moment (`SavedPlugin::has_current_state`). The value saved for a parameter under a control input shall be the one the
+app set: the state may have the moved one (not for a CLAP parameter that takes modulation), and loading writes the set
 value over it. Every value the app set before the save shall be in it: one the plugin has not said it has shall be
 written over the state on load. A save shall change nothing that is heard. A value set after a restore was asked for
-shall win over the restored one, and no block shall be rendered with the restored state and not the values that go
-over it. A saved value that says nothing of the bypass shall leave it as it is. The placeholder of a saved plugin
-shall have its ports, pass its main input to its main output and be silent on the others, and save what it was made from.
+shall win over the restored one, and no block shall be rendered with the restored state and not the values that go over
+it. A saved value that says nothing of the bypass shall leave it as it is. The placeholder of a saved plugin shall have
+its ports, pass its main input to its main output and be silent on the others, and save what it was made from.
 
 *Test* (`tutti-nodes-plugin`): `a_saved_plugin_is_loaded_as_it_was`; `a_plugin_is_saved_with_no_queue_served`;
 `an_ended_plugin_is_still_saved`; `a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal`;

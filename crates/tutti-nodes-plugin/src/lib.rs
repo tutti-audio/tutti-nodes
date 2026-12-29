@@ -15,6 +15,7 @@
 //!
 //! ```no_run
 //! use std::thread;
+//! use std::time::Duration;
 //! use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire, WorkQueue};
 //! use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 //! use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
@@ -37,7 +38,7 @@
 //!     thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
 //!     // It runs in a process of its own: hand `load` a `Server` instead to share one.
 //!     let host = Host::new("my app", "1.0");
-//!     let (plugin, events) = HostedPlugin::<f32>::load(
+//!     let (plugin, mut events) = HostedPlugin::<f32>::load(
 //!         &program,
 //!         "Synth.clap",
 //!         &host,
@@ -82,6 +83,13 @@
 //!     let audio = thread::spawn(move || {
 //!         renderer.render(Samples::new(48_000), |_, _, _planes| { /* play them */ });
 //!     });
+//!     // While it plays, read what happens to the plugin, such as that its server ended.
+//!     while !audio.is_finished() {
+//!         while let Some(event) = events.try_next() {
+//!             println!("{event:?}");
+//!         }
+//!         thread::sleep(Duration::from_millis(10));
+//!     }
 //!     audio.join().map_err(|_| "the audio thread panicked")?;
 //!
 //!     // The events end when the plugin closes: when its handle and its node are gone.
@@ -196,6 +204,11 @@
 //!   [`ProcessMode::Offline`](tutti_plugin::ProcessMode) in its [`HostedConfig`].
 //! - [`save`](HostedPlugin::save) and [`restore`](HostedPlugin::restore) are about the plugin's
 //!   own state. The document you store with its `DocumentController`, beside your project.
+//! - What [`save`](HostedPlugin::save) returns has no [path](SavedPlugin::path), as a plugin
+//!   does not say which file it came from, so [`load_saved`](HostedPlugin::load_saved) cannot
+//!   load a CLAP or VST 3 plugin from it. Keep the path yourself. To open the project again,
+//!   load and bind the plugin as above, hand it over with `saved.settings`, and
+//!   [`restore`](HostedPlugin::restore) what was saved.
 //! - Drop every handle and every node of the [`HostedPlugin`] before you take the document apart.
 //!
 //! # Playing the song

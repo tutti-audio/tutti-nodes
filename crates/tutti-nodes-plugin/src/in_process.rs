@@ -432,7 +432,7 @@ impl LocalPlugin {
         };
         // Set alone, a value of one of these would take the signal's place. Its node gives it.
         let driven = if is_at_rest {
-            shared.driven_cells()
+            shared.cells_under_control_inputs()
         } else {
             Box::default()
         };
@@ -529,12 +529,12 @@ impl LocalPlugin {
             // After the values: that of its bypass parameter may be from before it was bypassed.
             // A plugin that cannot be bypassed plays.
             self.controller = Some(controller);
-            self.give_all(shared, config, &mut processor);
+            self.give_all_values(shared, config, &mut processor);
             controller = self.controller.take().expect("it was just put there");
             let _ = controller.set_bypass(true);
         }
         self.controller = Some(controller);
-        self.give_all(shared, config, &mut processor);
+        self.give_all_values(shared, config, &mut processor);
         // It is dropped here where the plugin was, and its halves with it.
         if let Ok(event) = shared.install_processor(processor, config, description) {
             self.push(shared, event);
@@ -543,7 +543,7 @@ impl LocalPlugin {
 
     /// Gives the plugin every value the app holds before a node plays `processor`: a block takes
     /// what was written only if it gets the cells' lock, and only so many values.
-    fn give_all<F: Float>(
+    fn give_all_values<F: Float>(
         &mut self,
         shared: &SharedPlugin<Processor<F>>,
         config: &HostedConfig,
@@ -840,15 +840,15 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             .lent_plugin
             .lock()
             .take_processor(Absence::Restoring);
-        let restored = self.restore_held(saved);
+        let restored = self.restore_without_nodes(saved);
         if let Some(processor) = held {
-            self.give_back(processor, restored.is_err());
+            self.return_processor_to_nodes(processor, restored.is_err());
         }
         restored
     }
 
     /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
-    fn restore_held(&self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
+    fn restore_without_nodes(&self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
         let newer_writes = match &saved.state {
             Some(state) => self.restore_state(state)?,
             None => NewerWrites::default(),
@@ -870,9 +870,10 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         Ok(newer_writes)
     }
 
-    /// Gives the nodes back the processor a restore held, once the plugin has every value the app
-    /// holds. After a restore that failed, part of the state may have been taken: all of them.
-    fn give_back(&self, mut processor: Processor<F>, has_failed: bool) {
+    /// Returns to the nodes the processor taken from them for a restore, once the plugin has every
+    /// value the app holds. After a restore that failed, part of the state may have been taken: all
+    /// of them.
+    fn return_processor_to_nodes(&self, mut processor: Processor<F>, has_failed: bool) {
         let cells = &self.shared.cells;
         if has_failed {
             let mut reader = cells.write_reader.lock();
@@ -881,7 +882,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             }
         }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
-        local.give_all(&self.shared, &self.config, &mut processor);
+        local.give_all_values(&self.shared, &self.config, &mut processor);
         self.shared.lent_plugin.lock().processor = Some(processor);
         self.shared.wake_node_and_work();
     }

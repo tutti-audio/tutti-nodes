@@ -319,7 +319,7 @@ impl<P> SharedPlugin<P> {
 
     /// The cells a node in a graph moves with a control input: it gives the plugin their values,
     /// with the signal.
-    pub(crate) fn driven_cells(&self) -> Box<[usize]> {
+    pub(crate) fn cells_under_control_inputs(&self) -> Box<[usize]> {
         let version = self.ports_and_latency_version.load(Ordering::Acquire);
         if !self.rights.has_node(version) {
             return Box::default();
