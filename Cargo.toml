@@ -155,10 +155,10 @@ assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "f48ef0eb472d72bce30f0e9100f98e8cc322e5d2", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
-tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "f48ef0eb472d72bce30f0e9100f98e8cc322e5d2", version = "0.1.0" }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ef6f7798814295b8d5deddfd9cd8bcb59708acc8", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ef6f7798814295b8d5deddfd9cd8bcb59708acc8", version = "0.1.0" }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "f48ef0eb472d72bce30f0e9100f98e8cc322e5d2", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "ef6f7798814295b8d5deddfd9cd8bcb59708acc8", version = "0.1.0" }
 # The plugin the ARA cases load, at the revision `tutti-plugin` pins.
 tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "d1e605c8301e2304ec79c23015f9cd231bc5cfaa" }
 libtest-mimic = { version = "0.8.1" }
