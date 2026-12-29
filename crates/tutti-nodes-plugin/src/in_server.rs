@@ -1711,6 +1711,9 @@ impl<F: Float> BackgroundWork for PluginWork<F> {
             let Some(request) = request else { break };
             self.handle_request(request);
         }
+        for key in self.shared.silenced.take() {
+            self.push_event(PluginEvent::NodeSilenced { key });
+        }
         self.set_written_values(false);
         let is_woken = self.shared.is_work_woken.load(Ordering::Acquire);
         // A value mark is reached by a block or a flush: with no node, by a flush alone.

@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
+use tutti_graph_node::NodeKey;
 
 use tutti_plugin::param::ParamId;
 use tutti_plugin::server::Exit;
@@ -61,6 +62,12 @@ pub enum PluginEvent {
         /// What happened to the knob.
         kind: EditKind,
     },
+    /// A node is silent: another node has the plugin, which plays in one place at a time. It is
+    /// said once for each such node, when it is first rendered beside the other.
+    NodeSilenced {
+        /// The key of the silent node in its graph, or `None` for one rendered outside a graph.
+        key: Option<NodeKey>,
+    },
     /// The plugin's values were read into the cells again, as after a preset.
     ValuesRead {
         /// The cells that kept what you wrote, which is on its way to the plugin.
@@ -97,7 +104,11 @@ impl PluginEvent {
     fn asks_for_something(&self) -> bool {
         matches!(
             self,
-            Self::NeedsNewNode { .. } | Self::NeedsReload | Self::Failed(_) | Self::Ended(_)
+            Self::NeedsNewNode { .. }
+                | Self::NodeSilenced { .. }
+                | Self::NeedsReload
+                | Self::Failed(_)
+                | Self::Ended(_)
         )
     }
 }

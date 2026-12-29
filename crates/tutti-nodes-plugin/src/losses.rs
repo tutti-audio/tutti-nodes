@@ -39,6 +39,9 @@ pub struct PluginLosses {
     pub transport: SharedCounter<Losses>,
     /// Events for your app that did not fit because you did not read them.
     pub events: SharedCounter<Losses>,
+    /// Blocks of a node that another node had taken the plugin from, while both were rendered:
+    /// see [`PluginEvent::NodeSilenced`](crate::PluginEvent::NodeSilenced).
+    pub silenced_nodes: SharedCounter<Losses>,
 }
 
 /// The writers behind a [`PluginLosses`].
@@ -50,6 +53,7 @@ pub(crate) struct LossCounters {
     pub(crate) unsupported: SharedCounterWriter<Losses>,
     pub(crate) transport: SharedCounterWriter<Losses>,
     pub(crate) events: SharedCounterWriter<Losses>,
+    pub(crate) silenced_nodes: SharedCounterWriter<Losses>,
 }
 
 impl PluginLosses {
@@ -61,6 +65,7 @@ impl PluginLosses {
         let (unsupported_writer, unsupported) = shared_counter();
         let (transport_writer, transport) = shared_counter();
         let (events_writer, events) = shared_counter();
+        let (silenced_nodes_writer, silenced_nodes) = shared_counter();
         let counters = LossCounters {
             blocks: blocks_writer,
             input: input_writer,
@@ -68,6 +73,7 @@ impl PluginLosses {
             unsupported: unsupported_writer,
             transport: transport_writer,
             events: events_writer,
+            silenced_nodes: silenced_nodes_writer,
         };
         let losses = Self {
             blocks,
@@ -76,6 +82,7 @@ impl PluginLosses {
             unsupported,
             transport,
             events,
+            silenced_nodes,
         };
         (counters, losses)
     }

@@ -1,7 +1,9 @@
 //! One plugin and more than one node: a node replaced, two nodes, and two graphs.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use libtest_mimic::Trial;
 use tutti_events::Timed;
@@ -10,6 +12,7 @@ use tutti_graph_node::{
     PrepareError, Processor, RenderConfig, RenderMode,
 };
 use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on};
+use tutti_nodes_plugin::PluginEvent;
 use tutti_nodes_plugin::tutti_graph::{ChannelMap, Graph, NodeKey, Port, Renderer, Wire};
 use tutti_nodes_plugin::tutti_plugin::Format;
 use tutti_rt_lock::Mutex;
@@ -27,7 +30,15 @@ type Run = fn(&App, Hosting);
 pub(crate) fn trials(app: &App) -> Vec<Trial> {
     let mut trials = Vec::new();
     for hosting in Hosting::all() {
-        let tests: [(&str, Run); 5] = [
+        let tests: [(&str, Run); 7] = [
+            (
+                "a_replaced_node_is_rendered_no_more",
+                a_replaced_node_is_rendered_no_more,
+            ),
+            (
+                "a_node_beside_another_is_told_of",
+                a_node_beside_another_is_told_of,
+            ),
             ("a_held_note_goes_on", a_held_note_goes_on),
             ("the_plugins_own_note_goes_on", the_plugins_own_note_goes_on),
             ("the_node_made_last_sounds", the_node_made_last_sounds),
@@ -267,6 +278,67 @@ fn the_plugins_own_note_goes_on(app: &App, hosting: Hosting) {
     song.play();
     song.play();
     assert_eq!(song.heard(), [(false, 72)]);
+}
+
+/// Under its key and under another, while another thread renders: the replaced one is never
+/// found beside the new one.
+fn a_replaced_node_is_rendered_no_more(app: &App, hosting: Hosting) {
+    let (plugin, case) = loaded(app, hosting, word::LEVEL);
+    let mut song = Song::new(node(app, plugin, &case));
+    let losses = app.losses(plugin);
+    let mut renderer = song.renderer;
+    let nodes: Vec<_> = (0..20).map(|_| node(app, plugin, &case)).collect();
+    let is_done = AtomicBool::new(false);
+    let graph = &mut song.graph;
+    thread::scope(|threads| {
+        threads.spawn(|| {
+            while !is_done.load(Ordering::Acquire) {
+                renderer.render(Samples::new(BLOCK), |_, _, _| {});
+            }
+        });
+        let mut key = PLUGIN;
+        let speaker = song.speakers[0].expect("an output");
+        for (turn, node) in nodes.into_iter().enumerate() {
+            let next = match turn % 3 {
+                0 => NodeKey::new(100 + turn as u64),
+                _ => key,
+            };
+            graph.remove(key).expect("removed");
+            let declaration = graph.add(next, node).expect("added");
+            let [audio] = declaration.audio_outputs().indices().expect("one output");
+            graph
+                .connect(Wire::audio(Port::new(next, audio), speaker))
+                .expect("wired");
+            graph.commit().expect("committed");
+            key = next;
+            thread::sleep(Duration::from_millis(1));
+        }
+        is_done.store(true, Ordering::Release);
+    });
+    assert_eq!(losses.silenced_nodes.get().total(), 0);
+}
+
+fn a_node_beside_another_is_told_of(app: &App, hosting: Hosting) {
+    let (plugin, case) = loaded(app, hosting, word::LEVEL);
+    let first = node(app, plugin, &case);
+    let second = node(app, plugin, &case);
+    let mut song = Song::new(first);
+    song.play();
+    song.add(SECOND, SECOND_OUT, second);
+    song.graph.commit().expect("committed");
+    for _ in 0..3 {
+        song.play();
+    }
+    let losses = app.losses(plugin);
+    assert_eq!(losses.silenced_nodes.get().total(), 3);
+    let event = app.wait_for(plugin, |event| {
+        matches!(event, PluginEvent::NodeSilenced { .. })
+    });
+    let key = match event {
+        PluginEvent::NodeSilenced { key } => key,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(key, Some(PLUGIN));
 }
 
 fn the_node_made_last_sounds(app: &App, hosting: Hosting) {

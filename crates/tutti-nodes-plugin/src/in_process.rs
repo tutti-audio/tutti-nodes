@@ -548,6 +548,9 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     pub fn try_next_event(&mut self) -> Option<PluginEvent> {
         let shared = Arc::clone(&self.shared);
         let mut local = self.hosting_data.local_plugin.borrow_mut();
+        for key in shared.silenced.take() {
+            local.push(&shared, PluginEvent::NodeSilenced { key });
+        }
         if let Some(event) = local.events.pop_front() {
             return Some(event);
         }

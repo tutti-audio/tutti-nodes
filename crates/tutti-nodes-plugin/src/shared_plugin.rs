@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use arc_lend::Publisher;
+use tutti_graph_node::NodeKey;
 use tutti_graph_node::{Continuity, RunningReader, RunningWriter, running_gauge};
 use tutti_param::Stamp;
 use tutti_plugin::Format;
@@ -92,6 +93,8 @@ pub(crate) struct SharedPlugin<P> {
     /// Which plugin it is, and its name.
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    /// The nodes found silent beside another and not yet told of.
+    pub(crate) silenced: SilencedNodes,
     /// Why it plays no more, where it ended: the kind and reason of an error.
     ended: Mutex<Option<(ErrorKind, String)>>,
     /// The groups and the bend range it was loaded with, which no restart changes.
@@ -126,6 +129,35 @@ pub(crate) struct SharedPlugin<P> {
     pub(crate) losses: PluginLosses,
     /// Wakes the plugin's background work, where it has one.
     pub(crate) work_notifier: OnceLock<Notifier>,
+}
+
+/// The keys of nodes, handed from their audio threads to the plugin's work. It neither locks nor
+/// allocates. A node found while all slots are full is counted and not told of.
+#[derive(Debug, Default)]
+pub(crate) struct SilencedNodes([AtomicU64; 4]);
+
+/// A slot holds nothing, a key plus one, or this for a node without a key.
+const NO_KEY: u64 = u64::MAX;
+
+impl SilencedNodes {
+    pub(crate) fn push(&self, key: Option<NodeKey>) {
+        let raw = key.map_or(NO_KEY, |key| key.get().saturating_add(1).min(NO_KEY - 1));
+        for slot in &self.0 {
+            if slot
+                .compare_exchange(0, raw, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn take(&self) -> impl Iterator<Item = Option<NodeKey>> + '_ {
+        self.0.iter().filter_map(|slot| {
+            let raw = slot.swap(0, Ordering::AcqRel);
+            (raw != 0).then(|| (raw != NO_KEY).then(|| NodeKey::new(raw - 1)))
+        })
+    }
 }
 
 impl<P> fmt::Debug for SharedPlugin<P> {
@@ -164,6 +196,7 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
+            silenced: SilencedNodes::default(),
             ended: Mutex::new(None),
             groups_and_bend_range,
             cells_with_inputs: Mutex::new(Box::default()),

@@ -396,6 +396,8 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
             sounding_notes: Vec::with_capacity(notes),
             written_indices: Vec::with_capacity(shared.cells.len()),
             has_run_plugin: false,
+            key: cx.key(),
+            is_told_silenced: false,
             kept_events,
             is_offline: cx.config().mode() == RenderMode::Offline,
             is_counted: true,

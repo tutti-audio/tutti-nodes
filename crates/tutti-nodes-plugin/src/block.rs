@@ -10,6 +10,7 @@ use arrayvec::ArrayVec;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_events::Timed;
 use tutti_graph_controls::{Choice, Grid, Ports, PublishedValueReader};
+use tutti_graph_node::NodeKey;
 use tutti_graph_node::{
     AudioInput, AudioOutput, EventInput, EventOutput, EventWriter, FixedRate, Io,
     MAX_PORTS_PER_KIND, Processor,
@@ -60,6 +61,10 @@ pub(crate) struct PluginBlock<P> {
     pub(crate) written_indices: Vec<usize>,
     /// It has run the plugin since it last lost the right to.
     pub(crate) has_run_plugin: bool,
+    /// The key of the node in its graph.
+    pub(crate) key: Option<NodeKey>,
+    /// The app has been told that this node is silent beside another.
+    pub(crate) is_told_silenced: bool,
     /// Keeps the plugin open while this processor is there. Dropped after [`Drop::drop`] here.
     pub(crate) _plugin_hold: Option<Arc<dyn Any + Send + Sync>>,
 }
@@ -572,7 +577,14 @@ impl<P> PluginBlock<P> {
             return self.silence(io);
         }
         if !shared.rights.has_right(self.node_number) {
-            // Another node plays the plugin. The notes this one sent it get no note-off from
+            // Another node plays the plugin. A graph renders a node it has replaced no more, so
+            // this one is beside that one: here, or in another graph.
+            shared.counters.silenced_nodes.add(Losses::lost(1));
+            if !std::mem::replace(&mut self.is_told_silenced, true) {
+                shared.silenced.push(self.key);
+                shared.notify_work();
+            }
+            // The notes this one sent it get no note-off from
             // here again.
             if std::mem::take(&mut self.has_run_plugin) {
                 shared
