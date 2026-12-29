@@ -38,6 +38,8 @@
 //! | the plugin edits it during a restore that fails, or that says nothing of it | the edit stands | | | |
 //! | a restart, of the same plugin | stays | stays | stays | stays |
 //! | a reload, into a new instance | has it from the state | written | written | written |
+//! | a write while a reload is under way, also one the old instance took | written | written | written | written |
+//! | a restore while a reload is under way | the saved value, as after any restore | | | |
 //! | the plugin's server ends | the cell stays, and a save writes every cell over the last state known | | | |
 //!
 //! A value written over a state (the `values_over_state` of a `SavedPlugin`) is stored in its cell,
@@ -316,16 +318,32 @@ impl ParamCells {
     }
 
     /// Has written what a plugin that was just given `saved` does not have: what blocks have,
-    /// and what `saved` has beside its state. The others it has from the state, where the plugin's
-    /// may be newer than the cell's.
-    pub(crate) fn write_over_state(&self, saved: &SavedPlugin) {
+    /// what was written since `since`, the stamp from before `saved` was taken, and what `saved`
+    /// has beside its state. The others it has from the state, where the plugin's may be newer
+    /// than the cell's.
+    ///
+    /// Where `is_replaced` says that a restore has been asked for since the save, only what is on
+    /// its way is written: the restore is to replace the rest, and it sees for itself to what was
+    /// written after it was asked for.
+    pub(crate) fn write_over_state(
+        &self,
+        saved: &SavedPlugin,
+        since: Stamp,
+        is_replaced: impl FnOnce() -> bool,
+    ) {
         let mut writes = self.writes.lock();
+        let is_replaced = is_replaced();
         for index in 0..self.len() {
-            if self.is_on_its_way(&writes, index) {
+            // One written since the save may have gone to the plugin that is replaced.
+            let value = self.cell(index).load().get();
+            if self.is_on_its_way(&writes, index)
+                || (!is_replaced && !writes.follow(index, value, since))
+            {
                 writes.resend(index);
             }
         }
-        for (id, _) in saved.values_over_state() {
+        let over = (!is_replaced).then(|| saved.values_over_state());
+        for (id, _) in over.into_iter().flatten() {
             if let Some(index) = self.find_index(id) {
                 writes.resend(index);
             }

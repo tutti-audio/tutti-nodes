@@ -372,6 +372,48 @@ fn activate_hosted<F: Float>(
 }
 
 /// The value the plugin has of each parameter.
+/// What [`save`](HostedPlugin::save) returns for a plugin that is not a placeholder.
+fn save_from<F: Float>(
+    shared: &SharedPlugin<Processor<F>>,
+    local: &mut LocalPlugin,
+    path: Option<PathBuf>,
+) -> Result<SavedPlugin, Error> {
+    local.set_written_values(shared, true);
+    let bypass_written = shared.cells.bypass_on_its_way();
+    let saved = SavedPlugin {
+        path,
+        ..shared.saved_without_state()
+    };
+    let LocalPlugin {
+        controller,
+        last_known_state,
+        is_bypassed,
+        ..
+    } = local;
+    match controller.as_mut() {
+        Some(controller) => controller.save(StatePurpose::Project).map(|state| {
+            // A plugin that cannot say is not bypassed.
+            // What a block still has of the bypass, the plugin does not say yet.
+            *is_bypassed =
+                bypass_written.unwrap_or_else(|| controller.is_bypassed().unwrap_or(false));
+            *last_known_state = Some(state.clone());
+            SavedPlugin {
+                state: Some(state),
+                is_bypassed: Some(*is_bypassed),
+                ..saved
+            }
+        }),
+        // It could not be activated again: what is known of it is still to be kept.
+        None if shared.ended().is_some() => Ok(SavedPlugin {
+            state: last_known_state.clone(),
+            is_bypassed: Some(*is_bypassed),
+            has_current_state: false,
+            ..saved
+        }),
+        None => Err(gone_error("save")),
+    }
+}
+
 fn read_all_values<F: Float>(
     shared: &SharedPlugin<Processor<F>>,
     controller: &mut Controller,
@@ -748,40 +790,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             return Reply::ready(Ok(SavedPlugin::clone(saved)));
         }
         let mut local = self.hosting_data.local_plugin.borrow_mut();
-        local.set_written_values(&self.shared, true);
-        let bypass_written = self.shared.cells.bypass_on_its_way();
-        let saved = SavedPlugin {
-            path: self.hosting_data.path.clone(),
-            ..self.shared.saved_without_state()
-        };
-        let LocalPlugin {
-            controller,
-            last_known_state,
-            is_bypassed,
-            ..
-        } = &mut *local;
-        Reply::ready(match controller.as_mut() {
-            Some(controller) => controller.save(StatePurpose::Project).map(|state| {
-                // A plugin that cannot say is not bypassed.
-                // What a block still has of the bypass, the plugin does not say yet.
-                *is_bypassed =
-                    bypass_written.unwrap_or_else(|| controller.is_bypassed().unwrap_or(false));
-                *last_known_state = Some(state.clone());
-                SavedPlugin {
-                    state: Some(state),
-                    is_bypassed: Some(*is_bypassed),
-                    ..saved
-                }
-            }),
-            // It could not be activated again: what is known of it is still to be kept.
-            None if self.shared.ended().is_some() => Ok(SavedPlugin {
-                state: last_known_state.clone(),
-                is_bypassed: Some(*is_bypassed),
-                has_current_state: false,
-                ..saved
-            }),
-            None => Err(gone_error("save")),
-        })
+        let path = self.hosting_data.path.clone();
+        Reply::ready(save_from(&self.shared, &mut local, path))
     }
 
     /// Gives the plugin what was saved from it: its ports, its state and its bypass. The values
@@ -923,14 +933,20 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             return Reply::ready(Err(no_origin_error("reload")));
         };
         let loading = Plugin::load(source.clone(), host, main);
-        let saving = self.save();
         let (shared, local) = (
             Arc::clone(&self.shared),
             Rc::clone(&self.hosting_data.local_plugin),
         );
+        let path = self.hosting_data.path.clone();
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
-            let saved = saving.wait()?;
+            if shared.is_closed.load(Ordering::Acquire) {
+                return Err(gone_error("reload"));
+            }
+            // Saved now, and not when the reload was asked for: it has what was restored
+            // meanwhile. The old instance takes what is written until the new one is there.
+            let since = shared.cells.writes.lock().stamp();
+            let saved = save_from(&shared, &mut local.borrow_mut(), path)?;
             let state = saved.state.clone();
             let mut plugin = loaded?;
             let source = plugin.source().clone();
@@ -953,7 +969,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             if let (Some(old), Some(processor)) = (local.controller.take(), old_processor) {
                 close(old, processor);
             }
-            shared.cells.write_over_state(&saved);
+            shared.cells.write_over_state(&saved, since, || false);
             local.follower.read_again(shared.cells.len());
             let is_bypassed = saved.is_bypassed == Some(true);
             local.install(&shared, &config, activated, is_bypassed);

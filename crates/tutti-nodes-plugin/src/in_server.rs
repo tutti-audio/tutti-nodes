@@ -975,17 +975,22 @@ impl<F: Float> HostedPlugin<F, InServer> {
         // What was set before this call is replaced. What is set from here on stays written, or
         // is seen to be newer, and wins.
         let is_served = shared_with_work.requests.lock().is_some();
-        let since = is_served.then(|| {
+        let count = || {
+            shared_with_work
+                .restores_asked
+                .fetch_add(1, Ordering::AcqRel)
+                + 1
+        };
+        let (since, number) = if is_served {
             let mut writes = self.shared.cells.writes.lock();
             writes.forget_writes();
             // Nor is what a block had, or was refused, given again.
             self.shared.cells.forget_blocks();
-            writes.stamp()
-        });
-        let number = shared_with_work
-            .restores_asked
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
+            // Under the lock, for a reload to see the count and the forgotten writes together.
+            (Some(writes.stamp()), count())
+        } else {
+            (None, count())
+        };
         self.queue_change(|reply_sender| {
             WorkRequest::Restore(saved, RestoreRequestTime { since, number }, reply_sender)
         })
@@ -1992,7 +1997,11 @@ impl<F: Float> PluginWork<F> {
     }
 
     fn reload(&mut self, loading: Reply<LoadedInServer>) -> Result<(), Error> {
-        // The state it has now, or had last if its server has ended.
+        // The state it has now, or had last if its server has ended. The old instance takes
+        // what is written until the new one is there.
+        let since = self.shared.cells.writes.lock().stamp();
+        let restores = &self.shared_with_work.restores_asked;
+        let restores_before = restores.load(Ordering::Acquire);
         let saved = self.save()?;
         let state = saved.state.clone();
         let (server, mut plugin, reports) = loading.wait()?;
@@ -2021,7 +2030,10 @@ impl<F: Float> PluginWork<F> {
         self.reports = reports;
         self.is_listening = false;
         self.values_request = None;
-        self.shared.cells.write_over_state(&saved);
+        let restores = Arc::clone(&self.shared_with_work);
+        self.shared.cells.write_over_state(&saved, since, || {
+            restores.restores_asked.load(Ordering::Acquire) != restores_before
+        });
         self.follower.read_again(self.shared.cells.len());
         let controller = self.install(activated, saved.is_bypassed == Some(true));
         self.put_controller(controller);

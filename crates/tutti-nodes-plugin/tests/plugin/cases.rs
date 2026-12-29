@@ -42,6 +42,7 @@ use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate, Samples};
 #[cfg(target_os = "linux")]
 use crate::app::send_signal;
 use crate::app::{self, App, Case, Hosting, LIMIT, Made, PluginNodeOf, Runs, normalized};
+use crate::au;
 use crate::model;
 
 /// The test plugin's scripts, as its `core::script` documents them.
@@ -117,6 +118,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_restore_that_fails_halfway_leaves_the_apps_values,
         a_restore_replaces_a_value_of_a_refused_block,
         more_values_than_a_block_takes_are_there_before_the_first,
+        a_write_made_while_a_plugin_is_loaded_again_is_kept,
+        a_restore_asked_while_a_plugin_is_loaded_again_is_kept,
         a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
@@ -2199,6 +2202,123 @@ fn more_values_than_a_block_takes_are_there_before_the_first(app: &App, hosting:
             );
         }
     }
+}
+
+/// The test plugin's activation waits at its gate, so that the new instance is not yet there:
+/// the plugin has been saved for it by then, and the old one plays on and takes what is written.
+fn a_write_made_while_a_plugin_is_loaded_again_is_kept(app: &App, hosting: Hosting) {
+    // An Audio Unit has no file to put a gate beside.
+    if hosting.format == Format::Au {
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = app.install_apart(hosting.format, folder.path());
+    let mut case = case(hosting, word::LEVEL);
+    case.file = Some(file.clone());
+    case.own_server = true;
+    // With `Mode` for its bypass parameter.
+    case.script_value = EXTRA_FLAGS;
+    // A queue of its own: the gate holds the thread that serves it.
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    let bypass = app.find(plugin, hosting.param(MODE)).expect("a bypass");
+    let beside = |suffix: &str| {
+        let mut path = file.clone().into_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    };
+    let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
+    std::fs::write(&gate, []).expect("a gate");
+    std::thread::scope(|scope| {
+        scope.spawn(|| model::served(&queue, || app.reload(plugin)));
+        let end = Instant::now() + LIMIT;
+        while !waiting.exists() {
+            assert!(Instant::now() < end, "it is not activated");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // The main thread may be in the gate: the cells and the node do without it.
+        gain.store(normalized(0.75));
+        bypass.store(normalized(1.0));
+        assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+        std::fs::remove_file(&gate).expect("the gate opens");
+    });
+    assert_eq!(gain.load(), normalized(0.75));
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
+    assert_eq!(gain.load(), normalized(0.75));
+    assert!(app.is_bypassed(plugin));
+    queue.close();
+}
+
+/// The restore is asked for while the new instance of a reload is being made: it is what the
+/// plugin has in the end, not the state the reload took.
+fn a_restore_asked_while_a_plugin_is_loaded_again_is_kept(app: &App, hosting: Hosting) {
+    // An Audio Unit has no file to put a gate beside.
+    if hosting.format == Format::Au {
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = app.install_apart(hosting.format, folder.path());
+    let mut case = case(hosting, word::LEVEL);
+    case.file = Some(file.clone());
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    app.set(plugin, hosting.param(GAIN), 0.25);
+    player.play(&[]);
+    let saved = model::served(&queue, || app.save(plugin));
+    app.set(plugin, hosting.param(GAIN), 0.5);
+    player.play(&[]);
+    let beside = |suffix: &str| {
+        let mut path = file.clone().into_os_string();
+        path.push(suffix);
+        PathBuf::from(path)
+    };
+    let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
+    // In this process the reload is made on the main thread, which the gate would hold; the
+    // restore is asked for in the same call, before it can be.
+    let is_gated = hosting.in_server;
+    if is_gated {
+        std::fs::write(&gate, []).expect("a gate");
+    }
+    std::thread::scope(|scope| {
+        let done = scope.spawn(|| {
+            let at_once = (!is_gated).then(|| saved.clone());
+            let (mut reloading, mut restoring) = app.start_reload(plugin, at_once);
+            if is_gated {
+                let end = Instant::now() + LIMIT;
+                while !waiting.exists() {
+                    assert!(Instant::now() < end, "it is not activated");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                restoring = Some(app.start_restore(plugin, saved.clone()));
+                std::fs::remove_file(&gate).expect("the gate opens");
+            }
+            let mut restoring = restoring.expect("asked for");
+            if is_gated {
+                reloading.wait_timeout(LIMIT).expect("it is loaded again");
+                restoring.wait_timeout(LIMIT).expect("it is restored");
+            } else {
+                app.on_main(move |_| {
+                    au::answer(&mut reloading);
+                    au::answer(&mut restoring);
+                });
+            }
+        });
+        while !done.is_finished() {
+            queue.run_for(Duration::from_millis(1), |failure| {
+                panic!("{}", failure.error())
+            });
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    assert_eq!(player.play(&[]), [-9.0; BLOCK]);
+    assert_eq!(gain.load(), normalized(0.25));
+    queue.close();
 }
 
 /// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer

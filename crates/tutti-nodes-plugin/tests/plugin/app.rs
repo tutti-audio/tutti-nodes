@@ -78,6 +78,8 @@ pub(crate) struct Main {
     server: Option<Server>,
     /// The servers of the plugins that have their own.
     servers: HashMap<usize, Server>,
+    /// Those replaced by a reload that may still be under way.
+    old_servers: Vec<Server>,
     /// Their processes.
     server_processes: HashMap<usize, String>,
     folder: tempfile::TempDir,
@@ -105,6 +107,7 @@ pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
         program,
         server: None,
         servers: HashMap::new(),
+        old_servers: Vec::new(),
         server_processes: HashMap::new(),
         folder: tempfile::tempdir().expect("a folder"),
         plugins: HashMap::new(),
@@ -618,6 +621,27 @@ impl App {
     /// Asks for a restore and does not wait for it.
     pub(crate) fn start_restore(&self, plugin: usize, saved: SavedPlugin) -> Reply<NewerWrites> {
         self.on_main(move |main| main.plugin(plugin).restore(&saved))
+    }
+
+    /// Asks for a reload and does not wait for it; then for a restore of `saved`, if given,
+    /// before the main thread does anything more of the reload.
+    pub(crate) fn start_reload(
+        &self,
+        plugin: usize,
+        saved: Option<SavedPlugin>,
+    ) -> (Reply<()>, Option<Reply<NewerWrites>>) {
+        self.on_main(move |main| {
+            let server = main.servers.contains_key(&plugin);
+            let server = server.then(|| main.new_server());
+            let hosted = main.plugins.get_mut(&plugin).expect("a loaded plugin");
+            let reload = hosted.reload(server.as_ref(), main.marker);
+            let restore = saved.map(|saved| hosted.restore(&saved));
+            // The old one plays on until the new one is there.
+            if let Some(server) = server {
+                main.old_servers.extend(main.servers.insert(plugin, server));
+            }
+            (reload, restore)
+        })
     }
 
     /// Asks for a layout and does not wait for it.
