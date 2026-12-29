@@ -990,7 +990,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
         // The feeder takes the instruments from the replacer itself.
         let (feeder, pages) = VoiceFeeder::new(SfzSource::new(self.source.work()), voices.get());
         let (reader, work) = if offline {
-            (Reader::Offline(Box::new(feeder)), None)
+            (Reader::Offline(Box::new(feeder), cx.error_reporter()), None)
         } else {
             let replacer = self.source.work();
             let work = VoiceReadingWork::new(replacer, feeder, &self.stream, cx.notifier().clone());

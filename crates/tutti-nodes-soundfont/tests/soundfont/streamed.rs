@@ -16,8 +16,8 @@ use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::tutti_rt_notify::{Listener, Notifiers};
 use tutti_graph_node::{
-    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
-    OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
+    Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, ErrorReceiver, EventInput,
+    Node, OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
 use tutti_nodes_soundfont::{
     Fault, OpenSampleError, SoundFontControls, SoundFontInstrument, StreamSettings,
@@ -148,8 +148,10 @@ struct Played<F: Float> {
     notes: AudioOutput,
     controls: SoundFontControls,
     work: Option<Box<dyn BackgroundWork>>,
-    /// What failed in the work.
+    /// What failed in the work, or was reported by the node.
     failures: Vec<WorkError>,
+    /// What the node reports, if it reports by itself.
+    errors: Option<ErrorReceiver>,
     offline: bool,
     frame: usize,
 }
@@ -158,8 +160,16 @@ type Planes = [Vec<f64>; 2];
 
 impl<F: Float + Into<f64>> Played<F> {
     fn over(node: &mut SoundFontInstrument, controls: SoundFontControls, mode: RenderMode) -> Self {
-        let rig = NodeRig::prepare(node, render(mode)).expect("the node prepares");
-        Self::on(rig, controls, mode)
+        let config = render(mode);
+        let mut collector = Collector::new();
+        let mut cx = PrepareContext::new(&config, &mut collector);
+        let (declaration, processor) = node.prepare(&mut cx).expect("the node prepares");
+        let errors = cx.take_error_receiver();
+        let rig = NodeRig::new(declaration, processor, config).expect("a rig");
+        Self {
+            errors,
+            ..Self::on(rig, controls, mode)
+        }
     }
 
     fn on(rig: NodeRig<F>, controls: SoundFontControls, mode: RenderMode) -> Self {
@@ -180,6 +190,7 @@ impl<F: Float + Into<f64>> Played<F> {
             controls,
             work: None,
             failures: Vec::new(),
+            errors: None,
             offline: mode == RenderMode::Offline,
             frame: 0,
         }
@@ -242,6 +253,9 @@ impl<F: Float + Into<f64>> Played<F> {
             run();
         } else {
             assert_no_alloc(run);
+        }
+        if let Some(errors) = &self.errors {
+            self.failures.extend(errors.take_errors());
         }
         self.frame += length;
         let planes = self.rig.audio_output(self.notes);
@@ -693,4 +707,26 @@ fn the_work_is_due_when_it_is_woken() {
     drop(live);
     work.step(&mut cx).expect("nothing fails");
     assert_eq!(work.due(&mut cx), Due::Done);
+}
+
+/// An offline render of an bank whose file fails says so once, with the file's name, as a live
+/// one does.
+#[test]
+fn an_offline_render_says_that_a_file_failed() {
+    let disk = Disk::new(file(vec![every(NOISE, &[])], false));
+    let rules = VoiceConfig::poly(8.try_into().expect("voices"));
+    let (mut node, controls) = soundfont_instrument(config(rules), disk.streamed());
+    // The file goes between the load and the render, as when a drive is pulled.
+    disk.gone.store(true, Ordering::Relaxed);
+    let mut offline = Played::<f64>::over(&mut node, controls, RenderMode::Offline);
+    offline.play(256, 40_000, &[on(0, 60, 100)]);
+    let [failure] = offline.failures.as_slice() else {
+        panic!("one failure was expected: {:?}", offline.failures);
+    };
+    let name = failure.name().expect("the file's name");
+    assert_eq!(name, Sample::default().name);
+    assert!(
+        failure.get_ref().is::<Fault<OpenSampleError>>(),
+        "{failure}"
+    );
 }

@@ -453,6 +453,25 @@ fn a_failed_file_is_reported_once_by_its_name() {
     assert_eq!(failed, ["file 0", "file 1"]);
 }
 
+/// A caller that reads for itself takes each failure once, with the name of its file.
+#[test]
+fn a_fault_is_taken_once_with_the_name_of_its_file() {
+    let mut rig = Rig::new(2);
+    lock(&rig.files).broken.extend([0, 1]);
+    for v in 0..2 {
+        rig.pages.state(v, Some(voice(v as u32, 45_000)));
+    }
+    rig.run_dry();
+    let errors = std::iter::from_fn(|| rig.feeder.take_unreported_fault());
+    let mut names: Vec<_> = errors
+        .map(|error| error.name().expect("a name").to_owned())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["file 0", "file 1"]);
+    assert!(rig.feeder.take_unreported_fault().is_none());
+    assert_eq!(rig.feeder.faults().count(), 2);
+}
+
 /// The pages say once that they have sent something, and the work is then due at once until its
 /// next step, so that whoever runs it can be woken.
 #[test]

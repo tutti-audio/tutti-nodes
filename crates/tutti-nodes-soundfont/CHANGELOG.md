@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A node prepared offline reports a sample that fails to read, once, as an error of the node with its name. Before, an offline render went on with the voices silent past memory and reported nothing.
 - **Breaking:** `soundfont_instrument` takes a `SoundFontConfig`, and no `VoiceConfig` or `InstrumentConfig`. Its default makes Channel 10 a Rhythm Channel, so a General MIDI file plays its drums, and has 64 voices. `serde` (off by default) saves it.
 - `SoundFontControls::fork` returns another node with the bank set last, the config the node was made with and the level as they are now.
 - **Breaking:** `SoundFontHandle` is `SoundFontControls`.
