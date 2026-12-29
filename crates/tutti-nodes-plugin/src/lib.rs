@@ -281,7 +281,7 @@ pub use in_server::PluginEditor;
 pub use losses::PluginLosses;
 pub use node::{NodeError, PluginNode, PluginNodeConfig};
 pub use params::PluginControls;
-pub use plugin::{HostedConfig, HostedPlugin};
+pub use plugin::{HostedConfig, HostedPlugin, PluginState};
 pub use saved::{PluginSettings, SavedParameter, SavedPlugin};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

@@ -24,7 +24,7 @@ use tutti_nodes_plugin::tutti_plugin::{
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig, SavedPlugin,
+    PluginEvents, PluginLosses, PluginNodeConfig, PluginState, SavedPlugin,
 };
 use tutti_param::Param;
 use tutti_rt_lock::RwLock;
@@ -405,6 +405,19 @@ impl App {
         self.on_main(move |main| main.fresh(format))
     }
 
+    pub(crate) fn plugin_state(&self, plugin: usize) -> String {
+        self.on_main(move |main| format!("{:?}", main.plugin(plugin).state()))
+    }
+
+    /// Whether a handle is equal to itself and not to the handle of another load.
+    pub(crate) fn are_told_apart(&self, one: usize, other: usize) -> bool {
+        self.on_main(move |main| {
+            let one_of = main.plugins.get(&one).expect("a loaded plugin");
+            let other_of = main.plugins.get(&other).expect("a loaded plugin");
+            one_of.is_one_plugin(one_of.as_any()) && !one_of.is_one_plugin(other_of.as_any())
+        })
+    }
+
     pub(crate) fn restore_error(&self, plugin: usize, saved: SavedPlugin) -> ErrorKind {
         self.on_main(move |main| {
             let reply = main.plugin(plugin).restore(&saved);
@@ -682,6 +695,10 @@ trait Loaded {
     /// What reloading it answers, `server` being for a plugin in one.
     fn load_again(&mut self, server: &Server, main: MainThreadMarker) -> Result<(), ErrorKind>;
     fn save(&self) -> Reply<SavedPlugin>;
+    fn state(&self) -> PluginState;
+    fn as_any(&self) -> &dyn Any;
+    /// Whether `other` is a handle to the same plugin.
+    fn is_one_plugin(&self, other: &dyn Any) -> bool;
     fn restore(&self, saved: &SavedPlugin) -> Reply<NewerWrites>;
     fn port_configs(&self) -> Vec<PortConfig>;
     fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
@@ -731,6 +748,19 @@ macro_rules! loaded {
 
         fn activation(&self) -> Activation {
             self.0.activation()
+        }
+
+        fn state(&self) -> PluginState {
+            self.0.state()
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn is_one_plugin(&self, other: &dyn Any) -> bool {
+            let other = other.downcast_ref::<Self>();
+            other.is_some_and(|other| self.0.ptr_eq(&other.0))
         }
 
         fn save(&self) -> Reply<SavedPlugin> {

@@ -22,6 +22,21 @@ use crate::port_choice::PortChoice;
 use crate::saved::{PluginSettings, SavedPlugin};
 use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
 
+/// Whether a hosted plugin plays, as [`HostedPlugin::state`](HostedPlugin) returns it.
+///
+/// It has the shape of the state of a sound device and of a MIDI port.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PluginState {
+    /// It is loaded and its nodes play it.
+    Running,
+    /// It is being deactivated and activated again, or loaded again. Its nodes are silent.
+    Restarting,
+    /// Its server ended, or it could not be activated again, and the error says which. Its nodes
+    /// are silent until it is loaded again.
+    Ended(Error),
+}
+
 /// What a plugin is loaded with: what stays as it is for every node it has.
 ///
 /// # Examples
@@ -230,6 +245,12 @@ impl<F: Float, S: Hosting> HostedPlugin<F, S> {
     #[must_use]
     pub fn is_converted_to_f32(&self) -> bool {
         self.shared.description.lock().is_converted
+    }
+
+    /// Returns whether `self` and `other` are handles to one plugin.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
     }
 
     /// Returns which plugin this is.

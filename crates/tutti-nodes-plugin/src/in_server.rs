@@ -36,8 +36,8 @@ use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, check_saved_id, no_origin_error, shared_plugin,
-    skip_unsupported, write_route,
+    HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
+    shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
@@ -846,6 +846,21 @@ impl<F: Float> HostedPlugin<F, InServer> {
         })
     }
 
+    /// Returns whether the plugin plays, restarts or has ended, as its background work last
+    /// found it. It never waits for the plugin.
+    #[must_use]
+    pub fn state(&self) -> PluginState {
+        if let Some(error) = self.shared.ended() {
+            return PluginState::Ended(error);
+        }
+        let controller = self.hosting_data.shared_with_work.controller.try_lock();
+        match controller.as_deref() {
+            // The lock is held for a call into the plugin, which runs then.
+            Some(ControllerSlot::Restarting(_)) => PluginState::Restarting,
+            _ => PluginState::Running,
+        }
+    }
+
     /// Returns the plugin's editor, its window, or `None` if it has none.
     #[must_use]
     pub fn editor(&self) -> Option<PluginEditor<'_, F>> {
@@ -1211,6 +1226,8 @@ impl<F: Float> PluginWork<F> {
                 *self.shared_with_work.controller.lock() = ControllerSlot::Gone;
                 let processor = self.take_processor(Absence::Ended);
                 drop(processor);
+                let reason = format!("the plugin's server ended: {exit:?}");
+                self.shared.end(ErrorKind::Gone, reason);
                 self.shared_with_work.pending_value_marks.lock().clear();
                 self.values_request = None;
                 self.push_event(PluginEvent::Ended(exit));
@@ -1311,7 +1328,7 @@ impl<F: Float> PluginWork<F> {
                     controller
                 });
                 if controller.is_none() {
-                    self.shared.lent_plugin.lock().absence = Absence::Ended;
+                    self.shared.end(error.kind(), error.to_string());
                 }
                 self.put_controller(controller);
                 return Err(error);
@@ -1330,7 +1347,7 @@ impl<F: Float> PluginWork<F> {
         let (mut activated, refused) = match activated {
             Ok(activated) => activated,
             Err(error) => {
-                self.shared.lent_plugin.lock().absence = Absence::Ended;
+                self.shared.end(error.kind(), error.to_string());
                 self.put_controller(None);
                 return Err(error);
             }

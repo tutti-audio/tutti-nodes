@@ -27,8 +27,8 @@ use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, check_saved_id, no_origin_error, shared_plugin,
-    skip_unsupported, write_route,
+    HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
+    shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
@@ -421,7 +421,7 @@ impl LocalPlugin {
         let (mut activated, refused) = match activated {
             Ok(activated) => activated,
             Err(error) => {
-                shared.lent_plugin.lock().absence = Absence::Ended;
+                shared.end(error.kind(), error.to_string());
                 return Err(error);
             }
         };
@@ -883,6 +883,16 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     /// Returns the names the plugin gives notes, such as those of its drums.
     pub fn note_names(&self) -> Reply<Vec<NoteName>> {
         self.ask_controller("note_names", Controller::note_names)
+    }
+
+    /// Returns whether the plugin plays or has ended. It restarts only within your own calls, so
+    /// this never says [`PluginState::Restarting`].
+    #[must_use]
+    pub fn state(&self) -> PluginState {
+        match self.shared.ended() {
+            Some(error) => PluginState::Ended(error),
+            None => PluginState::Running,
+        }
     }
 
     /// Has the plugin pass its input to its output without processing it, or ends that.

@@ -147,6 +147,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         only_what_can_be_changed_is_listed,
         a_saved_plugin_is_loaded_as_it_was,
         what_another_plugin_saved_is_an_error,
+        each_load_is_a_plugin_of_its_own,
         #[cfg(feature = "serde")]
         a_saved_plugin_is_read_as_it_was_written,
     ];
@@ -1319,6 +1320,13 @@ fn a_saved_plugin_is_read_as_it_was_written(app: &App, hosting: Hosting) {
     app.restore(plugin, read);
 }
 
+fn each_load_is_a_plugin_of_its_own(app: &App, hosting: Hosting) {
+    let one = app.load::<f32>(&case(hosting, word::LEVEL));
+    let other = app.load::<f32>(&case(hosting, word::LEVEL));
+    assert!(app.are_told_apart(one, other));
+    assert_eq!(app.plugin_state(one), "Running");
+}
+
 /// It is not loaded or restored into another plugin.
 fn what_another_plugin_saved_is_an_error(app: &App, hosting: Hosting) {
     let plugin = app.load::<f32>(&case(hosting, word::LEVEL));
@@ -1505,8 +1513,11 @@ fn a_plugin_is_loaded_again_after_its_server_ended(app: &App, hosting: Hosting) 
     assert_eq!(player.play(&[]), [-3.0; BLOCK]);
     app.kill_server(plugin);
     app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    let ended = app.plugin_state(plugin);
+    assert!(ended.starts_with("Ended("), "{ended}");
     assert_eq!(player.play(&[]), [0.0; BLOCK]);
     app.reload(plugin);
+    assert_eq!(app.plugin_state(plugin), "Running");
     assert_eq!(player.play(&[]), [-3.0; BLOCK]);
 }
 

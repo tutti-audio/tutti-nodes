@@ -13,6 +13,7 @@ use tutti_param::Stamp;
 use tutti_plugin::Format;
 use tutti_plugin::PluginId;
 use tutti_plugin::server::tutti_rt_notify::Notifier;
+use tutti_plugin::{Error, ErrorKind};
 use tutti_plugin_types::{Accepts, Activation, Setup};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
@@ -91,6 +92,8 @@ pub(crate) struct SharedPlugin<P> {
     /// Which plugin it is, and its name.
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    /// Why it plays no more, where it ended: the kind and reason of an error.
+    ended: Mutex<Option<(ErrorKind, String)>>,
     /// The groups and the bend range it was loaded with, which no restart changes.
     groups_and_bend_range: (GroupsSpanned, Semitones),
     /// The cells that the node prepared last has control inputs for.
@@ -161,6 +164,7 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
+            ended: Mutex::new(None),
             groups_and_bend_range,
             cells_with_inputs: Mutex::new(Box::default()),
             ports_and_latency_version: AtomicU32::new(0),
@@ -219,6 +223,20 @@ impl<P> SharedPlugin<P> {
         self.lent_plugin.lock().take_processor(Absence::Ended)
     }
 
+    /// Says that the plugin plays no more, until it is loaded again.
+    pub(crate) fn end(&self, kind: ErrorKind, reason: String) {
+        self.lent_plugin.lock().absence = Absence::Ended;
+        *self.ended.lock() = Some((kind, reason));
+    }
+
+    /// Why it plays no more.
+    pub(crate) fn ended(&self) -> Option<Error> {
+        let ended = self.ended.lock();
+        ended
+            .as_ref()
+            .map(|(kind, reason)| Error::new(*kind, reason.clone()))
+    }
+
     /// The number of a node that is being prepared, greater than those before.
     pub(crate) fn next_node_number(&self) -> u64 {
         self.node_count.fetch_add(1, Ordering::Relaxed) + 1
@@ -275,6 +293,7 @@ impl<P> SharedPlugin<P> {
         if self.is_closed.load(Ordering::Acquire) {
             return Err(processor);
         }
+        *self.ended.lock() = None;
         if is_new_shape {
             self.ports_and_latency_version
                 .store(version, Ordering::Release);
