@@ -165,7 +165,6 @@ impl Asked {
 
 impl ParamCells {
     /// The cells of `parameters`, each with its value now and how a write gets to the plugin.
-    /// The cells of the parameters as the plugin describes them.
     pub(crate) fn new(parameters: Vec<(&ParamInfo, Normalized, WriteRoute)>) -> Self {
         let parameters = parameters
             .into_iter()
