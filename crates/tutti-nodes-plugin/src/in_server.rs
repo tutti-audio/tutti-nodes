@@ -1825,7 +1825,35 @@ impl<F: Float> PluginWork<F> {
         saving.wait()
     }
 
+    /// Makes the restore `number`. However it fails, the writes before its call have been
+    /// forgotten and part of the state may have been taken: every value is written.
     fn restore(&mut self, saved: &SavedPlugin, number: u64) -> Result<NewerWrites, Error> {
+        let mut held = None;
+        let restored = self.restore_steps(saved, number, &mut held);
+        if restored.is_err() {
+            let cells = &self.shared.cells;
+            let mut writes = cells.writes.lock();
+            if self.shared_with_work.restores.lock().count == number {
+                cells.give_every_value_again(&mut writes);
+            } else {
+                // The later restore is to replace them; until it does, the cells follow the
+                // plugin.
+                self.must_read_values = true;
+            }
+        }
+        match held {
+            Some(processor) => self.return_processor_to_nodes(processor),
+            None => self.shared.wake_node_and_work(),
+        }
+        restored
+    }
+
+    fn restore_steps(
+        &mut self,
+        saved: &SavedPlugin,
+        number: u64,
+        held: &mut Option<Processor<F>>,
+    ) -> Result<NewerWrites, Error> {
         let before = self.shared.description.lock().clone();
         let settings = &saved.settings;
         let config = settings.port_config;
@@ -1839,12 +1867,8 @@ impl<F: Float> PluginWork<F> {
             })?;
         }
         // No node plays it until it has the state and what goes over it.
-        let held = self.take_processor(Absence::Restoring);
-        let restored = self.restore_without_nodes(saved, number);
-        if let Some(processor) = held {
-            self.return_processor_to_nodes(processor, restored.is_err());
-        }
-        restored
+        *held = self.take_processor(Absence::Restoring);
+        self.restore_without_nodes(saved, number)
     }
 
     /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
@@ -1962,16 +1986,8 @@ impl<F: Float> PluginWork<F> {
     }
 
     /// Returns to the nodes the processor taken from them for a restore, once the plugin has every
-    /// value the app holds. After a restore that failed, part of the state may have been taken: all
-    /// of them.
-    fn return_processor_to_nodes(&mut self, mut processor: Processor<F>, has_failed: bool) {
-        let cells = &self.shared.cells;
-        if has_failed {
-            let mut writes = cells.writes.lock();
-            for index in 0..cells.len() {
-                writes.resend(index);
-            }
-        }
+    /// value the app holds.
+    fn return_processor_to_nodes(&mut self, mut processor: Processor<F>) {
         let mut flushes = 0;
         // Not held over the flushes, for the app's calls take this lock.
         if let Some(controller) = self.shared_with_work.controller.lock().controller_here() {
@@ -2108,7 +2124,16 @@ impl<F: Float> PluginWork<F> {
 /// and what was asked of the work is answered with an error.
 impl<F: Float> Drop for PluginWork<F> {
     fn drop(&mut self) {
-        *self.shared_with_work.requests.lock() = None;
+        let unmade = self.shared_with_work.requests.lock().take();
+        let latest = self.shared_with_work.restores.lock().count;
+        let is_latest_unmade = unmade.iter().flatten().any(
+            |request| matches!(request, WorkRequest::Restore(_, number, _) if *number == latest),
+        );
+        // As any restore that fails: its call forgot what was written before it.
+        if is_latest_unmade {
+            let cells = &self.shared.cells;
+            cells.give_every_value_again(&mut cells.writes.lock());
+        }
         self.shared_with_work.events.close();
     }
 }

@@ -120,6 +120,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         more_values_than_a_block_takes_are_there_before_the_first,
         a_write_made_while_a_plugin_is_loaded_again_is_kept,
         a_restore_asked_while_a_plugin_is_loaded_again_is_kept,
+        a_restore_that_fails_on_the_ports_keeps_what_was_written,
         a_value_the_plugin_no_longer_has_is_left_out,
         a_reset_for_overflow_ends_the_notes_on_the_wires,
         the_events_thrown_away_at_a_reset_are_counted,
@@ -243,6 +244,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_write_after_a_restore_was_asked_for_wins,
         a_write_taken_by_a_block_before_a_queued_restore_ran_wins,
         a_write_after_two_queued_restores_wins,
+        a_restore_never_made_keeps_what_was_written,
         the_values_of_a_replaced_restore_do_not_win,
         a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again,
         a_save_follows_a_restore_that_is_queued,
@@ -2380,6 +2382,45 @@ fn the_values_of_a_replaced_restore_do_not_win(app: &App, hosting: Hosting) {
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
     assert_eq!(gain.load(), normalized(0.5));
     queue.close();
+}
+
+/// No port config has the id, so the restore fails before the plugin takes anything.
+fn a_restore_that_fails_on_the_ports_keeps_what_was_written(app: &App, hosting: Hosting) {
+    let made = app.make::<f32>(&case(hosting, word::LEVEL));
+    let (mut node, plugin) = (made.node, made.plugin);
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    let mut saved = app.save(plugin);
+    saved.settings = saved
+        .settings
+        .clone()
+        .with_port_config(PortConfigId::new(987_654));
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    app.restore_error(plugin, saved);
+    let cell = app.find(plugin, hosting.param(GAIN)).expect("a gain");
+    let end = Instant::now() + LIMIT;
+    while player.play(&[]) != [-3.0; BLOCK] {
+        assert!(Instant::now() < end, "the value never came");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    app.events(plugin);
+    assert_eq!(cell.load(), normalized(0.75));
+}
+
+/// The queue is closed with the restore in it, so that it is never made: the node plays on.
+fn a_restore_never_made_keeps_what_was_written(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    case.own_server = true;
+    let (plugin, queue, _graph) = app.load_unserved::<f32>(&case);
+    let (mut node, _) = app.node::<f32>(plugin, case.node_config()).expect("a node");
+    let mut player = Player::new(&mut node);
+    player.play(&[]);
+    let saved = model::served(&queue, || app.save(plugin));
+    app.set(plugin, hosting.param(GAIN), 0.75);
+    let mut restoring = app.start_restore(plugin, saved);
+    queue.close();
+    assert!(restoring.wait_timeout(LIMIT).is_err(), "it is not restored");
+    assert_eq!(player.play(&[]), [-3.0; BLOCK]);
 }
 
 /// What was saved of a plugin with a state of a `Gain` of -9 dB, and a value of -3 dB that is newer

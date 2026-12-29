@@ -821,7 +821,27 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         Reply::ready(self.restore_saved(saved))
     }
 
+    /// However it fails, part of the state may have been taken and the writes before the call
+    /// forgotten: every value is written.
     fn restore_saved(&self, saved: &SavedPlugin) -> Result<NewerWrites, Error> {
+        let mut held = None;
+        let restored = self.restore_steps(saved, &mut held);
+        if restored.is_err() {
+            let cells = &self.shared.cells;
+            cells.give_every_value_again(&mut cells.writes.lock());
+        }
+        match held {
+            Some(processor) => self.return_processor_to_nodes(processor),
+            None => self.shared.wake_node_and_work(),
+        }
+        restored
+    }
+
+    fn restore_steps(
+        &self,
+        saved: &SavedPlugin,
+        held: &mut Option<Processor<F>>,
+    ) -> Result<NewerWrites, Error> {
         let before = self.shared.description.lock().clone();
         let settings = &saved.settings;
         let config = settings.port_config;
@@ -836,16 +856,12 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             .wait()?;
         }
         // No node plays it until it has the state and what goes over it.
-        let held = self
+        *held = self
             .shared
             .lent_plugin
             .lock()
             .take_processor(Absence::Restoring);
-        let restored = self.restore_without_nodes(saved);
-        if let Some(processor) = held {
-            self.return_processor_to_nodes(processor, restored.is_err());
-        }
-        restored
+        self.restore_without_nodes(saved)
     }
 
     /// Gives the plugin the state, the bypass and the values of `saved`, while no node has it.
@@ -875,16 +891,8 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     }
 
     /// Returns to the nodes the processor taken from them for a restore, once the plugin has every
-    /// value the app holds. After a restore that failed, part of the state may have been taken: all
-    /// of them.
-    fn return_processor_to_nodes(&self, processor: Processor<F>, has_failed: bool) {
-        let cells = &self.shared.cells;
-        if has_failed {
-            let mut writes = cells.writes.lock();
-            for index in 0..cells.len() {
-                writes.resend(index);
-            }
-        }
+    /// value the app holds.
+    fn return_processor_to_nodes(&self, processor: Processor<F>) {
         let mut local = self.hosting_data.local_plugin.borrow_mut();
         local.set_written_values(&self.shared, true);
         self.shared.lent_plugin.lock().processor = Some(processor);

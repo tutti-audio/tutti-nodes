@@ -32,7 +32,7 @@
 //! | a restore, from the call on | the saved value | forgotten | forgotten | forgotten |
 //! | a write after that call | written | written | written | written |
 //! | a later restore, before that one has run | the later one's, and what is written after its call wins over both | | | |
-//! | a restore that fails | written: every value, as part of the state may have been taken | | | |
+//! | a restore that fails, or is never made | written: every value, as part of the state may have been taken | | | |
 //! | a preset is loaded from the app | the preset's | given to the controller first, and replaced | as taken | given to the controller first, and replaced |
 //! | the plugin edits it, before a restore loads the state | the state replaces it | | | |
 //! | the plugin edits it, while it loads the state | the edit beats the state, and a value written over the state beats the edit | | | |
@@ -315,6 +315,13 @@ impl ParamCells {
         let mut writes = self.writes.lock();
         for index in 0..self.len() {
             self.give_again(&mut writes, index);
+        }
+    }
+
+    /// Has every value written again.
+    pub(crate) fn give_every_value_again(&self, writes: &mut ParamWrites) {
+        for index in 0..self.len() {
+            writes.resend(index);
         }
     }
 
