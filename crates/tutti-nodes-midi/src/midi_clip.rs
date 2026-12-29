@@ -30,8 +30,10 @@ use tutti_timeline::Transport;
 /// loop wrap, an edge of the clip and a stop send. What it plays is its notes, a [`ClipTimeline`],
 /// where one [`MidiClipConfig`] places them. [`MidiClipControls::set`] changes the config and
 /// [`MidiClipControls::set_notes`] both, and what is set over what plays is swapped whole at the
-/// start of the next call. Other notes, or notes elsewhere in the song, end the notes sounding; a
-/// config that only moves the edges around the position does not.
+/// start of the next call. Other notes, or a config that has others at the position, end the notes
+/// sounding; a config that only moves the edges around the position does not
+/// ([what does](MidiClipConfig#changing-a-clip-that-plays)). A part of the notes can repeat until
+/// the clip ends ([`MidiClipConfig::content_loop`]).
 ///
 /// How a clip is saved, its notes as a MIDI Clip File beside its config, is in
 /// [`MidiClipConfig`].
@@ -182,18 +184,6 @@ fn made_for(notes: &ClipTimeline, modes: Modes) -> Arc<ClipTimeline> {
     } else {
         notes.with_modes(modes)
     })
-}
-
-/// Whether a player of `old` has to chase anew to play `new`, each the notes as a processor plays
-/// them and their config.
-fn is_other_notes_or_place(
-    old: (&ClipTimeline, MidiClipConfig),
-    new: (&ClipTimeline, MidiClipConfig),
-) -> bool {
-    // Trimming the left edge moves both beats by as much, which a sum of beats does not keep to
-    // the last bit.
-    let shift = |config: MidiClipConfig| config.start.get() - config.content_start.get();
-    (shift(old.1) - shift(new.1)).abs() > 1e-9 || old.0 != new.0
 }
 
 /// What a [`MidiClip`] did not send as the clip had it.
@@ -662,8 +652,7 @@ impl Cell {
         config: MidiClipConfig,
         made: Arc<ClipTimeline>,
     ) -> Generation {
-        let before = (&*current.made, current.config);
-        current.notes_version += u64::from(is_other_notes_or_place(before, (&made, config)));
+        current.notes_version += u64::from(current.made != made);
         let played = ClipTimeline::clone(&made);
         current.notes = notes;
         current.config = config;

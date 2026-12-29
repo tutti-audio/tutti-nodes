@@ -55,7 +55,7 @@ tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = 
 tutti-tempo = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 # The MIDI effects the nodes of `tutti-nodes-midi` run.
-tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "88cd8cd312561de9e1b726af9526845edf961c03", version = "0.1.0" }
+tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "7fa4b60eb6b74a87ab9defc3265e77d1905a01e6", version = "0.1.0" }
 # `Param<U>`, the cell a control is.
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.
@@ -129,7 +129,6 @@ tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f
 tutti-midi-set = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0" }
 tutti-universal-sysex = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0" }
 tutti-mpe = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0", default-features = false }
-tutti-midi-file = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0" }
 tutti-general-midi = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0" }
 # The MPE Profile's zone layout, which the tests of the voice allocation give it.
 tutti-midi-ci-profiles = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "fa7a52254d836f8726f45ec2e46222993d77c5d0", version = "0.1.0", default-features = false }

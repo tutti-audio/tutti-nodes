@@ -338,7 +338,8 @@ impl Default for ClipPitch {
 pub struct ClipConfig {
     /// The beat at which the clip starts.
     pub start: Beat,
-    /// How long the clip lasts, or `None` for as long as its sound does.
+    /// How long the clip lasts, or `None` for as long as its sound does: without end for one whose
+    /// [`layout`](Self::layout) loops it with no number of repeats.
     pub length: Option<BeatDuration>,
     /// Which part of the sound plays and how it loops, in frames of
     /// [the sound](ClipSound::frames). `None` is all of it once.
@@ -428,6 +429,9 @@ impl ClipConfig {
     }
 
     /// Sets [`layout`](Self::layout).
+    ///
+    /// A loop in it goes round until its repeats are done or the clip's [`length`](Self::length) is
+    /// over. With neither it goes round without end.
     #[must_use]
     pub fn with_layout(mut self, layout: SampleLayout) -> Self {
         self.layout = Some(layout);

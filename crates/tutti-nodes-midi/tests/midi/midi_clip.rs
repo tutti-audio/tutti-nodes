@@ -16,7 +16,9 @@ use tutti_nodes_contract::{
 use tutti_nodes_midi::tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_nodes_midi::tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
-use tutti_nodes_midi::tutti_timeline::{Command, Machine, Playback, StopMode, Transport};
+use tutti_nodes_midi::tutti_timeline::{
+    Command, LoopRegion, Machine, Playback, StopMode, Transport,
+};
 use tutti_nodes_midi::{
     Capacity, ClipTimeline, Count, MidiClip, MidiClipConfig, MidiClipError, SetError,
     TransportSource,
@@ -392,6 +394,30 @@ fn a_config_that_only_moves_the_edges_leaves_the_note_and_a_move_ends_it() {
     trimmed.start = Beat::new(0.31);
     controls.set(trimmed).unwrap();
     assert_eq!(chain.render(4), [(40 * 512, off(60))]);
+}
+
+#[test]
+fn a_loop_set_on_a_playing_clip_repeats_its_notes_and_cuts_none() {
+    let session = Publisher::new(straight());
+    let notes = at_beats([(0.0, on(60)), (0.1, off(60)), (0.15, on(62))]);
+    let (clip, controls) = MidiClip::new(&session, notes, MidiClipConfig::new(Beat::ZERO)).unwrap();
+    let mut chain = Chain::new(vec![Box::new(clip)], 16);
+    assert_eq!(chain.render(2), [(0, on(60))]);
+    let region = LoopRegion::new(Beat::ZERO, Beat::new(0.25)).unwrap();
+    controls
+        .set(controls.config().with_content_loop(region))
+        .unwrap();
+    // A quarter of a beat is 6 000 frames.
+    assert_eq!(
+        chain.render(16),
+        [
+            (2_400, off(60)),
+            (3_600, on(62)),
+            (6_000, off(62)),
+            (6_000, on(60)),
+            (8_400, off(60)),
+        ]
+    );
 }
 
 #[test]

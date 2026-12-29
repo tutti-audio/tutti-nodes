@@ -2337,7 +2337,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-effects"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=88cd8cd312561de9e1b726af9526845edf961c03#88cd8cd312561de9e1b726af9526845edf961c03"
+source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=7fa4b60eb6b74a87ab9defc3265e77d1905a01e6#7fa4b60eb6b74a87ab9defc3265e77d1905a01e6"
 dependencies = [
  "serde",
  "tutti-general-midi",

@@ -983,19 +983,20 @@ the node are idle only while the transport is stopped and nothing is to be sent.
 
 A clip is a piece of recorded MIDI at a place in the song. `MidiClip` is the node of `tutti-nodes-midi` over
 `tutti-midi-effects`' `ClipPlayer`; what it plays is its notes, a `ClipTimeline`, and one `MidiClipConfig`: the
-song beat the clip starts on, the beat of the notes heard there and a length. It has no event input. Jumping into the
+song beat the clip starts on, the beat of the notes heard there, a length, and the beats of the notes that repeat. It has no event input. Jumping into the
 middle of a clip needs a *chase*: sending the receiver the settings it would have had by then.
 
 <a id="m54"></a>**M54.** A clip's event shall go out on the frame `Transport::next_frame_at` gives for its song
 beat, those of one beat in the order the timeline had them, and again on each lap of a loop. The packets of a System
 Exclusive message shall go on the beat of its first, so that none is sent in part at an edge of the clip. A clip's
-notes shall be made from a `tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite,
-and more than `ClipTimeline::CAPACITY` events.
+notes shall be made from a `tutti-midi-file` timeline of a Clip File or of a Standard MIDI File, and shall refuse a beat that is not finite.
+They shall take any number of events, and what a call reads of them on the audio thread shall not grow with it.
 
 *Test* (`tutti-midi-effects`): `events_go_out_on_the_frames_of_their_beats_under_a_tempo_change`;
 `an_event_on_the_loop_start_plays_on_the_frame_of_each_wrap`; `a_clip_is_in_the_order_of_its_beats_and_refuses_what_is_no_beat`;
 `a_clip_file_and_a_standard_midi_file_give_the_same_clip`; `a_system_exclusive_across_the_end_of_a_clip_goes_out_whole`;
-`a_system_exclusive_begun_before_the_content_start_is_not_continued`.
+`a_system_exclusive_begun_before_the_content_start_is_not_continued`; `a_chase_reads_none_of_another_groups_events`;
+`a_jump_in_a_clip_of_200_000_events_is_done_in_its_call`.
 
 <a id="m54a"></a>**M54a.** A player shall send from a clip only between its start and its end. It shall end the
 clip's notes and lift its pedals one frame before an end it knows of (the end of the clip, or a loop that wraps out
@@ -1026,6 +1027,22 @@ refused, and a player given one shall send nothing of it.
 `a_stop_and_a_play_on_one_frame_leave_the_note_of_the_clip_they_come_into`;
 `a_play_queued_for_a_frame_inside_a_block_strikes_a_note_there`;
 `an_export_from_the_middle_of_a_clip_is_as_the_same_bar_played_through`.
+
+<a id="m54b"></a>**M54b.** Where a clip has a loop in its notes, a player shall play them from the content's start to
+the loop's end, and then the loop again and again until the clip ends. On the frame a repeat starts on it shall send
+what is left of the loop, end the sounding notes, lift the pedals, chase the loop's start and play on. Every event of
+the loop shall go once each time round, unless the repeats of one call need more than `ClipPlayer::CHASE_STEPS` steps
+of chase. A new config that has the same notes at the position shall send nothing, on the frame of a repeat too, and
+any other is a jump. Saved and loaded, a clip shall have its loop as it was, moved by whole beats alone.
+
+*Test* (`tutti-midi-effects`): `the_loop_repeats_on_its_beats_until_the_clip_ends`; `what_is_before_the_loop_plays_once`;
+`content_that_starts_inside_the_loop_plays_the_rest_of_it_and_then_all`;
+`each_time_round_starts_with_the_settings_of_the_loops_start`;
+`a_packet_less_than_a_frame_before_the_end_goes_ahead_of_the_repeat`; `no_packet_is_lost_or_doubled_over_many_repeats`;
+`a_loop_of_notes_has_them_all_whatever_is_before_it`; `a_change_that_leaves_the_notes_where_they_are_cuts_none`;
+`a_change_on_the_frame_of_a_repeat_loses_no_packet`; `a_change_that_moves_the_notes_under_the_position_is_a_jump`;
+`a_loop_is_saved_to_the_last_bit_and_packets_stay_on_their_side_of_it`; (`tutti-nodes-midi`):
+`a_loop_set_on_a_playing_clip_repeats_its_notes_and_cuts_none`.
 
 <a id="m55"></a>**M55.** A seek, a loop wrap, other notes or another place of the clip shall end every sounding note
 on its frame, and a stop shall end all notes. A Note Off of a note ended so shall not be sent again.
