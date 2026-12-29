@@ -17,8 +17,11 @@ ara = ["tutti-plugin/ara"]
 # Writing and reading a `SavedPlugin`.
 serde = [
     "dep:serde",
+    "tutti-buffers/serde",
     "tutti-param/serde",
+    "tutti-plugin/serde",
     "tutti-plugin-types/serde",
+    "tutti-timeline/serde",
     "tutti-ump/serde",
     "tutti-units/serde",
 ]
