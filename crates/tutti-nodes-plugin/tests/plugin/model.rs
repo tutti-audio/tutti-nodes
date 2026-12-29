@@ -6,20 +6,27 @@
 //! set them, in the order the plugin gets them. After each step, what is heard, what the cells
 //! say and what a save loaded elsewhere gives must agree with it.
 //!
+//! In a server, restores are left in the unserved queue, several at a time, with writes and blocks
+//! between them. Restores fail on ports the plugin has not, and reloads on a file that is gone.
+//! While a reload is under way, at the gate of the test plugin's activation, values are written,
+//! a block runs, and in a server a restore is asked for.
+//!
 //! No edit in the plugin's window is made while it loads a state: the test plugin changes its
 //! values only when it is asked for something.
 //!
 //! `PLUGIN_MODEL_SEEDS` runs more seeds, and `PLUGIN_MODEL_SEED` one of them.
 
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tutti_nodes_plugin::SavedPlugin;
 use tutti_nodes_plugin::tutti_graph::WorkQueue;
-use tutti_nodes_plugin::tutti_plugin::Format;
+use tutti_nodes_plugin::tutti_plugin::{Format, PortConfigId};
 
 use crate::app::{self, App, Case, Hosting, PluginNodeOf, normalized};
+use crate::au;
 use crate::cases::{EXTRA_FLAGS, GAIN, MODE, Player, VALUES_AT_TRACK, case, word};
 
 const BLOCK: usize = 64;
@@ -91,6 +98,8 @@ struct Run<'a> {
     is_bypassable: bool,
     case: Case,
     plugin: usize,
+    /// The plugin's own file, to take away and to gate. An Audio Unit has none.
+    file: Option<PathBuf>,
     queue: WorkQueue,
     player: Option<(Player<f32>, PluginNodeOf<f32>)>,
     now: Values,
@@ -300,30 +309,62 @@ impl Run<'_> {
         Some((saved, values))
     }
 
+    /// Restores, in a server maybe several before the first is made, and some of them of ports
+    /// the plugin has not.
     fn restore(&mut self, random: &mut Random) {
-        let Some((saved, values)) = self.pick_save(random) else {
+        if self.saves.is_empty() {
             return;
+        }
+        let count = match self.hosting.in_server && random.is_one_in(2) {
+            true => 2 + random.below(2),
+            false => 1,
         };
-        self.note(format_args!("restore to {values:?}"));
-        let reply = self.app.start_restore(self.plugin, saved);
-        self.now = values;
-        self.is_unnoticed = false;
-        // In a server nothing of it is done until the queue is served.
-        if self.hosting.in_server {
-            if random.is_one_in(4) {
-                let gain = random.gain();
-                self.write_gain(gain);
+        let mut replies = Vec::new();
+        // What the restores that are not yet made leave: what is written between two calls is
+        // replaced by the earlier one.
+        let mut left = None;
+        for _ in 0..count {
+            let Some((mut saved, values)) = self.pick_save(random) else {
+                return;
+            };
+            if let Some(left) = left {
+                self.now = left;
             }
-            if random.is_one_in(4) {
-                let is_bypassed = random.is_one_in(2);
-                self.bypass(is_bypassed, random);
+            // A restore that fails writes every cell, which would undo a change of the plugin's
+            // that the app has not let be heard of.
+            let is_to_fail = !self.is_unnoticed && random.is_one_in(4);
+            if is_to_fail {
+                self.note(format_args!("restore of ports that are not there"));
+                let settings = saved.settings.clone();
+                saved.settings = settings.with_port_config(PortConfigId::new(987_654));
+            } else {
+                self.note(format_args!("restore to {values:?}"));
+                left = Some(values);
+                self.now = values;
+                self.is_unnoticed = false;
             }
-            if random.is_one_in(4) {
-                self.play_unchecked();
+            replies.push((self.app.start_restore(self.plugin, saved), is_to_fail));
+            // In a server nothing of it is done until the queue is served.
+            if self.hosting.in_server {
+                if random.is_one_in(4) {
+                    let gain = random.gain();
+                    self.write_gain(gain);
+                }
+                if random.is_one_in(4) {
+                    let is_bypassed = random.is_one_in(2);
+                    self.bypass(is_bypassed, random);
+                }
+                if random.is_one_in(4) {
+                    self.play_unchecked();
+                }
             }
         }
-        let mut reply = reply;
-        served(&self.queue, || reply.wait_timeout(app::LIMIT)).expect("it is restored");
+        for (mut reply, is_to_fail) in replies {
+            let restored = served(&self.queue, || reply.wait_timeout(app::LIMIT));
+            self.expect(restored.is_err() == is_to_fail, || {
+                format!("restored: {restored:?}")
+            });
+        }
     }
 
     fn play_unchecked(&mut self) {
@@ -339,9 +380,107 @@ impl Run<'_> {
         served(&self.queue, || self.app.set_layout(self.plugin, layout)).expect("it restarts");
     }
 
-    fn reload(&mut self) {
-        self.note(format_args!("reload"));
-        served(&self.queue, || self.app.reload(self.plugin));
+    fn reload(&mut self, random: &mut Random) {
+        match self.file.clone() {
+            Some(file) if random.is_one_in(4) => self.fail_to_reload(&file),
+            Some(file) if random.is_one_in(2) => self.reload_and_more(&file, random),
+            _ => {
+                self.note(format_args!("reload"));
+                served(&self.queue, || self.app.reload(self.plugin));
+            }
+        }
+    }
+
+    fn fail_to_reload(&mut self, file: &Path) {
+        self.note(format_args!("reload with the file gone"));
+        let away = file.with_extension("away");
+        std::fs::rename(file, &away).expect("it is taken away");
+        let reloaded = served(&self.queue, || self.app.try_reload(self.plugin));
+        std::fs::rename(&away, file).expect("it is put back");
+        self.expect(reloaded.is_err(), || "it loads a file that is gone".into());
+    }
+
+    /// A reload with writes, a block and, in a server, a restore while the new instance is being
+    /// activated. In this process, where the main thread makes the reload, the restore is asked
+    /// for with it.
+    fn reload_and_more(&mut self, file: &Path, random: &mut Random) {
+        let picked = random
+            .is_one_in(3)
+            .then(|| self.pick_save(random))
+            .flatten();
+        if !self.hosting.in_server
+            && let Some((saved, values)) = picked
+        {
+            self.note(format_args!("reload, and restore to {values:?}"));
+            let (mut reloading, restoring) = self.app.start_reload(self.plugin, Some(saved));
+            let mut restoring = restoring.expect("asked for");
+            self.app.on_main(move |_| {
+                au::answer(&mut restoring);
+                au::answer(&mut reloading);
+            });
+            self.now = values;
+            self.is_unnoticed = false;
+            return;
+        }
+        self.note(format_args!("reload, held at the activation"));
+        let beside = |suffix: &str| {
+            let mut path = file.as_os_str().to_owned();
+            path.push(suffix);
+            PathBuf::from(path)
+        };
+        let (gate, waiting) = (beside(".activate-gate"), beside(".activate-waiting"));
+        let _ = std::fs::remove_file(&waiting);
+        std::fs::write(&gate, []).expect("a gate");
+        let gain = self.app.find(self.plugin, self.hosting.param(GAIN));
+        let gain = gain.expect("a gain");
+        let bypass = self.app.find(self.plugin, self.hosting.param(MODE));
+        let bypass = bypass.expect("a mode");
+        let (app, plugin) = (self.app, self.plugin);
+        let queue = self.queue.clone();
+        // In a server the main thread only asks, and stays free for the restore.
+        let in_server = self.hosting.in_server;
+        let asked = in_server.then(|| app.start_reload(plugin, None).0);
+        std::thread::scope(|scope| {
+            let reloading = scope.spawn(move || match asked {
+                Some(mut reply) => {
+                    served(&queue, || reply.wait_timeout(app::LIMIT)).expect("it reloads");
+                }
+                None => app.reload(plugin),
+            });
+            let end = Instant::now() + app::LIMIT;
+            while !waiting.exists() {
+                assert!(Instant::now() < end, "it is not activated:\n{}", self.log);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // The cells and the node do without the main thread, which the gate may hold.
+            let mut restoring = None;
+            if let Some((saved, values)) = picked {
+                self.note(format_args!("  restore to {values:?}"));
+                restoring = Some(app.start_restore(plugin, saved));
+                self.now = values;
+                self.is_unnoticed = false;
+            }
+            if random.is_one_in(2) {
+                let value = random.gain();
+                self.note(format_args!("  write gain {value}"));
+                gain.store(normalized(value));
+                self.now.gain = value;
+            }
+            if self.is_bypassable && random.is_one_in(2) {
+                let is_bypassed = random.is_one_in(2);
+                self.note(format_args!("  write the bypass parameter {is_bypassed}"));
+                bypass.store(normalized(f64::from(u8::from(is_bypassed))));
+                self.now.is_bypassed = is_bypassed;
+            }
+            if random.is_one_in(2) {
+                self.play_unchecked();
+            }
+            std::fs::remove_file(&gate).expect("the gate opens");
+            reloading.join().expect("it is loaded again");
+            if let Some(mut restoring) = restoring {
+                served(&self.queue, || restoring.wait_timeout(app::LIMIT)).expect("it is restored");
+            }
+        });
     }
 
     fn expect(&self, holds: bool, what: impl FnOnce() -> String) {
@@ -376,6 +515,10 @@ fn run(app: &App, hosting: Hosting, seed: u64) {
         VALUES_AT_TRACK
     };
     case.own_server = hosting.in_server;
+    let folder = tempfile::tempdir().expect("a folder");
+    let file =
+        (hosting.format != Format::Au).then(|| app.install_apart(hosting.format, folder.path()));
+    case.file = file.clone();
     let (plugin, queue, graph) = app.load_unserved::<f32>(&case);
     let gain = app.find(plugin, hosting.param(GAIN)).expect("a gain");
     let mut run = Run {
@@ -384,6 +527,7 @@ fn run(app: &App, hosting: Hosting, seed: u64) {
         is_bypassable,
         case,
         plugin,
+        file,
         queue,
         player: None,
         now: Values {
@@ -410,7 +554,7 @@ fn run(app: &App, hosting: Hosting, seed: u64) {
             9..=10 => run.save(&mut random),
             11..=12 => run.restore(&mut random),
             13 => run.restart(),
-            14 => run.reload(),
+            14 => run.reload(&mut random),
             15..=16 => run.make_or_remove_node(),
             _ => run.settle(),
         }
