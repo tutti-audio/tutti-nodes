@@ -28,7 +28,7 @@ Load a synthesizer plugin, send it to a speaker, and let a slow wave turn one of
 
 ```rust,no_run
 use std::thread;
-use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire};
+use tutti_graph::{ChannelMap, Graph, NodeKey, Port, Samples, Wire, WorkQueue};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
@@ -44,8 +44,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;
     let (mut graph, mut renderer) = (parts.graph, parts.renderer);
 
-    // Load the plugin. Its work goes on the graph's queue: serve that on a thread of its own.
-    let queue = parts.work_queue;
+    // Load the plugin. Its work goes on a queue: serve that on a thread of its own. A queue
+    // made by itself lives as long as the plugin does, where a graph's closes with its graph.
+    let queue = WorkQueue::new();
     let work = queue.clone();
     thread::spawn(move || work.run(|failure| eprintln!("{}", failure.error())));
     // It runs in a process of its own: hand `load` a `Server` instead to share one.
