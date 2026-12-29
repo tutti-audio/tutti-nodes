@@ -2,9 +2,9 @@
 //! run over every block that has sound.
 
 use tutti_buffers::{Block, BlockMismatch, Float};
+use tutti_graph_controls::run_range;
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_nodes_control::run_range;
-use tutti_nodes_idle::Idle;
 use tutti_units::Tail;
 
 /// A memoryless dsp over a block.

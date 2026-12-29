@@ -8,16 +8,16 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::receiver::{InitializedMode, Modes};
+use tutti_graph_controls::{
+    Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, control_label,
+};
 use tutti_graph_node::{
     AudioInput, BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor,
     RenderMode, Running,
 };
+use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
-use tutti_nodes_control::{
-    Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, SyncedTransport,
-    TransportSource, control_label,
-};
 use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
@@ -687,7 +687,7 @@ impl<F: Float> SfzNode<F> {
     /// A transport a plug-in host drives:
     ///
     /// ```
-    /// use tutti_nodes_control::HostTransportWriter;
+    /// use tutti_graph_transport::HostTransportWriter;
     /// use tutti_nodes_sfz::{SfzConfig, SfzNode};
     /// use tutti_units::{SampleRate, Samples};
     /// # use tutti_sfz::SampleSource;

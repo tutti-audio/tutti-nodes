@@ -4,8 +4,8 @@ use tutti_buffers::Float;
 use tutti_dsp_dynamics::KeyFilter;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::AudioInputs;
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, SampleRate};
 

@@ -223,7 +223,7 @@ impl<A: Audio + Clone> ClipHandle<A> {
         self.controls
             .set_sound(self.sound(&value), self.config(&value))
             .map_err(|error| match error {
-                tutti_nodes_control::SetError::RefusedByCheck { reason, .. } => reason,
+                tutti_graph_controls::SetError::RefusedByCheck { reason, .. } => reason,
                 other => panic!("{other}"),
             })
     }
@@ -233,7 +233,7 @@ impl<A: Audio + Clone> ClipHandle<A> {
         let to = (self.sound(&value), self.config(&value));
         match self.controls.check_changes(&from, &to) {
             Ok(()) => Ok(value),
-            Err(tutti_nodes_control::SetError::RefusedByCheck { reason, .. }) => Err(reason),
+            Err(tutti_graph_controls::SetError::RefusedByCheck { reason, .. }) => Err(reason),
             Err(other) => panic!("{other}"),
         }
     }

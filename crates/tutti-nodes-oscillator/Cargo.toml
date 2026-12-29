@@ -42,7 +42,7 @@ tutti-rt-metrics.workspace = true
 # `Offset`: how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
 # `Control`: the two controls and their control inputs.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Hz`, `Amplitude` and `Real`.

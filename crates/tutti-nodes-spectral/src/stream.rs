@@ -2,8 +2,8 @@
 //! controls, the non-finite input, the ring-out and the idle report.
 
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
+use tutti_graph_controls::Grid;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::Grid;
 
 /// The step of the control grid, in frames: the controls are read at every frame that is a
 /// multiple of it, counted from frame 0 of the graph's outputs.

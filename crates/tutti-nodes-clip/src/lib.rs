@@ -212,13 +212,14 @@ pub use tutti_dsp_stft::{
 /// The windows the time stretcher's analysis can use.
 #[cfg(feature = "fft")]
 pub use tutti_dsp_window::{CosineWindow, KaiserBeta, KaiserWindow};
+/// What a clip follows: the program's transport, or a plugin host's.
+pub use tutti_graph_controls::SetError;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
 /// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
-/// What a clip follows: the program's transport, or a plugin host's.
-pub use tutti_nodes_control::{HostTransportWriter, SetError, TransportSource};
+pub use tutti_graph_transport::TransportPublisher;
+pub use tutti_graph_transport::{HostTransportWriter, TransportSource};
 /// The sources a streamed sound is read from.
 pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.

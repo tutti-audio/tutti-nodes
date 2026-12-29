@@ -29,10 +29,10 @@ reads it.
 - a mono audio control input that the node always adds to its declaration, whether or not anything is
   wired to it.
 
-A node shall add the control input with `tutti_nodes_control::Control::declare` on its
-`tutti_nodes_control::Ports` (a `Declaration` that records the cells). The call keeps the port that the
+A node shall add the control input with `tutti_graph_controls::Control::declare` on its
+`tutti_graph_controls::Ports` (a `Declaration` that records the cells). The call keeps the port that the
 declaration returns, so the port is named once and the processor reads the control through the same
-value. The port has the label `tutti_nodes_control::control_label` of the cell. A session finds the
+value. The port has the label `tutti_graph_controls::control_label` of the cell. A session finds the
 input that moves a control by that label.
 
 The node shall return the cell's handle to the app together with the node, so that a write to a clone of
@@ -45,7 +45,7 @@ A node shall add its signal ports first, then its control inputs, in the order i
 A node with no signal input adds the control inputs first.
 
 A choice or a switch of a node (a `bool`, or an enum with `#[derive(Stepped)]`) shall be a
-`tutti_nodes_control::Choice` over a `Param` of that type, made by `Ports::choice`. It has no control
+`tutti_graph_controls::Choice` over a `Param` of that type, made by `Ports::choice`. It has no control
 input, because an offset to a choice means nothing. The node:
 
 - reads it where it reads its controls, at the points of its grid,
@@ -59,7 +59,7 @@ cross-synthesizer, and the mask and the two median windows of the harmonic/percu
 that cannot be a choice is a construction-time choice, because the dsp's runner has a different state
 for each one (a cut filter's order is a number of sections).
 
-*Test* (`tutti-nodes-control`): `a_choice_reads_the_value_and_the_step_of_its_cell`; `a_write_to_a_choice_moves_an_aimed_once`;
+*Test* (`tutti-graph-controls`): `a_choice_reads_the_value_and_the_step_of_its_cell`; `a_write_to_a_choice_moves_an_aimed_once`;
 (`tutti-nodes-dynamics`): `a_bypass_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
 `a_solo_written_inside_a_stretch_changes_the_output_from_the_next_grid_point`;
 (`tutti-nodes-reverb`): `a_freeze_written_inside_a_stretch_is_taken_at_the_next_grid_point_and_holds_the_sound`;
@@ -90,7 +90,7 @@ In that case the control's range bounds the cell alone, and the sum is kept in t
 (N6). The runner adds the offset to the value the cell was read at, after the cell's own ramp where it has
 one, and never ramps the offset.
 
-*Test* (`tutti-nodes-control`): `an_input_of_plus_one_octave_doubles_the_cell`;
+*Test* (`tutti-graph-controls`): `an_input_of_plus_one_octave_doubles_the_cell`;
 `a_modulation_borrows_the_frames_asked_of_the_control_input_under_the_controls_law`; `an_unwired_input_gives_a_modulation_of_zeros`;
 (`tutti-nodes-filter`): `a_control_input_of_plus_one_octave_gives_the_response_of_the_cell_at_twice_the_cutoff`; `a_resonance_input_adds_to_the_resonance_in_q_itself`;
 (`tutti-nodes-oscillator`): `a_frequency_input_of_plus_one_octave_doubles_the_frequency`; `an_amplitude_input_of_plus_20_db_multiplies_the_amplitude_by_ten`;
@@ -105,7 +105,7 @@ the same output whether the input is flagged silent (`AudioInputs::is_silent`, r
 are flagged silent; `Control::value_at` does.
 
 *Test* (`tutti-nodes-contract`): `silent_control_equals_cell`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`;
-(`tutti-nodes-control`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
+(`tutti-graph-controls`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`;
 (`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_on_its_own_signal`; (`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f64_mono`; `the_mix_passes_the_checks_at_f64_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_mono`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
@@ -113,7 +113,7 @@ are flagged silent; `Control::value_at` does.
 result is not finite (an offset of 5000 octaves). The control then reads as the cell. A cell is a
 range-checked unit, so it cannot hold a NaN.
 
-*Test* (`tutti-nodes-control`): `an_input_that_is_not_finite_moves_nothing`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
+*Test* (`tutti-graph-controls`): `an_input_that_is_not_finite_moves_nothing`; (`tutti-nodes-filter`): `a_nan_or_infinite_control_input_moves_nothing`;
 (`tutti-nodes-oscillator`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-dynamics`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-gain`): `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-delay`): `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; `a_nan_or_infinite_control_input_moves_nothing`; (`tutti-nodes-modulator`): `zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone`.
 
 <a id="n5"></a>**N5.** A node reads each control input either on its grid or at every frame, as its dsp
@@ -226,7 +226,7 @@ narrows the dsp's 1 Hz on purpose. The filter crate's drive controls take the ds
 *Test* (`tutti-nodes-filter`): `a_cutoff_cell_below_the_lowest_reads_as_20_hz`; `a_cutoff_input_reaches_below_the_cells_floor_down_to_the_dsps_1_hz`; `a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_worked`;
 `a_resonance_below_the_lowest_reads_as_the_lowest`; `a_resonance_above_the_highest_reads_as_the_highest`; `a_cell_outside_the_range_is_clamped_where_the_filter_reads_it`;
 `a_split_at_or_below_the_one_before_it_reads_as_one_percent_above_it`; `splits_past_the_top_read_just_under_it`; `a_drive_above_the_highest_reads_as_the_highest`; `a_gain_above_the_highest_reads_as_the_highest`;
-(`tutti-nodes-control`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
+(`tutti-graph-controls`): `the_result_is_kept_inside_the_range`; `a_cell_outside_the_range_reads_as_the_nearest_end`;
 (`tutti-nodes-oscillator`): `an_amplitude_past_the_largest_reads_as_the_largest_and_stays_finite_at_f32`; `an_amplitude_input_cannot_take_the_gain_past_the_largest`;
 (`tutti-nodes-dynamics`): `a_makeup_past_the_largest_reads_as_the_largest`; `a_ratio_below_one_reads_as_one_and_cuts_nothing`; `a_cell_outside_the_range_is_clamped_where_the_compressor_reads_it`;
 (`tutti-nodes-gain`): `a_cell_below_the_lowest_gain_reads_as_silence_and_one_above_the_highest_reads_as_60_db`; `a_weight_outside_the_range_reads_as_the_nearest_end`; (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `a_feedback_input_adds_to_the_cell_and_stops_at_the_largest`; `the_line_is_the_longest_the_node_was_built_with`; `a_rate_above_the_highest_reads_as_the_highest`; `a_rate_outside_its_range_reads_as_the_nearest_end`; `a_swing_above_the_largest_reads_as_the_largest`; `a_swing_of_zero_or_a_rate_of_zero_is_a_plain_delay_at_the_centre`; `a_centre_above_the_largest_reads_as_30_ms`; `a_depth_and_a_feedback_past_their_largest_read_as_the_largest`; `a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist`; (`tutti-nodes-distortion`): `a_drive_below_zero_reads_as_zero_and_one_past_the_dsps_largest_reads_as_the_largest`; `a_drive_of_a_thousand_is_not_the_largest`; (`tutti-nodes-modulator`): `a_negative_rate_runs_the_wave_backwards`; `a_depth_moved_beyond_one_reads_as_one`; `a_negative_rate_sweeps_the_opposite_way`; `a_sine_shifted_down_by_1_khz_comes_out_at_exactly_2_khz`.
@@ -241,7 +241,7 @@ nothing (N8), and what wakes it.
 idle (`Io::report_idle`) once its signal input, its key if it has one, and every control input have been
 silent for its tail. The tail is how long the node keeps sounding after the input stops.
 
-`tutti_nodes_idle::RingOut` counts the silent frames against a `Tail` and says when:
+`tutti_graph_idle::RingOut` counts the silent frames against a `Tail` and says when:
 
 - With `Tail::None` the first silent block is enough.
 - With `Tail::Unbounded` or `Tail::Unknown` the tail never reports: an unknown tail is no evidence of a
@@ -296,7 +296,7 @@ the count starts from the first figure stated after the sound (the envelope filt
 equalizer). A cell that moves more often in the silence than the tail takes to run keeps the node from
 reporting; a runner at exact rest (N35) still reports.
 
-*Test* (`tutti-nodes-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
+*Test* (`tutti-graph-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
 `an_unbounded_or_unknown_tail_is_never_rung_out`; `a_tail_that_was_unknown_counts_from_the_end_of_the_first_call_that_states_it`;
 `a_tail_that_shortens_counts_again_and_one_that_grows_keeps_the_count`; `a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again`;
@@ -319,7 +319,7 @@ reporting; a runner at exact rest (N35) still reports.
 
 <a id="n8"></a>**N8.** Honouring a node's idle reports and ignoring them shall give the same bits. So a
 node that reports idle shall clear its recursive state in the call that reports, and a skipped call and a
-call on silence then both give exact `+0.0`. `tutti_nodes_idle::Idle` enforces this: `rest` takes the
+call on silence then both give exact `+0.0`. `tutti_graph_idle::Idle` enforces this: `rest` takes the
 clearing as an argument, so a report never leaves a state behind.
 
 A node whose output rests at another value names it instead (N113). Where the state a node clears is
@@ -402,7 +402,7 @@ nothing while the last call reported, and a call with sound ends that.
 
 **Waking.** The renderer asks a node it is about to skip whether it wakes (`Processor::wakes`), and calls
 it in that block if it does. A node shall be woken by a write to any of its cells, and shall not list
-them. It builds its declaration on `tutti_nodes_control::Ports`, which every `Control` and `Choice` is
+them. It builds its declaration on `tutti_graph_controls::Ports`, which every `Control` and `Choice` is
 made on, and finishes it with `Ports::finish`. That compares each of those cells with the value the
 processor last read of it. A node shall read every cell, in every state it can report idle in, or a write
 to the cell it does not read wakes it forever.
@@ -439,9 +439,9 @@ taps and the other ends of a ring, N49) is never skipped.
 `a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;
 `a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`;
 `a_cell_with_no_write_is_refused`;
-(`tutti-nodes-control`): `a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read`;
+(`tutti-graph-controls`): `a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read`;
 `a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`;
-(`tutti-nodes-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
+(`tutti-graph-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
 `a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;
 `a_call_with_sound_after_a_value_moved_counts_the_tail_again`; `moved_says_nothing_where_no_report_stands`;
 `a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count`; `a_ramp_awaited_after_a_value_moved_keeps_the_report_back`;
@@ -507,7 +507,7 @@ floor is what catches that node.
 *Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
 `a_report_before_the_ring_out_is_caught_though_both_passes_clear_at_the_same_call`;
 `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
-(`tutti-nodes-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
+(`tutti-graph-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
 `a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it`; `a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing`;
 `the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls`; `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it`;
@@ -550,21 +550,21 @@ NaN or infinity on a control input is no offset (N4).
 
 <a id="n110"></a>**N110.** A node shall build every reader of an `arc_lend` cell (a published transport, a
 published setting, a response, a noise profile) in `Node::prepare`. It uses
-`PublishedValueReader::new` or `Setting::reader` of `tutti-nodes-control`, or
+`PublishedValueReader::new` or `Setting::reader` of `tutti-graph-controls`, or
 `PrepareContext::reader` where it needs a bare reader. Each names the reader's cell to the graph, so
 that `Graph::reclaim` of `tutti-graph` frees its old values (R17 of the graph's reference). A reader
 built with `Publisher::reader` names no cell, and `docs/check-readers.sh` refuses the call in the
-source of every crate.
+source of every crate of this repository.
 
-*Test* (`tutti-nodes-control`): `a_published_value_names_its_cell`; (`tutti-nodes-convolution`):
+*Test* (`tutti-graph-controls`): `a_published_value_names_its_cell`; (`tutti-nodes-convolution`):
 `reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`.
 
 <a id="n131"></a>**N131.** A value the app changes while a node plays, and that no cell holds, shall be a
-`tutti_nodes_control::Setting`. A value set is pending until a processor has used it, and the number
+`tutti_graph_controls::Setting`. A value set is pending until a processor has used it, and the number
 `running` answers never goes back. `prepare` may look at a setting (`PublishedValueReader::peek`)
 but takes nothing.
 
-*Test* (`tutti-nodes-control`): `a_value_set_and_not_taken_is_pending_and_get_answers_it`;
+*Test* (`tutti-graph-controls`): `a_value_set_and_not_taken_is_pending_and_get_answers_it`;
 `running_moves_after_the_value_is_used`; `a_second_processor_neither_takes_running_back_nor_moves_it_early`;
 `a_processor_that_finishes_late_does_not_take_running_back`; `two_threads_that_set_agree_on_the_value_and_its_number`;
 (`tutti-nodes-midi`): `routes_are_pending_until_a_block`; `a_pass_is_pending_until_a_block`;
@@ -716,7 +716,7 @@ The exceptions and limits:
 
 *Test* (`tutti-nodes-contract`): `a_tweak_at_a_frame_lands_at_that_frame_whatever_the_blocks_are`;
 `a_node_whose_cell_is_written_at_a_frame_passes_the_check_of_the_cut`;
-(`tutti-nodes-control`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
+(`tutti-graph-controls`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
 (`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
 (`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 (`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`;
@@ -727,13 +727,13 @@ The exceptions and limits:
 and the contract's `output_does_not_depend_on_the_cut` over every node: (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_with_a_side_chain`; (`tutti-nodes-delay`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`; `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
 <a id="n16"></a>**N16.** A node shall make its design again only when a value it is made from moved.
-`tutti_nodes_control::DesignedValues` keeps the values the design was last made for, and its `update`
+`tutti_graph_controls::DesignedValues` keeps the values the design was last made for, and its `update`
 compares a stretch's values with them, bit for bit. A control input that is silent in the block reads as
 its cell without being read (N3), so a node whose control inputs are silent and whose cells stay put makes
 no design at all. Skipping a design the runner already has changes no output bit, because the runner leaves
 a target it already has as it is. The steady path is therefore a saving and never a different output.
 
-*Test* (`tutti-nodes-control`): `the_values_a_record_was_made_with_have_not_moved`; `a_changed_value_has_moved_once_and_then_has_not`;
+*Test* (`tutti-graph-controls`): `the_values_a_record_was_made_with_have_not_moved`; `a_changed_value_has_moved_once_and_then_has_not`;
 `values_are_compared_bit_for_bit`; (`tutti-nodes-contract`): `silent_control_equals_cell`;
 (`tutti-nodes-filter`): `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
 (`tutti-nodes-dynamics`): `a_write_to_the_ratio_cell_after_prepare_moves_the_cut_from_the_next_block`.
@@ -754,10 +754,10 @@ compressor lifts it. It does not fall back to the signal. The node is idle only 
 `a_silent_key_is_lifted_by_the_range_in_an_upward_compressor_and_by_nothing_in_an_expander`; `the_key_decides_the_cut_and_the_signal_is_cut`.
 
 <a id="n18"></a>**N18.** A node that calls a runner on a stretch shall leave the stretch silent if the
-runner or the views refuse it (`tutti_nodes_control::run_range`), so a refusal never leaves an unwritten
+runner or the views refuse it (`tutti_graph_controls::run_range`), so a refusal never leaves an unwritten
 sample. The declaration rules a refusal out, so the silence is a floor and not a path a render takes.
 
-*Test* (`tutti-nodes-control`): `a_processor_that_refuses_leaves_silence_in_the_range_and_nothing_outside_it`; `a_processor_that_accepts_writes_its_range`.
+*Test* (`tutti-graph-controls`): `a_processor_that_refuses_leaves_silence_in_the_range_and_nothing_outside_it`; `a_processor_that_accepts_writes_its_range`.
 
 <a id="n94"></a>**N94.** A slew node shall move each channel of its signal toward the input by a one-pole
 step each frame, with the time constant of its rise where the input is above the output and of its fall
@@ -924,7 +924,7 @@ time) writes exact zeros for a silent signal, because a skipped call writes `+0.
 A swept delay, a vibrato and a phaser move the oscillator on by `advance(skipped)` whether the report came
 from the tail (the line cleared) or from the exact rest (nothing cleared).
 
-*Test* (`tutti-nodes-idle`): `the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported`;
+*Test* (`tutti-graph-idle`): `the_frames_skipped_are_the_distance_from_the_end_of_the_call_that_reported`;
 `a_call_that_follows_a_call_that_did_not_report_skipped_nothing`; `a_report_that_goes_on_skips_nothing_between_calls_that_follow_each_other`;
 (`tutti-nodes-delay`): `a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same_bits`;
 `a_vibrato_is_skipped_once_its_line_is_clear_and_honouring_it_gives_the_same_bits`;
@@ -1010,7 +1010,7 @@ wake a skipped node (N8). A synced vibrato's depth shall be the one that gives i
 Under a tempo map or a meter that changes, or a loop, it shall not be skipped while the transport plays
 (N102). Each free node is unchanged.
 
-*Test* (`tutti-nodes-control`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
+*Test* (`tutti-graph-transport`): `a_playing_transports_place_is_the_frames_and_whole_on_a_lines_frame`;
 `a_stopped_transports_place_is_its_beats_at_every_frame`;
 `the_cycles_of_a_length_pass_at_the_tempo_while_playing_and_stand_while_stopped`;
 `a_wave_is_put_on_the_song_where_it_starts_and_where_the_song_jumps`; `frames_passed_at_once_are_the_frames_followed`;
@@ -1195,7 +1195,7 @@ the frames before the call at the hold it takes there. The HRTF renderer is move
 `a_renderer_first_called_late_plays_as_one_called_from_the_start`; (`tutti-nodes-dynamics`):
 `a_driven_filter_skipped_over_the_silences_gives_the_bits_of_the_filter_run_through_them`;
 `an_upward_band_that_lifts_silence_skips_to_the_bits_of_running_the_silence`;
-(`tutti-nodes-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
+(`tutti-graph-idle`): `the_frames_before_a_first_call_are_skipped_from_frame_0_and_the_call_is_resumed`;
 `a_first_call_at_frame_0_skipped_nothing_and_is_not_resumed`; (`tutti-nodes-delay`):
 `a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase`;
 `a_vibrato_first_called_mid_stream_sweeps_at_the_graphs_phase`; `a_phaser_first_called_mid_stream_sweeps_at_the_graphs_phase`;
@@ -2688,22 +2688,13 @@ the transport with `SyncedTransport` and takes the one in force on each frame. A
 rendered its frame shall be followed from the next frame and counted once as lost.
 
 *Test* (`tutti-nodes-contract`): `queued_changes_are_on_their_frames_in_a_graph_with_latency`;
-(`tutti-nodes-control`): `a_change_published_after_its_frame_was_rendered_is_counted_once`;
+(`tutti-graph-transport`): `a_change_published_after_its_frame_was_rendered_is_counted_once`;
 `a_skipped_node_wakes_in_the_block_of_a_queued_change`; (`tutti-nodes-delay`, `tutti-nodes-modulator`, `tutti-nodes-modulation`,
 `tutti-nodes-metronome`): `a_queued_change_of_the_song_sounds_on_its_frame`; (`tutti-nodes-midi`):
 `a_queued_change_of_the_song_is_sent_on_its_frame`; (`tutti-nodes-clip`):
 `a_clip_plays_a_queued_song_as_one_made_as_it_comes`; `a_streamed_clip_loads_a_queued_song_ahead`;
 `a_queued_tempo_is_followed_or_primed_for`; `a_queued_seek_inside_a_block_is_primed_for`;
 `a_queued_stop_fades_and_the_start_after_it_is_primed_for`; `a_block_takes_a_full_queue`.
-
-<a id="n132"></a>**N132.** `TransportPublisher` shall publish every transport its `Machine` returns, from a command,
-a cancel and `advance`, and shall let no command take effect, or be cancelled, before the frame the
-caller can still reach plus the latency it was given.
-
-*Test* (`tutti-nodes-control`): `a_command_reaches_a_synced_node_without_another_call`;
-`latency_moves_the_first_frame_a_command_can_reach`; `a_queued_command_is_ended_and_published_by_advance`;
-`what_a_node_reads_follows_each_change_the_machine_returns`;
-`a_cancelled_change_is_taken_from_what_a_node_reads`.
 
 <a id="n130"></a>**N130.** A synced node shall take its transport as an `impl Into<TransportSource>` and follow
 either kind: one an app publishes, or one the host of the graph dictates block by block (`HostTransportWriter`),
@@ -2717,7 +2708,7 @@ as a plugin's does.
 
 The clip nodes take a `Publisher` alone: a feeder reads their transport off the audio thread.
 
-*Test* (`tutti-nodes-control`): `a_node_reads_what_the_host_says_in_the_same_block`; `a_host_that_plays_on_does_not_wake_a_node`;
+*Test* (`tutti-graph-transport`): `a_node_reads_what_the_host_says_in_the_same_block`; `a_host_that_plays_on_does_not_wake_a_node`;
 `a_node_ahead_of_the_block_takes_a_seek_late_and_counts_it`; `a_reader_that_missed_blocks_catches_up`;
 `a_host_transport_of_another_rate_is_refused`; `following_a_host_allocates_nothing`; (`tutti-nodes-midi`):
 `a_synced_arpeggiator_steps_on_the_grid_of_a_host`.

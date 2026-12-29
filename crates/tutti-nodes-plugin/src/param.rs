@@ -2,8 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_graph_controls::Control;
 use tutti_graph_node::AudioInputs;
-use tutti_nodes_control::Control;
 use tutti_plugin::param::ParamId;
 use tutti_plugin::{ParamChange, ParamModulation};
 use tutti_units::{Bipolar, Normalized, Samples};

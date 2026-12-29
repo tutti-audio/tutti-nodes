@@ -7,9 +7,9 @@ use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FormantControls, Formants};
+use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Choice, Control, DesignedValues, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Mix, Samples, Tail};
 

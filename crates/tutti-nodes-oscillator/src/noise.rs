@@ -4,10 +4,10 @@ use crate::source::{amplitude_control, scaled_by_amplitude};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_noise as dsp;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::Amplitude;
 

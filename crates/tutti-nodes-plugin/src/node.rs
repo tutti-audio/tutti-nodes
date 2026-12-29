@@ -7,11 +7,12 @@ use std::time::Duration;
 use thiserror::Error;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
+use tutti_graph_controls::{Control, Ports, PublishedValueReader};
 use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
 };
-use tutti_nodes_control::{Control, Ports, PublishedValueReader, SyncedTransport, TransportSource};
+use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_param::Param;
 use tutti_plugin::param::ParamId;
 use tutti_plugin::{ProcessMode, PushErrorKind};

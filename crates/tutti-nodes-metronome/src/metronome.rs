@@ -6,14 +6,12 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Offset, Ramp};
 use tutti_dsp_synthesis::{Click, ClickControls};
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, PublishedValueReader, Setting};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, PublishedValueReader, Setting, SyncedTransport,
-    TransportReadings, TransportSource,
-};
-use tutti_nodes_idle::Idle;
+use tutti_graph_transport::{SyncedTransport, TransportReadings, TransportSource};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::{Playback, Transport};

@@ -5,9 +5,9 @@ use crate::design::GRID;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
 use tutti_dsp_section::{Filter, Section, Series, SeriesFilter};
+use tutti_graph_controls::{DesignedValues, Grid, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_nodes_control::{DesignedValues, Grid, run_range};
-use tutti_nodes_idle::Idle;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 /// The dsp processor a [`Runner`] drives: it filters a block, moves to a new design over

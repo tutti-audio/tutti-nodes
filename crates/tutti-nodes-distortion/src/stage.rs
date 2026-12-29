@@ -4,8 +4,8 @@
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_fir::{Oversampler, Oversampling, OversamplingFactor};
+use tutti_graph_controls::run_range;
 use tutti_graph_node::PrepareError;
-use tutti_nodes_control::run_range;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 /// How a runner is fed: at the graph's rate, or at a multiple of it.

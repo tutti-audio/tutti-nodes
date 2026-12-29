@@ -7,10 +7,10 @@ use tutti_dsp_analysis::StereoSums;
 use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_param::{Controls, Param};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Ballistics, Bipolar, Db, Frame, SampleRate, Seconds};

@@ -1371,7 +1371,7 @@ pub struct IdleSummary {
 /// That agreement is blind to a tail that is too short: a node that reports while it still rings
 /// clears its state in the call that reports, so the call is the same in both passes and the calls
 /// after it are zeros in both. The pass that calls every block is therefore also read against the
-/// idle floor (`Idle::FLOOR` of `tutti-nodes-idle`, -120 dB, with 20 dB of margin for a tail that
+/// idle floor (`Idle::FLOOR` of `tutti-graph-idle`, -120 dB, with 20 dB of margin for a tail that
 /// follows a control moving during the ring-out, an amplitude of 1e-5): every frame of the calls
 /// after one that reports idle, while every input stays silent and no event arrives, must be within
 /// the floor, of the loudest output so far (and of a full-scale 1.0), of what the node rests at. A
@@ -1412,7 +1412,7 @@ pub fn idle_is_honest<F: Float>(
     }
 }
 
-/// The floor a report is read against: `Idle::FLOOR` of `tutti-nodes-idle` (120 dB down) with 20 dB
+/// The floor a report is read against: `Idle::FLOOR` of `tutti-graph-idle` (120 dB down) with 20 dB
 /// of margin, as an amplitude. A tail follows the design the controls aim at, so a control that
 /// moves during the ring-out leaves the tail an estimate for the design it ends at, a few dB over
 /// the floor; a report that comes before the ring-out is tens of dB over it.

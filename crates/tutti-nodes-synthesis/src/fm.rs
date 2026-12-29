@@ -8,8 +8,8 @@ use tutti_dsp_fir::{Oversampling, OversamplingFactor};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FmPatch, FmSignals};
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Latency, ModulationIndex, Samples};
 

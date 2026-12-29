@@ -217,14 +217,16 @@ pub use tutti_dsp_sample;
 /// The modes and rules of General MIDI, re-exported.
 pub use tutti_general_midi;
 pub use tutti_general_midi::receiver::Modes;
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
+pub use tutti_graph_transport::TransportSource;
 /// The zones and layouts of MIDI Polyphonic Expression, re-exported.
 pub use tutti_mpe;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
-pub use tutti_nodes_control::TransportSource;
 /// How reading a recording fails, re-exported.
 pub use tutti_nodes_stream;
 pub use tutti_nodes_stream::Fault;

@@ -140,15 +140,15 @@ pub use tutti_dsp_spectral_mask::{
 pub use tutti_dsp_stft;
 #[cfg(feature = "fft")]
 pub use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
+/// The control inputs of a node, re-exported.
+#[cfg(feature = "fft")]
+pub use tutti_graph_controls;
+#[cfg(feature = "fft")]
+pub use tutti_graph_controls::Ports;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 #[cfg(feature = "fft")]
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-#[cfg(feature = "fft")]
-pub use tutti_nodes_control;
-#[cfg(feature = "fft")]
-pub use tutti_nodes_control::Ports;
 /// The parameter values behind the knobs of a node, re-exported.
 #[cfg(feature = "fft")]
 pub use tutti_param;

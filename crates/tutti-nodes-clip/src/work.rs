@@ -8,8 +8,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use arc_lend::Publisher;
+use tutti_graph_controls::PublishedValueReader;
 use tutti_graph_node::{BackgroundWork, Due, ErrorReporter, WorkContext, WorkError};
-use tutti_nodes_control::{PublishedValueReader, TransportSource};
+use tutti_graph_transport::TransportSource;
 use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
 use tutti_rt_panic::catch;

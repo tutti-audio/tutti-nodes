@@ -17,9 +17,8 @@ use tutti_units::{Frame, Losses, Samples};
 use crate::clock::stopped_transport;
 use crate::stepped::{final_call_rate, write};
 use crate::{CLIP_EVENTS, NOTES};
-use tutti_nodes_control::{
-    PublishedValueReader, SetError, Setting, SyncedTransport, TransportSource,
-};
+use tutti_graph_controls::{PublishedValueReader, SetError, Setting};
+use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_timeline::Transport;
@@ -982,9 +981,9 @@ impl<F: Float> Processor<F> for MidiClipProcessor {
 
 #[cfg(test)]
 mod tests {
+    use tutti_graph_transport::TransportPublisher;
     use tutti_midi_effects::tutti_general_midi::receiver::InitializedMode;
     use tutti_midi_effects::tutti_midi1::receiver::PedalsAndModes;
-    use tutti_nodes_control::TransportPublisher;
     use tutti_tempo::TempoMap;
     use tutti_units::{Beat, BeatDuration, Bpm, SampleRate};
 

@@ -2,18 +2,19 @@
 
 use arrayvec::ArrayVec;
 use atomic_refcell::AtomicRefMut;
-use tutti_buffers::Float;
+use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_sample::SamplePoint;
+use tutti_dsp_splice::{Entry, Splice};
 use tutti_general_midi::master;
+use tutti_graph_controls::{Control, PlaceReader, PlaceTable};
 use tutti_graph_node::{AudioInput, AudioOutput, EventInput, Io, Processor};
+use tutti_graph_transport::SyncedTransport;
 use tutti_midi_set::Set;
 use tutti_midi1::channel_voice::DEFAULT_RELEASE_VELOCITY;
 use tutti_midi1::channel_voice::{self, NoteNumber};
 use tutti_midi1::control_change::{ControllerNumber, Stop};
 use tutti_midi1::{MidiChannel, U7};
-use tutti_nodes_control::{Control, PlaceReader, PlaceTable, SyncedTransport};
-use tutti_nodes_cut::CutFade;
 use tutti_rt_metrics::GaugeWriter;
 use tutti_sfz::{Note, NoteRecord, Selector, Transport, Tuning, VoiceSettings, Window};
 use tutti_sfz_file::SourceNumber;
@@ -266,8 +267,8 @@ impl<'t, F> Files<'t, F> {
 /// The pool and what rendering it needs.
 struct Voices<F: Float> {
     pool: Pool<F>,
-    /// The fade of each bus.
-    fades: Box<[CutFade<F, 2>]>,
+    /// The fade of each bus, on its left and its right.
+    fades: Box<[[Splice<F>; 2]]>,
     /// A voice's frames on their way into the fades.
     cut: Buses<F>,
 }
@@ -316,10 +317,13 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
             let span = 0..CUT_FADE.get();
             self.cut.clear(span.clone());
             Self::render(slot, &mut self.cut, file, world, tuning, window, span);
-            for (fade, [left, right]) in self.fades.iter_mut().zip(&self.cut.planes) {
+            for (fade, planes) in self.fades.iter_mut().zip(&self.cut.planes) {
                 // Most buses have nothing of a voice.
-                if left.iter().chain(right).any(|&y| y != F::ZERO) {
-                    fade.add([left, right], |_, _| 1.0);
+                if planes.iter().flatten().any(|&y| y != F::ZERO) {
+                    for (fade, plane) in fade.iter_mut().zip(planes) {
+                        let jumped = fade.jump(Planes::mono(plane), Entry::Full);
+                        debug_assert!(jumped.is_ok(), "one channel of the fade's length");
+                    }
                 }
             }
         }
@@ -329,7 +333,7 @@ impl<F: Float + SamplePoint<F>> Voices<F> {
     /// Whether no voice sounds and no fade is to come.
     fn is_silent(&self) -> bool {
         self.pool.slots.iter().all(|slot| slot.sounding.is_none())
-            && self.fades.iter().all(CutFade::is_empty)
+            && !self.fades.iter().flatten().any(Splice::is_fading)
     }
 }
 
@@ -400,7 +404,11 @@ impl<F: Float + SamplePoint<F>> SfzProcessor<F> {
             voices: Voices {
                 pool,
                 fades: (0..config.outputs.get() + SENDS)
-                    .map(|_| CutFade::new(CUT_FADE))
+                    .map(|_| {
+                        core::array::from_fn(|_| {
+                            Splice::with_fade_length(ChannelCount::MONO, CUT_FADE)
+                        })
+                    })
                     .collect(),
                 cut: Buses::new(config.outputs, CUT_FADE.get()),
             },
@@ -1130,8 +1138,12 @@ impl<F: Float + SamplePoint<F>> Engine<F> {
                 );
             }
         }
-        for (fade, [left, right]) in self.voices.fades.iter_mut().zip(&mut self.mix.planes) {
-            fade.mix_into([&mut left[span.clone()], &mut right[span.clone()]]);
+        for (fade, planes) in self.voices.fades.iter_mut().zip(&mut self.mix.planes) {
+            for (fade, plane) in fade.iter_mut().zip(planes) {
+                let plane = &mut plane[span.clone()];
+                let composed = fade.compose_in_place(&mut PlanesMut::mono(plane));
+                debug_assert!(composed.is_ok(), "a plane is one channel");
+            }
         }
         let frames = Samples::new(span.len());
         // With both sides still at unity, which is where they start, there is nothing to do.

@@ -8,11 +8,11 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Detection, Limiter, LimiterControls, Lookahead};
-use tutti_nodes_idle::Idle;
 use tutti_units::{Db, Seconds};
 
 const SHAPE: Shape = Shape {

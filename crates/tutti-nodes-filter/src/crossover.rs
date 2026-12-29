@@ -6,11 +6,11 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate, Samples, Tail};
 

@@ -5,11 +5,11 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::Follower;
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
 

@@ -2,8 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Offset;
+use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, AudioOutput, Io};
-use tutti_nodes_control::{Control, Ports};
 use tutti_param::Param;
 use tutti_units::Amplitude;
 

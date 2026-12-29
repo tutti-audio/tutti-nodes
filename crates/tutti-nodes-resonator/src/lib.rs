@@ -67,7 +67,7 @@
 //! # Resting
 //!
 //! There is no latency. Once its inputs are silent and its ring has faded to `Idle::FLOOR` of
-//! `tutti-nodes-idle`, or is exactly zero, a node clears its memory and asks the
+//! `tutti-graph-idle`, or is exactly zero, a node clears its memory and asks the
 //! graph to stop calling it. Sound or a new knob value wakes it.
 //!
 //! A NaN or an infinity in the signal passes through, and the node then clears its memory.

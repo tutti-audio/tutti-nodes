@@ -31,9 +31,9 @@ workspace = true
 
 [dependencies]
 # `Control`, `Setting`, `Grid` and `Aimed`: the cells, where they are read and when a design moves.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Idle`: when a ring-out is over and the node may report idle.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # The quantities of the controls.

@@ -33,9 +33,9 @@ workspace = true
 # The lock of what the handle and the node share.
 tutti-rt-lock.workspace = true
 # `Ports`: the declaration a node is built on, whose processor wakes for what it has not read.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Idle`: when a convolver has rung out and may report idle.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Controls`, which a session asks of what a node returns.

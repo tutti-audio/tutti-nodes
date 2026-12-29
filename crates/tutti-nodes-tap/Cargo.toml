@@ -32,7 +32,7 @@ tutti-rt-metrics.workspace = true
 # `Notifier`, which wakes an app when events came.
 tutti-rt-notify.workspace = true
 # `Handoff`, which lends the writing end to a processor and has it back when the processor drops.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `SlotReceiver`, the processor's end of that.
 tutti-rt-slot.workspace = true
 # The ring.

@@ -8,14 +8,13 @@ use tutti_dsp_interpolation::Offset;
 use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::sync::{Rate, Song};
-use tutti_nodes_control::{
-    Control, DesignedValues, Grid, Ports, TransportReadings, TransportSource, run_range,
-};
-use tutti_nodes_idle::Idle;
+use tutti_graph_transport::tempo_sync::{Rate, Song};
+use tutti_graph_transport::{TransportReadings, TransportSource};
 use tutti_param::{Controls, Param};
 use tutti_units::{BeatDuration, Feedback, Frame, Hz, Normalized, Phase, Samples, Tail};
 

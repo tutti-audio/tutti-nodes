@@ -49,7 +49,9 @@ tutti-dsp-interpolation.workspace = true
 tutti-dsp-window.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-tutti-nodes-control = { path = "../tutti-nodes-control", version = "0.1.0" }
+tutti-graph-controls.workspace = true
+# The transport a synced node is given and reads.
+tutti-graph-transport.workspace = true
 # `ClipSource`, and the feeder and pages of a streamed clip; in the public API.
 tutti-nodes-stream = { path = "../tutti-nodes-stream", version = "0.1.0" }
 # The slot a streamed clip's pages go to its processor through.

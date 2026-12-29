@@ -183,9 +183,21 @@ pub use velocity::{VelocityCurve, VelocityCurveControls, VelocityCurveReadings};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
+/// Why a config was not taken, which gives it back.
+pub use tutti_graph_controls::SetError;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_graph_controls::Setting;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
+/// Plays, stops and moves through the song the synced nodes follow.
+pub use tutti_graph_transport::TransportPublisher;
+/// The transport a synced node reads, and why `prepare` refuses one.
+pub use tutti_graph_transport::{TransportRateError, TransportSource};
 /// The settings of the MIDI effects these nodes play, re-exported.
 pub use tutti_midi_effects;
 /// The General MIDI receiver a [`MidiClip`] reads its clip with, for the modes it is given.
@@ -200,16 +212,6 @@ pub use tutti_midi_effects::{
     MAX_OCTAVES, MAX_REPEATS, MIN_STEP, MidiClipConfig, MidiClipError, Pass, Pattern, Routes, Set,
     VelocityLaw,
 };
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
-/// Why a config was not taken, which gives it back.
-pub use tutti_nodes_control::SetError;
-/// A value your program sets and a node takes, as in the controls of a node.
-pub use tutti_nodes_control::Setting;
-/// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
-/// The transport a synced node reads, and why `prepare` refuses one.
-pub use tutti_nodes_control::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The counters the audio thread writes and your program reads, re-exported.

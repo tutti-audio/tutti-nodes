@@ -206,15 +206,17 @@ pub use tutti_dsp_delay_line::{DelayLayoutError, DelayTime, NoteTimes};
 pub use tutti_dsp_time_varying_delay;
 /// How far a swept delay or a phaser moves.
 pub use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
 /// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
+pub use tutti_graph_transport::TransportPublisher;
 /// What a synced node is given its transport with, what it counts, and why it refuses one.
-pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+pub use tutti_graph_transport::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The crate that describes a song's transport: tempo, meter and play position.

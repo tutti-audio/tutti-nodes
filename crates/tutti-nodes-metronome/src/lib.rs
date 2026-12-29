@@ -66,7 +66,7 @@
 //!
 //! [`Metronome::new`] takes a [`TransportPublisher`] by reference, which you send a command when
 //! the tempo changes or the user presses play. Inside a plugin, give it the source of a
-//! `HostTransportWriter` from `tutti-nodes-control` instead, which follows the host.
+//! `HostTransportWriter` from `tutti-graph-transport` instead, which follows the host.
 //!
 //! # Types from other crates
 //!
@@ -104,17 +104,19 @@ pub use tutti_buffers;
 pub use tutti_dsp_synthesis;
 /// The tones and lengths of the two clicks.
 pub use tutti_dsp_synthesis::{ClickControls, ClickTone};
+/// The control inputs of a node, re-exported.
+pub use tutti_graph_controls;
+/// A value your program sets and a node takes, as in the controls of a node.
+pub use tutti_graph_controls::Setting;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
 pub use tutti_graph_node;
-/// The control inputs of a node and the transport it follows, re-exported.
-pub use tutti_nodes_control;
-/// A value your program sets and a node takes, as in the controls of a node.
-pub use tutti_nodes_control::Setting;
+/// The transport a synced node follows, re-exported.
+pub use tutti_graph_transport;
 /// Plays, stops and moves through the song the synced nodes follow.
-pub use tutti_nodes_control::TransportPublisher;
+pub use tutti_graph_transport::TransportPublisher;
 /// The transport a metronome follows, its readings and the error of a transport at another rate.
-pub use tutti_nodes_control::{TransportRateError, TransportReadings, TransportSource};
+pub use tutti_graph_transport::{TransportRateError, TransportReadings, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.

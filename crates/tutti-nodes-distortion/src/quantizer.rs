@@ -3,10 +3,10 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Interleaved, InterleavedMut, Sample};
 use tutti_dsp_quantization as dsp;
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_idle::Idle;
 use tutti_param::Controls;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::{Samples, Tail};

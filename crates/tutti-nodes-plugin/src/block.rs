@@ -8,11 +8,12 @@ use std::time::Duration;
 use arrayvec::ArrayVec;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_events::Timed;
+use tutti_graph_controls::{Choice, Grid, Ports, PublishedValueReader};
 use tutti_graph_node::{
     AudioInput, AudioOutput, EventInput, EventOutput, EventWriter, FixedRate, Io,
     MAX_PORTS_PER_KIND, Processor,
 };
-use tutti_nodes_control::{Choice, Grid, Ports, PublishedValueReader, SyncedTransport};
+use tutti_graph_transport::SyncedTransport;
 use tutti_param::Stamp;
 use tutti_plugin::web_time::Instant;
 use tutti_plugin::{Output, ParamChange, ParamModulation, Transport as PluginTransport};

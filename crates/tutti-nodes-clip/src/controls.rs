@@ -6,8 +6,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_controls::{SetError, Setting};
 use tutti_graph_node::{Readiness, Running, WorkError};
-use tutti_nodes_control::{SetError, Setting, TransportSource};
+use tutti_graph_transport::TransportSource;
 use tutti_param::Controls;
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{

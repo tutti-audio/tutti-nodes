@@ -5,10 +5,10 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use std::fmt;
 use std::sync::atomic::{Ordering, fence};
 use tutti_buffers::{ChannelCount, ChannelMap, Float, PlanesMut};
+use tutti_graph_controls::Handoff;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::Handoff;
 use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
 use tutti_rt_slot::SlotReceiver;
 use tutti_units::{Frame, Samples};

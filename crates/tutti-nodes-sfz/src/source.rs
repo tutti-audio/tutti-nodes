@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use tutti_buffers::{Float, SampleFormat};
-use tutti_nodes_control::ReplacerWork;
+use tutti_graph_controls::ReplacerWork;
 use tutti_nodes_stream::VoiceSource;
 use tutti_nodes_stream::tutti_dsp_paging::WindowFilling;
 use tutti_sfz::{

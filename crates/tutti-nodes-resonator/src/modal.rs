@@ -6,9 +6,9 @@ use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{ModalBank, ModalControls, ModalSignals, Modes};
+use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::{Control, DesignedValues, Ports};
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Samples, Seconds, Tail};
 

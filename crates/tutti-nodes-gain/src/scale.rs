@@ -4,9 +4,9 @@
 use crate::weigh::{GRID, accumulate, clear};
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Ramp;
+use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_nodes_control::{Control, ControlInputs, DesignedValues, Grid};
-use tutti_nodes_idle::Idle;
 use tutti_param::ParamValue;
 use tutti_units::{Quantity, Samples, Tail};
 

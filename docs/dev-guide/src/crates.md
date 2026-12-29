@@ -12,14 +12,10 @@ of tutti-dsp. A node crate contains *adapters* only. It owns the cells of its co
 moves), reads its ports, calls a runner of tutti-dsp (the object that does the signal processing) and states
 the runner's latency. Nothing a runner computes, such as a coefficient, a tail or a wave, is derived again here.
 
-**What the families share** is in crates with no node of their own.
+**What the families share** is in crates with no node of their own. How a control works, how a transport is
+followed and how a node goes to sleep are in tutti-graph (`tutti-graph-controls`, `-transport`, `-idle`), since a
+writer of a node outside this repository needs them too.
 
-- `tutti-nodes-control` is how a control works: the cell, the input that moves it, the grid it is read on, and
-  how a published value is read.
-- `tutti-nodes-idle` is how a node goes to sleep. It is `no_std` and does not depend on the node interface, so it
-  takes the block's length and whether it was quiet, never the graph's `Io`.
-- `tutti-nodes-cut` is the short fade of a voice an instrument cuts at once. It is a crate of its own because a
-  fade is no control, and `tutti-voice-allocation`, which picks the voice, renders no audio.
 - `tutti-nodes-stream` is recorded audio read by position, which the players share.
 
 **A pure crate**, `tutti-voice-allocation`, contains algorithms and nothing of the graph, which CI checks. It is

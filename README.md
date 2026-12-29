@@ -19,8 +19,8 @@ A part is called a *node*. Nodes live in an audio graph, from [tutti-graph](http
 [dependencies]
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "d757fbc54ab9a88609597d8fbdbe2e471e058f75" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "9f42cac6ddf46c4362c227b97bb4e980f5082534" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce" }
 ```
 
 Each `rev` must be the one in this repository's [`Cargo.toml`](Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -116,9 +116,10 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 | Looking for | Use |
 |---|---|
 | Reading files a piece at a time, and converting their sample rate | [`tutti-nodes-stream`](crates/tutti-nodes-stream) |
-| Controls that a program and a signal can both move | [`tutti-nodes-control`](crates/tutti-nodes-control) |
-| Resting while there is nothing to play | [`tutti-nodes-idle`](crates/tutti-nodes-idle) |
-| Stopping a voice at once without a click | [`tutti-nodes-cut`](crates/tutti-nodes-cut) |
+| Controls that a program and a signal can both move | [`tutti-graph-controls`](https://github.com/tutti-audio/tutti-graph/tree/main/crates/tutti-graph-controls) |
+| Following the tempo and position of a song | [`tutti-graph-transport`](https://github.com/tutti-audio/tutti-graph/tree/main/crates/tutti-graph-transport) |
+| Resting while there is nothing to play | [`tutti-graph-idle`](https://github.com/tutti-audio/tutti-graph/tree/main/crates/tutti-graph-idle) |
+| Stopping a voice at once without a click | [`tutti-dsp-splice`](https://github.com/tutti-audio/tutti-dsp/tree/main/crates/tutti-dsp-splice) |
 | Which voice of an instrument plays which note | [`tutti-voice-allocation`](crates/tutti-voice-allocation) |
 | MIDI effects without a graph | [`tutti-midi-effects`](https://github.com/tutti-audio/tutti-midi-effects) |
 
@@ -126,7 +127,7 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 
 The sound itself is computed by the crates of [tutti-dsp](https://github.com/tutti-audio/tutti-dsp), which you can also use without a graph.
 
-Nodes need the standard library and 64-bit atomics. `tutti-nodes-cut`, `tutti-nodes-idle` and `tutti-voice-allocation` need neither. Every crate builds for WebAssembly.
+Nodes need the standard library and 64-bit atomics. `tutti-voice-allocation` needs neither. Every crate builds for WebAssembly.
 
 What every node promises is in [the reference](docs/reference/src/README.md). The crates are not on crates.io yet. They need Rust 1.100 or later; that minimum is raised only in a minor release. To work on this repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

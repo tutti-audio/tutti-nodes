@@ -3,15 +3,15 @@
 use crate::stage::{Cells, GRID, Reading, Stage, WET_MAX, WET_MIN, amplitude, read};
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Offset, Ramp};
+use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_nodes_control::{Control, DesignedValues, Grid, Ports};
 use tutti_nodes_convolution::{
     FftFloat, ImpulseResponse, MatrixImpulseResponse, Response, ResponseError, ResponseHandle,
     ResponseRefused, ResponseRunner, ResponseSlot, SwapSettings,
 };
-use tutti_nodes_idle::Idle;
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Frame, Latency, Samples, Seconds, StereoWidth, Tail};
 

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::thread;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, MaxBlock, Planes, PlanesMut};
 use tutti_graph::{Graph, NodeKey};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{
     Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
@@ -16,7 +17,6 @@ use tutti_nodes_convolution::{
     Convolver, ConvolverControls, Head, ImpulseResponse, ResponseHandle, ResponseRunner,
     ResponseSlot,
 };
-use tutti_nodes_idle::Idle;
 use tutti_rt_lock::Mutex;
 use tutti_units::{Frame, Samples, Tail};
 

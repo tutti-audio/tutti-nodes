@@ -48,7 +48,7 @@ tutti-nodes-instrument.workspace = true
 # `PrepareContext` and `PrepareError`, which the patch's processor side is built by.
 tutti-graph-node.workspace = true
 # The places a playing instrument's banks are replaced in.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Patch`, `NoteVoice` and `VoiceConfig`.
 tutti-voice-allocation.workspace = true
 # The bank and program a channel plays, its Melody or Rhythm role, and the Key-Based Instrument

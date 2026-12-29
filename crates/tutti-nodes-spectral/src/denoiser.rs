@@ -11,8 +11,8 @@ use tutti_dsp_spectral_mask::{
     self as dsp, MaskError, MinimumStatistics, NoiseProfile, NoiseSource, SearchWindow,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
+use tutti_graph_controls::Ports;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_control::Ports;
 use tutti_param::Controls;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
 use tutti_units::{SampleRate, Seconds};

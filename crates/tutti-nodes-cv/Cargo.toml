@@ -43,9 +43,9 @@ tutti-ump.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Ports`, the declaration a node is built on.
-tutti-nodes-control.workspace = true
+tutti-graph-controls.workspace = true
 # `Idle`, the idle report.
-tutti-nodes-idle.workspace = true
+tutti-graph-idle.workspace = true
 # `Velocity`, `Semitones`, `Normalized` and `Real`.
 tutti-units.workspace = true
 # `ChannelMap` and `Float`.
