@@ -2660,13 +2660,23 @@ its values only while none of its nodes is in a graph. No call on the app's thre
 no file beside it (`HostedPlugin::load_saved`), and it shall return it without a block being rendered, for a plugin that
 has ended too, then saying that the state is not of that moment (`SavedPlugin::has_current_state`). The value saved for a
 parameter under a control input shall be the one the app set: the state has the moved one, and loading writes the set
-value over it. A saved value that says nothing of the bypass shall leave it as it is. The placeholder of a saved plugin
+value over it. Every value the app set before the save shall be in it: one the plugin has not said it has shall be
+written over the state on load. A save shall change nothing that is heard. A value set after a restore was asked for
+shall win over the restored one, and no block shall be rendered with the restored state and not the values that go
+over it. A saved value that says nothing of the bypass shall leave it as it is. The placeholder of a saved plugin
 shall have its ports, pass its main input to its main output and be silent on the others, and save what it was made from.
 
 *Test* (`tutti-nodes-plugin`): `a_saved_plugin_is_loaded_as_it_was`; `a_plugin_is_saved_with_no_queue_served`;
 `an_ended_plugin_is_still_saved`; `a_cell_keeps_its_value_when_the_plugin_is_read_under_a_signal`;
 `what_another_plugin_saved_is_an_error`; `a_placeholder_stands_in_for_a_plugin`;
-`a_bypass_is_saved_and_brought_back`; `a_moved_plugin_is_loaded_from_its_new_path`.
+`a_bypass_is_saved_and_brought_back`; `a_moved_plugin_is_loaded_from_its_new_path`;
+`a_bypass_is_kept_when_a_plugin_that_ended_is_loaded_again`; `saves_beside_writes_all_come_back`;
+`a_value_a_block_did_not_process_is_saved`; `a_save_leaves_a_driven_parameter_as_it_sounds`;
+`a_plugin_that_could_not_restart_is_saved_after_it_ended`; `a_restored_state_is_what_an_ended_plugin_is_saved_with`;
+`a_write_after_a_restore_was_asked_for_wins`; `a_save_follows_a_restore_that_is_queued`;
+`a_restore_never_plays_the_state_alone`; `a_restore_brings_back_the_ports_it_was_saved_with`;
+`a_restored_plugin_has_the_saved_values_in_its_first_block`; `the_last_handle_ends_the_process_of_its_server`;
+`a_placeholder_passes_no_input_but_the_main_one`.
 
 <a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
 at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the
