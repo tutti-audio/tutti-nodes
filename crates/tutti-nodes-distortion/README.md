@@ -17,7 +17,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 [dependencies]
 tutti-nodes-distortion = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "9f42cac6ddf46c4362c227b97bb4e980f5082534" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.

@@ -554,7 +554,7 @@ published setting, a response, a noise profile) in `Node::prepare`. It uses
 `PrepareContext::reader` where it needs a bare reader. Each names the reader's cell to the graph, so
 that `Graph::reclaim` of `tutti-graph` frees its old values (R17 of the graph's reference). A reader
 built with `Publisher::reader` names no cell, and `docs/check-readers.sh` refuses the call in the
-source of every crate.
+source of every crate of this repository.
 
 *Test* (`tutti-graph-controls`): `a_published_value_names_its_cell`; (`tutti-nodes-convolution`):
 `reclaim_frees_the_response_a_block_still_borrowed_when_it_was_dropped`.
