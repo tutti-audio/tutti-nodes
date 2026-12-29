@@ -86,6 +86,10 @@ pub(crate) struct ActivatedPlugin {
     pub(crate) ports_and_latency_version: u32,
 }
 
+/// The locks of the crate have one order. The `controller` of a plugin in a server comes first:
+/// any other may be taken while it is held. Of the others no two are held at once, but
+/// `lent_plugin` before `ended`. The audio thread only tries `lent_plugin`, and then
+/// `write_reader`.
 pub(crate) struct SharedPlugin<P> {
     pub(crate) lent_plugin: Mutex<LentPlugin<P>>,
     pub(crate) cells: Arc<ParamCells>,
@@ -238,17 +242,20 @@ impl<P> SharedPlugin<P> {
     /// bypass.
     pub(crate) fn saved_without_state(&self) -> SavedPlugin {
         let with_inputs = self.cells_with_inputs.lock().clone();
+        let mut reader = self.cells.write_reader.lock();
         let parameters = self.cells.parameters.iter().enumerate();
         let parameters = parameters
             .filter(|(_, parameter)| parameter.write_route != WriteRoute::NotTaken)
             .map(|(index, parameter)| SavedParameter {
                 id: parameter.id,
                 name: parameter.name.to_string(),
+                is_unconfirmed: self.cells.is_unconfirmed(&mut reader, index),
                 value: self.cells.cell(index).load(),
                 is_hidden: parameter.is_hidden,
                 has_control_input: with_inputs.contains(&index),
             })
             .collect();
+        drop(reader);
         let description = self.description.lock();
         let (groups, bend_range) = self.groups_and_bend_range;
         SavedPlugin {
@@ -308,6 +315,16 @@ impl<P> SharedPlugin<P> {
         self.is_node_woken.store(true, Ordering::Release);
         self.is_work_woken.store(true, Ordering::Release);
         self.notify_work();
+    }
+
+    /// The cells a node in a graph moves with a control input: it gives the plugin their values,
+    /// with the signal.
+    pub(crate) fn driven_cells(&self) -> Box<[usize]> {
+        let version = self.ports_and_latency_version.load(Ordering::Acquire);
+        if !self.rights.has_node(version) {
+            return Box::default();
+        }
+        self.cells_with_inputs.lock().clone()
     }
 
     pub(crate) fn publish_tail(&self, tail: Tail) {

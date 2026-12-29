@@ -549,6 +549,9 @@ impl<P> PluginBlock<P> {
                 WriteRoute::ByController => plugin.set(change),
                 WriteRoute::NotTaken => true,
             };
+            if taken {
+                cells.is_unprocessed[index].store(true, Ordering::Release);
+            }
             if taken && written_indices.len() < written_indices.capacity() {
                 written_indices.push(index);
             }
@@ -676,6 +679,11 @@ impl<P> PluginBlock<P> {
         self.sounding_notes
             .extend(playing.events_out.sounding().iter().copied().take(room));
         running.set(shared.generation(), start);
+        if has_run_plugin {
+            for &index in &self.written_indices {
+                shared.cells.is_unprocessed[index].store(false, Ordering::Release);
+            }
+        }
         // What the lock of the values does not give now stays due, in the next block.
         match stamp {
             // The plugin may not have what a refused block had: give it again.

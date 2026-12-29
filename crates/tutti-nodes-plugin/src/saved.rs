@@ -134,13 +134,16 @@ impl SavedPlugin {
         }
     }
 
-    /// The values that the state does not have, to write over it: all of them for a state that is
-    /// not current, and else those a signal moves, of which the state has the moved value.
+    /// The values that the state may not have, to write over it: all of them for a state that is
+    /// not current, and else those not confirmed and those a signal moves, of which the state has
+    /// the moved value.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn values_over_state(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.parameters
             .iter()
-            .filter(|parameter| !self.has_current_state || parameter.has_control_input)
+            .filter(|parameter| {
+                !self.has_current_state || parameter.has_control_input || parameter.is_unconfirmed
+            })
             .map(|parameter| (parameter.id, parameter.value))
     }
 }
@@ -160,6 +163,9 @@ pub struct SavedParameter {
     pub is_hidden: bool,
     /// Whether a node had a control input for it, so that a signal moved it from this value.
     pub has_control_input: bool,
+    /// Whether the plugin had not said that it had the value, as right after you set it: the
+    /// state may lack it, and a load writes it over the state.
+    pub is_unconfirmed: bool,
 }
 
 /// What an app chooses of how a plugin is loaded, and keeps with its project.

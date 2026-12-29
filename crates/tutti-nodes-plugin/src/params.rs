@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tutti_param::{Controls, Param, ParamBank, ParamList, ParamWrites, Stamp, bank};
 use tutti_plugin::param::ParamId;
@@ -54,8 +55,12 @@ pub(crate) struct ParamCells {
     /// Sorted by id.
     pub(crate) parameters: Box<[Parameter]>,
     bank: ParamBank,
-    /// The reader of the cells' writes. The audio thread only tries it.
+    /// The reader of the cells' writes. The audio thread only tries it. No other lock is taken
+    /// while it is held.
     pub(crate) write_reader: Mutex<WriteReader>,
+    /// The values a block took and the plugin has not processed: set by the node as it takes one,
+    /// and cleared when a block with it has run.
+    pub(crate) is_unprocessed: Box<[AtomicBool]>,
 }
 
 /// The one reader of the writes, and how far the plugin is known to have them.
@@ -114,7 +119,9 @@ impl ParamCells {
             .collect();
         make_names_unique(&mut parameters);
         let stamp = writes.stamp();
+        let is_unprocessed = parameters.iter().map(|_| AtomicBool::new(false)).collect();
         Self {
+            is_unprocessed,
             parameters: parameters.into(),
             bank,
             write_reader: Mutex::new(WriteReader {
@@ -142,6 +149,16 @@ impl ParamCells {
 
     pub(crate) fn has_writes(&self) -> bool {
         self.bank.has_writes()
+    }
+
+    /// Whether the plugin may not have the value of the cell `index`: it was written and not
+    /// taken, a block with it has not run, or the plugin has not said that it has it.
+    pub(crate) fn is_unconfirmed(&self, reader: &mut WriteReader, index: usize) -> bool {
+        let since = reader.processed_stamp;
+        // It refuses where the app's value is newer than what the plugin is known to have. Where
+        // it follows, the cell gets the value it has.
+        self.is_unprocessed[index].load(Ordering::Acquire)
+            || !reader.follow(index, self.cell(index).load(), since)
     }
 }
 

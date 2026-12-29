@@ -1321,7 +1321,13 @@ fn a_saved_plugin_is_loaded_as_it_was(app: &App, hosting: Hosting) {
     let loaded = app.load::<f32>(&case);
     let again = app.save(loaded);
     assert_eq!(again.is_bypassed, Some(false));
-    assert_eq!(again.parameters, saved.parameters);
+    // Whether the plugin had confirmed a value is of the moment of each save.
+    let values = |saved: &tutti_nodes_plugin::SavedPlugin| {
+        let mut parameters = saved.parameters.clone();
+        parameters.iter_mut().for_each(|p| p.is_unconfirmed = false);
+        parameters
+    };
+    assert_eq!(values(&again), values(&saved));
     assert_eq!(again.settings, saved.settings);
     assert_eq!(again.id, saved.id);
     app.restore(loaded, saved);

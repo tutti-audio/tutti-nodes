@@ -156,6 +156,10 @@ struct LocalPlugin {
     sent_stamp_before: Stamp,
     /// The blocks that had run then.
     blocks_seen: u64,
+    /// What is saved of a plugin that has ended: the state it was loaded with, last saved or last
+    /// restored, and its bypass.
+    last_known_state: Option<State>,
+    is_bypassed: bool,
 }
 
 /// What a `HostedPlugin` in your process keeps beside what its nodes borrow.
@@ -179,6 +183,8 @@ impl InProcessData {
             follower: ValueFollower::default(),
             sent_stamp_before: shared.cells.write_reader.lock().sent_stamp,
             blocks_seen: 0,
+            last_known_state: None,
+            is_bypassed: false,
         };
         Self {
             local_plugin: Rc::new(RefCell::new(local)),
@@ -366,6 +372,8 @@ fn build_hosted<F: Float>(
         follower: ValueFollower::default(),
         sent_stamp_before,
         blocks_seen: 0,
+        last_known_state: state,
+        is_bypassed: saved.is_some_and(|saved| saved.is_bypassed == Some(true)),
     };
     let hosting_data = InProcessData {
         local_plugin: Rc::new(RefCell::new(local)),
@@ -422,11 +430,21 @@ impl LocalPlugin {
         let Some(controller) = self.controller.as_mut() else {
             return;
         };
+        // Set alone, a value of one of these would take the signal's place. Its node gives it.
+        let driven = if is_at_rest {
+            shared.driven_cells()
+        } else {
+            Box::default()
+        };
         let mut reader = cells.write_reader.lock();
         let mut has_left = false;
         reader.writes.drain(|index, value| {
             let parameter = &cells.parameters[index];
             match parameter.write_route {
+                _ if driven.contains(&index) => {
+                    has_left = true;
+                    return false;
+                }
                 WriteRoute::IntoBlock if !is_at_rest => {
                     has_left = true;
                     return false;
@@ -741,15 +759,30 @@ impl<F: Float> HostedPlugin<F, InProcess> {
             path,
             ..self.shared.saved_without_state()
         };
-        Reply::ready(match local.controller.as_mut() {
-            Some(controller) => controller
-                .save(StatePurpose::Project)
-                .map(|state| SavedPlugin {
+        let LocalPlugin {
+            controller,
+            last_known_state,
+            is_bypassed,
+            ..
+        } = &mut *local;
+        Reply::ready(match controller.as_mut() {
+            Some(controller) => controller.save(StatePurpose::Project).map(|state| {
+                // A plugin that cannot say is not bypassed.
+                *is_bypassed = controller.is_bypassed().unwrap_or(false);
+                *last_known_state = Some(state.clone());
+                SavedPlugin {
                     state: Some(state),
-                    // A plugin that cannot say is not bypassed.
-                    is_bypassed: Some(controller.is_bypassed().unwrap_or(false)),
+                    is_bypassed: Some(*is_bypassed),
                     ..saved
-                }),
+                }
+            }),
+            // It could not be activated again: what is known of it is still to be kept.
+            None if self.shared.ended().is_some() => Ok(SavedPlugin {
+                state: last_known_state.clone(),
+                is_bypassed: Some(*is_bypassed),
+                has_current_state: false,
+                ..saved
+            }),
             None => Err(gone_error("save")),
         })
     }
@@ -815,6 +848,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
                 .ok_or_else(|| gone_error("restore"))?
                 .set_bypass(is_bypassed);
             skip_unsupported(bypassed)?;
+            local.is_bypassed = is_bypassed;
         }
         for (id, value) in saved.values_over_state() {
             if let Some(index) = self.shared.cells.find_index(id) {
@@ -843,6 +877,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
     fn restore_state(&self, state: &State) -> Result<NewerWrites, Error> {
         let shared = &self.shared;
         let mut local = self.hosting_data.local_plugin.borrow_mut();
+        let local = &mut *local;
         let Some(controller) = local.controller.as_mut() else {
             return Err(gone_error("restore"));
         };
@@ -857,6 +892,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let since = shared.cells.write_reader.lock().writes.stamp();
         let event = local.follower.follow_values(shared, &values, since);
         shared.cells.write_reader.lock().processed_stamp = since;
+        local.last_known_state = Some(state.clone());
         shared.is_restoring.store(false, Ordering::Release);
         shared.plugin_change_count.fetch_add(1, Ordering::AcqRel);
         shared.wake_node_and_work();
@@ -891,14 +927,16 @@ impl<F: Float> HostedPlugin<F, InProcess> {
         let config = self.config.clone();
         then_on_this_thread(loading, move |loaded| {
             let saved = saving.wait()?;
-            let state = saved.state.ok_or_else(|| gone_error("reload"))?;
+            let state = saved.state;
             let mut plugin = loaded?;
-            plugin.restore(&state, StatePurpose::Project)?;
+            if let Some(state) = &state {
+                plugin.restore(state, StatePurpose::Project)?;
+            }
             let choice = shared.port_choice.lock().clone();
             let default = PortChoice::default();
             let (mut activated, _) =
                 activate_or_fall_back::<F>(plugin, &config, &choice, &default)?;
-            set_pending_values(&mut activated.controller, Some(&state));
+            set_pending_values(&mut activated.controller, state.as_ref());
             if saved.is_bypassed == Some(true) {
                 skip_unsupported(activated.controller.set_bypass(true))?;
             }
@@ -1077,6 +1115,7 @@ impl<F: Float> HostedPlugin<F, InProcess> {
 
     /// Has the plugin pass its input to its output without processing it, or ends that.
     pub fn set_bypass(&self, bypass: bool) -> Reply<()> {
+        self.hosting_data.local_plugin.borrow_mut().is_bypassed = bypass;
         self.ask_controller("set_bypass", |c| c.set_bypass(bypass))
     }
 
