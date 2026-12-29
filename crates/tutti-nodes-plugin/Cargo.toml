@@ -30,7 +30,21 @@ std-only = true
 [lints]
 workspace = true
 
-# A browser runs no plugins, so the crate is empty there and takes nothing.
+# What a `SavedPlugin` is made of. A browser has this alone, to read and write a project.
+[dependencies]
+# Its id, its state, what to load it from and its ports.
+tutti-plugin-types.workspace = true
+# `ParamId`.
+tutti-param.workspace = true
+# `GroupsSpanned`.
+tutti-ump.workspace = true
+# The values of its parameters and settings.
+tutti-units.workspace = true
+# The ranges a channel starts with.
+tutti-midi-receiver.workspace = true
+serde = { workspace = true, optional = true }
+
+# A browser runs no plugins, so it takes none of the rest.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The plugins: both hostings, their events and the converters to and from UMP. All of it is in the public API.
 tutti-plugin.workspace = true
@@ -50,8 +64,7 @@ tutti-dsp-interpolation.workspace = true
 tutti-timeline.workspace = true
 # The cell a transport is published through; `Publisher` is in the public API.
 arc-lend.workspace = true
-# The cells of a plugin's parameters, and `Controls`, which lists them.
-tutti-plugin-types.workspace = true
+# The cells of a plugin's parameters, and `Controls`, which lists them: above.
 tutti-param = { workspace = true, features = ["notify"] }
 # The lock of what a node borrows for a block: the audio thread only tries it.
 tutti-rt-lock.workspace = true
@@ -60,10 +73,7 @@ tutti-rt-seqlock.workspace = true
 tutti-units = { workspace = true, features = ["metrics"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
-# `Ump`, the events of the graph.
-tutti-ump.workspace = true
-# The ranges a channel starts with.
-tutti-midi-receiver.workspace = true
+# `Ump`, the events of the graph: `tutti-ump`, above.
 tutti-midi1.workspace = true
 tutti-voice-allocation.workspace = true
 # `SharedCounter`, the counts the app reads.
@@ -72,7 +82,6 @@ tutti-rt-metrics.workspace = true
 tutti-rt-slot.workspace = true
 arrayvec.workspace = true
 thiserror.workspace = true
-serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }

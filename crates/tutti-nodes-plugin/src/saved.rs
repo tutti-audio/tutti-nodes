@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use tutti_midi_receiver::ChannelSettings;
-use tutti_plugin::param::ParamId;
-use tutti_plugin::{PluginId, PluginSource, State};
-use tutti_plugin_types::{Layout, PortConfigId, Ports};
+use tutti_param::ParamId;
+use tutti_plugin_types::tutti_plugin_db::PluginId;
+use tutti_plugin_types::{Layout, PluginSource, PortConfigId, Ports, State};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_units::{Normalized, Semitones};
 
@@ -110,6 +110,7 @@ impl SavedPlugin {
 
     /// The values that the state does not have, to write over it: all of them for a state that is
     /// not current, and else those a signal moves, of which the state has the moved value.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn values_over_state(&self) -> impl Iterator<Item = (ParamId, Normalized)> + '_ {
         self.parameters
             .iter()

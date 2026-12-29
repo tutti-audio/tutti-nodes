@@ -230,8 +230,9 @@
 //!
 //! # Platform support
 //!
-//! The crate needs the standard library and 64-bit atomics. A browser runs no plugins, so on
-//! `wasm32` the crate is empty. Audio Units run on macOS only.
+//! The crate needs the standard library and 64-bit atomics. A browser runs no plugins: on
+//! `wasm32` the crate has [`SavedPlugin`] and what is in it, so that a project is read and written
+//! there with its plugins kept, and nothing else. Audio Units run on macOS only.
 //!
 //! # Types from other crates
 //!
@@ -240,8 +241,6 @@
 //! matching version.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// A browser runs no plugins: the crate is empty there.
-#![cfg(not(target_family = "wasm"))]
 
 #[cfg(not(target_has_atomic = "64"))]
 compile_error!(
@@ -250,66 +249,109 @@ compile_error!(
 );
 
 /// The atomics [`node_rights`] is built with.
+#[cfg(not(target_family = "wasm"))]
 mod atomic {
     pub(crate) use std::sync::atomic::{AtomicU64, Ordering};
 }
+#[cfg(not(target_family = "wasm"))]
 mod block;
+#[cfg(not(target_family = "wasm"))]
 mod events;
+#[cfg(not(target_family = "wasm"))]
 mod events_in;
+#[cfg(not(target_family = "wasm"))]
 mod events_out;
+#[cfg(not(target_family = "wasm"))]
 mod follow;
+#[cfg(not(target_family = "wasm"))]
 mod hosted;
+#[cfg(not(target_family = "wasm"))]
 mod hosting;
+#[cfg(not(target_family = "wasm"))]
 mod in_process;
+#[cfg(not(target_family = "wasm"))]
 mod in_server;
+#[cfg(not(target_family = "wasm"))]
 mod losses;
+#[cfg(not(target_family = "wasm"))]
 mod node;
+#[cfg(not(target_family = "wasm"))]
 mod node_rights;
+#[cfg(not(target_family = "wasm"))]
 mod param;
+#[cfg(not(target_family = "wasm"))]
 mod params;
+#[cfg(not(target_family = "wasm"))]
 mod placeholder;
+#[cfg(not(target_family = "wasm"))]
 mod plugin;
+#[cfg(not(target_family = "wasm"))]
 mod port_choice;
+#[cfg(not(target_family = "wasm"))]
 mod process;
+#[cfg(not(target_family = "wasm"))]
 mod processor;
+#[cfg(not(target_family = "wasm"))]
 mod rest;
 mod saved;
+#[cfg(not(target_family = "wasm"))]
 mod shared_plugin;
+#[cfg(not(target_family = "wasm"))]
 mod song;
 
+#[cfg(not(target_family = "wasm"))]
 pub use events::{NewerWrites, PluginEvent, PluginEvents, PluginEventsIter};
+#[cfg(not(target_family = "wasm"))]
 pub use hosting::{Hosting, InProcess, InServer};
+#[cfg(not(target_family = "wasm"))]
 pub use in_server::PluginEditor;
+#[cfg(not(target_family = "wasm"))]
 pub use losses::PluginLosses;
+#[cfg(not(target_family = "wasm"))]
 pub use node::{NodeError, PluginNode, PluginNodeConfig};
+#[cfg(not(target_family = "wasm"))]
 pub use params::PluginControls;
+#[cfg(not(target_family = "wasm"))]
 pub use plugin::{HostedConfig, HostedPlugin, PluginState};
+#[cfg(not(target_family = "wasm"))]
 pub use process::PluginProcess;
 pub use saved::{PluginSettings, SavedParameter, SavedPlugin};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_buffers;
 /// The audio graph, whose [`WorkQueue`](tutti_graph::WorkQueue) runs the background work of a
 /// plugin in a server, re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph;
 /// The control inputs of a node, re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph_controls;
 /// The node side of the audio graph: the `Node` trait and what a node is prepared with,
 /// re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph_node;
 /// The transport a synced node follows, re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph_transport;
 /// Plays, stops and moves through the song the synced nodes follow.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph_transport::TransportPublisher;
 /// Why `prepare` refuses a synced node's transport.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_graph_transport::{TransportRateError, TransportSource};
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// Loads the plugins this crate's nodes run.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_plugin;
+/// The ids, states and ports of a plugin, re-exported.
+pub use tutti_plugin_types;
 /// The counters the audio thread writes and your program reads, re-exported.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_rt_metrics;
 /// The playback state a node tells its plugin.
+#[cfg(not(target_family = "wasm"))]
 pub use tutti_timeline;
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;
