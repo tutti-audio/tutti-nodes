@@ -1296,6 +1296,11 @@ fn a_saved_plugin_is_loaded_as_it_was(app: &App, hosting: Hosting) {
     app.set(plugin, hosting.param(GAIN), 0.25);
     let mut saved = app.save(plugin);
     assert!(!saved.is_bypassed && saved.is_current);
+    // As the plugin says them.
+    assert!(
+        saved.vendor.is_some() && saved.version.is_some(),
+        "{saved:?}"
+    );
     let names: Vec<_> = saved.parameters.iter().map(|p| p.name.as_str()).collect();
     assert!(
         names.contains(&"Gain") && !names.contains(&"Meter"),

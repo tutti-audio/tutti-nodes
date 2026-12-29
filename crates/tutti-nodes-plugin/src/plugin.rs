@@ -329,7 +329,7 @@ pub(crate) fn shared_plugin<P>(
     processor: P,
     config: &HostedConfig,
     description: ActivatedPlugin,
-    (plugin_id, name): (PluginId, String),
+    identity: Identity,
     cells: Arc<ParamCells>,
     (counters, losses): (LossCounters, PluginLosses),
 ) -> Arc<SharedPlugin<P>> {
@@ -348,9 +348,17 @@ pub(crate) fn shared_plugin<P>(
             config.port_choice(),
             (config.settings.groups, config.settings.bend_range),
         ),
-        (plugin_id, name),
+        identity,
         (counters, losses),
     ))
+}
+
+/// What a plugin says of itself, which no restart changes.
+pub(crate) struct Identity {
+    pub(crate) plugin_id: PluginId,
+    pub(crate) name: String,
+    pub(crate) vendor: Option<String>,
+    pub(crate) version: Option<String>,
 }
 
 /// What a placeholder's handle shares: the saved ports and cells, and no plugin.
@@ -373,7 +381,12 @@ pub(crate) fn shared_placeholder<P>(saved: SavedPlugin) -> Arc<SharedPlugin<P>> 
             PortChoice::default(),
             (settings.groups, settings.bend_range),
         ),
-        (saved.id.clone(), saved.name.clone()),
+        Identity {
+            plugin_id: saved.id.clone(),
+            name: saved.name.clone(),
+            vendor: saved.vendor.clone(),
+            version: saved.version.clone(),
+        },
         (counters, losses),
     );
     shared.placeholder = Some(Box::new(saved));

@@ -36,7 +36,7 @@ use crate::hosting::InServer;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
+    HostedConfig, HostedPlugin, Identity, Origin, PluginState, check_saved_id, no_origin_error,
     shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
@@ -411,7 +411,12 @@ async fn build_hosted<F: Float>(
         Ok(infos) => infos,
         Err(error) => return Err(Failed::new(Some((plugin, reports)), error)),
     };
-    let identity = (plugin.plugin_id(), plugin.name().to_owned());
+    let identity = Identity {
+        plugin_id: plugin.plugin_id(),
+        name: plugin.name().to_owned(),
+        vendor: plugin.vendor().map(str::to_owned),
+        version: plugin.version().map(str::to_owned),
+    };
     let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice()).await;
     let NewActivation {
         mut controller,
@@ -1049,6 +1054,14 @@ impl<F: Float> PluginEditor<'_, F> {
     pub fn open_window(&self, title: &str) -> Reply<()> {
         let title = title.to_owned();
         self.ask_controller(move |mut editor| editor.open_window(&title))
+    }
+
+    /// Returns whether the editor can go inside `parent`, which the window system alone
+    /// decides: it cannot on macOS or Wayland, where [`open_window`](Self::open_window) is what
+    /// works. It never waits.
+    #[must_use]
+    pub fn can_open_in(&self, parent: &impl HasWindowHandle) -> bool {
+        tutti_plugin::server::Editor::can_open_in(parent)
     }
 
     /// Opens the editor inside your window `parent`, at `scale`.

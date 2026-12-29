@@ -26,7 +26,7 @@ use crate::events::PluginEvent;
 use crate::losses::{LossCounters, PluginLosses};
 use crate::node_rights::NodeRights;
 use crate::params::{ParamCells, WriteRoute};
-use crate::plugin::HostedConfig;
+use crate::plugin::{HostedConfig, Identity};
 use crate::port_choice::{PortChoice, PortConfigs};
 use crate::saved::{PluginSettings, SavedParameter, SavedPlugin};
 
@@ -93,6 +93,9 @@ pub(crate) struct SharedPlugin<P> {
     /// Which plugin it is, and its name.
     pub(crate) plugin_id: PluginId,
     pub(crate) name: String,
+    /// Who made it and which version it is, where it says.
+    vendor: Option<String>,
+    version: Option<String>,
     /// What the app gave, for a plugin that stands in for one that could not be loaded.
     pub(crate) placeholder: Option<Box<SavedPlugin>>,
     /// The nodes found silent beside another and not yet told of.
@@ -175,7 +178,12 @@ impl<P> SharedPlugin<P> {
         cells: Arc<ParamCells>,
         description: ActivatedPlugin,
         (port_choice, groups_and_bend_range): (PortChoice, (GroupsSpanned, Semitones)),
-        (plugin_id, name): (PluginId, String),
+        Identity {
+            plugin_id,
+            name,
+            vendor,
+            version,
+        }: Identity,
         (counters, losses): (LossCounters, PluginLosses),
     ) -> Self {
         let (running_writer, running) = running_gauge();
@@ -198,6 +206,8 @@ impl<P> SharedPlugin<P> {
             port_choice: Mutex::new(port_choice),
             plugin_id,
             name,
+            vendor,
+            version,
             placeholder: None,
             silenced: SilencedNodes::default(),
             ended: Mutex::new(None),
@@ -241,6 +251,8 @@ impl<P> SharedPlugin<P> {
         let (groups, bend_range) = self.groups_and_bend_range;
         SavedPlugin {
             name: self.name.clone(),
+            vendor: self.vendor.clone(),
+            version: self.version.clone(),
             settings: PluginSettings {
                 port_config: description.port_configs.current,
                 layout: Some(description.activation.layout().clone()),
@@ -395,7 +407,12 @@ mod tests {
             (),
             &config,
             description.clone(),
-            (id, String::new()),
+            Identity {
+                plugin_id: id,
+                name: String::new(),
+                vendor: None,
+                version: None,
+            },
             Arc::new(ParamCells::new(Vec::new())),
             PluginLosses::new(),
         );

@@ -27,7 +27,7 @@ use crate::hosting::InProcess;
 use crate::losses::PluginLosses;
 use crate::params::{ParamCells, WriteRoute};
 use crate::plugin::{
-    HostedConfig, HostedPlugin, Origin, PluginState, check_saved_id, no_origin_error,
+    HostedConfig, HostedPlugin, Identity, Origin, PluginState, check_saved_id, no_origin_error,
     shared_placeholder, shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
@@ -291,7 +291,12 @@ fn build_hosted<F: Float>(
         Ok(infos) => infos,
         Err(error) => return Err(Failed::new(plugin, error)),
     };
-    let identity = (plugin.plugin_id(), plugin.name().to_owned());
+    let identity = Identity {
+        plugin_id: plugin.plugin_id(),
+        name: plugin.name().to_owned(),
+        vendor: plugin.vendor().map(str::to_owned),
+        version: plugin.version().map(str::to_owned),
+    };
     let activated = activate_with_ports::<F>(plugin, &config, &config.port_choice());
     let mut activated = activated.map_err(|(plugin, error)| Failed::new(plugin, error))?;
     set_pending_values(&mut activated.controller, state.as_ref());
