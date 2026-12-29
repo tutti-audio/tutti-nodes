@@ -269,6 +269,7 @@ mod param;
 mod params;
 mod plugin;
 mod port_choice;
+mod process;
 mod processor;
 mod rest;
 mod saved;
@@ -282,6 +283,7 @@ pub use losses::PluginLosses;
 pub use node::{NodeError, PluginNode, PluginNodeConfig};
 pub use params::PluginControls;
 pub use plugin::{HostedConfig, HostedPlugin, PluginState};
+pub use process::PluginProcess;
 pub use saved::{PluginSettings, SavedParameter, SavedPlugin};
 
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.

@@ -191,6 +191,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_plugin_is_loaded_again_after_its_server_ended,
         what_is_asked_after_the_queue_closed_is_answered,
         an_ended_plugin_is_still_saved,
+        a_plugin_runs_in_a_process_it_starts,
         no_block_is_lost_to_the_work,
         a_write_waits_for_the_next_block_of_a_node,
         an_offline_render_loses_no_block_to_the_work,
@@ -263,6 +264,7 @@ pub(crate) fn case(hosting: Hosting, word: u32) -> Case {
         out_events: 2048,
         in_events: 2048,
         saved: None,
+        new_process: false,
         script_value: 0.0,
     }
 }
@@ -1354,6 +1356,24 @@ fn a_restore_puts_the_values_into_the_cells(app: &App, hosting: Hosting) {
     app.save(plugin);
     app.restore(plugin, state);
     assert_eq!(cell.load(), normalized(0.25));
+}
+
+/// One it starts itself: it names it, and nothing else is in it.
+fn a_plugin_runs_in_a_process_it_starts(app: &App, hosting: Hosting) {
+    let mut case = case(hosting, word::LEVEL);
+    let shared = app.load::<f32>(&case);
+    case.new_process = true;
+    let Made {
+        mut node, plugin, ..
+    } = app.make::<f32>(&case);
+    let mut player = Player::new(&mut node);
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
+    app.kill_its_server(plugin);
+    app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
+    assert_eq!(app.plugin_state(shared), "Running");
+    app.reload_in_new_process(plugin);
+    assert_eq!(app.plugin_state(plugin), "Running");
+    assert_eq!(player.play(&[]), [-6.0; BLOCK]);
 }
 
 fn a_late_block_is_silent_and_counted(app: &App, hosting: Hosting) {

@@ -24,7 +24,7 @@ use tutti_nodes_plugin::tutti_plugin::{
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::{
     HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig, PluginState, SavedPlugin,
+    PluginEvents, PluginLosses, PluginNodeConfig, PluginProcess, PluginState, SavedPlugin,
 };
 use tutti_param::Param;
 use tutti_rt_lock::RwLock;
@@ -183,6 +183,8 @@ pub(crate) struct Case {
     pub(crate) in_events: u32,
     /// What to load the plugin from, in place of a state with the script.
     pub(crate) saved: Option<SavedPlugin>,
+    /// The plugin starts its own process, where it is in a server.
+    pub(crate) new_process: bool,
     /// The value of the test plugin's `Script` parameter in the state it is loaded with.
     pub(crate) script_value: f64,
 }
@@ -647,6 +649,21 @@ impl App {
         })
     }
 
+    /// Kills the server the plugin itself names.
+    pub(crate) fn kill_its_server(&self, plugin: usize) {
+        self.on_main(move |main| main.plugin(plugin).server().expect("a server").kill());
+    }
+
+    /// Loads the plugin again in a process of its own, which it starts.
+    pub(crate) fn reload_in_new_process(&self, plugin: usize) {
+        self.on_main(move |main| {
+            let program = main.program.clone();
+            let plugin = main.plugins.get_mut(&plugin).expect("a loaded plugin");
+            let mut reply = plugin.reload_in((&program).into());
+            reply.wait_timeout(LIMIT).expect("it reloads");
+        });
+    }
+
     pub(crate) fn kill_server(&self, plugin: usize) {
         self.on_main(move |main| main.servers.get(&plugin).expect("its own server").kill());
     }
@@ -696,6 +713,9 @@ trait Loaded {
     fn load_again(&mut self, server: &Server, main: MainThreadMarker) -> Result<(), ErrorKind>;
     fn save(&self) -> Reply<SavedPlugin>;
     fn state(&self) -> PluginState;
+    /// The server it runs in, for one in a server.
+    fn server(&self) -> Option<Server>;
+    fn reload_in(&mut self, process: PluginProcess) -> Reply<()>;
     fn as_any(&self) -> &dyn Any;
     /// Whether `other` is a handle to the same plugin.
     fn is_one_plugin(&self, other: &dyn Any) -> bool;
@@ -800,6 +820,14 @@ impl<F: Float> Loaded for InProcessPlugin<F> {
         self.0.reload(main)
     }
 
+    fn server(&self) -> Option<Server> {
+        None
+    }
+
+    fn reload_in(&mut self, _: PluginProcess) -> Reply<()> {
+        unreachable!("it runs in no server")
+    }
+
     fn try_next_event(&mut self) -> Option<PluginEvent> {
         self.0.try_next_event()
     }
@@ -815,6 +843,14 @@ impl<F: Float> Loaded for InServerPlugin<F> {
 
     fn reload(&mut self, server: Option<&Server>, _: MainThreadMarker) -> Reply<()> {
         self.0.reload(server.expect("a server"))
+    }
+
+    fn server(&self) -> Option<Server> {
+        self.0.server()
+    }
+
+    fn reload_in(&mut self, process: PluginProcess) -> Reply<()> {
+        self.0.reload(process)
     }
 
     fn try_next_event(&mut self) -> Option<PluginEvent> {
@@ -977,18 +1013,23 @@ impl Main {
                 let timeouts = Timeouts::new().with_spawn(LIMIT);
                 Server::spawn(program, timeouts).wait().expect("a server")
             };
-            let server = if case.own_server {
-                let before = child_processes();
-                let server = self.servers.entry(id).or_insert_with(spawn);
-                if let Some(process) = child_processes().difference(&before).next() {
-                    self.server_processes.insert(id, process.clone());
-                }
-                server
+            let process: PluginProcess = if case.new_process {
+                program.into()
             } else {
-                self.server.get_or_insert_with(spawn)
+                let server = if case.own_server {
+                    let before = child_processes();
+                    let server = self.servers.entry(id).or_insert_with(spawn);
+                    if let Some(process) = child_processes().difference(&before).next() {
+                        self.server_processes.insert(id, process.clone());
+                    }
+                    server
+                } else {
+                    self.server.get_or_insert_with(spawn)
+                };
+                (&*server).into()
             };
             let mut reply =
-                HostedPlugin::<F>::load(server, source, &host, config, &self.work.queue);
+                HostedPlugin::<F>::load(process, source, &host, config, &self.work.queue);
             let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
             Box::new(InServerPlugin(plugin, events))
         } else {

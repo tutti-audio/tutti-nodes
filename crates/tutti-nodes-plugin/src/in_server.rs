@@ -40,6 +40,7 @@ use crate::plugin::{
     shared_plugin, skip_unsupported, write_route,
 };
 use crate::port_choice::{PortChange, PortChoice, PortConfigs};
+use crate::process::{InItsServer, PluginProcess};
 use crate::processor::{ConversionBuffers, ConvertedProcessor, PluginProcessor};
 use crate::saved::SavedPlugin;
 use crate::shared_plugin::{Absence, ActivatedPlugin, SharedPlugin};
@@ -190,7 +191,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 enum WorkRequest {
     Save(hosting::ReplySender<SavedPlugin, Error>),
     Restore(Box<SavedPlugin>, hosting::ReplySender<NewerWrites, Error>),
-    Reload(Reply<(Plugin, Reports)>, hosting::ReplySender<(), Error>),
+    Reload(Reply<InItsServer>, hosting::ReplySender<(), Error>),
     ChangePorts(PortChange, hosting::ReplySender<(), Error>),
 }
 
@@ -211,6 +212,8 @@ struct SharedWithWork {
     /// The restores and changes of ports that are queued or running: a save follows them.
     unfinished_changes: AtomicUsize,
     last_known: Mutex<LastKnown>,
+    /// The server it runs in, where the crate has it: not for a plugin handed over.
+    server: Mutex<Option<Server>>,
     /// The file it was loaded from.
     origin_path: Option<PathBuf>,
     /// The marks asked of the plugin that it has not reached, each with the writes it is for.
@@ -342,14 +345,14 @@ type ReturnedPlugin = Option<(Plugin, Reports)>;
 
 /// Loads a plugin whose server was asked for it with `loading`.
 fn build_when_loaded<F: Float>(
-    loading: Reply<(Plugin, Reports)>,
+    loading: Reply<InItsServer>,
     origin: Origin,
     config: HostedConfig,
     queue: WorkQueue,
 ) -> Reply<(HostedPlugin<F, InServer>, PluginEvents)> {
     let mut loading = Box::pin(async move {
-        let (plugin, reports) = loading.await?;
-        let built = build_hosted(plugin, reports, origin, config, queue).await;
+        let (server, plugin, reports) = loading.await?;
+        let built = build_hosted(plugin, reports, Some(server), origin, config, queue).await;
         built.map_err(Error::from)
     });
     hosting::from_poll(move |cx| loading.as_mut().poll(cx))
@@ -359,6 +362,7 @@ fn build_when_loaded<F: Float>(
 async fn build_hosted<F: Float>(
     mut plugin: Plugin,
     mut reports: Reports,
+    server: Option<Server>,
     origin: Origin,
     mut config: HostedConfig,
     queue: WorkQueue,
@@ -445,6 +449,7 @@ async fn build_hosted<F: Float>(
             .as_ref()
             .and_then(|(source, _)| source.path().map(Path::to_owned)),
         pending_value_marks: Mutex::new(VecDeque::new()),
+        server: Mutex::new(server),
         events,
         is_closed: AtomicBool::new(false),
     });
@@ -507,7 +512,7 @@ fn parameter_cells<F: Float>(
 }
 
 impl<F: Float> HostedPlugin<F, InServer> {
-    /// Loads the plugin `source` names in `server`, ready to play: what has to be done for it
+    /// Loads the plugin `source` names in `process`, ready to play: what has to be done for it
     /// from then on is background work of `queue`, so serve the queue. What happens to it comes
     /// as the second value.
     ///
@@ -522,41 +527,35 @@ impl<F: Float> HostedPlugin<F, InServer> {
     /// # Examples
     ///
     /// ```no_run
-    /// use std::time::Duration;
     /// use tutti_nodes_plugin::{HostedConfig, HostedPlugin, PluginNodeConfig, TransportPublisher};
     /// use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
     /// use tutti_nodes_plugin::tutti_plugin::{ChildProgram, Host};
-    /// use tutti_nodes_plugin::tutti_plugin::server::{Server, Timeouts};
     /// use tutti_graph::WorkQueue;
     ///
     /// fn load(
-    ///     program: ChildProgram,
+    ///     program: &ChildProgram,
     ///     queue: &WorkQueue,
     ///     transport: &TransportPublisher,
     /// ) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let timeouts = Timeouts::new()
-    ///         .with_spawn(Duration::from_secs(10))
-    ///         // A plugin that hangs in a block is ended.
-    ///         .with_block(Duration::from_secs(5));
-    ///     let server = Server::spawn(program, timeouts).wait()?;
     ///     let config = HostedConfig::new(&RenderConfig::default());
     ///     let host = Host::new("my app", "1.0");
+    ///     // In a process of its own.
     ///     let (plugin, events) =
-    ///         HostedPlugin::<f32>::load(&server, "Synth.clap", &host, config, queue).wait()?;
+    ///         HostedPlugin::<f32>::load(program, "Synth.clap", &host, config, queue).wait()?;
     ///     let node = plugin.node(PluginNodeConfig::new(transport))?;
     ///     // Add the node to the graph and wire it. The plugin stays here.
     ///     Ok(())
     /// }
     /// ```
     pub fn load(
-        server: &Server,
+        process: impl Into<PluginProcess>,
         source: impl Into<PluginSource>,
         host: &Host,
         config: HostedConfig,
         queue: &WorkQueue,
     ) -> Reply<(Self, PluginEvents)> {
         let source = source.into();
-        let loading = server.load(source.clone(), host);
+        let loading = process.into().load(source.clone(), host);
         let origin = Some((source, host.clone()));
         build_when_loaded(loading, origin, config, queue.clone())
     }
@@ -619,7 +618,8 @@ impl<F: Float> HostedPlugin<F, InServer> {
         config: HostedConfig,
         queue: &WorkQueue,
     ) -> Reply<(Self, PluginEvents), Failed<Option<(Plugin, Reports)>>> {
-        let mut building = Box::pin(build_hosted(plugin, reports, None, config, queue.clone()));
+        let building = build_hosted(plugin, reports, None, None, config, queue.clone());
+        let mut building = Box::pin(building);
         hosting::from_poll(move |cx| building.as_mut().poll(cx))
     }
 
@@ -724,7 +724,7 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.queue_change(|reply_sender| WorkRequest::Restore(saved, reply_sender))
     }
 
-    /// Loads the plugin again in `server`, with the state it has. Use it after
+    /// Loads the plugin again in `process`, with the state it has. Use it after
     /// [`PluginEvent::NeedsReload`] or [`PluginEvent::Ended`].
     ///
     /// A server that ended takes the plugin's state with it: the plugin then gets the state it
@@ -733,15 +733,18 @@ impl<F: Float> HostedPlugin<F, InServer> {
     ///
     /// The plugin's nodes play on, unless it comes back with another latency or other ports.
     ///
+    /// A plugin of a shared server that is loaded again in a new process shares it no more. The
+    /// others of that server stay where they are.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Unsupported`] for a plugin [you handed over](Self::from_plugin), and those of
     /// loading and activating a plugin.
-    pub fn reload(&self, server: &Server) -> Reply<()> {
+    pub fn reload(&self, process: impl Into<PluginProcess>) -> Reply<()> {
         let Some((source, host)) = &self.hosting_data.origin else {
             return Reply::ready(Err(no_origin_error("reload")));
         };
-        let loading = server.load(source.clone(), host);
+        let loading = process.into().load(source.clone(), host);
         self.queue_change(|reply_sender| WorkRequest::Reload(loading, reply_sender))
     }
 
@@ -821,6 +824,10 @@ impl<F: Float> HostedPlugin<F, InServer> {
     }
 
     /// Tells the plugin your user chose one of its menu entries.
+    ///
+    /// The plugin may answer only when the user has closed a dialog it opened, so the call has no
+    /// time limit. One that hangs here is ended only with [`server`](Self::server) and
+    /// [`Server::kill`].
     pub fn run_menu_item(&self, action: MenuAction) -> Reply<()> {
         self.ask_controller("run_menu_item", move |c| c.run_menu_item(action))
     }
@@ -844,6 +851,17 @@ impl<F: Float> HostedPlugin<F, InServer> {
         self.ask_controller("show_mapping", move |c| {
             c.show_mapping(id, mapping.as_ref())
         })
+    }
+
+    /// Returns the server the plugin runs in, to end it with [`Server::kill`] or, on macOS, to
+    /// give it your audio workgroup. It is `None` for a plugin [you handed
+    /// over](Self::from_plugin), whose server you have.
+    ///
+    /// Ending it is all that ends a plugin that hangs in a call that has no limit, such as one of
+    /// its [menu entries](Self::run_menu_item).
+    #[must_use]
+    pub fn server(&self) -> Option<Server> {
+        self.hosting_data.shared_with_work.server.lock().clone()
     }
 
     /// Returns whether the plugin plays, restarts or has ended, as its background work last
@@ -1559,11 +1577,11 @@ impl<F: Float> PluginWork<F> {
         kept
     }
 
-    fn reload(&mut self, loading: Reply<(Plugin, Reports)>) -> Result<(), Error> {
+    fn reload(&mut self, loading: Reply<InItsServer>) -> Result<(), Error> {
         // The state it has now, or had last if its server has ended.
         let saved = self.save()?;
         let state = saved.state;
-        let (mut plugin, reports) = loading.wait()?;
+        let (server, mut plugin, reports) = loading.wait()?;
         if let Some(state) = &state {
             plugin.restore(state, StatePurpose::Project).wait()?;
         }
@@ -1581,6 +1599,9 @@ impl<F: Float> PluginWork<F> {
         {
             close(old, processor);
         }
+        // After the old plugin is closed, so that a server it was alone in ends after it.
+        let old_server = self.shared_with_work.server.lock().replace(server);
+        drop(old_server);
         self.reports = reports;
         self.is_listening = false;
         self.shared_with_work.pending_value_marks.lock().clear();
