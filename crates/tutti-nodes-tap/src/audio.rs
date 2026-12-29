@@ -561,7 +561,11 @@ impl<F: Float> AudioTapReader<F> {
     /// was recorded before can still be read.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.samples.is_abandoned()
+        let is_closed = self.samples.is_abandoned();
+        // `is_abandoned` is a relaxed load: with this, what was written before the tap went is
+        // seen by whoever reads next.
+        fence(Ordering::Acquire);
+        is_closed
     }
 
     /// Returns the frames at the front of the queue that follow each other, or `None` if there is
