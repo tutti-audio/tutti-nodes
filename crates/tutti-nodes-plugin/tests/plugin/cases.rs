@@ -1887,7 +1887,10 @@ fn a_plugin_loaded_again_has_its_values_in_its_first_block(app: &App, hosting: H
     app.set(plugin, hosting.param(GAIN), 0.75);
     app.set(plugin, hosting.param(MODE), 1.0);
     // Not the block after the write for certain: the background work may have the value's lock.
-    assert!((0..1000).any(|_| player.play(&[]) == [-3.0; BLOCK]));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while player.play(&[]) != [-3.0; BLOCK] {
+        assert!(Instant::now() < deadline, "the value never came");
+    }
     if hosting.in_server {
         app.kill_server(plugin);
         app.wait_for(plugin, |event| matches!(event, PluginEvent::Ended(_)));
