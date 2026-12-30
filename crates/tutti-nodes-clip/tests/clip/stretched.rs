@@ -2072,3 +2072,31 @@ fn a_clip_in_a_short_loop_that_a_queued_change_ends_is_not_ready() {
     setup.to(120_000);
     assert!(setup.handle.controls.is_ready());
 }
+
+/// Once a clip that sounds is ready, going round a loop does not take that back, though not every
+/// wrap is primed for: rendering longer cannot change it.
+#[test]
+fn readiness_does_not_go_back_in_a_loop() {
+    // Loops a little longer than a priming looks ahead, and one with silence before its wrap.
+    for length in [5_000, 8_000, 48_000] {
+        for block in [64, 441, 512] {
+            let value = value(tone, 0.0).with_length(BeatDuration::new(8.0));
+            let mut setup = clip_test_setup(playing(0, 0.0), value);
+            setup.command(loop_of(Some((0.0, length as f64 / BEAT as f64))));
+            let mut was_ready = false;
+            for n in 0..200_000 / block {
+                setup.block(block);
+                let ready = setup.handle.controls.is_ready();
+                assert!(
+                    ready || !was_ready,
+                    "a loop of {length}, blocks of {block}: ready, then not after block {n}"
+                );
+                was_ready = ready;
+            }
+            assert!(
+                was_ready,
+                "a loop of {length}, blocks of {block}: never ready"
+            );
+        }
+    }
+}

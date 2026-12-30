@@ -492,8 +492,12 @@ runs its voice feeder as a node's background work.
   over the same frames sums to one. A fade-out needs a clip with a length.
 - A change of gain or fade starts no new side: it crossfades even on the sample's first frame.
 - A clip reads the queued changes of the transport. A loaded clip reads nothing ahead, since its audio is there.
-  `ClipControls::is_ready` compares the seeks given (waiting ones too) with those prepared for, so it is false from the
-  moment a seek is given until the new place is read.
+- **A clip is ready when waiting longer changes nothing** (`Readiness::is_ready`). The processor tells its controls the
+  revision of the song it is ready for, so `ClipControls::is_ready` is false from the moment a change of the song is
+  given, a waiting command too, until a block has read it, also where another machine was put in. Once told while the
+  song plays, it is not taken back by what rendering alone brings: a loop's wrap the clip was not primed for and a late
+  page are losses, counted. Being ready and being prepared are two things: a clip that is not prepared goes on priming
+  and looking for pages.
 - A clip that keeps its pitch follows a queued tempo change its frames can reach (a window forward, a hop back), and primes its
   other vocoder for a longer move.
 

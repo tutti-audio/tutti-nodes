@@ -44,8 +44,8 @@ pub(crate) struct ClipControlsCell<F: Float> {
     pub(crate) not_loaded: Counter<Samples>,
     pub(crate) unprepared_starts: Counter<Losses>,
     pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
-    /// The id of the move the processor is ready for, or 0, which is no id.
-    pub(crate) ready_locate_id: Gauge<u64>,
+    /// The revision of the song that the processor is ready for, or 0, which is no revision.
+    pub(crate) ready_revision: Gauge<u64>,
     /// Whether the node has had a processor.
     pub(crate) has_processor: AtomicBool,
 }
@@ -215,7 +215,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     pub(crate) fn is_ready(&self) -> bool {
         // Out of its graph, or with nothing to read for it, it will not be more ready: the graph
         // answers so too.
-        let is_removed = self.has_processor.load(Acquire) && self.ready_locate_id.is_closed();
+        let is_removed = self.has_processor.load(Acquire) && self.ready_revision.is_closed();
         if is_removed || self.stream_state.has_no_work() {
             return true;
         }
@@ -231,7 +231,12 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if self.stream_state.is_failed() && !self.stream_state.is_retrying() {
             return true;
         }
-        self.ready_locate_id.get() == self.transport.locate_id().get().get()
+        // A transport with no revision is not the whole song, and nothing is ready for it.
+        let ready_for = self.ready_revision.get();
+        self.transport
+            .current()
+            .revision()
+            .is_some_and(|revision| revision.get() == ready_for)
     }
 }
 
@@ -250,7 +255,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let (_, other_rate) = counter();
     let (_, starved) = counter();
     let (_, late_primings) = counter();
-    let (_, prepared) = gauge(0);
+    let (_, ready_revision) = gauge(0);
     let cues = Arc::clone(&config.cues);
     let stream_state: Arc<StreamState> = Arc::default();
     stream_state.set_sound_name(sound.shared_name());
@@ -274,7 +279,7 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
         not_loaded: starved,
         unprepared_starts: late_primings,
         transport_losses: shared_counter(),
-        ready_locate_id: prepared,
+        ready_revision,
         has_processor: AtomicBool::new(false),
     }))
 }
@@ -675,13 +680,28 @@ impl<F: ClipFloat> ClipControls<F> {
 
     /// Returns whether the clip has what a play from where the song is, or is going, starts with.
     ///
-    /// It is what the clip tells its graph, so a program in a graph asks the graph. A clip that
-    /// has failed is ready, as it will not be more so. So is one taken out of its graph, or whose
-    /// work was dropped with its queue, as the graph waits for neither.
+    /// It is what the clip tells its graph, so a program in a graph asks the graph. It means that
+    /// waiting longer changes nothing, the rule of
+    /// [`Readiness::is_ready`], and it is an answer about
+    /// blocks that are rendered: a program that renders by hand goes on rendering while it waits,
+    /// as one that sends a change, waits and only then renders waits for ever.
     ///
-    /// Ready means that waiting longer changes nothing. So a clip that keeps its pitch inside a
-    /// loop too short to prime its vocoder for is ready too: it sounds, and goes on as it is.
-    /// In a loop a little longer, this can come and go.
+    /// - After a change of the song or of the config, it is `false` until a block has read what the
+    ///   clip starts with.
+    /// - Once `true` while the song plays, it stays `true` until another such change or a
+    ///   [`retry`](Self::retry). A loop's wrap that the clip was not primed for, or a page that
+    ///   comes late, does not take it back: waiting cannot prevent them. They are counted in
+    ///   [`losses`](Self::losses).
+    /// - A play or a stop that waits for its frame is heard of when it is given, as any change.
+    ///   When its frame comes, the song is no other, but a clip that keeps its pitch or is streamed
+    ///   may be `false` again for some blocks, as it prepares for where the song then stands: a
+    ///   stop that goes back to what is no longer loaded, say. Waiting on is right then.
+    /// - A clip that has failed is ready, as it will not be more so:
+    ///   [`fault`](Self::fault) says why. So is one taken out of its graph, or whose work was
+    ///   dropped with its queue, as the graph waits for neither.
+    ///
+    /// A clip that keeps its pitch inside a loop too short to prime its vocoder for is ready too:
+    /// it sounds, and goes on as it is.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.controls.is_ready()

@@ -19,7 +19,8 @@ use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_control
 use crate::error::ClipError;
 use crate::frame_source::{AudioInMemory, AudioInPages, FrameSource};
 use crate::processor::{
-    ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, SplicedOutput, WakeCondition,
+    ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, ReadyStamp, SplicedOutput,
+    WakeCondition,
 };
 use crate::streamed::{READ_MARGIN_FRAMES, StreamCapacity};
 use crate::work::{ClipWork, ClipWorkParts};
@@ -184,10 +185,10 @@ impl<F: ClipFloat> Clip<F> {
         let in_use = || PrepareError::failed(ClipError::InUse);
         let out_of_range = controls.out_of_range.reopen().ok_or_else(in_use)?;
         let other_rate = controls.other_rate.reopen().ok_or_else(in_use)?;
-        let mut prepared = controls.ready_locate_id.reopen().ok_or_else(in_use)?;
+        let mut ready_revision = controls.ready_revision.reopen().ok_or_else(in_use)?;
         // A processor that has not rendered is prepared for nothing, whatever the one before
         // was.
-        prepared.set(0);
+        ready_revision.set(0);
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(controls.channels);
         declaration.set_final_call(FixedRate::ZERO);
@@ -209,7 +210,7 @@ impl<F: ClipFloat> Clip<F> {
                 spliced_output: SplicedOutput::new(controls.channels.channels()),
                 out_of_range,
                 other_rate,
-                ready_locate_id: prepared,
+                readiness: ReadyStamp::new(ready_revision),
                 sleep: WakeCondition::UNTIL_PUBLICATION,
             },
         };

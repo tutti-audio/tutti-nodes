@@ -89,7 +89,8 @@
 //! set.
 //!
 //! [`ClipControls::is_ready`] says whether all that the clip needs for where the transport is, or
-//! is about to be, has been read. A program that starts a song or seeks waits for it.
+//! is about to be, has been read. A program that starts a song or seeks waits for it, and goes on
+//! rendering while it waits if it renders by hand.
 //!
 //! The audio must be at your program's sample rate. A streamed source at another rate is
 //! converted as it is read. Convert loaded audio first with the `Conversion` of

@@ -72,6 +72,14 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
     /// Says that `frames` frames of a block were silent because pages were not loaded.
     fn count_not_loaded(&mut self, _frames: usize) {}
 
+    /// Says that the node has newly become ready, to whoever waits for that.
+    fn tell_ready(&self) {}
+
+    /// Whether a retry runs, so that what was ready before it may not be.
+    fn is_retrying(&self) -> bool {
+        false
+    }
+
     /// Whether, under `transport` and the value of generation `value`, the node has what it is
     /// prepared with: stopped, what a play from there reads first; rolling, the frames composed
     /// ahead, which `waits_for_pages` says are not all there.
@@ -317,6 +325,14 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
     fn count_not_loaded(&mut self, frames: usize) {
         self.not_loaded_counter.add(Samples::new(frames));
         self.wake_work();
+    }
+
+    fn tell_ready(&self) {
+        self.wake_work();
+    }
+
+    fn is_retrying(&self) -> bool {
+        self.stream_state.is_retrying()
     }
 
     fn note_block_end(&mut self, next: Frame) {

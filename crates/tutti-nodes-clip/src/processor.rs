@@ -727,6 +727,57 @@ pub(crate) fn transport_to_prepare_for(transport: &Transport, frame: Frame) -> &
         .unwrap_or_else(|| transport.at(end))
 }
 
+/// What a processor tells its controls of readiness.
+///
+/// The controls say ready when waiting longer changes nothing, so once it is told for a transport
+/// of a song that rolls, it is told until something else than rendering happens: another transport,
+/// another config, a retry, or the song stopping. A loop's wrap, a fill after it and pages that
+/// come late are not such things; what they cost is counted in the losses.
+pub(crate) struct ReadyStamp {
+    revision: GaugeWriter<u64>,
+    /// What `revision` was last set to.
+    told: u64,
+    /// Whether it was ready under a rolling song, with nothing but rendering since.
+    holds: bool,
+}
+
+impl ReadyStamp {
+    pub(crate) fn new(revision: GaugeWriter<u64>) -> Self {
+        Self {
+            revision,
+            told: 0,
+            holds: false,
+        }
+    }
+
+    /// Says after a block under `transport` whether the clip is ready. `prepared` is whether all it
+    /// needs from here is made, and `changed` whether the transport or the config is new, or a
+    /// retry runs. Whether it has newly become ready.
+    fn tell(
+        &mut self,
+        transport: &Transport,
+        prepared: bool,
+        changed: bool,
+        stopped: bool,
+    ) -> bool {
+        let ready = prepared || self.holds && !changed && !stopped;
+        self.holds = ready && !stopped;
+        let revision = match transport.revision() {
+            Some(revision) if ready => revision.get(),
+            _ => 0,
+        };
+        let told = std::mem::replace(&mut self.told, revision);
+        self.revision.set(revision);
+        revision != 0 && told != revision
+    }
+
+    fn clear(&mut self) {
+        self.holds = false;
+        self.told = 0;
+        self.revision.set(0);
+    }
+}
+
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M> = DirectRenderer>
 {
@@ -747,8 +798,8 @@ pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M
     pub(crate) spliced_output: SplicedOutput<F>,
     pub(crate) out_of_range: CounterWriter<Samples>,
     pub(crate) other_rate: CounterWriter<Samples>,
-    /// The id of the move prepared for, or 0, which is no id.
-    pub(crate) ready_locate_id: GaugeWriter<u64>,
+    /// What the controls are told of readiness.
+    pub(crate) readiness: ReadyStamp,
     /// What the last report of idle wakes for.
     pub(crate) sleep: WakeCondition,
 }
@@ -781,7 +832,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.other_rate.add(frames);
             self.spliced_output.clear();
             self.clip_renderer.clear();
-            self.ready_locate_id.set(0);
+            self.readiness.clear();
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             io.report_idle();
             return;
@@ -835,7 +886,9 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                 has_new_publication: published,
             },
         );
-        let ready = primed
+        // Whether all that the clip needs from here has been made: what decides whether it goes on
+        // priming and looking for pages, or may sleep.
+        let prepared = primed
             && (clip.is_none()
                 || self.frame_source.is_prepared_for(
                     transport,
@@ -843,9 +896,15 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                     stopped,
                     waits_for_pages,
                 ));
-        let id = transport_to_prepare_for(transport, next).locate_id();
-        self.ready_locate_id
-            .set(if ready { id.get().get() } else { 0 });
+        let newly_ready = self.readiness.tell(
+            transport,
+            prepared,
+            published || self.frame_source.is_retrying(),
+            stopped,
+        );
+        if newly_ready {
+            self.frame_source.tell_ready();
+        }
         self.frame_source.note_block_end(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sounding_frame` says. A clip that is not prepared yet goes on
@@ -858,7 +917,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             self.spliced_output.clear();
             io.report_idle();
-        } else if ready && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
+        } else if prepared && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
             let lead = self.frame_source.wake_lead_frames();
             let sleep = WakeCondition::after_silent_block(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
