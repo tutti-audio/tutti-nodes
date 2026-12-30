@@ -277,11 +277,12 @@ impl<F: Float> Node<F> for Leveller<F> {
         let mut leveller =
             Runner::new(cx.config().sample_rate(), &weights).map_err(PrepareError::failed)?;
         leveller.retarget_clamped(&aim(designed));
-        ports.set_latency(leveller.latency());
+        let latency = leveller.latency();
+        ports.set_latency(latency);
         let processor = LevellerProcessor {
             leveller,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             target,
             max_boost,

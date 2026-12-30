@@ -13,7 +13,7 @@ use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi2::{ControlValue, RegisteredPerNoteController};
 use tutti_ump::translation::is_ignored_by_midi2_receivers;
-use tutti_units::{Normalized, RoundFrom, Tail};
+use tutti_units::{Latency, Normalized, RoundFrom, Tail};
 use tutti_voice_allocation::{Changes, ChannelSettings, DeviceId, Mode, NoteControl};
 
 use crate::voice::{Expression, Filter, Heard, Voice, events_at};
@@ -439,7 +439,7 @@ impl<F: Float> Node<F> for ControllersToCv {
             channel,
             voice,
             outputs,
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
         };
         Ok(ports.finish(processor))
     }

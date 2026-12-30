@@ -269,11 +269,12 @@ impl<F: Float> Node<F> for Compressor<F> {
         );
         dynamics.retarget_clamped(&aim(designed, filter.as_ref()));
         dynamics.jump_to_target();
-        ports.set_latency(dynamics.latency());
+        let latency = dynamics.latency();
+        ports.set_latency(latency);
         let processor = CompressorProcessor {
             dynamics,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             key,
             threshold,

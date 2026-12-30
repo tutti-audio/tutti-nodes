@@ -9,7 +9,7 @@ use tutti_graph_node::{
 use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_units::{RoundFrom, Tail, Velocity};
+use tutti_units::{Latency, RoundFrom, Tail, Velocity};
 use tutti_voice_allocation::{DeviceId, Mode};
 
 use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
@@ -230,7 +230,7 @@ impl<F: Float> Node<F> for NoteToCv {
             sample_rate: config.sample_rate().get(),
             struck_velocity: 0.0,
             glide: None,
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
         };
         Ok(ports.finish(processor))
     }

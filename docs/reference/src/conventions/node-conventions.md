@@ -239,11 +239,12 @@ nothing (N8), and what wakes it.
 
 <a id="n7"></a>**N7.** A node whose output rings after its input stops (an echo, a filter) shall report
 idle (`Io::report_idle`) once its signal input, its key if it has one, and every control input have been
-silent for its tail. The tail is how long the node keeps sounding after the input stops.
+silent for its latency and its tail. After the input stops, a node sounds for the latency it declares and then
+for its tail, which is what it still plays of itself. A `Tail` does not count the latency.
 
-`tutti_graph_idle::RingOut` counts the silent frames against a `Tail` and says when:
+`tutti_graph_idle::RingOut` counts the silent frames against the latency and a `Tail` and says when:
 
-- With `Tail::None` the first silent block is enough.
+- With `Tail::None` the latency is enough: without latency, the first silent block.
 - With `Tail::Unbounded` or `Tail::Unknown` the tail never reports: an unknown tail is no evidence of a
   short one, and a ring that never fades has none.
 

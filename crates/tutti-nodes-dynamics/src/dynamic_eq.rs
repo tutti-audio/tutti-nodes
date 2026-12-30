@@ -243,12 +243,13 @@ impl<F: Float> Node<F> for DynamicEq<F> {
             .map_err(PrepareError::failed)?;
         eq.retarget_clamped(&aim(designed, self.mode));
         eq.jump_to_target();
-        ports.set_latency(eq.latency());
+        let latency = eq.latency();
+        ports.set_latency(latency);
         let processor = DynamicEqProcessor {
             eq,
             mode: self.mode,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             key,
             centre,

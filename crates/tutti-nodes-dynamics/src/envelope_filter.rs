@@ -215,11 +215,12 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
             .map_err(PrepareError::failed)?;
         filter.retarget_clamped(&aim(designed));
         filter.jump_to_target();
-        ports.set_latency(filter.latency());
+        let latency = filter.latency();
+        ports.set_latency(latency);
         let processor = EnvelopeFilterProcessor {
             filter,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             base,
             depth,

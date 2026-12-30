@@ -15,7 +15,7 @@ use tutti_graph_transport::{SyncedTransport, TransportReadings, TransportSource}
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::SharedCounterWriter;
 use tutti_timeline::{Playback, Transport};
-use tutti_units::{Db, Frame, Losses, Samples, Tail};
+use tutti_units::{Db, Frame, Latency, Losses, Samples, Tail};
 
 /// The frames between two reads of the level, and the frames it takes to reach a new one.
 const GRID: usize = 16;
@@ -238,7 +238,7 @@ impl<F: Float> Node<F> for Metronome<F> {
         );
         let out = ports.audio_output(ChannelMap::MONO);
         let click = Click::new(cx.config().sample_rate(), self.clicks);
-        let mut idle = Idle::new(Tail::None);
+        let mut idle = Idle::new(Latency::ZERO, Tail::None);
         idle.set_tail(click.tail());
         let designed = level.value();
         let processor = MetronomeProcessor {

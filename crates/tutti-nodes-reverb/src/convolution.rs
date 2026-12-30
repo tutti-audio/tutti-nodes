@@ -272,7 +272,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
             dry_aimed: DesignedValues::new([level]),
             dry_ramp: Ramp::new(amplitude(level)),
             dry,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(Latency::ZERO, Tail::Unknown),
             signal,
         }))
     }

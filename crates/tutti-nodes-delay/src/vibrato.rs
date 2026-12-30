@@ -316,13 +316,14 @@ impl<F: Float> Node<F> for Vibrato<F> {
                 // rate.
                 let designed = [centre.value(), swing.value(), 0.0];
                 let delay = ModulatedDelay::new(&layout, &moving(designed, 0.0));
-                ports.set_latency(delay.latency());
+                let latency = delay.latency();
+                ports.set_latency(latency);
                 let processor = SyncedVibratoProcessor {
                     delay,
                     designed: DesignedValues::new(designed),
                     aimed: designed,
                     speed: 0.0,
-                    idle: Idle::new(Tail::Unknown),
+                    idle: Idle::new(latency, Tail::Unknown),
                     stale: false,
                     song,
                     signal,
@@ -337,11 +338,12 @@ impl<F: Float> Node<F> for Vibrato<F> {
         let designed = [centre.value(), swing.value(), rate.value()];
         let (at, swung, speed) = controls(designed);
         let delay = Engine::new(&layout, at, swung, speed);
-        ports.set_latency(delay.latency());
+        let latency = delay.latency();
+        ports.set_latency(latency);
         let processor = VibratoProcessor {
             delay,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             centre,
             swing,

@@ -8,7 +8,7 @@ use tutti_dsp_spatial::StereoWidening;
 use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Samples, StereoWidth};
+use tutti_units::{Latency, Samples, StereoWidth};
 
 /// The knob of a [`Width`]. Clones are the same knob.
 #[derive(Clone, Debug, Controls)]
@@ -113,7 +113,7 @@ impl<F: Float> Node<F> for Width<F> {
         widening.retarget(StereoWidth::clamped(width.value()));
         widening.jump_to_target();
         let steer = WidthSteer { widening, width };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
     }
 }
 

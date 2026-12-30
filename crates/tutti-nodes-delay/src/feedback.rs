@@ -393,13 +393,14 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             }),
         };
         delay.jump_to_target();
-        ports.set_latency(delay.latency());
+        let latency = delay.latency();
+        ports.set_latency(latency);
         let processor = FeedbackDelayProcessor {
             time,
             core: Core {
                 delay,
                 designed: DesignedValues::new(designed),
-                idle: Idle::new(Tail::Unknown),
+                idle: Idle::new(latency, Tail::Unknown),
                 stale: false,
                 tempo: designed[0],
                 signal,

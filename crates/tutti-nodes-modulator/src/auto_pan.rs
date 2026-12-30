@@ -260,12 +260,13 @@ impl<F: Float> Node<F> for AutoPan<F> {
             &aim(designed),
             Samples::new(GRID),
         );
-        ports.set_latency(pan.latency());
+        let latency = pan.latency();
+        ports.set_latency(latency);
         let processor = AutoPanProcessor {
             pan,
             designed: DesignedValues::new(designed),
             depth_now: designed[1],
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(latency, Tail::None),
             signal,
             rate,
             depth,

@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Normalized, Samples, Tail};
+use tutti_units::{Latency, Normalized, Samples, Tail};
 
 /// The fader of a [`Crossfade`] node.
 ///
@@ -138,7 +138,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
             first_gain: Ramp::new(first_gain),
             second_gain: Ramp::new(second_gain),
             designed: DesignedValues::new([position.value()]),
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
             first,
             second,
             position,

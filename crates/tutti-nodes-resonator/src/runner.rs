@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_controls::{Grid, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_units::{Samples, Seconds, Tail};
+use tutti_units::{Latency, Samples, Seconds, Tail};
 
 /// The number of samples between two readings of the knobs.
 ///
@@ -61,7 +61,7 @@ impl<R> Runner<R> {
     pub(crate) fn new(resonator: R, signal: AudioInput, out: AudioOutput) -> Self {
         Self {
             resonator,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(Latency::ZERO, Tail::Unknown),
             signal,
             out,
         }

@@ -153,11 +153,12 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
             config.sample_rate(),
             &aim(designed),
         );
-        ports.set_latency(shifter.latency());
+        let latency = shifter.latency();
+        ports.set_latency(latency);
         let processor = ShifterProcessor {
             shifter,
             designed: DesignedValues::new([designed]),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             shift,
             out,
