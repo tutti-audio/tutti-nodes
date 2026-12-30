@@ -4,10 +4,9 @@ use crate::source::{Generator, SourceProcessor, amplitude_control};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, PlanesMut};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FofControls as Design, MaxGrains};
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
@@ -154,12 +153,7 @@ impl<F: Float> Node<F> for Fof<F> {
         let mut ports = Ports::new();
         let half = Hz::new(rate.get() / 2.0);
         let mut hz = |cell: &Param<Hz>, high: Hz| {
-            Control::declare(
-                &mut ports,
-                cell.clone(),
-                Offset::Octaves,
-                Hz::new(1.0)..=high,
-            )
+            Control::declare(&mut ports, cell.clone(), OctaveLaw, Hz::new(1.0)..=high)
         };
         let fundamental = hz(&self.cells.fundamental, half);
         let formant = hz(&self.cells.formant, Hz::new(0.499 * rate.get()));
@@ -168,7 +162,7 @@ impl<F: Float> Node<F> for Fof<F> {
             Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Seconds::new(low)..=Seconds::new(high),
             )
         };

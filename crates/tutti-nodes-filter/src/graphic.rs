@@ -4,9 +4,8 @@ use crate::design::{series, write_series};
 use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, SampleRate};
@@ -138,7 +137,7 @@ impl<F: Float> Node<F> for GraphicEq<F> {
                 Control::declare(
                     &mut ports,
                     cell.clone(),
-                    Offset::Linear,
+                    LinearLaw,
                     Db::new(-MAX_GAIN.get())..=MAX_GAIN,
                 )
             })

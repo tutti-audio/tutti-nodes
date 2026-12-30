@@ -4,12 +4,12 @@ use crate::geometry::cola;
 use crate::stream::{Engine, Streamed, ring};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spectral_mask::{
     self as dsp, HpssConfig, KernelLength, Margin, MaskKind, MaskRule, Part, Power,
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
-use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
+use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::SampleRate;
@@ -273,13 +273,13 @@ impl<F: Float + FftFloat> Node<F> for Hpss<F> {
         let margin = Control::declare(
             &mut ports,
             self.cells.margin.clone(),
-            Offset::Linear,
+            LinearLaw,
             Margin::MIN..=Margin::MAX,
         );
         let power = Control::declare(
             &mut ports,
             self.cells.power.clone(),
-            Offset::Linear,
+            LinearLaw,
             Power::MIN..=Power::MAX,
         );
         let mask = ports.choice(self.cells.mask.clone());

@@ -8,9 +8,8 @@ use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrdering, Block, BlockMismatch, ChannelMap,
     Float,
 };
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Latency, Samples};
@@ -148,15 +147,14 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
         let map = ChannelMap::Ambisonic(self.format);
         let mut ports = Ports::new();
         let signal = ports.audio_input(map);
-        let azimuth =
-            Control::declare(&mut ports, self.azimuth.clone(), Offset::Linear, bearings());
+        let azimuth = Control::declare(&mut ports, self.azimuth.clone(), LinearLaw, bearings());
         let elevation = Control::declare(
             &mut ports,
             self.elevation.clone(),
-            Offset::Linear,
+            LinearLaw,
             Elevation::DOWN..=Elevation::UP,
         );
-        let roll = Control::declare(&mut ports, self.roll.clone(), Offset::Linear, rolls());
+        let roll = Control::declare(&mut ports, self.roll.clone(), LinearLaw, rolls());
         let out = ports.audio_output(map);
         let order = self.format.order();
         let steer = RotatorSteer {

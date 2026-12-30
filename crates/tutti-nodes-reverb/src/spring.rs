@@ -3,9 +3,8 @@
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, SpringControls as Aim, SpringLayout, SpringReverb as Dsp};
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -179,19 +178,19 @@ impl<F: Float> Node<F> for Spring<F> {
         let decay = Control::declare(
             &mut ports,
             self.decay.clone(),
-            Offset::Linear,
+            LinearLaw,
             MaxDecay::MIN..=self.layout.max_decay().get(),
         );
         let tone = Control::declare(
             &mut ports,
             self.tone.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             TONE_MIN..=Hz::new(0.5 * config.sample_rate().get()),
         );
         let dispersion = Control::declare(
             &mut ports,
             self.dispersion.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
         let stage = Stage::declare(&mut ports, &self.cells, self.map, self.map, config)?;

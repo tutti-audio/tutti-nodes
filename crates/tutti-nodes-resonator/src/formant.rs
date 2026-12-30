@@ -4,10 +4,9 @@ use crate::runner::{Resonator, Runner};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{FormantControls, Formants};
-use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
+use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param, Stepped};
@@ -184,7 +183,7 @@ impl<F: Float> Node<F> for FormantFilter<F> {
         let mix = Control::declare(
             &mut ports,
             self.cells.mix.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::MIN..=Mix::MAX,
         );
         let out = ports.audio_output(self.map);

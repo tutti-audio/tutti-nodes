@@ -4,10 +4,9 @@ use crate::fdn::{Network, NetworkCells, aim, layout, line_count};
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, FftFloat, HopSize, PitchShift, StftGeometry, WindowLength};
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -251,7 +250,7 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
         let amount = Control::declare(
             &mut ports,
             self.amount.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
         let stage = Stage::declare(

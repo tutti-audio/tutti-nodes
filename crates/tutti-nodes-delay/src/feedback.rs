@@ -7,7 +7,9 @@ use tutti_dsp_delay_line::{
     NoteTimes,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{
+    Control, ControlInputs, DesignedValues, Grid, LinearLaw, Ports, run_range,
+};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -360,7 +362,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Time::Seconds(cell) => TimeRead::Seconds(Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Seconds::ZERO..=self.max_delay.get(),
             )),
             Time::Notes(notes, transport, transport_losses) => {
@@ -374,7 +376,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
-            Offset::Linear,
+            LinearLaw,
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);

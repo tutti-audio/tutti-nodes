@@ -10,7 +10,7 @@ use tutti_dsp_sample::{
     Direction, Interpolation, ReadRate, SampleLayout, SamplePoint, SampleReader,
 };
 use tutti_dsp_splice::{Entry, FADE_LENGTH, Splice};
-use tutti_graph_controls::{Control, Ports, PublishedValueReader, Setting};
+use tutti_graph_controls::{Control, OctaveLaw, Ports, PublishedValueReader, Setting};
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, RenderConfig, Running,
@@ -346,7 +346,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for Player<F> {
         let speed = Control::declare(
             &mut ports,
             self.speed.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             PlaybackRate::MIN..=PlaybackRate::MAX,
         );
         let output = ports.audio_output(self.channels);

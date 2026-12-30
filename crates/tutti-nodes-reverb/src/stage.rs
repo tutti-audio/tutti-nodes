@@ -8,7 +8,7 @@ use tutti_dsp_delay_line::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_spatial::StereoWidening;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Io, PrepareError, Processor, RenderConfig,
@@ -182,18 +182,18 @@ impl<F: Float> Stage<F> {
         let pre_delay = Control::declare(
             ports,
             cells.pre_delay.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=MAX_PRE_DELAY,
         );
         let width = cells.stereo.then(|| {
             Control::declare(
                 ports,
                 cells.width.clone(),
-                Offset::Linear,
+                LinearLaw,
                 StereoWidth::MONO..=WIDTH_MAX,
             )
         });
-        let wet = Control::declare(ports, cells.wet.clone(), Offset::Linear, WET_MIN..=WET_MAX);
+        let wet = Control::declare(ports, cells.wet.clone(), LinearLaw, WET_MIN..=WET_MAX);
         let out = ports.audio_output(out_map);
         let channels = input.channels();
         let rate = config.sample_rate();

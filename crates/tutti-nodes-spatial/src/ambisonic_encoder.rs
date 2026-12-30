@@ -4,9 +4,8 @@ use crate::angles::{bearings, direction};
 use crate::steer::{GRID, Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{AmbisonicFormat, Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{AmbisonicEncoder as Dsp, Harmonics, HarmonicsError};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Latency, Samples};
@@ -127,12 +126,11 @@ impl<F: Float> Node<F> for AmbisonicEncoder<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
-        let azimuth =
-            Control::declare(&mut ports, self.azimuth.clone(), Offset::Linear, bearings());
+        let azimuth = Control::declare(&mut ports, self.azimuth.clone(), LinearLaw, bearings());
         let elevation = Control::declare(
             &mut ports,
             self.elevation.clone(),
-            Offset::Linear,
+            LinearLaw,
             Elevation::DOWN..=Elevation::UP,
         );
         let out = ports.audio_output(ChannelMap::Ambisonic(self.format));

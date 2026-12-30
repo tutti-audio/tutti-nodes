@@ -4,9 +4,11 @@ use crate::beats::clicks;
 use crate::count_in::CountIn;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Offset, Ramp};
+use tutti_dsp_interpolation::Ramp;
 use tutti_dsp_synthesis::{Click, ClickControls};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, PublishedValueReader, Setting};
+use tutti_graph_controls::{
+    Control, DesignedValues, Grid, LinearLaw, Ports, PublishedValueReader, Setting,
+};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -233,7 +235,7 @@ impl<F: Float> Node<F> for Metronome<F> {
         let level = Control::declare(
             &mut ports,
             self.level.clone(),
-            Offset::Linear,
+            LinearLaw,
             MetronomeControls::MIN..=MetronomeControls::MAX,
         );
         let out = ports.audio_output(ChannelMap::MONO);

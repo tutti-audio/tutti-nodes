@@ -3,9 +3,8 @@
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_reverb::{FdnControls as Aim, FdnLayout, FdnReverb as Dsp, MAX_LINES, MaxDecay};
-use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
+use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -78,21 +77,16 @@ impl Network {
         let decays = cells
             .decays
             .clone()
-            .map(|cell| Control::declare(ports, cell, Offset::Linear, decay_range.clone()));
+            .map(|cell| Control::declare(ports, cell, LinearLaw, decay_range.clone()));
         let mut unit = |cell: &Param<Mix>| {
-            Control::declare(ports, cell.clone(), Offset::Linear, Mix::DRY..=Mix::WET)
+            Control::declare(ports, cell.clone(), LinearLaw, Mix::DRY..=Mix::WET)
         };
         let (size, diffusion, depth) = (
             unit(&cells.size),
             unit(&cells.diffusion),
             unit(&cells.depth),
         );
-        let rate = Control::declare(
-            ports,
-            cells.rate.clone(),
-            Offset::Octaves,
-            RATE_MIN..=RATE_MAX,
-        );
+        let rate = Control::declare(ports, cells.rate.clone(), OctaveLaw, RATE_MIN..=RATE_MAX);
         Self {
             decays,
             size,

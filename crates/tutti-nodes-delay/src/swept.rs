@@ -8,7 +8,7 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -374,18 +374,13 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let line = Seconds::ZERO..=self.longest.get();
-        let centre = Control::declare(
-            &mut ports,
-            self.centre.clone(),
-            Offset::Linear,
-            line.clone(),
-        );
-        let depth = Control::declare(&mut ports, self.depth.clone(), Offset::Linear, line);
+        let centre = Control::declare(&mut ports, self.centre.clone(), LinearLaw, line.clone());
+        let depth = Control::declare(&mut ports, self.depth.clone(), LinearLaw, line);
         let rate = match &self.rate {
             Rate::Hertz(cell) => Source::Cell(Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 Hz::ZERO..=MAX_RATE,
             )),
             Rate::Beats(transport, division, transport_losses) => Source::Song(
@@ -396,7 +391,7 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
-            Offset::Linear,
+            LinearLaw,
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);

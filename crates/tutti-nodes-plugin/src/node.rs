@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, Ports, PublishedValueReader};
+use tutti_graph_controls::{Control, LinearLaw, Ports, PublishedValueReader};
 use tutti_graph_node::{
     AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
     Processor, RenderMode,
@@ -334,7 +333,7 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
                 let control = Control::declare(
                     &mut ports,
                     shared.cells.cell(index),
-                    Offset::Linear,
+                    LinearLaw,
                     Normalized::MIN..=Normalized::MAX,
                 );
                 let modulatable = accepts.check_modulation(id).is_ok();

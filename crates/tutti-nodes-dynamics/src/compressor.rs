@@ -8,8 +8,7 @@ use tutti_dsp_dynamics::{
     CompressorCurve, Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, MAX_MAKEUP,
     MAX_THRESHOLD,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -219,31 +218,31 @@ impl<F: Float> Node<F> for Compressor<F> {
         let threshold = Control::declare(
             &mut ports,
             self.threshold.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let ratio = Control::declare(
             &mut ports,
             self.ratio.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             CompressionRatio::MIN..=CompressionRatio::MAX,
         );
         let attack = Control::declare(
             &mut ports,
             self.attack.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Seconds::ZERO..=Seconds::new(f64::MAX),
         );
         let release = Control::declare(
             &mut ports,
             self.release.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Seconds::ZERO..=Seconds::new(f64::MAX),
         );
         let makeup = Control::declare(
             &mut ports,
             self.makeup.clone(),
-            Offset::Linear,
+            LinearLaw,
             -MAX_MAKEUP..=MAX_MAKEUP,
         );
         let filter = self

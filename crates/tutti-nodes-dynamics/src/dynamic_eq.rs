@@ -7,9 +7,8 @@ use tutti_dsp_dynamics::{
     DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicEqSignals, DynamicMode,
     MAX_THRESHOLD,
 };
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -201,38 +200,33 @@ impl<F: Float> Node<F> for DynamicEq<F> {
         let centre = Control::declare(
             &mut ports,
             cells.centre.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Svf::<F>::cutoff_range(rate),
         );
         let quality = Control::declare(
             &mut ports,
             cells.quality.clone(),
-            Offset::Linear,
+            LinearLaw,
             Svf::<F>::MIN_Q..=Svf::<F>::MAX_Q,
         );
         let threshold = Control::declare(
             &mut ports,
             cells.threshold.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let ratio = Control::declare(
             &mut ports,
             cells.ratio.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             CompressionRatio::MIN..=CompressionRatio::MAX,
         );
-        let attack = Control::declare(
-            &mut ports,
-            cells.attack.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
+        let attack = Control::declare(&mut ports, cells.attack.clone(), OctaveLaw, seconds.clone());
+        let release = Control::declare(&mut ports, cells.release.clone(), OctaveLaw, seconds);
         let range = Control::declare(
             &mut ports,
             cells.range.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::UNITY..=RunnerControls::MAX_RANGE,
         );
         let out = ports.audio_output(self.map);

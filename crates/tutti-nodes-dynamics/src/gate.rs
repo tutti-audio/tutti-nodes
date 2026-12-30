@@ -8,8 +8,7 @@ use tutti_dsp_dynamics::{
     GAIN_RAMP, Gate as Runner, GateControls as RunnerControls, GateSignals, MAX_RANGE,
     MAX_THRESHOLD,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -100,34 +99,25 @@ impl Cells {
         let threshold = Control::declare(
             &mut ports,
             self.threshold.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let ratio = self.ratio.clone().map(|cell| {
             Control::declare(
                 &mut ports,
                 cell,
-                Offset::Octaves,
+                OctaveLaw,
                 CompressionRatio::MIN..=CompressionRatio::MAX,
             )
         });
-        let attack = Control::declare(
-            &mut ports,
-            self.attack.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let release = Control::declare(
-            &mut ports,
-            self.release.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let hold = Control::declare(&mut ports, self.hold.clone(), Offset::Linear, seconds);
+        let attack = Control::declare(&mut ports, self.attack.clone(), OctaveLaw, seconds.clone());
+        let release =
+            Control::declare(&mut ports, self.release.clone(), OctaveLaw, seconds.clone());
+        let hold = Control::declare(&mut ports, self.hold.clone(), LinearLaw, seconds);
         let range = Control::declare(
             &mut ports,
             self.range.clone(),
-            Offset::Linear,
+            LinearLaw,
             -MAX_RANGE..=Db::UNITY,
         );
         let filter = self

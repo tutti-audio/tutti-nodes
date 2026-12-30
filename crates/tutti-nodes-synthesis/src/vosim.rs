@@ -4,10 +4,9 @@ use crate::source::{Generator, SourceProcessor, amplitude_control};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, PlanesMut};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{PulseCount, VosimControls as Design};
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Normalized};
@@ -124,19 +123,19 @@ impl<F: Float> Node<F> for Vosim<F> {
         let fundamental = Control::declare(
             &mut ports,
             self.cells.fundamental.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::new(1.0)..=Hz::new(rate.get() / 2.0),
         );
         let formant = Control::declare(
             &mut ports,
             self.cells.formant.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::new(1.0)..=Hz::new(0.499 * rate.get()),
         );
         let decay = Control::declare(
             &mut ports,
             self.cells.decay.clone(),
-            Offset::Linear,
+            LinearLaw,
             Normalized::MIN..=Normalized::MAX,
         );
         let amplitude = amplitude_control(&mut ports, &self.cells.amplitude);

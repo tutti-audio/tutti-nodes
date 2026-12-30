@@ -5,9 +5,9 @@ use crate::shaper::{self, Circuit};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_nonlinear::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_nonlinear::{TubeDrive, TubeStage as Dsp, TubeStageControls as Aim};
-use tutti_graph_controls::Control;
+use tutti_graph_controls::{Control, LinearLaw};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -159,7 +159,7 @@ impl<F: Float> Node<F> for TubeStage<F> {
                 Control::declare(
                     ports,
                     self.drive.clone(),
-                    Offset::Linear,
+                    LinearLaw,
                     TubeDrive::MIN..=TubeDrive::MAX,
                 )
             },

@@ -4,10 +4,9 @@ use crate::source::{GRID, Generator, SourceProcessor, amplitude_control};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, PlanesMut};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::Partials;
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Amplitude, Hz, Samples};
@@ -108,7 +107,7 @@ impl<F: Float> Node<F> for Additive<F> {
         let frequency = Control::declare(
             &mut ports,
             self.cells.frequency.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::ZERO..=Hz::new(rate.get() / 2.0),
         );
         let level = amplitude_control(&mut ports, &self.cells.level);

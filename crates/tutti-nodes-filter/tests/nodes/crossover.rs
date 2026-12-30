@@ -395,8 +395,28 @@ fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
         Samples::new(16),
     )
     .unwrap();
-    let half = Db::new(-120.0 - 20.0 * 2.0f64.log10());
-    let Tail::Finite(tail) = dsp.tail(half) else {
+    let run = |dsp: &mut Dsp<f64>, level: f64| {
+        let (input, mut output) = ([level; 4], [0.0; 8]);
+        let mut block = Block::new(
+            Planes::new(&input, ChannelCount::MONO).unwrap(),
+            PlanesMut::new(&mut output, ChannelCount::STEREO).unwrap(),
+        )
+        .unwrap();
+        let still = Modulation {
+            law: Offset::Linear,
+            frames: &[0.0; 4][..],
+        };
+        dsp.process(CrossoverSignals { splits: [still; 5] }, &mut block)
+            .unwrap();
+    };
+    run(&mut dsp, 0.5);
+    for block in 1..256 {
+        if block == 1_008 / 4 {
+            dsp.retarget(design(5_000.0)).unwrap();
+        }
+        run(&mut dsp, 0.0);
+    }
+    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
         panic!("the 5 kHz design's tail is not finite");
     };
     assert_eq!(

@@ -2,9 +2,8 @@
 
 use tutti_buffers::Float;
 use tutti_dsp_dynamics::KeyFilter;
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::AudioInputs;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, SampleRate};
@@ -111,13 +110,13 @@ impl KeyFilterCells {
             cutoff: Control::declare(
                 ports,
                 self.cells.cutoff.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 Svf::<F>::cutoff_range(rate),
             ),
             quality: Control::declare(
                 ports,
                 self.cells.quality.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Svf::<F>::MIN_Q..=Svf::<F>::MAX_Q,
             ),
         }

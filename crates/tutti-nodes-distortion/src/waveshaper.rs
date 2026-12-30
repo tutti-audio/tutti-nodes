@@ -4,9 +4,8 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -133,7 +132,7 @@ impl<F: Float> Node<F> for Waveshaper<F> {
         let drive = Control::declare(
             &mut ports,
             self.drive.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Aim::MIN_DRIVE..=Aim::MAX_DRIVE,
         );
         let out = ports.audio_output(self.map);

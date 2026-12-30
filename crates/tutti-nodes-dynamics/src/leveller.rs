@@ -7,8 +7,7 @@ use tutti_dsp_dynamics::{
     ChannelWeights, Leveller as Runner, LevellerControls as RunnerControls, LevellerSignals,
     MAX_THRESHOLD, channel_weights,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -244,27 +243,17 @@ impl<F: Float> Node<F> for Leveller<F> {
         let level = -MAX_THRESHOLD..=MAX_THRESHOLD;
         let range = Db::UNITY..=RunnerControls::MAX_RANGE;
         let seconds = Seconds::ZERO..=Seconds::new(f64::MAX);
-        let target = Control::declare(
-            &mut ports,
-            cells.target.clone(),
-            Offset::Linear,
-            level.clone(),
-        );
+        let target = Control::declare(&mut ports, cells.target.clone(), LinearLaw, level.clone());
         let max_boost = Control::declare(
             &mut ports,
             cells.max_boost.clone(),
-            Offset::Linear,
+            LinearLaw,
             range.clone(),
         );
-        let max_cut = Control::declare(&mut ports, cells.max_cut.clone(), Offset::Linear, range);
-        let gate = Control::declare(&mut ports, cells.gate.clone(), Offset::Linear, level);
-        let attack = Control::declare(
-            &mut ports,
-            cells.attack.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
+        let max_cut = Control::declare(&mut ports, cells.max_cut.clone(), LinearLaw, range);
+        let gate = Control::declare(&mut ports, cells.gate.clone(), LinearLaw, level);
+        let attack = Control::declare(&mut ports, cells.attack.clone(), OctaveLaw, seconds.clone());
+        let release = Control::declare(&mut ports, cells.release.clone(), OctaveLaw, seconds);
         let out = ports.audio_output(self.map);
         let designed = [
             target.value(),

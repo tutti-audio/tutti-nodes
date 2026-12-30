@@ -3,9 +3,9 @@
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_spatial::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -140,7 +140,7 @@ impl<F: Float> Node<F> for Distance<F> {
         let distance = Control::declare(
             &mut ports,
             self.distance.clone(),
-            Offset::Linear,
+            LinearLaw,
             Metres::MIN..=self.design.max_distance,
         );
         let out = ports.audio_output(self.map);

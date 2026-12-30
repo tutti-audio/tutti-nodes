@@ -5,8 +5,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     Limiter as Runner, LimiterControls as RunnerControls, LimiterSignals, Lookahead,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -185,19 +184,14 @@ impl<F: Float> Node<F> for Limiter<F> {
         let threshold = Control::declare(
             &mut ports,
             self.threshold.clone(),
-            Offset::Linear,
+            LinearLaw,
             -LEVEL..=LEVEL,
         );
-        let ceiling = Control::declare(
-            &mut ports,
-            self.ceiling.clone(),
-            Offset::Linear,
-            -LEVEL..=LEVEL,
-        );
+        let ceiling = Control::declare(&mut ports, self.ceiling.clone(), LinearLaw, -LEVEL..=LEVEL);
         let release = Control::declare(
             &mut ports,
             self.release.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             RunnerControls::MIN_RELEASE..=Seconds::new(f64::MAX),
         );
         let out = ports.audio_output(self.map);

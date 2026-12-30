@@ -5,9 +5,10 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_delay_line::DelayLine;
-use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
+use tutti_dsp_interpolation::{Modulation, Ramp};
 use tutti_dsp_stft::{self as dsp, FftFloat, HopSize, PitchShift, StftError, WindowLength};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -201,15 +202,10 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
         let semitones = Control::declare(
             &mut ports,
             self.semitones.clone(),
-            Offset::Linear,
+            LinearLaw,
             range(PitchShift::MIN)..=range(PitchShift::MAX),
         );
-        let mix = Control::declare(
-            &mut ports,
-            self.mix.clone(),
-            Offset::Linear,
-            Mix::DRY..=Mix::WET,
-        );
+        let mix = Control::declare(&mut ports, self.mix.clone(), LinearLaw, Mix::DRY..=Mix::WET);
         let out = ports.audio_output(self.map);
 
         let width = self.map.channels();

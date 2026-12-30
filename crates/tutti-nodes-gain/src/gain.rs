@@ -4,8 +4,7 @@ use crate::scale::Scale;
 use crate::weigh::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Samples};
@@ -131,7 +130,7 @@ impl<F: Float> Node<F> for Gain<F> {
         let gain = Control::declare(
             &mut ports,
             self.gain.clone(),
-            Offset::Linear,
+            LinearLaw,
             GainControls::MIN..=GainControls::MAX,
         );
         let out = ports.audio_output(self.map);
