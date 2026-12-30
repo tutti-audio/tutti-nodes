@@ -257,31 +257,65 @@ pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
     rig.declaration().clone()
 }
 
-/// A change of each knob and setting of `controls`, to a value its unit takes.
+/// A write of one knob, by its name.
 type Write = (&'static str, Box<dyn FnOnce()>);
-thread_local!(static KEPT: std::cell::RefCell<Vec<Write>> = Default::default());
 
-pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
-    controls
-        .params()
+thread_local!(
+    /// The writes of the node built last, for [`glides_through_rest`].
+    static KEPT: std::cell::RefCell<Vec<Write>> = Default::default()
+);
+
+/// The value of a knob that this row's sound and knobs never ask for, and another row's do.
+pub(crate) const ANOTHER_ROW: f64 = f64::INFINITY;
+
+/// A change of each knob and setting of `controls`, to the value `values` gives its name, or to
+/// another its unit takes. A name whose value is [`ANOTHER_ROW`] is heard in another row of the
+/// same node, and is written here only to be woken by it.
+///
+/// A knob states no range here, so a derived value may be one the node clamps to what it holds,
+/// and the check of waking refuses a change nothing hears: an entry names a value then.
+pub(crate) fn writes(controls: &(impl Controls + ?Sized), values: &[(&str, f64)]) -> Vec<Change> {
+    let params = controls.params();
+    for (name, _) in values {
+        assert!(
+            params.iter().any(|param| param.name() == *name),
+            "`{name}`: no such knob or setting"
+        );
+    }
+    params
         .into_iter()
         .map(|param| {
             let now = param.cell().load(Ordering::Relaxed);
-            let value = [
+            // Up from 0 before down, for a time or a count that does not go below it.
+            let derived = [
                 now * 0.5,
-                now - 0.25,
                 now + 0.25,
+                now + 1.0,
+                now - 0.25,
                 now - 6.0,
                 now - 1.0,
-                now + 1.0,
                 now * 2.0,
                 0.0,
                 1.0,
                 2.0,
-            ]
-            .into_iter()
-            .find(|&value| value != now && param.unit().accepts(value))
-            .unwrap_or_else(|| panic!("`{}`: no other value for {now}", param.name()));
+            ];
+            let elsewhere = values.contains(&(param.name(), ANOTHER_ROW));
+            let named = values
+                .iter()
+                .find(|(name, value)| *name == param.name() && *value != ANOTHER_ROW);
+            let value = match named {
+                Some(&(name, value)) => {
+                    assert!(
+                        value != now && param.unit().accepts(value),
+                        "`{name}`: {value} is not another value of it, from {now}"
+                    );
+                    value
+                }
+                None => derived
+                    .into_iter()
+                    .find(|&value| value != now && param.unit().accepts(value))
+                    .unwrap_or_else(|| panic!("`{}`: no other value for {now}", param.name())),
+            };
             // Named for the whole run of the tests.
             let name: &'static str = Box::leak(param.name().to_owned().into_boxed_str());
             let cell = param.cell().clone();
@@ -293,6 +327,13 @@ pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
                 ));
             });
             let change = Change::new(name, move || cell.store(value, Ordering::Relaxed));
+            let change = if elsewhere {
+                change.cannot_be_heard(
+                    "this row's sound and knobs never ask for it; another row of the node does",
+                )
+            } else {
+                change
+            };
             // A frozen reverb never rests again.
             if name == "frozen" {
                 change.with_sound()
@@ -614,17 +655,19 @@ macro_rules! row {
     (@sinks $sink:ident) => {
         Some(($sink::<f32>, $sink::<f64>))
     };
-    (@build make $make:expr) => {
+    (@build [$($values:expr)?] make $make:expr) => {
         ($make, Vec::<tutti_graph_contract::Change>::new())
     };
-    (@build knobs $built:expr) => {{
+    (@build [$($values:expr)?] knobs $built:expr) => {{
         let (node, controls) = $built;
-        (node, $crate::row::writes(&controls))
+        let values: &[(&str, f64)] = &[];
+        $(let values: &[(&str, f64)] = &$values;)?
+        (node, $crate::row::writes(&controls, values))
     }};
-    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
+    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
         fn turned<F: $crate::row::Width>()
         -> (tutti_graph_contract::Instance<F>, Vec<tutti_graph_contract::Change>) {
-            let (node, changes): ($node, _) = row!(@build $how $make);
+            let (node, changes): ($node, _) = row!(@build [$($values)?] $how $make);
             let instance = tutti_graph_contract::Instance::new(node);
             $(let instance = ($with)(instance);)?
             (instance, changes)
@@ -633,11 +676,12 @@ macro_rules! row {
             turned::<F>().0
         }
         fn declared<F: $crate::row::Width>() -> tutti_graph_node::Declaration {
-            let (node, _): ($node, _) = row!(@build $how $make);
+            let (node, _): ($node, _) = row!(@build [$($values)?] $how $make);
             $crate::row::declared::<F>(Box::new(node))
         }
         fn boxed<F: $crate::row::Width>() -> Box<dyn tutti_graph_node::Node<F>> {
-            let (node, _): ($node, _) = row!(@build $how $make);
+            let (node, ..): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
             Box::new(node)
         }
         $crate::row::takes_tiny_rates::<f32>(&$spec, boxed::<f32>);

@@ -3,9 +3,11 @@
 
 use crate::support::table;
 use tutti_graph_contract::{
-    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    Change, Gap, InputBlock, Instance, Shape, Source, change_while_skipped_is_heard,
+    every_change_wakes,
 };
 use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_oscillator::{
     Chaos, ChaosCoefficients, ChaosControls, ChaosSystem, LogisticRate, MinBlepWave, Noise,
     NoiseColour, NoiseControls, Oscillator, OscillatorControls, OscillatorWave, PulseControls,
@@ -32,13 +34,36 @@ fn full_amplitude() -> Amplitude {
     Amplitude::new(1.0).unwrap()
 }
 
+/// A write of one cell of a source, by the cell's name.
+type Knob = (&'static str, Box<dyn FnOnce()>);
+
+fn knob<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Knob {
+    (name, Box::new(move || cell.store(value)))
+}
+
+/// What `node` plays over its first 2048 frames with nothing on its control inputs.
+fn played<N: Node<f64> + 'static>(node: N, shape: Shape) -> Vec<f64> {
+    let step = InputBlock::new(256, Source::Silence, Source::Silence);
+    let instance = Instance::new(node);
+    render_honouring_idle(instance, shape, RenderConfig::default(), &[step; 8])
+        .blocks
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 /// The source `make` gives, at an amplitude of zero, hears `write` made while it is skipped, and
 /// each of the writes of its cells wakes it.
+///
+/// Nothing is heard from a source at an amplitude of zero, so the write of each cell but the
+/// amplitude's sets the amplitude as well. That such a cell is heard itself is checked beside it,
+/// against the amplitude set alone.
 fn wakes<N: Node<f64> + 'static, C>(
     controls: usize,
     mut make: impl FnMut() -> (N, C),
     write: fn(C),
-    writes: fn(C) -> Vec<Change>,
+    amplitude: fn(&C) -> Param<Amplitude>,
+    knobs: fn(C) -> Vec<Knob>,
 ) where
     C: 'static,
 {
@@ -58,7 +83,20 @@ fn wakes<N: Node<f64> + 'static, C>(
     every_change_wakes(
         || {
             let (node, cells) = make();
-            (Instance::new(node), writes(cells))
+            let level = amplitude(&cells);
+            let mut writes: Vec<Change> = knobs(cells)
+                .into_iter()
+                .map(|(name, set)| {
+                    let level = level.clone();
+                    Change::new(name, move || {
+                        set();
+                        level.store(full_amplitude());
+                    })
+                    .with_sound()
+                })
+                .collect();
+            writes.push(cell_write("amplitude", level, full_amplitude()).with_sound());
+            (Instance::new(node), writes)
         },
         shape,
         0,
@@ -67,17 +105,25 @@ fn wakes<N: Node<f64> + 'static, C>(
         0.0,
     )
     .unwrap();
+    let (_, cells) = make();
+    for at in 0..knobs(cells).len() {
+        let (node, cells) = make();
+        amplitude(&cells).store(full_amplitude());
+        let level_alone = played(node, shape);
+        let (node, cells) = make();
+        amplitude(&cells).store(full_amplitude());
+        let (name, set) = knobs(cells).swap_remove(at);
+        set();
+        assert!(played(node, shape) != level_alone, "`{name}` is not heard");
+    }
 }
 
-fn oscillator_writes(controls: OscillatorControls) -> Vec<Change> {
+fn oscillator_knobs(controls: OscillatorControls) -> Vec<Knob> {
     let OscillatorControls {
         frequency,
-        amplitude,
+        amplitude: _,
     } = controls;
-    vec![
-        cell_write("frequency", frequency, Hz::new(1_500.0)),
-        cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
-    ]
+    vec![knob("frequency", frequency, Hz::new(1_500.0))]
 }
 
 fn start_oscillator(controls: OscillatorControls) {
@@ -97,7 +143,8 @@ fn an_oscillator_wakes_for_each_of_its_cells() {
             )
         },
         start_oscillator,
-        oscillator_writes,
+        |controls| controls.amplitude.clone(),
+        oscillator_knobs,
     );
 }
 
@@ -114,7 +161,8 @@ fn a_minblep_oscillator_wakes_for_each_of_its_cells() {
             )
         },
         start_oscillator,
-        oscillator_writes,
+        |controls| controls.amplitude.clone(),
+        oscillator_knobs,
     );
 }
 
@@ -125,16 +173,15 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
         controls.position.store(Normalized::clamped(1.0));
         controls.amplitude.store(full_amplitude());
     }
-    fn writes(controls: WavetableControls) -> Vec<Change> {
+    fn knobs(controls: WavetableControls) -> Vec<Knob> {
         let WavetableControls {
             frequency,
-            amplitude,
+            amplitude: _,
             position,
         } = controls;
         vec![
-            cell_write("frequency", frequency, Hz::new(1_500.0)),
-            cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
-            cell_write("position", position, Normalized::clamped(1.0)),
+            knob("frequency", frequency, Hz::new(1_500.0)),
+            knob("position", position, Normalized::clamped(1.0)),
         ]
     }
     let wave = |harmonic: f64| {
@@ -153,7 +200,8 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
             )
         },
         start,
-        writes,
+        |controls| controls.amplitude.clone(),
+        knobs,
     );
 }
 
@@ -163,9 +211,8 @@ fn a_noise_wakes_for_its_cell() {
         1,
         || Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.0).unwrap()),
         |controls| controls.amplitude.store(full_amplitude()),
-        |NoiseControls { amplitude }| {
-            vec![cell_write("amplitude", amplitude, full_amplitude()).with_sound()]
-        },
+        |controls: &NoiseControls| controls.amplitude.clone(),
+        |_| Vec::new(),
     );
 }
 
@@ -182,14 +229,12 @@ fn a_chaos_wakes_for_each_of_its_cells() {
             (node, controls)
         },
         |controls: ChaosControls| controls.amplitude.store(full_amplitude()),
+        |controls| controls.amplitude.clone(),
         |controls| {
             let ChaosCoefficients::Logistic { rate } = controls.coefficients else {
                 panic!("a logistic map has a rate");
             };
-            vec![
-                cell_write("amplitude", controls.amplitude, full_amplitude()).with_sound(),
-                cell_write("rate", rate, LogisticRate::new(3.5).unwrap()),
-            ]
+            vec![knob("rate", rate, LogisticRate::new(3.5).unwrap())]
         },
     );
 }
@@ -209,15 +254,15 @@ fn a_pulse_wakes_for_each_of_its_cells() {
             controls.width.store(Normalized::clamped(0.25));
             controls.amplitude.store(full_amplitude());
         },
+        |controls| controls.amplitude.clone(),
         |PulseControls {
              frequency,
-             amplitude,
+             amplitude: _,
              width,
          }| {
             vec![
-                cell_write("frequency", frequency, Hz::new(1_500.0)),
-                cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
-                cell_write("width", width, Normalized::clamped(0.25)),
+                knob("frequency", frequency, Hz::new(1_500.0)),
+                knob("width", width, Normalized::clamped(0.25)),
             ]
         },
     );
@@ -228,16 +273,15 @@ fn start_synced(controls: SyncedControls) {
     controls.amplitude.store(full_amplitude());
 }
 
-fn synced_writes(controls: SyncedControls) -> Vec<Change> {
+fn synced_knobs(controls: SyncedControls) -> Vec<Knob> {
     let SyncedControls {
         master,
         slave,
-        amplitude,
+        amplitude: _,
     } = controls;
     vec![
-        cell_write("master", master, Hz::new(1_500.0)),
-        cell_write("slave", slave, Hz::new(2_700.0)),
-        cell_write("amplitude", amplitude, full_amplitude()).with_sound(),
+        knob("master", master, Hz::new(1_500.0)),
+        knob("slave", slave, Hz::new(2_700.0)),
     ]
 }
 
@@ -254,7 +298,8 @@ fn a_synced_oscillator_wakes_for_each_of_its_cells() {
             )
         },
         start_synced,
-        synced_writes,
+        |controls| controls.amplitude.clone(),
+        synced_knobs,
     );
 }
 
@@ -272,6 +317,7 @@ fn a_minblep_synced_oscillator_wakes_for_each_of_its_cells() {
             )
         },
         start_synced,
-        synced_writes,
+        |controls| controls.amplitude.clone(),
+        synced_knobs,
     );
 }

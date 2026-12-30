@@ -289,7 +289,8 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
 fn every_cell_wakes_a_skipped_shifter() {
     every_change_wakes(
         || {
-            let (node, controls) = shifter::<f64>(ChannelMap::MONO, 0.0, 0.5);
+            // A shift, so that the mix has two sounds to choose between.
+            let (node, controls) = shifter::<f64>(ChannelMap::MONO, 5.0, 0.5);
             let PitchShifterControls { semitones, mix } = controls;
             let writes = vec![
                 Change::new("semitones", move || semitones.store(Semitones::new(7.0))),

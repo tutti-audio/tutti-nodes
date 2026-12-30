@@ -108,7 +108,8 @@ fn every_cell_of_the_envelope_wakes_it() {
         SHAPE,
         0,
         RenderConfig::default(),
-        gated(),
+        // A gate long enough to reach the sustain.
+        gated().with_signal(Source::Sine(1.0 / 1_024.0)),
         0.0,
     )
     .unwrap();

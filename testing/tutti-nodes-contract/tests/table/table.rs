@@ -7,7 +7,7 @@
 
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
-use crate::row::{Release, centre, group_delay, no_impulse, onset, row, set};
+use crate::row::{ANOTHER_ROW, Release, centre, group_delay, no_impulse, onset, row, set};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
@@ -96,8 +96,8 @@ use tutti_nodes_spatial::{
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 #[cfg(feature = "fft")]
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, NoiseProfile,
-    PitchShifter, SpectralSubtraction, WindowLength,
+    Bin, ColumnCount, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, Margin,
+    MaskRule, NoiseProfile, PitchShifter, SpectralSubtraction, Spectrum, WindowLength,
 };
 use tutti_nodes_synthesis::{
     Additive, Algorithm, Fm, FmPatch, Fof, GrainSource, Grains, MaxGrains, OperatorCount,
@@ -119,6 +119,12 @@ use tutti_voice_allocation::VoiceConfig;
 
 const STEREO: ChannelMap = ChannelMap::STEREO;
 const MONO: ChannelMap = ChannelMap::MONO;
+
+/// A sine of 10 Hz and half of full scale at 48 kHz.
+const SWELL: Source = Source::Tone {
+    amplitude: 0.5,
+    cycles: 10.0 / 48_000.0,
+};
 
 fn unit(x: f64) -> Normalized {
     Normalized::new(x).expect("in 0..=1")
@@ -203,6 +209,8 @@ fn convolution() {
             let room = taps_of(&[1.0, 0.0, 0.5], Head::Direct, 0);
             ConvolutionReverb::new(STEREO, room, SwapSettings::default()).expect("a reverb")
         },
+        // The dry knob starts all but off.
+        writes: [("dry", -6.0)],
     }
 }
 
@@ -262,6 +270,7 @@ fn distortion() {
             .within(0.0)
             .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 128.0 }),
         knobs: BitCrusher::new(STEREO),
+        writes: [("hold", 4.0)],
     }
     row! {
         node: Quantizer<F>,
@@ -332,7 +341,8 @@ fn dynamics() {
     row! {
         node: Brickwall<F>,
         spec: onset("brickwall", 1, 0),
-        knobs: Brickwall::new(STEREO),
+        // The ceiling is under the noise, so that it is asked.
+        knobs: set(Brickwall::new(STEREO), |c| c.ceiling.store(Db::new(-12.0))),
     }
     row! {
         node: Compressor<F>,
@@ -343,6 +353,8 @@ fn dynamics() {
         node: DynamicEq<F>,
         spec: onset("dynamic eq", 1, 0),
         knobs: DynamicEq::new(STEREO, Key::Own, DynamicMode::Downward),
+        // The noise is cut by under 6 dB, so no range over that is heard.
+        writes: [("range", 0.0)],
     }
     row! {
         node: EnvelopeFilter<F>,
@@ -352,12 +364,16 @@ fn dynamics() {
     row! {
         node: Expander<F>,
         spec: onset("expander", 1, 0),
-        knobs: Expander::new(STEREO, Key::Own),
+        knobs: set(Expander::new(STEREO, Key::Own), |c| c.threshold.store(Db::new(-12.0))),
+        // A slow sine falls under the threshold and comes back over it, which asks for the hold
+        // and the release.
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, SWELL),
     }
     row! {
         node: Gate<F>,
         spec: onset("gate", 1, 0),
-        knobs: Gate::new(STEREO, Key::Own),
+        knobs: set(Gate::new(STEREO, Key::Own), |c| c.threshold.store(Db::new(-12.0))),
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, SWELL),
     }
 }
 
@@ -367,12 +383,27 @@ fn leveller_and_limiters() {
         node: Leveller<F>,
         spec: onset("leveller", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
         knobs: Leveller::new(STEREO),
+        // Loud noise is turned down, which asks for neither a boost nor the gate under it.
+        writes: [("max_boost", ANOTHER_ROW), ("gate", ANOTHER_ROW), ("release", ANOTHER_ROW)],
+    }
+    row! {
+        node: Leveller<F>,
+        spec: onset("leveller, quiet", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
+        knobs: Leveller::new(STEREO),
+        // Quiet noise is raised, which asks for no cut.
+        writes: [("target", ANOTHER_ROW), ("max_cut", ANOTHER_ROW), ("attack", ANOTHER_ROW)],
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Noise(0.01)),
     }
     // The lookahead: `Lookahead::DEFAULT` is 5 ms, 240 frames.
     row! {
         node: Limiter<F>,
         spec: onset("limiter", 1, 240),
-        knobs: set(Limiter::new(STEREO, Lookahead::DEFAULT, Detection::SamplePeak), |c| c.release.store(Seconds::new(0.002))),
+        // Over its threshold where the sine swells, so that it limits and then releases.
+        knobs: set(Limiter::new(STEREO, Lookahead::DEFAULT, Detection::SamplePeak), |c| {
+            c.threshold.store(Db::new(-12.0));
+            c.release.store(Seconds::new(0.002));
+        }),
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, SWELL),
     }
     // A true-peak detector reads a peak the oversampler's up delay late, rounded up, and a frame:
     // 38 frames on top of the 240 of lookahead.
@@ -388,7 +419,8 @@ fn multiband_and_upward() {
     row! {
         node: Multiband<F>,
         spec: onset("multiband", 1, 0),
-        knobs: Multiband::new(STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]),
+        // Little of the noise is in the band under 200 Hz: its threshold is under that.
+        knobs: set(Multiband::new(STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]), |c| c.bands[0].threshold.store(Db::new(-40.0))),
     }
     row! {
         node: TransientShaper<F>,
@@ -437,7 +469,9 @@ fn filters() {
     row! {
         node: DcBlocker<F>,
         spec: onset("dc blocker", 1, 0),
+        // The corner is at least 20 Hz.
         knobs: DcBlocker::new(STEREO, Hz::new(20.0)),
+        writes: [("corner", 200.0)],
     }
     row! {
         node: DiodeLadder<F>,
@@ -571,6 +605,7 @@ fn reverbs() {
             for time in [&c.low, &c.mid, &c.high] {
                 time.store(Seconds::new(0.25));
             }
+            c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
         }),
     }
 }
@@ -594,7 +629,13 @@ fn plate() {
     row! {
         node: Plate<F>,
         spec: no_impulse("plate", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| c.decay.store(Seconds::new(0.1))),
+        // Some depth of modulation, so that its rate is heard.
+        knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| {
+            c.decay.store(Seconds::new(0.5));
+            c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
+        }),
+        // A loop of a decay near the shortest gives back next to nothing.
+        writes: [("decay", 1.0), ("damping", 0.9)],
     }
 }
 
@@ -604,7 +645,9 @@ fn shimmer() {
     row! {
         node: Shimmer<F>,
         spec: no_impulse("shimmer", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        knobs: Shimmer::new(STEREO, 8, MaxDecay::DEFAULT, PitchShift::new(1_200.0).expect("an octave")),
+        knobs: set(Shimmer::new(STEREO, 8, MaxDecay::DEFAULT, PitchShift::new(1_200.0).expect("an octave")), |c| {
+            c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
+        }),
     }
 }
 
@@ -614,6 +657,22 @@ fn at(azimuth: f32) -> Direction {
 }
 
 /// The four speakers of a square.
+/// The direction at `azimuth` degrees, 45 degrees up.
+fn above(azimuth: f32) -> Direction {
+    Direction::new(
+        Azimuth::new(azimuth.into()),
+        Elevation::new(45.0).expect("45 degrees"),
+    )
+}
+
+/// The corners of a cube.
+fn cube() -> SpeakerLayout {
+    let low = [45.0, 135.0, -135.0, -45.0].map(at);
+    let high = [45.0, 135.0, -135.0, -45.0].map(above);
+    let corners: Vec<_> = low.into_iter().chain(high).collect();
+    SpeakerLayout::new(&corners).expect("a layout")
+}
+
 fn square() -> SpeakerLayout {
     SpeakerLayout::new(&[at(45.0), at(135.0), at(-135.0), at(-45.0)]).expect("a layout")
 }
@@ -682,7 +741,10 @@ fn spatial() {
     row! {
         node: Vbap<F>,
         spec: onset("vbap", 1, 0),
-        knobs: Vbap::new(square(), ChannelMap::default_for(4.into()), at(10.0)).expect("four speakers"),
+        // Speakers above as well as around, so that the elevation is heard.
+        knobs: Vbap::new(cube(), ChannelMap::default_for(8.into()), at(10.0)).expect("eight speakers"),
+        // A quarter of a degree of spread adds next to nothing.
+        writes: [("elevation", 30.0), ("spread", 90.0)],
     }
     row! {
         node: Width<F>,
@@ -694,16 +756,24 @@ fn spatial() {
         node: Hrtf<F>,
         spec: onset("hrtf", 1, 0),
         knobs: {
-            let loud = [1.0f32, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.25];
-            let measurements = [30.0, -30.0].map(|azimuth| HrtfMeasurement {
-                direction: at(azimuth),
-                left: &loud,
-                right: &loud,
+            // Another response for each direction, at each ear.
+            let responses = [1usize, 2, 3, 4, 5, 6].map(|taps| {
+                let mut response = [0.0f32; 8];
+                response[0] = 1.0;
+                response[taps] = 0.5;
+                response
+            });
+            let directions = [at(30.0), at(-30.0), above(30.0)];
+            let measurements = [0, 1, 2].map(|k| HrtfMeasurement {
+                direction: directions[k],
+                left: &responses[2 * k],
+                right: &responses[2 * k + 1],
             });
             let rate = SampleRate::HZ_48000;
             let set = HrtfSet::new(&measurements, rate, rate, Samples::new(8)).expect("a set");
             Hrtf::new(Arc::new(set), at(10.0))
         },
+        writes: [("elevation", 30.0)],
     }
 }
 
@@ -730,7 +800,8 @@ fn spectral() {
             window(),
             hop(),
             SpectralSubtraction::default(),
-            NoiseProfile::silent(ColumnCount::<Bin>::new(129)),
+            // Noise as loud as a third of the noise the check plays, in every bin.
+            NoiseProfile::from_magnitudes(Spectrum::<F, Bin>::new(&[F::from_design(2.0); 129])).expect("a profile"),
         )
         .expect("a denoiser"),
     }
@@ -745,6 +816,18 @@ fn spectral() {
         node: Hpss<F>,
         spec: centre_on("harmonic and percussive separation", 1, 768, 1),
         knobs: Hpss::new(STEREO, window(), hop(), HpssConfig::default()).expect("a separation"),
+        // A soft mask reads no margin: the row below does.
+        writes: [("margin", ANOTHER_ROW)],
+    }
+    row! {
+        node: Hpss<F>,
+        spec: centre_on("harmonic and percussive separation, binary", 1, 768, 1),
+        knobs: {
+            let binary = HpssConfig { rule: MaskRule::Binary(Margin::NONE), ..HpssConfig::default() };
+            Hpss::new(STEREO, window(), hop(), binary).expect("a separation")
+        },
+        // A binary mask reads no power: the row above does.
+        writes: [("power", ANOTHER_ROW), ("margin", 4.0)],
     }
     // The window and the stream's lead: 2 * 256 / 64 frames of lookahead, 2, and 16 of rounding.
     row! {
@@ -754,8 +837,19 @@ fn spectral() {
             let mix = tutti_units::Mix::new(1.0).expect("a mix");
             PitchShifter::new(STEREO, window(), hop(), Semitones::new(0.0), mix)
                 .expect("a geometry")
-
         },
+        // Without a shift the mix has one sound to choose between: the row below writes it.
+        writes: [("mix", ANOTHER_ROW)],
+    }
+    row! {
+        node: PitchShifter<F>,
+        spec: no_impulse("pitch shifter, shifting", 1, 282, "a shifted impulse is not centred at the latency; the row above measures it"),
+        knobs: {
+            let mix = tutti_units::Mix::new(1.0).expect("a mix");
+            PitchShifter::new(STEREO, window(), hop(), Semitones::new(7.0), mix)
+                .expect("a geometry")
+        },
+        writes: [("semitones", ANOTHER_ROW)],
     }
 }
 
@@ -976,7 +1070,11 @@ fn resonators() {
     row! {
         node: FormantFilter<F>,
         spec: onset("formant filter", 1, 0),
-        knobs: FormantFilter::new(STEREO, Voice::Alto, Vowel::A),
+        // Another vowel to move toward, half way there, so that each of the two knobs is heard.
+        knobs: set(FormantFilter::new(STEREO, Voice::Alto, Vowel::A), |c| {
+            c.toward.store(Vowel::I);
+            c.mix.store(tutti_units::Mix::new(0.5).expect("a mix"));
+        }),
     }
     row! {
         node: ModalResonator<F>,
@@ -1282,6 +1380,9 @@ fn soundfont() -> std::sync::Arc<tutti_soundfont::Bank> {
     // sampleModes 1: the sample loops.
     let looped = tutti_soundfont_file_testing::amount(54, 1);
     file.instruments[0].zones[0].generators.insert(0, looped);
+    // The default bank's sample peaks under a five hundredth of full scale.
+    let loud = (1..=48_i16).map(|k| k * 600).chain([0; 46]);
+    file.smpl = Some(loud.flat_map(i16::to_le_bytes).collect());
     let bank = BankLoader::new(file.bytes()).run();
     Arc::new(bank.expect("a sound bank"))
 }
@@ -1347,7 +1448,8 @@ fn midi_effects() {
     row! {
         node: Arpeggiator,
         spec: no_impulse("arpeggiator", 0, 0, "events in"),
-        knobs: Arpeggiator::free(Hz::new(200.0), 7),
+        // Steps short enough that a held pair of keys plays past its first octave.
+        knobs: Arpeggiator::free(Hz::new(1_000.0), 7),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| {
             let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);

@@ -1,9 +1,9 @@
 //! A cell written while a dynamics node is skipped wakes it, and the node plays as the same node
 //! called through the silence does, bit for bit.
 
-use tutti_buffers::ChannelMap;
+use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_graph_contract::{
-    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    Change, Gap, Instance, Shape, Source, change_while_skipped_is_heard, every_change_wakes,
 };
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_dynamics::{
@@ -14,7 +14,7 @@ use tutti_nodes_dynamics::{
     TransientTimes, UpwardCompressor, UpwardControls, UpwardExpander,
 };
 use tutti_param::{Param, ParamValue};
-use tutti_units::{CompressionRatio, Db, Hz, Q, Seconds, Semitones};
+use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Semitones};
 
 /// The blocks of silence, longer than the tail of every node here and the hundred blocks that
 /// follow the write.
@@ -44,16 +44,46 @@ fn cells<N: Node<f64> + 'static>(
     controls: usize,
     settings: usize,
     script: Gap,
+    make: impl FnMut() -> (N, Vec<Change>),
+) {
+    cells_playing(controls, settings, script, Source::Noise(0.5), make);
+}
+
+/// [`cells`] of a node that hears `sound` where the script plays.
+fn cells_playing<N: Node<f64> + 'static>(
+    controls: usize,
+    settings: usize,
+    script: Gap,
+    sound: Source,
+    make: impl FnMut() -> (N, Vec<Change>),
+) {
+    cells_at(
+        RenderConfig::default(),
+        controls,
+        settings,
+        script,
+        sound,
+        make,
+    );
+}
+
+/// [`cells_playing`] in a graph of `config`.
+fn cells_at<N: Node<f64> + 'static>(
+    config: RenderConfig,
+    controls: usize,
+    settings: usize,
+    script: Gap,
+    sound: Source,
     mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
     every_change_wakes(
         || {
             let (node, writes) = make();
-            (Instance::new(node), writes)
+            (Instance::new(node).with_sound(0, sound), writes)
         },
         Shape::new(1, controls),
         settings,
-        RenderConfig::default(),
+        config,
         script,
         0.0,
     )
@@ -66,6 +96,13 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
 ) {
     heard_over(controls, Gap::new(SILENT), make);
 }
+
+/// A sine of 10 Hz at 48 kHz, half of full scale: it falls under a threshold and comes back over
+/// it, which asks for a hold and a release.
+const SWELL: Source = Source::Tone {
+    amplitude: 0.5,
+    cycles: 10.0 / 48_000.0,
+};
 
 /// Times of 2 ms, so that a node rings out in the silence.
 fn quick_time() -> Seconds {
@@ -261,10 +298,28 @@ fn upward_writes(controls: UpwardControls) -> Vec<Change> {
 
 #[test]
 fn every_cell_of_the_upward_compressor_wakes_it() {
+    // No range: the silence is left alone, and the node is skipped once its tail has run.
     cells(6, 0, Gap::new(SILENT), || {
         let (node, controls) = UpwardCompressor::new(ChannelMap::MONO, Key::Own);
-        // No range: the silence is left alone, and the node is skipped once its tail has run.
         controls.range.store(Db::new(0.0));
+        // The threshold, the ratio and the times, the first four: the run below hears them.
+        let writes = upward_writes(controls)
+            .into_iter()
+            .enumerate()
+            .map(|(at, write)| {
+                if at < 4 {
+                    write.cannot_be_heard("a range of 0 dB lets no level move the gain")
+                } else {
+                    write
+                }
+            })
+            .collect();
+        (node, writes)
+    });
+    // With no range no other knob is heard.
+    cells_playing(6, 0, Gap::new(SILENT), SWELL, || {
+        let (node, controls) = UpwardCompressor::new(ChannelMap::MONO, Key::Own);
+        controls.range.store(Db::new(12.0));
         (node, upward_writes(controls))
     });
 }
@@ -279,8 +334,9 @@ fn every_cell_of_the_upward_expander_wakes_it() {
 
 #[test]
 fn every_cell_of_the_gate_wakes_it() {
-    cells(5, 0, Gap::new(SILENT), || {
+    cells_playing(5, 0, Gap::new(SILENT), SWELL, || {
         let (node, controls) = Gate::new(ChannelMap::MONO, Key::Own);
+        controls.threshold.store(Db::new(-12.0));
         controls.release.store(quick_time());
         let GateControls {
             threshold,
@@ -302,8 +358,9 @@ fn every_cell_of_the_gate_wakes_it() {
 
 #[test]
 fn every_cell_of_the_expander_wakes_it() {
-    cells(6, 0, Gap::new(SILENT), || {
+    cells_playing(6, 0, Gap::new(SILENT), SWELL, || {
         let (node, controls) = Expander::new(ChannelMap::MONO, Key::Own);
+        controls.threshold.store(Db::new(-12.0));
         controls.release.store(quick_time());
         let ExpanderControls {
             threshold,
@@ -327,9 +384,11 @@ fn every_cell_of_the_expander_wakes_it() {
 
 #[test]
 fn every_cell_of_the_limiter_wakes_it() {
-    cells(3, 0, Gap::new(SILENT), || {
+    cells_playing(3, 0, Gap::new(SILENT), SWELL, || {
         let (node, controls) =
             Limiter::new(ChannelMap::MONO, Lookahead::DEFAULT, Detection::default());
+        // Under the sound, so that it limits and has a release to make.
+        controls.threshold.store(Db::new(-12.0));
         controls.release.store(quick_time());
         let LimiterControls {
             threshold,
@@ -356,29 +415,58 @@ fn every_cell_of_the_brickwall_wakes_it() {
 
 #[test]
 fn every_cell_of_the_leveller_wakes_it() {
-    let script = Gap::new(4_000).with_after(600);
-    cells(6, 0, script, || {
-        let (node, controls) = Leveller::new(ChannelMap::MONO);
-        controls.attack.store(quick_time());
-        controls.release.store(quick_time());
-        let LevellerControls {
-            target,
-            max_boost,
-            max_cut,
-            gate,
-            attack,
-            release,
-        } = controls;
-        let writes = vec![
-            cell_write("target", target, Db::new(-40.0)),
-            cell_write("max_boost", max_boost, Db::new(3.0)),
-            cell_write("max_cut", max_cut, Db::new(3.0)),
-            cell_write("gate", gate, Db::new(-30.0)),
-            cell_write("attack", attack, Seconds::new(0.004)),
-            cell_write("release", release, Seconds::new(0.004)),
-        ];
-        (node, writes)
-    });
+    // Loud noise is turned down and quiet noise raised, and each asks for its own half of the
+    // knobs, so each is a run. The quiet one is in blocks long enough for the leveller to read
+    // its loudness before the silence.
+    let quiet = Gap::new(500).with_block(2_048).with_after(20);
+    let long_blocks = RenderConfig::new(
+        RenderConfig::DEFAULT_SAMPLE_RATE,
+        MaxBlock::new(Samples::new(2_048)).unwrap(),
+        RenderConfig::default().mode(),
+    );
+    let loud = Gap::new(4_000).with_after(600);
+    for (sound, script, config) in [
+        (0.5, loud, RenderConfig::default()),
+        (0.01, quiet, long_blocks),
+    ] {
+        cells_at(config, 6, 0, script, Source::Noise(sound), || {
+            let (node, controls) = Leveller::new(ChannelMap::MONO);
+            controls.attack.store(quick_time());
+            controls.release.store(quick_time());
+            let LevellerControls {
+                target,
+                max_boost,
+                max_cut,
+                gate,
+                attack,
+                release,
+            } = controls;
+            let cut = [
+                cell_write("max_cut", max_cut, Db::new(3.0)),
+                cell_write("attack", attack, Seconds::new(0.004)),
+            ];
+            // Heard in both runs: each has a target to aim at, and the loud one boosts while its
+            // reading is still low.
+            let both = [
+                cell_write("target", target, Db::new(-40.0)),
+                cell_write("max_boost", max_boost, Db::new(3.0)),
+            ];
+            let boost = [
+                cell_write("gate", gate, Db::new(-30.0)),
+                cell_write("release", release, Seconds::new(0.004)),
+            ];
+            let other = |write: Change| {
+                write.cannot_be_heard("this run's noise asks for the other half of the knobs")
+            };
+            let mut writes: Vec<Change> = if sound > 0.1 {
+                cut.into_iter().chain(boost.map(other)).collect()
+            } else {
+                cut.map(other).into_iter().chain(boost).collect()
+            };
+            writes.extend(both);
+            (node, writes)
+        });
+    }
 }
 
 #[test]
@@ -395,8 +483,17 @@ fn every_cell_of_the_transient_shaper_wakes_it() {
 }
 
 fn every_cell_of_a_dynamic_eq_wakes(mode: DynamicMode, silent: usize) {
-    cells(7, 0, Gap::new(silent), || {
+    // A downward band hears the noise. An upward one is heard to attack where a level falls under
+    // its threshold and comes back.
+    let sound = match mode {
+        DynamicMode::Downward => Source::Noise(0.5),
+        _ => SWELL,
+    };
+    cells_playing(7, 0, Gap::new(silent), sound, || {
         let (node, controls) = DynamicEq::new(ChannelMap::MONO, Key::Own, mode);
+        if mode != DynamicMode::Downward {
+            controls.threshold.store(Db::new(-24.0));
+        }
         controls.attack.store(quick_time());
         controls.release.store(quick_time());
         let DynamicEqControls {
@@ -415,7 +512,17 @@ fn every_cell_of_a_dynamic_eq_wakes(mode: DynamicMode, silent: usize) {
             cell_write("ratio", slope, ratio(8.0)),
             cell_write("attack", attack, Seconds::new(0.004)),
             cell_write("release", release, Seconds::new(0.004)),
-            cell_write("range", range, Db::new(3.0)),
+            // A downward band cuts the noise by under 6 dB, so no range over that is heard. An
+            // upward one comes to rest in time from a range of 3 dB.
+            cell_write(
+                "range",
+                range,
+                Db::new(if mode == DynamicMode::Downward {
+                    0.0
+                } else {
+                    3.0
+                }),
+            ),
         ];
         (node, writes)
     });
