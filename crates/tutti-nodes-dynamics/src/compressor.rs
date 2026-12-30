@@ -1,50 +1,49 @@
 //! The compressor node.
 
-use crate::key::{KeyFilterCells, KeyFilterPorts, key_filter};
+use crate::key::{KeyFilterCells, key_filter_from_controls};
 use crate::{Key, KeyFilterControls, KeyFilterKind};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     CompressorCurve, Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, MAX_MAKEUP,
     MAX_THRESHOLD,
 };
-use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
-use tutti_graph_idle::Idle;
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
-};
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
 use tutti_param::{Controls, Param};
-use tutti_units::{Ballistics, CompressionRatio, Db, Seconds, Tail};
+use tutti_units::{Ballistics, CompressionRatio, Db, Seconds};
 
 /// The frames between two reads of the cells and the ratio's control input, at every frame that is
 /// a multiple of it.
-const GRID: usize = 16;
-
 /// The knobs of a [`Compressor`].
 ///
 /// Clones are the same knobs, so any thread can have them.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct CompressorControls {
     /// The level above which the signal is turned down, in dB. A control input adds dB.
     ///
     /// It is kept from -144 dB (silence) to 400 dB.
+    #[control(Linear, Db::FLOOR..=MAX_THRESHOLD, per_frame, steps)]
     pub threshold: Param<Db>,
     /// How hard it holds back: at 4, every 4 dB over the threshold comes out as 1 dB.
     ///
     /// 1 does nothing, and it is never lower. A control input moves it in octaves: +1 doubles it.
+    #[control(Octaves, CompressionRatio::MIN..=CompressionRatio::MAX, steps)]
     pub ratio: Param<CompressionRatio>,
     /// How fast the volume comes down when the sound gets loud, as a time constant.
     ///
     /// Zero or more. A control input moves it in octaves.
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
     pub attack: Param<Seconds>,
     /// How fast the volume comes back, as a time constant.
     ///
     /// Zero or more. A control input moves it in octaves.
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
     pub release: Param<Seconds>,
     /// A gain in dB added afterwards, to make up for what was turned down.
     ///
     /// It is kept within 400 dB either way. A control input adds dB.
+    #[control(Linear, -MAX_MAKEUP..=MAX_MAKEUP, per_frame, ramped)]
     pub makeup: Param<Db>,
 }
 
@@ -110,15 +109,11 @@ pub struct CompressorControls {
 ///
 /// With a key filter, the rest time assumes a key within full scale. A louder key can still be
 /// ringing when the node rests, and that ring is dropped.
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct Compressor<F> {
     map: ChannelMap,
     key: Key,
-    threshold: Param<Db>,
-    ratio: Param<CompressionRatio>,
-    attack: Param<Seconds>,
-    release: Param<Seconds>,
-    makeup: Param<Db>,
+    controls: CompressorControls,
     filter: Option<KeyFilterCells>,
     float: PhantomData<fn() -> F>,
 }
@@ -139,11 +134,7 @@ impl<F: Float> Compressor<F> {
         let node = Self {
             map,
             key,
-            threshold: controls.threshold.clone(),
-            ratio: controls.ratio.clone(),
-            attack: controls.attack.clone(),
-            release: controls.release.clone(),
-            makeup: controls.makeup.clone(),
+            controls: controls.clone(),
             filter: None,
             float: PhantomData,
         };
@@ -193,196 +184,90 @@ impl<F: Float> Compressor<F> {
 
 /// The dsp controls for the threshold, ratio, attack, release, makeup and the key filter's cutoff
 /// and quality, in that order.
-fn aim(values: [f64; 7], filter: Option<&KeyFilterPorts>) -> DynamicsControls<CompressorCurve> {
-    let [threshold, ratio, attack, release, makeup, cutoff, quality] = values;
-    let curve = CompressorCurve::clamped(
-        Db::new(threshold),
-        Some(CompressionRatio::clamped(ratio)),
-        Db::new(0.0),
-    );
-    let mut controls = DynamicsControls::new(curve);
-    controls.times = Ballistics::clamped(Seconds::new(attack), Seconds::new(release));
-    controls.makeup = Db::new(makeup);
-    controls.key_filter = key_filter(filter, [cutoff, quality]);
-    controls
+/// The controls of a [`Compressor`] and of its key filter, if it has one.
+#[doc(hidden)]
+#[derive(Clone, Debug, Controls, EffectControls)]
+pub struct CompressorAndKeyControls {
+    compressor: CompressorControls,
+    key_filter: Option<KeyFilterControls>,
 }
 
-impl<F: Float> Node<F> for Compressor<F> {
-    fn prepare(
+/// The sound of a [`Compressor`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct CompressorEffect {
+    filter: Option<KeyFilterKind>,
+}
+
+impl<F: Float> AudioEffect<F> for CompressorEffect {
+    type Controls = CompressorAndKeyControls;
+    type State = Dynamics<F, CompressorCurve>;
+
+    fn set_controls(
         &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = cx.config().sample_rate();
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let key = (self.key == Key::SideChain).then(|| ports.audio_input(self.map));
-        let threshold = Control::declare(
-            &mut ports,
-            self.threshold.clone(),
-            LinearLaw,
-            Db::FLOOR..=MAX_THRESHOLD,
-        );
-        let ratio = Control::declare(
-            &mut ports,
-            self.ratio.clone(),
-            OctaveLaw,
-            CompressionRatio::MIN..=CompressionRatio::MAX,
-        );
-        let attack = Control::declare(
-            &mut ports,
-            self.attack.clone(),
-            OctaveLaw,
-            Seconds::ZERO..=Seconds::new(f64::MAX),
-        );
-        let release = Control::declare(
-            &mut ports,
-            self.release.clone(),
-            OctaveLaw,
-            Seconds::ZERO..=Seconds::new(f64::MAX),
-        );
-        let makeup = Control::declare(
-            &mut ports,
-            self.makeup.clone(),
-            LinearLaw,
-            -MAX_MAKEUP..=MAX_MAKEUP,
-        );
-        let filter = self
-            .filter
-            .as_ref()
-            .map(|f| f.declare::<F>(&mut ports, rate));
-        let out = ports.audio_output(self.map);
-        let [cutoff, quality] = filter.as_ref().map_or([0.0; 2], KeyFilterPorts::values);
-        let designed = [
-            threshold.value(),
-            ratio.value(),
-            attack.value(),
-            release.value(),
-            makeup.value(),
-            cutoff,
-            quality,
-        ];
-        let mut dynamics = Dynamics::new(
+        dynamics: &mut Self::State,
+        values: &CompressorAndKeyControlsValues,
+    ) {
+        let compressor = &values.compressor;
+        let curve =
+            CompressorCurve::clamped(compressor.threshold, Some(compressor.ratio), Db::new(0.0));
+        let mut controls = DynamicsControls::new(curve);
+        controls.times = Ballistics::clamped(compressor.attack, compressor.release);
+        controls.makeup = compressor.makeup;
+        controls.key_filter = key_filter_from_controls(self.filter, values.key_filter.as_ref());
+        dynamics.retarget_clamped(&controls);
+    }
+
+    fn process(
+        &mut self,
+        dynamics: &mut Self::State,
+        now: Stretch<'_, '_, '_, F, CompressorAndKeyControls>,
+    ) {
+        let modulation = now.modulation().compressor;
+        let signals = DynamicsSignals {
+            threshold: modulation.threshold,
+            makeup: modulation.makeup,
+            attack: modulation.attack,
+            release: modulation.release,
+        };
+        now.run(|block, key| dynamics.process(signals, key, block));
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Compressor<F> {
+    type Effect = CompressorEffect;
+
+    fn controls(&self) -> CompressorAndKeyControls {
+        CompressorAndKeyControls {
+            compressor: self.controls.clone(),
+            key_filter: self.filter.as_ref().map(KeyFilterCells::controls),
+        }
+    }
+
+    fn input_channels(&self) -> ChannelMap {
+        self.map
+    }
+
+    fn output_channels(&self) -> ChannelMap {
+        self.map
+    }
+
+    fn has_side_chain(&self) -> bool {
+        self.key == Key::SideChain
+    }
+
+    fn new_effect(
+        &self,
+        config: &RenderConfig,
+    ) -> Result<(CompressorEffect, Dynamics<F, CompressorCurve>), PrepareError> {
+        let rate = config.sample_rate();
+        let dynamics = Dynamics::new(
             self.map.channels(),
             rate,
             GAIN_RAMP.to_samples_ceil(rate),
             CompressorCurve::default(),
         );
-        dynamics.retarget_clamped(&aim(designed, filter.as_ref()));
-        dynamics.jump_to_target();
-        let latency = dynamics.latency();
-        ports.set_latency(latency);
-        let processor = CompressorProcessor {
-            dynamics,
-            designed: DesignedValues::new(designed),
-            idle: Idle::new(latency, Tail::Unknown),
-            signal,
-            key,
-            threshold,
-            ratio,
-            attack,
-            release,
-            makeup,
-            filter,
-            out,
-        };
-        Ok(ports.finish(processor))
-    }
-}
-
-struct CompressorProcessor<F: Float> {
-    dynamics: Dynamics<F, CompressorCurve>,
-    designed: DesignedValues<7>,
-    idle: Idle,
-    signal: AudioInput,
-    key: Option<AudioInput>,
-    threshold: Control<Db>,
-    ratio: Control<CompressionRatio>,
-    attack: Control<Seconds>,
-    release: Control<Seconds>,
-    makeup: Control<Db>,
-    filter: Option<KeyFilterPorts>,
-    out: AudioOutput,
-}
-
-impl<F: Float> Processor<F> for CompressorProcessor<F> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past frame 0 takes its cells at once.
-        let adding = self.idle.is_first_call() && first.get() > 0;
-        self.dynamics.advance(self.idle.start_block(first, frames));
-        let quiet;
-        {
-            let (inputs, mut outputs) = io.audio();
-            quiet = inputs.is_silent(self.signal)
-                && self.key.is_none_or(|port| inputs.is_silent(port))
-                && self.threshold.is_silent(&inputs)
-                && self.ratio.is_silent(&inputs)
-                && self.attack.is_silent(&inputs)
-                && self.release.is_silent(&inputs)
-                && self.makeup.is_silent(&inputs)
-                && self.filter.as_ref().is_none_or(|f| f.is_silent(&inputs));
-            let signal = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
-                let start = cell.range.start;
-                let at_once = adding && start == 0;
-                if cell.on_grid || at_once {
-                    let [cutoff, quality] = self
-                        .filter
-                        .as_ref()
-                        .map_or([0.0; 2], |f| f.values_at(&inputs, start));
-                    let values = [
-                        self.threshold.value(),
-                        self.ratio.value_at(&inputs, start),
-                        self.attack.value(),
-                        self.release.value(),
-                        self.makeup.value(),
-                        cutoff,
-                        quality,
-                    ];
-                    if self.designed.update(values) {
-                        self.dynamics
-                            .retarget_clamped(&aim(values, self.filter.as_ref()));
-                    }
-                    if at_once {
-                        self.dynamics.jump_to_target();
-                    }
-                }
-                let range = cell.range;
-                let signals = DynamicsSignals {
-                    threshold: self.threshold.modulation(&inputs, range.clone()),
-                    makeup: self.makeup.modulation(&inputs, range.clone()),
-                    attack: self.attack.modulation(&inputs, range.clone()),
-                    release: self.release.modulation(&inputs, range.clone()),
-                };
-                run_range(&signal, &mut output, range.clone(), |block| {
-                    let key = match self.key {
-                        Some(port) => inputs.get(port).slice(range),
-                        None => block.input(),
-                    };
-                    self.dynamics.process(signals, key, block)
-                });
-            }
-        }
-        if quiet {
-            self.idle.set_tail(self.dynamics.tail(Idle::FLOOR));
-        }
-        // The clear takes a makeup ramp to its aim at once: it waits for the ramp.
-        self.idle.set_ramping(self.dynamics.is_makeup_ramping());
-        // Cleared once: `advance` moves the makeup of a cleared compressor on.
-        if self.idle.rest_runner(
-            quiet,
-            frames,
-            &mut self.dynamics,
-            Dynamics::is_at_rest,
-            // A reset would end a glide.
-            |dynamics| {
-                if !StatefulProcessor::is_ramping(dynamics) {
-                    dynamics.reset();
-                }
-            },
-        ) {
-            io.report_idle();
-        }
+        let filter = self.filter.as_ref().map(KeyFilterCells::kind);
+        Ok((CompressorEffect { filter }, dynamics))
     }
 }

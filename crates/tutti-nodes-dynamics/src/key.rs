@@ -5,6 +5,7 @@ use tutti_dsp_dynamics::KeyFilter;
 use tutti_dsp_section::Svf;
 use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::AudioInputs;
+use tutti_nodes_effect::EffectControls;
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, SampleRate};
 
@@ -63,17 +64,19 @@ pub enum KeyFilterKind {
 ///
 /// Clones are the same knobs, so any thread can have them. Both start with a quality of
 /// [`Q::BUTTERWORTH`], and each has a control input after the node's other ones.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct KeyFilterControls {
     /// The corner of a high-pass, or the centre of a band-pass. A control input moves it in
     /// octaves.
     ///
     /// It is kept in the range the filter allows at the graph's sample rate (`Svf::cutoff_range`).
+    #[control(Octaves, Svf::<f32>::cutoff_range(rate), steps)]
     pub cutoff: Param<Hz>,
     /// How sharp the filter is, called its *quality* or Q. A control input adds to it.
     ///
     /// It is kept from `Svf::MIN_Q` to `Svf::MAX_Q`. [`Q::BUTTERWORTH`] gives the flattest
     /// high-pass.
+    #[control(Linear, Svf::<f32>::MIN_Q..=Svf::<f32>::MAX_Q, steps)]
     pub quality: Param<Q>,
 }
 
@@ -104,6 +107,15 @@ impl KeyFilterCells {
     }
 
     /// Adds the control inputs of the cutoff and the quality to `ports`.
+    /// The clones of the knobs, for a node that lists them.
+    pub(crate) fn controls(&self) -> KeyFilterControls {
+        self.cells.clone()
+    }
+
+    pub(crate) const fn kind(&self) -> KeyFilterKind {
+        self.kind
+    }
+
     pub(crate) fn declare<F: Float>(&self, ports: &mut Ports, rate: SampleRate) -> KeyFilterPorts {
         KeyFilterPorts {
             kind: self.kind,
@@ -156,11 +168,27 @@ impl KeyFilterPorts {
 /// The dsp filter for `ports` at `values` (cutoff, quality); off with no filter.
 pub(crate) fn key_filter(ports: Option<&KeyFilterPorts>, values: [f64; 2]) -> KeyFilter {
     let [cutoff, quality] = values;
-    ports.map_or(KeyFilter::Off, |ports| {
-        let (cutoff, q) = (Hz::new(cutoff), Q::clamped(quality));
-        match ports.kind {
-            KeyFilterKind::HighPass => KeyFilter::HighPass { cutoff, q },
-            KeyFilterKind::BandPass => KeyFilter::BandPass { cutoff, q },
-        }
+    key_filter_at_values(
+        ports.map(|ports| ports.kind),
+        Hz::new(cutoff),
+        Q::clamped(quality),
+    )
+}
+
+/// The key filter of a node of `kind`, at the values of its controls.
+pub(crate) fn key_filter_from_controls(
+    kind: Option<KeyFilterKind>,
+    values: Option<&KeyFilterControlsValues>,
+) -> KeyFilter {
+    values.map_or(KeyFilter::Off, |values| {
+        key_filter_at_values(kind, values.cutoff, values.quality)
     })
+}
+
+fn key_filter_at_values(kind: Option<KeyFilterKind>, cutoff: Hz, q: Q) -> KeyFilter {
+    match kind {
+        None => KeyFilter::Off,
+        Some(KeyFilterKind::HighPass) => KeyFilter::HighPass { cutoff, q },
+        Some(KeyFilterKind::BandPass) => KeyFilter::BandPass { cutoff, q },
+    }
 }

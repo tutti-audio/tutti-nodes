@@ -109,7 +109,7 @@ mod weigh;
 
 pub use crossfade::{Crossfade, CrossfadeControls};
 pub use fade::{Fade, FadeControls};
-pub use gain::{Gain, GainControls};
+pub use gain::{Gain, GainControls, GainControlsModulations, GainControlsValues};
 pub use mix::{Mix, MixControls};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

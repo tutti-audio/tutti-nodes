@@ -29,6 +29,8 @@ serde = [
 workspace = true
 
 [dependencies]
+# `AudioEffect` and the rest of what an effect node is written with.
+tutti-nodes-effect.workspace = true
 # `Control`, `Grid` and `Aimed`: the controls, where they are read and when the target moves.
 tutti-graph-controls.workspace = true
 # `Idle`: when the node has nothing left to ramp and may report idle.
