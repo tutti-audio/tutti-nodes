@@ -123,8 +123,9 @@ pub struct DynamicEqControls {
 ///
 /// # Added while it plays
 ///
-/// A band added while the graph plays starts at 0 dB, as one there from the first frame does, so it
-/// never starts louder than its input. An upward band lifts once it has run.
+/// A band added while the graph plays starts at 0 dB, as one there from the first frame does: it
+/// has no lift already in. An upward band's attack brings the lift in, and a short one does so
+/// within the first cycles of a sound.
 ///
 /// # Sample rate
 ///
