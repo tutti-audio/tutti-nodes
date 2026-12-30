@@ -182,8 +182,6 @@ impl<F: Float> Compressor<F> {
     }
 }
 
-/// The dsp controls for the threshold, ratio, attack, release, makeup and the key filter's cutoff
-/// and quality, in that order.
 /// The controls of a [`Compressor`] and of its key filter, if it has one.
 #[doc(hidden)]
 #[derive(Clone, Debug, Controls, EffectControls)]
@@ -245,10 +243,6 @@ impl<F: Float> AudioEffectNode<F> for Compressor<F> {
     }
 
     fn input_channels(&self) -> ChannelMap {
-        self.map
-    }
-
-    fn output_channels(&self) -> ChannelMap {
         self.map
     }
 
