@@ -7,6 +7,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::task::{Context, Waker};
+use std::time::{Duration, Instant};
 
 use tutti_buffers::MaxBlock;
 use tutti_graph_node::testing::NodeRig;
@@ -305,6 +306,72 @@ fn offline_a_waiter_is_notified_of_a_failure() {
     assert!(!controls.is_ready());
     assert!(is_notified_ready(&mut app, &controls, &mut listener));
     assert!(controls.fault().is_some());
+}
+
+/// Under a transport at another rate than the graph's a clip is silent, which waiting does not
+/// change: it is ready, whoever waits is notified, and back at the graph's rate it is asked anew. A
+/// bare publisher wakes nobody, so the clip looks by itself, and soonest while the song plays.
+#[test]
+fn a_transport_of_another_rate_leaves_nothing_to_wait_for() {
+    let mut clips = vec![("streamed", false)];
+    if cfg!(feature = "fft") {
+        clips.push(("loaded, pitch kept", true));
+    }
+    for (name, is_kept) in clips {
+        let publisher = arc_lend::Publisher::new(transport());
+        let config = ClipConfig::new(Beat::ZERO);
+        let (clip, controls) = if is_kept {
+            Clip::new(&publisher, audio(), kept(config)).unwrap()
+        } else {
+            Clip::new(&publisher, streamed().0, config).unwrap()
+        };
+        let mut app = App::new(RenderMode::Realtime);
+        app.add(clip);
+        app.run(60);
+        let (notifiers, _tick) = Notifiers::new();
+        let (notifier, mut listener) = notifiers.notifier();
+        app.graph.add_change_notifier(notifier);
+        app.run(3);
+        let _ = is_notified(&mut listener);
+        // Asked for through the publisher too, so that nothing but the node notifies the waiter.
+        let playing = tutti_timeline::Playback::Playing {
+            since: Frame::ZERO,
+            from: Beat::ZERO,
+        };
+        publisher.publish(transport().with_playback(playing).unwrap());
+        assert!(!controls.is_ready(), "{name}: played");
+        let other = tutti_timeline::Transport::new(
+            TempoMap::constant(Bpm::new(120.0).unwrap()),
+            Default::default(),
+            SampleRate::HZ_44100,
+            Samples::new(512),
+        );
+        publisher.publish(other.with_playback(playing).unwrap());
+        assert!(controls.is_ready(), "{name}: nothing to wait for");
+        let is_heard = (0..200).any(|_| {
+            app.serve();
+            app.block();
+            app.serve();
+            is_notified(&mut listener)
+        });
+        assert!(is_heard, "{name}");
+        assert!(controls.is_ready(), "{name}");
+        assert!(controls.losses().other_rate.get() > 0, "{name}");
+        publisher.publish(transport());
+        assert!(!controls.is_ready(), "{name}: back, not looked at");
+        // By its next look, in wall time.
+        let start = Instant::now();
+        let mut is_ready = false;
+        while !is_ready && start.elapsed() < Duration::from_secs(20) {
+            app.serve();
+            app.block();
+            if is_notified(&mut listener) {
+                is_ready = controls.is_ready();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(is_ready, "{name}: back");
+    }
 }
 
 #[cfg(feature = "fft")]
