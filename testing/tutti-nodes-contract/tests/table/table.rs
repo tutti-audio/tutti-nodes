@@ -7,7 +7,7 @@
 
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
-use crate::row::{Release, centre, group_delay, no_impulse, onset, row};
+use crate::row::{Release, centre, group_delay, no_impulse, onset, row, set};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
@@ -27,7 +27,7 @@ use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
-use tutti_graph_contract::Source;
+use tutti_graph_contract::{Check, Source};
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, WorkContext,
 };
@@ -179,7 +179,7 @@ fn convolution() {
     row! {
         node: Convolver<F, MatrixImpulseResponse<F>>,
         spec: onset("matrix convolver", 1, 0),
-        make: {
+        knobs: {
             // Left to left and right to right.
             let taps = [1.0f32, 0.0, 0.0, 1.0];
             let response = MatrixImpulseResponse::<F>::new(
@@ -192,16 +192,16 @@ fn convolution() {
             .expect("a response");
             Convolver::from_matrix(STEREO, STEREO, response, SwapSettings::default())
                 .expect("a convolver")
-                .0
+
         },
     }
     #[cfg(feature = "fft")]
     row! {
         node: ConvolutionReverb<F, ImpulseResponse<F>>,
         spec: onset("convolution reverb", 1, 0),
-        make: {
+        knobs: {
             let room = taps_of(&[1.0, 0.0, 0.5], Head::Direct, 0);
-            ConvolutionReverb::new(STEREO, room, SwapSettings::default()).expect("a reverb").0
+            ConvolutionReverb::new(STEREO, room, SwapSettings::default()).expect("a reverb")
         },
     }
 }
@@ -211,42 +211,41 @@ fn delays() {
     row! {
         node: FeedbackDelay<F>,
         spec: no_impulse("feedback delay", 1, 0, "its only path is the delay, which is musical"),
-        make: {
+        knobs: {
             let half = Feedback::new(0.5).expect("a feedback");
-            FeedbackDelay::new(STEREO, DelayTime::new(Seconds::new(0.1)).expect("a delay"), Seconds::new(0.01), half).expect("a delay").0
+            FeedbackDelay::new(STEREO, DelayTime::new(Seconds::new(0.1)).expect("a delay"), Seconds::new(0.01), half).expect("a delay")
         },
     }
     row! {
         node: Phaser<F>,
         spec: onset("phaser", 1, 0),
-        make: Phaser::new(STEREO, NonZeroUsize::new(4).expect("four"), SweepRange::DEFAULT).0,
+        knobs: Phaser::new(STEREO, NonZeroUsize::new(4).expect("four"), SweepRange::DEFAULT),
     }
     row! {
         node: SweptDelay<F>,
         spec: no_impulse("chorus", 1, 0, "its output is the swept delay alone, which is musical"),
-        make: SweptDelay::chorus(STEREO).0,
+        knobs: SweptDelay::chorus(STEREO),
     }
     row! {
         node: SweptDelay<F>,
         spec: no_impulse("flanger", 1, 0, "its output is the swept delay alone, which is musical"),
-        make: SweptDelay::flanger(STEREO).0,
+        knobs: SweptDelay::flanger(STEREO),
     }
     row! {
         node: Vibrato<F>,
         spec: no_impulse("vibrato", 1, 0, "its only path is the swept delay, which is the effect"),
-        make: Vibrato::new(STEREO, Seconds::new(0.002), Cents::new(50.0), Hz::new(5.0)).0,
+        knobs: Vibrato::new(STEREO, Seconds::new(0.002), Cents::new(50.0), Hz::new(5.0)),
     }
     row! {
         node: Vibrato<F>,
         spec: no_impulse("synced vibrato", 1, 0, "its only path is the swept delay, which is the effect"),
-        make: Vibrato::synced(
+        knobs: Vibrato::synced(
             STEREO,
             Seconds::new(0.005),
             Cents::new(50.0),
             Publisher::new(Song::Lines.transport()),
             BeatDuration::new(0.25),
-        )
-        .0,
+        ),
     }
 }
 
@@ -261,7 +260,7 @@ fn distortion() {
         spec: onset("bit crusher", 1, 0)
             .within(0.0)
             .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 128.0 }),
-        make: BitCrusher::new(STEREO).0,
+        knobs: BitCrusher::new(STEREO),
     }
     row! {
         node: Quantizer<F>,
@@ -269,53 +268,53 @@ fn distortion() {
         spec: onset("quantizer", 1, 0)
             .within(0.0)
             .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 32_768.0 }),
-        make: Quantizer::new(STEREO, None, 0).0,
+        knobs: Quantizer::new(STEREO, None, 0),
     }
     row! {
         node: Waveshaper<F>,
         spec: onset("waveshaper", 1, 0),
-        make: Waveshaper::new(STEREO, Waveshape::new(Curve::Tanh), None).0,
+        knobs: Waveshaper::new(STEREO, Waveshape::new(Curve::Tanh), None),
     }
     // Antialiasing of the second order delays by (2 + 1) / 2, rounded to 1 frame.
     row! {
         node: Waveshaper<F>,
         spec: centre("waveshaper, second-order antialiasing", 1, 1),
-        make: Waveshaper::new(STEREO, Waveshape::second_order(SecondOrderCurve::Softsign), None).0,
+        knobs: Waveshaper::new(STEREO, Waveshape::second_order(SecondOrderCurve::Softsign), None),
     }
     row! {
         node: Waveshaper<F>,
         spec: centre("waveshaper, X4", 1, 72),
-        make: Waveshaper::new(STEREO, Waveshape::new(Curve::Tanh), Some(OversamplingFactor::X4)).0,
+        knobs: Waveshaper::new(STEREO, Waveshape::new(Curve::Tanh), Some(OversamplingFactor::X4)),
     }
     row! {
         node: DiodeClipper<F>,
         spec: onset("diode clipper", 1, 0).within(1e-3),
-        make: DiodeClipper::new(STEREO, None).0,
+        knobs: DiodeClipper::new(STEREO, None),
     }
     row! {
         node: DiodeClipper<F>,
         spec: centre("diode clipper, X2", 1, 65).within(1e-3),
-        make: DiodeClipper::new(STEREO, Some(OversamplingFactor::X2)).0,
+        knobs: DiodeClipper::new(STEREO, Some(OversamplingFactor::X2)),
     }
     row! {
         node: TubeStage<F>,
         spec: centre("tube stage", 1, 0).within(1e-3),
-        make: TubeStage::new(STEREO, None).0,
+        knobs: TubeStage::new(STEREO, None),
     }
     row! {
         node: TubeStage<F>,
         spec: centre("tube stage, X4", 1, 72).within(1e-3),
-        make: TubeStage::new(STEREO, Some(OversamplingFactor::X4)).0,
+        knobs: TubeStage::new(STEREO, Some(OversamplingFactor::X4)),
     }
     row! {
         node: Hysteresis<F>,
-        spec: onset("hysteresis", 1, 0).within(1e-3),
-        make: Hysteresis::new(STEREO, Default::default(), None).0,
+        spec: onset("hysteresis", 1, 0).never_rests("what the material keeps never fades").within(1e-3),
+        knobs: Hysteresis::new(STEREO, Default::default(), None),
     }
     row! {
         node: Hysteresis<F>,
-        spec: group_delay("hysteresis, X8", 1, 75).within(1e-3),
-        make: Hysteresis::new(STEREO, Default::default(), Some(OversamplingFactor::X8)).0,
+        spec: group_delay("hysteresis, X8", 1, 75).never_rests("what the material keeps never fades").within(1e-3),
+        knobs: Hysteresis::new(STEREO, Default::default(), Some(OversamplingFactor::X8)),
     }
 }
 
@@ -324,70 +323,70 @@ fn dynamics() {
     row! {
         node: Brickwall<F>,
         spec: onset("brickwall", 1, 0),
-        make: Brickwall::new(STEREO).0,
+        knobs: Brickwall::new(STEREO),
     }
     row! {
         node: Compressor<F>,
-        spec: onset("compressor", 1, 0),
-        make: Compressor::new(STEREO, Key::Own).0,
+        spec: onset("compressor", 1, 0).joins_at(48_640),
+        knobs: Compressor::new(STEREO, Key::Own),
     }
     row! {
         node: DynamicEq<F>,
         spec: onset("dynamic eq", 1, 0),
-        make: DynamicEq::new(STEREO, Key::Own, DynamicMode::Downward).0,
+        knobs: DynamicEq::new(STEREO, Key::Own, DynamicMode::Downward),
     }
     row! {
         node: EnvelopeFilter<F>,
         spec: onset("envelope filter", 1, 0),
-        make: EnvelopeFilter::new(STEREO, FilterResponse::LowPass).0,
+        knobs: EnvelopeFilter::new(STEREO, FilterResponse::LowPass),
     }
     row! {
         node: Expander<F>,
         spec: onset("expander", 1, 0),
-        make: Expander::new(STEREO, Key::Own).0,
+        knobs: Expander::new(STEREO, Key::Own),
     }
     row! {
         node: Gate<F>,
         spec: onset("gate", 1, 0),
-        make: Gate::new(STEREO, Key::Own).0,
+        knobs: Gate::new(STEREO, Key::Own),
     }
     row! {
         node: Leveller<F>,
-        spec: onset("leveller", 1, 0),
-        make: Leveller::new(STEREO).0,
+        spec: onset("leveller", 1, 0).leaves_out(Check::FirstCall, "its loudness is measured from where it joins, so its gain differs in the sixth digit"),
+        knobs: Leveller::new(STEREO),
     }
     // The lookahead: `Lookahead::DEFAULT` is 5 ms, 240 frames.
     row! {
         node: Limiter<F>,
         spec: onset("limiter", 1, 240),
-        make: Limiter::new(STEREO, Lookahead::DEFAULT, Detection::SamplePeak).0,
+        knobs: set(Limiter::new(STEREO, Lookahead::DEFAULT, Detection::SamplePeak), |c| c.release.store(Seconds::new(0.002))),
     }
     // A true-peak detector reads a peak the oversampler's up delay late, rounded up, and a frame:
     // 38 frames on top of the 240 of lookahead.
     row! {
         node: Limiter<F>,
         spec: onset("limiter, true peak", 1, 278),
-        make: Limiter::new(STEREO, Lookahead::DEFAULT, Detection::TruePeak).0,
+        knobs: set(Limiter::new(STEREO, Lookahead::DEFAULT, Detection::TruePeak), |c| c.release.store(Seconds::new(0.002))),
     }
     row! {
         node: Multiband<F>,
         spec: onset("multiband", 1, 0),
-        make: Multiband::new(STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]).0,
+        knobs: Multiband::new(STEREO, &[Hz::new(200.0), Hz::new(2_000.0)]),
     }
     row! {
         node: TransientShaper<F>,
         spec: onset("transient shaper", 1, 0),
-        make: TransientShaper::new(STEREO, TransientTimes::default()).0,
+        knobs: TransientShaper::new(STEREO, TransientTimes::default()),
     }
     row! {
         node: UpwardCompressor<F>,
-        spec: onset("upward compressor", 1, 0),
-        make: UpwardCompressor::new(STEREO, Key::Own).0,
+        spec: onset("upward compressor", 1, 0).leaves_out(Check::FirstCall, "it starts at 0 dB, and silence brings its lift in"),
+        knobs: set(UpwardCompressor::new(STEREO, Key::Own), |c| c.release.store(Seconds::new(0.002))),
     }
     row! {
         node: UpwardExpander<F>,
-        spec: onset("upward expander", 1, 0),
-        make: UpwardExpander::new(STEREO, Key::Own).0,
+        spec: onset("upward expander", 1, 0).joins_at(48_640),
+        knobs: UpwardExpander::new(STEREO, Key::Own),
     }
 }
 
@@ -396,72 +395,72 @@ fn filters() {
     row! {
         node: Bell<F>,
         spec: onset("bell", 1, 0),
-        make: Bell::new(STEREO, Hz::new(1_000.0), Q::BUTTERWORTH, Db::new(6.0)).0,
+        knobs: Bell::new(STEREO, Hz::new(1_000.0), Q::BUTTERWORTH, Db::new(6.0)),
     }
     row! {
         node: Comb<F>,
         spec: onset("comb, feedforward", 1, 0),
-        make: Comb::new(STEREO, CombForm::Feedforward, NonZeroUsize::new(480).expect("a delay"), half()).0,
+        knobs: Comb::new(STEREO, CombForm::Feedforward, NonZeroUsize::new(480).expect("a delay"), half()),
     }
     row! {
         node: Crossover<F>,
         spec: onset("crossover", 1, 0),
-        make: Crossover::new(STEREO, &[Hz::new(300.0), Hz::new(3_000.0)]).expect("two splits").0,
+        knobs: Crossover::new(STEREO, &[Hz::new(300.0), Hz::new(3_000.0)]).expect("two splits"),
     }
     row! {
         node: Cut<F>,
         spec: onset("cut", 1, 0),
-        make: {
+        knobs: {
             let order = Order::new(4).expect("an order");
             let design = CutDesign::new(FilterType::LowPass, CutAlignment::Butterworth(order))
                 .expect("a design");
-            Cut::new(STEREO, design, Hz::new(2_000.0)).0
+            Cut::new(STEREO, design, Hz::new(2_000.0))
         },
     }
     row! {
         node: DcBlocker<F>,
         spec: onset("dc blocker", 1, 0),
-        make: DcBlocker::new(STEREO, Hz::new(20.0)).0,
+        knobs: DcBlocker::new(STEREO, Hz::new(20.0)),
     }
     row! {
         node: DiodeLadder<F>,
         spec: onset("diode ladder", 1, 0),
-        make: DiodeLadder::new(STEREO, DiodeSaturation::Tanh, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY).0,
+        knobs: DiodeLadder::new(STEREO, DiodeSaturation::Tanh, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY),
     }
     row! {
         node: EqBand<F>,
         spec: onset("eq band", 1, 0),
-        make: EqBand::new(STEREO, BandShape::Peak, Hz::new(1_000.0), Q::BUTTERWORTH, Db::new(6.0)).0,
+        knobs: EqBand::new(STEREO, BandShape::Peak, Hz::new(1_000.0), Q::BUTTERWORTH, Db::new(6.0)),
     }
     row! {
         node: GraphicEq<F>,
         spec: onset("graphic eq", 1, 0),
-        make: GraphicEq::new(STEREO, GraphicBands::Octave).0,
+        knobs: GraphicEq::new(STEREO, GraphicBands::Octave),
     }
     row! {
         node: Ladder<F>,
         spec: onset("ladder", 1, 0),
-        make: Ladder::new(STEREO, LadderType::LP24, LadderSaturation::PerStage, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY).0,
+        knobs: Ladder::new(STEREO, LadderType::LP24, LadderSaturation::PerStage, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY),
     }
     row! {
         node: SallenKey<F>,
         spec: onset("sallen key", 1, 0),
-        make: SallenKey::new(STEREO, SallenKeyMode::LowPass, SallenKeySaturation::Linear, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY).0,
+        knobs: SallenKey::new(STEREO, SallenKeyMode::LowPass, SallenKeySaturation::Linear, Hz::new(800.0), Resonance::new(0.5).expect("a resonance"), Drive::UNITY),
     }
     row! {
         node: Slew<F>,
         spec: onset("slew", 1, 0),
-        make: Slew::new(STEREO, Seconds::new(0.001), Seconds::new(0.002)).0,
+        knobs: Slew::new(STEREO, Seconds::new(0.001), Seconds::new(0.002)),
     }
     row! {
         node: Svf<F>,
         spec: onset("svf", 1, 0),
-        make: Svf::new(STEREO, Response::LowPass, Hz::new(800.0), Q::BUTTERWORTH).0,
+        knobs: Svf::new(STEREO, Response::LowPass, Hz::new(800.0), Q::BUTTERWORTH),
     }
     row! {
         node: Tilt<F>,
         spec: onset("tilt", 1, 0),
-        make: Tilt::new(STEREO, Hz::new(1_000.0), Db::new(6.0)).0,
+        knobs: Tilt::new(STEREO, Hz::new(1_000.0), Db::new(6.0)),
     }
 }
 
@@ -470,22 +469,22 @@ fn gains() {
     row! {
         node: Crossfade<F>,
         spec: onset("crossfade", 2, 0),
-        make: Crossfade::new(STEREO, FadeLaw::EqualPower, unit(0.5)).0,
+        knobs: Crossfade::new(STEREO, FadeLaw::EqualPower, unit(0.5)),
     }
     row! {
         node: Fade<F>,
         spec: onset("fade", 1, 0),
-        make: Fade::new(STEREO, Samples::new(480), Normalized::MAX).0,
+        knobs: Fade::new(STEREO, Samples::new(480), Normalized::MAX),
     }
     row! {
         node: tutti_nodes_gain::Gain<F>,
         spec: onset("gain", 1, 0),
-        make: tutti_nodes_gain::Gain::new(STEREO, Db::new(-6.0)).0,
+        knobs: tutti_nodes_gain::Gain::new(STEREO, Db::new(-6.0)),
     }
     row! {
         node: Mix<F>,
         spec: onset("mix", 2, 0),
-        make: Mix::new(STEREO, &[Gain::UNITY, Gain::new(0.5)]).0,
+        knobs: Mix::new(STEREO, &[Gain::UNITY, Gain::new(0.5)]),
     }
     row! {
         node: Vca<F>,
@@ -499,27 +498,27 @@ fn modulators() {
     row! {
         node: AutoPan<F>,
         spec: onset("auto pan", 1, 0),
-        make: AutoPan::new(LfoWave::Sine, Hz::new(5.0), half()).0,
+        knobs: AutoPan::new(LfoWave::Sine, Hz::new(5.0), half()),
     }
     row! {
         node: AutoPan<F>,
         spec: onset("auto pan, synced", 1, 0),
-        make: AutoPan::synced(LfoWave::Sine, Publisher::new(Song::Lines.transport()), BeatDuration::new(0.125), half()).0,
+        knobs: AutoPan::synced(LfoWave::Sine, Publisher::new(Song::Lines.transport()), BeatDuration::new(0.125), half()),
     }
     row! {
         node: FrequencyShifter<F>,
         spec: onset("frequency shifter", 1, 0),
-        make: FrequencyShifter::new(STEREO, Hz::new(200.0)).0,
+        knobs: FrequencyShifter::new(STEREO, Hz::new(200.0)),
     }
     row! {
         node: RingModulator<F>,
         spec: onset("ring modulator", 1, 0),
-        make: RingModulator::new(STEREO, Hz::new(200.0)).0,
+        knobs: RingModulator::new(STEREO, Hz::new(200.0)),
     }
     row! {
         node: Tremolo<F>,
         spec: onset("tremolo", 1, 0),
-        make: Tremolo::new(STEREO, LfoWave::Sine, Hz::new(5.0), half()).0,
+        knobs: Tremolo::new(STEREO, LfoWave::Sine, Hz::new(5.0), half()),
     }
 }
 
@@ -545,28 +544,32 @@ fn reverbs() {
     row! {
         node: Fdn<F>,
         spec: no_impulse("fdn", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        make: Fdn::new(STEREO, 8, MaxDecay::DEFAULT).0,
+        knobs: set(Fdn::new(STEREO, 8, MaxDecay::DEFAULT), |c| {
+            for time in [&c.low, &c.mid, &c.high] {
+                time.store(Seconds::new(0.25));
+            }
+        }),
     }
     row! {
         node: Freeverb<F>,
         spec: no_impulse("freeverb", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        make: Freeverb::new(STEREO).0,
+        knobs: set(Freeverb::new(STEREO), |c| c.room.store(tutti_units::Mix::new(0.0).expect("dry"))),
     }
     row! {
         node: Plate<F>,
         spec: no_impulse("plate", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        make: Plate::new(STEREO, MaxDecay::DEFAULT).0,
+        knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| c.decay.store(Seconds::new(0.1))),
     }
     row! {
         node: Spring<F>,
         spec: no_impulse("spring", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        make: Spring::new(STEREO, Default::default()).0,
+        knobs: set(Spring::new(STEREO, Default::default()), |c| c.decay.store(Seconds::new(0.25))),
     }
     #[cfg(feature = "fft")]
     row! {
         node: Shimmer<F>,
         spec: no_impulse("shimmer", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        make: Shimmer::new(STEREO, 8, MaxDecay::DEFAULT, PitchShift::new(1_200.0).expect("an octave")).0,
+        knobs: Shimmer::new(STEREO, 8, MaxDecay::DEFAULT, PitchShift::new(1_200.0).expect("an octave")),
     }
 }
 
@@ -603,23 +606,23 @@ fn spatial() {
     row! {
         node: AmbisonicEncoder<F>,
         spec: onset("ambisonic encoder", 1, 0),
-        make: AmbisonicEncoder::new(first_order(), at(30.0)).expect("an encoder").0,
+        knobs: AmbisonicEncoder::new(first_order(), at(30.0)).expect("an encoder"),
     }
     row! {
         node: AmbisonicRotator<F>,
         spec: onset("ambisonic rotator", 1, 0),
-        make: AmbisonicRotator::new(first_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator").0,
+        knobs: AmbisonicRotator::new(first_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator"),
     }
     row! {
         node: AmbisonicRotator<F>,
         spec: onset("ambisonic rotator, seventh order", 1, 0),
-        make: AmbisonicRotator::new(highest_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator").0,
+        knobs: AmbisonicRotator::new(highest_order(), at(30.0), ArcDegrees::new(0.0)).expect("a rotator"),
     }
     // The delay of the distance is the air's, not the node's processing.
     row! {
         node: Distance<F>,
         spec: no_impulse("distance", 1, 0, "its delay is the travel time, which is musical"),
-        make: Distance::new(MONO, DistanceDesign::new(Metres::new(50.0).expect("a distance")), Metres::new(10.0).expect("a distance")).0,
+        knobs: Distance::new(MONO, DistanceDesign::new(Metres::new(50.0).expect("a distance")), Metres::new(10.0).expect("a distance")),
     }
     row! {
         node: Fold<F>,
@@ -634,7 +637,7 @@ fn spatial() {
     row! {
         node: Panner<F>,
         spec: onset("panner", 1, 0),
-        make: Panner::new(PanLaw::Sine, Pan::default()).0,
+        knobs: Panner::new(PanLaw::Sine, Pan::default()),
     }
     row! {
         node: Polarity<F>,
@@ -644,18 +647,18 @@ fn spatial() {
     row! {
         node: Vbap<F>,
         spec: onset("vbap", 1, 0),
-        make: Vbap::new(square(), ChannelMap::default_for(4.into()), at(10.0)).expect("four speakers").0,
+        knobs: Vbap::new(square(), ChannelMap::default_for(4.into()), at(10.0)).expect("four speakers"),
     }
     row! {
         node: Width<F>,
         spec: onset("width", 1, 0),
-        make: Width::new(StereoWidth::MONO).0,
+        knobs: Width::new(StereoWidth::MONO),
     }
     #[cfg(feature = "fft")]
     row! {
         node: Hrtf<F>,
         spec: onset("hrtf", 1, 0),
-        make: {
+        knobs: {
             let loud = [1.0f32, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.25];
             let measurements = [30.0, -30.0].map(|azimuth| HrtfMeasurement {
                 direction: at(azimuth),
@@ -664,7 +667,7 @@ fn spatial() {
             });
             let rate = SampleRate::HZ_48000;
             let set = HrtfSet::new(&measurements, rate, rate, Samples::new(8)).expect("a set");
-            Hrtf::new(Arc::new(set), at(10.0)).0
+            Hrtf::new(Arc::new(set), at(10.0))
         },
     }
 }
@@ -687,38 +690,36 @@ fn spectral() {
     row! {
         node: Denoiser<F, SpectralSubtraction>,
         spec: centre("denoiser", 1, 256),
-        make: Denoiser::new(
+        knobs: Denoiser::new(
             STEREO,
             window(),
             hop(),
             SpectralSubtraction::default(),
             NoiseProfile::silent(ColumnCount::<Bin>::new(129)),
         )
-        .expect("a denoiser")
-        .0,
+        .expect("a denoiser"),
     }
     row! {
         node: CrossSynthesizer<F>,
         spec: centre("cross synthesizer", 2, 256),
-        make: CrossSynthesizer::new(STEREO, window(), hop(), Lifter::new(30).expect("a lifter"))
-            .expect("a vocoder")
-            .0,
+        knobs: CrossSynthesizer::new(STEREO, window(), hop(), Lifter::new(30).expect("a lifter"))
+            .expect("a vocoder"),
     }
     // The window and the frames the median looks ahead: 8 hops at its default of 17.
     row! {
         node: Hpss<F>,
         spec: centre_on("harmonic and percussive separation", 1, 768, 1),
-        make: Hpss::new(STEREO, window(), hop(), HpssConfig::default()).expect("a separation").0,
+        knobs: Hpss::new(STEREO, window(), hop(), HpssConfig::default()).expect("a separation"),
     }
     // The window and the stream's lead: 2 * 256 / 64 frames of lookahead, 2, and 16 of rounding.
     row! {
         node: PitchShifter<F>,
         spec: centre("pitch shifter", 1, 282),
-        make: {
+        knobs: {
             let mix = tutti_units::Mix::new(1.0).expect("a mix");
             PitchShifter::new(STEREO, window(), hop(), Semitones::new(0.0), mix)
                 .expect("a geometry")
-                .0
+
         },
     }
 }
@@ -728,64 +729,64 @@ fn modulation() {
     row! {
         node: EnvelopeFollower<F>,
         spec: onset("envelope follower", 1, 0),
-        make: EnvelopeFollower::new(STEREO, Seconds::new(0.001), Seconds::new(0.05)).0,
+        knobs: EnvelopeFollower::new(STEREO, Seconds::new(0.001), Seconds::new(0.05)),
     }
     row! {
         node: Lfo<F>,
-        spec: no_impulse("lfo", 0, 0, "a generator"),
-        make: Lfo::new(ModWave::Sine, Hz::new(5.0)).0,
+        spec: no_impulse("lfo", 0, 0, "a generator").never_rests("it sounds on its own"),
+        knobs: Lfo::new(ModWave::Sine, Hz::new(5.0)),
     }
     row! {
         node: Automation<F>,
-        spec: no_impulse("automation", 0, 0, "a generator"),
-        make: {
+        spec: no_impulse("automation", 0, 0, "a generator").never_rests("it follows the song").joins_at(1_003),
+        knobs: {
             let point = |at, value| Breakpoint { at: Beat::new(at), value, to_next: Law::Linear };
             let fall = BreakpointCurve::try_from(vec![point(0.0, 0.5), point(2.0, 0.0)])
                 .expect("points in order");
-            Automation::new(Publisher::new(Song::Lines.transport()), fall).0
+            Automation::new(Publisher::new(Song::Lines.transport()), fall)
         },
     }
     row! {
         node: Envelope<F>,
-        spec: no_impulse("envelope", 1, 0, "its input is a gate, and its output rises over the attack"),
-        make: Envelope::new(Seconds::new(0.005), Seconds::new(0.005), unit(0.5), Seconds::new(0.005)).0,
+        spec: no_impulse("envelope", 1, 0, "its input is a gate, and its output rises over the attack").leaves_out(Check::Wakes, "with its gate closed a knob is not heard until the next gate; its own test writes each one while a gate holds it"),
+        knobs: Envelope::new(Seconds::new(0.005), Seconds::new(0.005), unit(0.5), Seconds::new(0.005)),
         // Noise of half scale opens no gate.
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Constant(1.0)),
     }
     row! {
         node: Metronome<F>,
-        spec: no_impulse("metronome", 0, 0, "a generator"),
-        make: Metronome::new(Publisher::new(Song::Lines.transport())).0,
+        spec: no_impulse("metronome", 0, 0, "a generator").never_rests("it follows the song").joins_at(1_003),
+        knobs: Metronome::new(Publisher::new(Song::Lines.transport())),
     }
     row! {
         node: Clip<F>,
-        spec: no_impulse("clip", 0, 0, "a generator"),
+        spec: no_impulse("clip", 0, 0, "a generator").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "it fades in where it joins its sound"),
         make: clip_node(ClipSound::from(ClipAudio::Float(clip_take::<F>())), |config| config),
     }
     #[cfg(feature = "fft")]
     row! {
         node: Clip<F>,
-        spec: no_impulse("clip, pitch kept", 0, 0, "a generator"),
+        spec: no_impulse("clip, pitch kept", 0, 0, "a generator").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "it fades in where it joins its sound"),
         make: clip_node(ClipSound::from(ClipAudio::Float(clip_take::<F>())), |config| {
             config.with_pitch(ClipPitch::Kept(VocoderSettings::new()))
         }),
     }
     row! {
         node: Loaded<F>,
-        spec: no_impulse("streamed clip", 0, 0, "a generator"),
+        spec: no_impulse("streamed clip", 0, 0, "a generator").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "it fades in where it joins its sound"),
         make: Loaded::new(clip_node(streamed_take::<F>(), |config| config)),
     }
     #[cfg(feature = "fft")]
     row! {
         node: Loaded<F>,
-        spec: no_impulse("streamed clip, pitch kept", 0, 0, "a generator"),
+        spec: no_impulse("streamed clip, pitch kept", 0, 0, "a generator").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "it fades in where it joins its sound"),
         make: Loaded::new(clip_node(streamed_take::<F>(), |config| {
             config.with_pitch(ClipPitch::Kept(VocoderSettings::new()))
         })),
     }
     row! {
         node: Player<F>,
-        spec: no_impulse("player", 3, 0, "its inputs are a trigger, a release and a speed"),
+        spec: no_impulse("player", 3, 0, "its inputs are a trigger, a release and a speed").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "one added after its trigger has not been started"),
         make: {
             let (node, mut handle) =
                 Player::<F>::new(&tutti_graph_node::RenderConfig::default(), STEREO);
@@ -879,57 +880,57 @@ fn oscillators() {
         // The logistic map at 3.9 takes a step a sample and has a Lyapunov exponent of 0.49, so
         // the widths, a rounding of 6e-8 apart at the first step, are under 4e-5 apart for 12
         // steps and unrelated by the 40th.
-        spec: no_impulse("chaos", 0, 0, "a generator").within(1e-4).over(12),
-        make: {
+        spec: no_impulse("chaos", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins").within(1e-4).over(12),
+        knobs: {
             let system = ChaosSystem::logistic(LogisticRate::new(3.9).expect("a rate"));
-            Chaos::new(system, Amplitude::new(0.5).expect("an amplitude")).expect("a system").0
+            Chaos::new(system, Amplitude::new(0.5).expect("an amplitude")).expect("a system")
         },
     }
     row! {
         node: Oscillator<F>,
-        spec: no_impulse("minblep oscillator", 0, 0, "a generator"),
-        make: {
+        spec: no_impulse("minblep oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: {
             let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
-            Oscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude")).0
+            Oscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"))
         },
     }
     row! {
         node: SyncedOscillator<F>,
-        spec: no_impulse("minblep synced oscillator", 0, 0, "a generator"),
-        make: {
+        spec: no_impulse("minblep synced oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: {
             let table = Arc::new(MinBlepTable::new(&[0.0, 0.5, 1.0], NonZeroUsize::MIN).expect("a table"));
-            SyncedOscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude")).0
+            SyncedOscillator::with_min_blep(MinBlepWave::Saw, table, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude"))
         },
     }
     row! {
         node: Noise<F>,
-        spec: no_impulse("noise", 0, 0, "a generator"),
-        make: Noise::new(NoiseColour::White, 1, Amplitude::new(0.5).expect("an amplitude")).0,
+        spec: no_impulse("noise", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its random stream begins where it joins"),
+        knobs: Noise::new(NoiseColour::White, 1, Amplitude::new(0.5).expect("an amplitude")),
     }
     row! {
         node: Oscillator<F>,
-        spec: no_impulse("oscillator", 0, 0, "a generator"),
-        make: Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude")).0,
+        spec: no_impulse("oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude")),
     }
     row! {
         node: PulseOscillator<F>,
-        spec: no_impulse("pulse oscillator", 0, 0, "a generator"),
-        make: PulseOscillator::new(Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"), unit(0.5)).0,
+        spec: no_impulse("pulse oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: PulseOscillator::new(Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"), unit(0.5)),
     }
     row! {
         node: SyncedOscillator<F>,
-        spec: no_impulse("synced oscillator", 0, 0, "a generator"),
-        make: SyncedOscillator::new(OscillatorWave::Saw, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude")).0,
+        spec: no_impulse("synced oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: SyncedOscillator::new(OscillatorWave::Saw, Hz::new(440.0), Hz::new(990.0), Amplitude::new(0.5).expect("an amplitude")),
     }
     row! {
         node: WavetableOscillator<F>,
-        spec: no_impulse("wavetable oscillator", 0, 0, "a generator"),
-        make: {
+        spec: no_impulse("wavetable oscillator", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: {
             let cycle: Vec<F> = (0..64)
                 .map(|i| F::from_design((core::f64::consts::TAU * f64::from(i) / 64.0).sin()))
                 .collect();
             let table = Arc::new(Wavetable::new(&[&cycle]).expect("a table"));
-            WavetableOscillator::new(table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"), Normalized::MIN).0
+            WavetableOscillator::new(table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"), Normalized::MIN)
         },
     }
 }
@@ -939,14 +940,14 @@ fn resonators() {
     row! {
         node: FormantFilter<F>,
         spec: onset("formant filter", 1, 0),
-        make: FormantFilter::new(STEREO, Voice::Alto, Vowel::A).0,
+        knobs: FormantFilter::new(STEREO, Voice::Alto, Vowel::A),
     }
     row! {
         node: ModalResonator<F>,
         spec: no_impulse("modal resonator", 1, 0, "a mode answers as a sine, which is 0 on its first frame"),
-        make: {
+        knobs: {
             let mode = Mode::new(Hz::new(440.0), Seconds::new(0.5), Gain::new(0.05));
-            ModalResonator::new(STEREO, Modes::try_from([mode].as_slice()).expect("a mode")).0
+            ModalResonator::new(STEREO, Modes::try_from([mode].as_slice()).expect("a mode"))
         },
     }
 }
@@ -981,29 +982,29 @@ fn two_operators() -> FmPatch {
 fn synthesis() {
     row! {
         node: Additive<F>,
-        spec: no_impulse("additive", 0, 0, "a generator"),
-        make: Additive::new(partials(), Hz::new(440.0)).0,
+        spec: no_impulse("additive", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: Additive::new(partials(), Hz::new(440.0)),
     }
     // The down half of the X2 oversampler, 32.5 frames, rounded up.
     row! {
         node: Fm<F>,
-        spec: no_impulse("fm, X2", 0, 33, "a generator"),
-        make: Fm::new(two_operators(), Hz::new(440.0)).0,
+        spec: no_impulse("fm, X2", 0, 33, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: Fm::new(two_operators(), Hz::new(440.0)),
     }
     row! {
         node: Fof<F>,
-        spec: no_impulse("fof", 0, 0, "a generator"),
-        make: Fof::new(MaxGrains::new(8).expect("8"), Hz::new(480.0), Hz::new(3_000.0)).0,
+        spec: no_impulse("fof", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: Fof::new(MaxGrains::new(8).expect("8"), Hz::new(480.0), Hz::new(3_000.0)),
     }
     row! {
         node: Grains<F>,
-        spec: no_impulse("grains", 0, 0, "a generator"),
-        make: Grains::new(STEREO, recording(), MaxGrains::new(8).expect("8"), 11, Hz::new(480.0), Seconds::new(0.005)).0,
+        spec: no_impulse("grains", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its random stream begins where it joins"),
+        knobs: Grains::new(STEREO, recording(), MaxGrains::new(8).expect("8"), 11, Hz::new(480.0), Seconds::new(0.005)),
     }
     row! {
         node: Vosim<F>,
-        spec: no_impulse("vosim", 0, 0, "a generator"),
-        make: Vosim::new(PulseCount::new(3).expect("3"), Hz::new(480.0), Hz::new(4_800.0)).0,
+        spec: no_impulse("vosim", 0, 0, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
+        knobs: Vosim::new(PulseCount::new(3).expect("3"), Hz::new(480.0), Hz::new(4_800.0)),
     }
 }
 
@@ -1030,7 +1031,7 @@ fn inlets_and_the_feedback_return() {
     // A ring's frames are the producer's, which the node plays as it finds them.
     row! {
         node: Inlet<F>,
-        spec: no_impulse("inlet", 0, 0, "it has no input"),
+        spec: no_impulse("inlet", 0, 0, "it has no input").never_rests("it cannot know when the application sends again").leaves_out(Check::FirstCall, "it drains what the application sends, from whichever call comes first"),
         make: {
             let (node, mut writer) = Inlet::new(STEREO, Samples::new(RING), SampleRate::HZ_48000);
             writer
@@ -1042,7 +1043,7 @@ fn inlets_and_the_feedback_return() {
     // The delay behind the producer is a reading, `FollowReadings::lead`, not a latency.
     row! {
         node: FollowingInlet<F>,
-        spec: no_impulse("following inlet", 0, 0, "it has no input")
+        spec: no_impulse("following inlet", 0, 0, "it has no input").never_rests("it cannot know when the application sends again").leaves_out(Check::FirstCall, "it drains what the application sends, from whichever call comes first")
             .within(1e-5)
             // The bound across cuts is the inlet's own test,
             // `a_drifting_producer_is_read_within_a_frame_at_any_cut`.
@@ -1058,7 +1059,7 @@ fn inlets_and_the_feedback_return() {
     }
     row! {
         node: EventInlet,
-        spec: no_impulse("event inlet", 0, 0, "it has no input"),
+        spec: no_impulse("event inlet", 0, 0, "it has no input").never_rests("it cannot know when the application sends again").leaves_out(Check::FirstCall, "it drains what the application sends, from whichever call comes first"),
         make: {
             let (node, mut writer) = EventInlet::new(64);
             for n in 0..16u32 {
@@ -1081,13 +1082,13 @@ fn inlets_and_the_feedback_return() {
 fn taps_and_the_feedback_send() {
     row! {
         node: AudioTap<F>,
-        spec: no_impulse("audio tap", 1, 0, "a sink").within(EPSILON).read_over(2_400, 768),
+        spec: no_impulse("audio tap", 1, 0, "a sink").never_rests("a sink never reports idle").within(EPSILON).read_over(2_400, 768),
         make: AudioTap::new(STEREO, Samples::new(40)).0,
         sink: audio_tap,
     }
     row! {
         node: EventTap<F>,
-        spec: no_impulse("event tap", 0, 0, "a sink").within(0.0).read_over(2_400, 768),
+        spec: no_impulse("event tap", 0, 0, "a sink").never_rests("a sink never reports idle").within(0.0).read_over(2_400, 768),
         make: EventTap::new(64).0,
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         sink: event_tap,
@@ -1096,7 +1097,7 @@ fn taps_and_the_feedback_send() {
     row! {
         node: FeedbackSend<F>,
         // Its readings are what the return of its pair plays, and the losses of the two.
-        spec: no_impulse("feedback send", 1, 0, "a sink").within(EPSILON).read_over(2_400, 768),
+        spec: no_impulse("feedback send", 1, 0, "a sink").never_rests("a sink never reports idle").within(EPSILON).read_over(2_400, 768),
         make: feedback(STEREO, Samples::new(8_192)).expect("a delay").0,
         sink: feedback_send,
     }
@@ -1106,20 +1107,20 @@ fn taps_and_the_feedback_send() {
 fn level_and_stereo_meters() {
     row! {
         node: LevelMeter<F>,
-        spec: no_impulse("level meter", 1, 0, "a sink").within(1e-3),
-        make: LevelMeter::new(STEREO, Level::Rms).0,
+        spec: no_impulse("level meter", 1, 0, "a sink").never_rests("a meter reads all along").within(1e-3),
+        knobs: LevelMeter::new(STEREO, Level::Rms),
         sink: level_meter,
     }
     row! {
         node: StereoMeter<F>,
-        spec: no_impulse("stereo meter", 1, 0, "a sink").within(1e-3),
-        make: StereoMeter::new().0,
+        spec: no_impulse("stereo meter", 1, 0, "a sink").never_rests("a meter reads all along").within(1e-3),
+        knobs: StereoMeter::new(),
         sink: stereo_meter,
     }
     row! {
         node: TruePeakMeter<F>,
-        spec: no_impulse("true peak meter", 1, 0, "a sink").within(1e-3),
-        make: TruePeakMeter::new(STEREO).0,
+        spec: no_impulse("true peak meter", 1, 0, "a sink").never_rests("a meter reads all along").within(1e-3),
+        knobs: TruePeakMeter::new(STEREO),
         sink: true_peak_meter,
     }
 }
@@ -1130,10 +1131,10 @@ fn loudness_meters() {
         node: LoudnessMeter<F>,
         // 1.2 s in tenths of a second, so the momentary loudness has a value and the integrated
         // loudness is written at a whole second.
-        spec: no_impulse("loudness meter", 1, 0, "a sink")
+        spec: no_impulse("loudness meter", 1, 0, "a sink").never_rests("a meter reads all along")
             .within(1e-3)
             .read_over(57_600, 4_800),
-        make: LoudnessMeter::new(STEREO).expect("a layout").0,
+        knobs: LoudnessMeter::new(STEREO).expect("a layout"),
         sink: loudness_meter,
     }
 }
@@ -1165,7 +1166,7 @@ fn midi_to_cv() {
             ])
             .expect("signals")
         },
-        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase_twice()),
     }
 }
 
@@ -1173,18 +1174,18 @@ fn midi_to_cv() {
 fn instruments() {
     row! {
         node: Instrument<SynthVoice, MelodicPatch>,
-        spec: no_impulse("instrument", 0, 0, "events in"),
-        make: {
+        spec: no_impulse("instrument", 0, 0, "events in").quiet_at_join(),
+        knobs: {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
-            Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0
+            Instrument::new(rules, MelodicPatch, SynthVoice::new().0)
         },
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),
     }
     row! {
         node: Instrument<SoundFontVoice, SoundFontPatch>,
-        spec: no_impulse("SoundFont instrument", 0, 0, "events in"),
-        make: {
+        spec: no_impulse("SoundFont instrument", 0, 0, "events in").quiet_at_join(),
+        knobs: {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
             soundfont_instrument(
                     SoundFontConfig {
@@ -1192,7 +1193,7 @@ fn instruments() {
                         ..SoundFontConfig::default()
                     },
                     soundfont(),
-                ).0
+                )
         },
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),
@@ -1200,7 +1201,7 @@ fn instruments() {
     row! {
         node: SfzNode<F>,
         spec: no_impulse("SFZ instrument", 0, 0, "events in"),
-        make: SfzNode::new(sine_sfz(), SfzConfig::default()).0,
+        knobs: SfzNode::new(sine_sfz(), SfzConfig::default()),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
     }
 }
@@ -1310,7 +1311,7 @@ fn midi_effects() {
     row! {
         node: Arpeggiator,
         spec: no_impulse("arpeggiator", 0, 0, "events in"),
-        make: Arpeggiator::free(Hz::new(200.0), 7).0,
+        knobs: Arpeggiator::free(Hz::new(200.0), 7),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| {
             let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);
@@ -1321,28 +1322,28 @@ fn midi_effects() {
     row! {
         node: tutti_nodes_midi::ChannelMap,
         spec: no_impulse("channel map", 0, 0, "events in"),
-        make: tutti_nodes_midi::ChannelMap::new(Routes::identity()).0,
+        knobs: tutti_nodes_midi::ChannelMap::new(Routes::identity()),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(tutti_nodes_midi::ChannelMap::new(Routes::identity()).0), keys),
     }
     row! {
         node: MidiDelay,
         spec: no_impulse("midi delay", 0, 0, "events in"),
-        make: MidiDelay::free(Seconds::new(0.002)).0,
+        knobs: MidiDelay::free(Seconds::new(0.002)),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(MidiDelay::free(Seconds::new(0.002)).0), keys),
     }
     row! {
         node: MidiFilter,
         spec: no_impulse("midi filter", 0, 0, "events in"),
-        make: MidiFilter::new(Pass::default()).0,
+        knobs: MidiFilter::new(Pass::default()),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(MidiFilter::new(Pass::default()).0), keys),
     }
     row! {
         node: NoteRepeat,
         spec: no_impulse("note repeat", 0, 0, "events in"),
-        make: NoteRepeat::free(Hz::new(200.0)).0,
+        knobs: NoteRepeat::free(Hz::new(200.0)),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| {
             let (node, controls) = NoteRepeat::free(Hz::new(200.0));
@@ -1353,34 +1354,34 @@ fn midi_effects() {
     row! {
         node: ToMidi1,
         spec: no_impulse("to midi 1", 0, 0, "events in"),
-        make: ToMidi1::new(Translation::Default).0,
+        knobs: ToMidi1::new(Translation::Default),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(ToMidi1::new(Translation::Default).0), keys),
     }
     row! {
         node: ToMidi2,
         spec: no_impulse("to midi 2", 0, 0, "events in"),
-        make: ToMidi2::new(Seconds::new(0.004)).0,
+        knobs: ToMidi2::new(Seconds::new(0.004)),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(ToMidi2::new(Seconds::new(0.004)).0), keys),
     }
     row! {
         node: Transpose,
         spec: no_impulse("transpose", 0, 0, "events in"),
-        make: Transpose::new(Semis::new(3.0)).0,
+        knobs: Transpose::new(Semis::new(3.0)),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(Transpose::new(Semis::new(3.0)).0), keys),
     }
     row! {
         node: VelocityCurve,
         spec: no_impulse("velocity curve", 0, 0, "events in"),
-        make: VelocityCurve::new(VelocityLaw::default()).0,
+        knobs: VelocityCurve::new(VelocityLaw::default()),
         with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0), keys),
     }
     row! {
         node: MidiClip,
-        spec: no_impulse("midi clip", 0, 0, "a generator of events"),
+        spec: no_impulse("midi clip", 0, 0, "a generator of events").never_rests("it follows the song").leaves_out(Check::FirstCall, "on joining it sends the controller value of the running song"),
         make: midi_clip(Publisher::new(Song::Lines.transport()), clip()),
         release: Release::Notes(|| {
             let transport = Publisher::new(Song::Lines.transport());
@@ -1389,14 +1390,14 @@ fn midi_effects() {
     }
     row! {
         node: ClockOut,
-        spec: no_impulse("clock out", 0, 0, "a generator of events"),
-        make: ClockOut::new(Publisher::new(Song::Lines.transport())).0,
+        spec: no_impulse("clock out", 0, 0, "a generator of events").never_rests("it follows the song").leaves_out(Check::FirstCall, "on joining it says where the song is"),
+        knobs: ClockOut::new(Publisher::new(Song::Lines.transport())),
         release: Release::Stop(|| Box::new(ClockOut::new(Publisher::new(Song::Lines.transport())).0)),
     }
     row! {
         node: MtcOut,
-        spec: no_impulse("mtc out", 0, 0, "a generator of events"),
-        make: MtcOut::new(Publisher::new(Song::Lines.transport()), time_code()).0,
+        spec: no_impulse("mtc out", 0, 0, "a generator of events").never_rests("it follows the song").leaves_out(Check::FirstCall, "on joining it says where the song is"),
+        knobs: MtcOut::new(Publisher::new(Song::Lines.transport()), time_code()),
         release: Release::Nak(|| {
             Box::new(MtcOut::new(Publisher::new(Song::Lines.transport()), time_code()).0)
         }),
@@ -1433,4 +1434,12 @@ pub(crate) fn phrase() -> Vec<Timed<Ump>> {
             ]
         })
         .collect()
+}
+
+/// [`phrase`], and again a second later, after a node added late has joined.
+fn phrase_twice() -> Vec<Timed<Ump>> {
+    let later = phrase()
+        .into_iter()
+        .map(|event| timed(event.offset.get() as u64 + 48_700, event.value));
+    phrase().into_iter().chain(later).collect()
 }

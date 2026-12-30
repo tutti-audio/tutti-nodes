@@ -42,6 +42,7 @@ tutti-music.workspace = true
 tutti-universal-sysex.workspace = true
 
 [dev-dependencies]
+tutti-param.workspace = true
 # The graph some tests of a node build.
 tutti-graph.workspace = true
 # The lock of what a test shares.

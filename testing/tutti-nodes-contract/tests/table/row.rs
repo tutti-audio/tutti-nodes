@@ -1,20 +1,22 @@
 //! What an entry states and the checks it runs.
 
 use crate::sinks::Sink;
+use std::sync::atomic::Ordering;
 use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_contract::{
-    Instance, LatencyBy, Release as Ending, Shape, Source, f32_agrees_with_f64, idle_is_honest,
-    latency_is_as_declared, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, removal_ends_what_it_started, sound_between_silences,
-    writes_every_output_sample,
+    Change, Check, Instance, LatencyBy, Release as Ending, Shape, Source, check_node,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    removal_ends_what_it_started, sound_between_silences, writes_every_output_sample,
 };
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{AudioSink, Declaration, Node, RenderConfig};
 use tutti_nodes_contract::midi::{naks_the_time_it_sent, stops_what_it_started};
+use tutti_param::Controls;
 use tutti_ump::Ump;
-use tutti_units::Samples;
+use tutti_units::{Frame, Samples};
 
 /// A width every node of the repository is built at.
 pub(crate) trait Width:
@@ -72,6 +74,14 @@ pub(crate) struct Spec {
     uncut: Option<&'static str>,
     /// Why the node gives nothing on its own, if it does not.
     silent_alone: Option<&'static str>,
+    /// The checks of `check_node` the node does not pass by design, each with why.
+    leaves: [Option<(Check, &'static str)>; 3],
+    /// Why the node never rests, if it does not.
+    never_rests: Option<&'static str>,
+    /// The frame a node joins at, where its song is over by the frame `check_node` takes.
+    joins_at: Option<u64>,
+    /// Whether the event outputs give nothing to a node that joins.
+    is_quiet_at_join: bool,
 }
 
 /// The widths of a node whose arithmetic is a few operations on values near 1.
@@ -91,6 +101,10 @@ const fn spec(label: &'static str, signals: usize, latency: usize, path: Path) -
         read: (4_800, 768),
         uncut: None,
         silent_alone: None,
+        leaves: [None; 3],
+        never_rests: None,
+        joins_at: None,
+        is_quiet_at_join: false,
     }
 }
 
@@ -162,6 +176,35 @@ impl Spec {
         self
     }
 
+    /// The node does not pass `check`, for `reason`.
+    pub(crate) const fn leaves_out(mut self, check: Check, reason: &'static str) -> Self {
+        let mut at = 0;
+        while self.leaves[at].is_some() {
+            at += 1;
+        }
+        self.leaves[at] = Some((check, reason));
+        self
+    }
+
+    /// The node never rests, for `reason`: no check of rest or of waking runs.
+    pub(crate) const fn never_rests(mut self, reason: &'static str) -> Self {
+        self.never_rests = Some(reason);
+        self
+    }
+
+    /// The node is added at `frame` for the check of its first call.
+    pub(crate) const fn joins_at(mut self, frame: u64) -> Self {
+        self.joins_at = Some(frame);
+        self
+    }
+
+    /// The node is checked for its first call with its event outputs said to be quiet, as it
+    /// is at a join and not all along.
+    pub(crate) const fn quiet_at_join(mut self) -> Self {
+        self.is_quiet_at_join = true;
+        self
+    }
+
     /// The node gives nothing on its own, for `reason`: no check that compares its output runs.
     pub(crate) const fn silent_alone(mut self, reason: &'static str) -> Self {
         self.silent_alone = Some(reason);
@@ -186,6 +229,159 @@ struct Ports {
 pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
     let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
     rig.declaration().clone()
+}
+
+/// A change of each knob and setting of `controls`, to a value its unit takes.
+pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
+    controls
+        .params()
+        .into_iter()
+        .map(|param| {
+            let now = param.cell().load(Ordering::Relaxed);
+            let value = [
+                now * 0.5,
+                now - 0.25,
+                now + 0.25,
+                now - 6.0,
+                now - 1.0,
+                now + 1.0,
+                now * 2.0,
+                0.0,
+                1.0,
+                2.0,
+            ]
+            .into_iter()
+            .find(|&value| value != now && param.unit().accepts(value))
+            .unwrap_or_else(|| panic!("`{}`: no other value for {now}", param.name()));
+            // Named for the whole run of the tests.
+            let name: &'static str = Box::leak(param.name().to_owned().into_boxed_str());
+            let cell = param.cell().clone();
+            let change = Change::new(name, move || cell.store(value, Ordering::Relaxed));
+            // A frozen reverb never rests again.
+            if name == "frozen" {
+                change.with_sound()
+            } else {
+                change
+            }
+        })
+        .collect()
+}
+
+/// The node of `built` with `write` made to its knobs, so that it rests within the checks'
+/// silences.
+pub(crate) fn set<N, C>((node, controls): (N, C), write: impl FnOnce(&C)) -> (N, C) {
+    write(&controls);
+    (node, controls)
+}
+
+/// Every check `check_node` knows.
+const CHECKS: [Check; 12] = [
+    Check::Outputs,
+    Check::Allocation,
+    Check::NonFinite,
+    Check::Latency,
+    Check::SilentControl,
+    Check::Cut,
+    Check::FirstCall,
+    Check::Idle,
+    Check::Wakes,
+    Check::F32AndF64,
+    Check::EventRate,
+    Check::Release,
+];
+
+/// What builds an entry's node with what its checks give it, at the width `F`.
+type Make<F> = fn() -> Instance<F>;
+/// What builds the node with a change of each of its knobs.
+type Turned = fn() -> (Instance<f32>, Vec<Change>);
+
+/// Every check that applies to the node the entry builds, at `f32`, with `f64` beside it.
+fn whole_node(
+    spec: &Spec,
+    (narrow, wide, turned): (Make<f32>, Make<f64>, Turned),
+    sinks: Option<Sinks>,
+    released: bool,
+    shape: Shape,
+) {
+    let latency = match spec.path {
+        Path::Impulse(Measure::Onset) => LatencyBy::Onset,
+        Path::Impulse(Measure::Centre) => LatencyBy::Centre,
+        #[cfg(feature = "fft")]
+        Path::Impulse(Measure::CentreOn(output)) => LatencyBy::CentreOfOutput(output),
+        Path::GroupDelay => LatencyBy::GroupDelay,
+        Path::NoImpulse(reason) => LatencyBy::NotRead(reason),
+    };
+    let read = spec.read;
+    let mut check = match sinks {
+        None => check_node(shape, latency, narrow).agrees_with_f64(
+            spec.bound,
+            spec.horizon.map(Samples::new),
+            wide,
+        ),
+        Some((narrow, wide)) => check_node(shape, latency, move || narrow().read_over(read))
+            .agrees_with_f64(spec.bound, None, move || wide().read_over(read)),
+    };
+    let mut left: Vec<(Check, &'static str)> = spec.leaves.into_iter().flatten().collect();
+    if let Some(reason) = spec.uncut {
+        left.push((Check::Cut, reason));
+    }
+    if let Some(reason) = spec.silent_alone {
+        for check in CHECKS {
+            if !matches!(check, Check::Allocation | Check::Latency | Check::Release) {
+                left.push((check, reason));
+            }
+        }
+    }
+    if spec.sound.is_some() {
+        left.push((Check::F32AndF64, "compared with the entry's sound instead"));
+    }
+    if released {
+        left.push((Check::Release, "run with what the entry says it releases"));
+    }
+    if spec.joins_at.is_some() || spec.is_quiet_at_join {
+        left.push((Check::FirstCall, "run as the entry says it joins"));
+        let is_quiet = spec.is_quiet_at_join;
+        let joining = move || {
+            let instance = narrow();
+            if is_quiet {
+                instance.with_quiet_event_outputs()
+            } else {
+                instance
+            }
+        };
+        let frame = Frame::new(spec.joins_at.unwrap_or(48_611));
+        first_call_equals_silence_before(joining, shape, RenderConfig::default(), frame)
+            .unwrap_or_else(|failure| panic!("{}: {failure}", spec.label));
+    }
+    let knobs = turned().1.len();
+    if let Some(reason) = spec.never_rests {
+        left.push((Check::Wakes, reason));
+    } else if knobs == 0 {
+        left.push((Check::Wakes, "it has no knob or setting"));
+    } else {
+        check = check.changes(spec.bound, turned);
+    }
+    for &(out, reason) in &left {
+        check = check.leave_out(out, reason);
+    }
+    let report = check.run().unwrap_or_else(|failure| {
+        panic!("{}: {failure}", spec.label);
+    });
+    println!("{}: {report:?}", spec.label);
+    if spec.silent_alone.is_none() {
+        assert_eq!(
+            report.not_applicable.contains(&Check::Idle),
+            spec.never_rests.is_some(),
+            "{}: an entry says that its node never rests, and why, exactly where it never does",
+            spec.label,
+        );
+    }
+    assert!(
+        report.not_given.is_empty(),
+        "{}: {:?} was not given",
+        spec.label,
+        report.not_given
+    );
 }
 
 /// The checks of one width.
@@ -312,8 +508,7 @@ pub(crate) type Sinks = (fn() -> Sink<f32>, fn() -> Sink<f64>);
 /// Runs the checks of an entry.
 pub(crate) fn check(
     spec: &Spec,
-    narrow: fn() -> Instance<f32>,
-    wide: fn() -> Instance<f64>,
+    (narrow, wide, turned): (Make<f32>, Make<f64>, Turned),
     sinks: Option<Sinks>,
     released: Option<Release>,
     (narrow_ports, wide_ports): (Declaration, Declaration),
@@ -327,8 +522,15 @@ pub(crate) fn check(
     one_width(spec, narrow, narrow_ports);
     let ports = one_width(spec, wide, wide_ports);
     release(spec, released, ports.events, asks);
+    whole_node(
+        spec,
+        (narrow, wide, turned),
+        sinks,
+        released.is_some(),
+        ports.shape,
+    );
     if ports.audio || ports.events {
-        if spec.silent_alone.is_none() {
+        if spec.silent_alone.is_none() && spec.sound.is_some() {
             widths(spec, narrow, wide, ports.shape);
         }
         assert!(
@@ -338,20 +540,11 @@ pub(crate) fn check(
         );
         return;
     }
-    let Some((narrow, wide)) = sinks else {
+    let Some((_, wide)) = sinks else {
         panic!("{}: the entry of a sink gives its readings", spec.label);
     };
-    readings(spec, narrow, ports.shape);
+    // `whole_node` ran the node at `f32`.
     readings(spec, wide, ports.shape);
-    f32_agrees_with_f64(
-        move || narrow().read_over(spec.read),
-        move || wide().read_over(spec.read),
-        ports.shape,
-        RenderConfig::default(),
-        None,
-        spec.bound,
-    )
-    .unwrap();
 }
 
 /// Compares the outputs of the two widths, with the sound and over the horizon the entry states.
@@ -385,21 +578,31 @@ macro_rules! row {
     (@sinks $sink:ident) => {
         Some(($sink::<f32>, $sink::<f64>))
     };
-    (node: $node:ty, spec: $spec:expr, make: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
-        fn make<F: $crate::row::Width>() -> tutti_graph_contract::Instance<F> {
-            let node: $node = $make;
+    (@build make $make:expr) => {
+        ($make, Vec::<tutti_graph_contract::Change>::new())
+    };
+    (@build knobs $built:expr) => {{
+        let (node, controls) = $built;
+        (node, $crate::row::writes(&controls))
+    }};
+    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
+        fn turned<F: $crate::row::Width>()
+        -> (tutti_graph_contract::Instance<F>, Vec<tutti_graph_contract::Change>) {
+            let (node, changes): ($node, _) = row!(@build $how $make);
             let instance = tutti_graph_contract::Instance::new(node);
             $(let instance = ($with)(instance);)?
-            instance
+            (instance, changes)
+        }
+        fn make<F: $crate::row::Width>() -> tutti_graph_contract::Instance<F> {
+            turned::<F>().0
         }
         fn declared<F: $crate::row::Width>() -> tutti_graph_node::Declaration {
-            let node: $node = $make;
+            let (node, _): ($node, _) = row!(@build $how $make);
             $crate::row::declared::<F>(Box::new(node))
         }
         $crate::row::check(
             &$spec,
-            make::<f32>,
-            make::<f64>,
+            (make::<f32>, make::<f64>, turned::<f32>),
             row!(@sinks $($sink)?),
             row!(@release $($release)?),
             (declared::<f32>(), declared::<f64>()),
