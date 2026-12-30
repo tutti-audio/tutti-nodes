@@ -249,10 +249,11 @@ fn delays() {
     }
 }
 
+// The oversampled ones come down through linear-phase half-bands whose round trip is 65 frames at
+// X2, 72 at X4 and 75 at X8 (`tutti_dsp_fir::OversamplingPlan::latency` at 48 kHz).
+
 #[test]
 fn distortion() {
-    // The oversampled ones come down through linear-phase half-bands whose round trip is 65 frames
-    // at X2, 72 at X4 and 75 at X8 (`tutti_dsp_fir::OversamplingPlan::latency` at 48 kHz).
     row! {
         node: BitCrusher<F>,
         // A staircase turns a rounding into a step, so the two widths are compared on samples
@@ -286,6 +287,10 @@ fn distortion() {
         spec: centre("waveshaper, X4", 1, 72),
         knobs: Waveshaper::new(STEREO, Waveshape::new(Curve::Tanh), Some(OversamplingFactor::X4)),
     }
+}
+
+#[test]
+fn diode_and_tube() {
     row! {
         node: DiodeClipper<F>,
         spec: onset("diode clipper", 1, 0).within(1e-3),
@@ -306,6 +311,10 @@ fn distortion() {
         spec: centre("tube stage, X4", 1, 72).within(1e-3),
         knobs: TubeStage::new(STEREO, Some(OversamplingFactor::X4)),
     }
+}
+
+#[test]
+fn hysteresis() {
     row! {
         node: Hysteresis<F>,
         spec: onset("hysteresis", 1, 0).never_rests("what the material keeps never fades").within(1e-3),
@@ -350,9 +359,13 @@ fn dynamics() {
         spec: onset("gate", 1, 0),
         knobs: Gate::new(STEREO, Key::Own),
     }
+}
+
+#[test]
+fn leveller_and_limiters() {
     row! {
         node: Leveller<F>,
-        spec: onset("leveller", 1, 0).leaves_out(Check::FirstCall, "its loudness is measured from where it joins, so its gain differs in the sixth digit"),
+        spec: onset("leveller", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
         knobs: Leveller::new(STEREO),
     }
     // The lookahead: `Lookahead::DEFAULT` is 5 ms, 240 frames.
@@ -368,6 +381,10 @@ fn dynamics() {
         spec: onset("limiter, true peak", 1, 278),
         knobs: set(Limiter::new(STEREO, Lookahead::DEFAULT, Detection::TruePeak), |c| c.release.store(Seconds::new(0.002))),
     }
+}
+
+#[test]
+fn multiband_and_upward() {
     row! {
         node: Multiband<F>,
         spec: onset("multiband", 1, 0),
@@ -529,16 +546,22 @@ fn reverbs() {
         spec: no_impulse("decorrelator", 1, 0, "its first tap is some frames in, which is the sound"),
         make: Decorrelator::new(STEREO, VelvetDensity::DEFAULT, VelvetLength::DEFAULT, 1),
     }
+    // A tap at no delay, which the impulse is read from, one on each channel after it, and one
+    // between two frames.
     row! {
         node: EarlyReflections<F>,
-        spec: onset("early reflections, a tap at no delay", 1, 0),
+        spec: onset("early reflections", 1, 0),
         make: {
-            let tap = Tap {
-                delay: SampleSpan::new(0.0).expect("a delay"),
-                gain: Gain::new(0.5),
-                channel: ChannelIndex::new(0).expect("a channel"),
-            };
-            EarlyReflections::new(STEREO, &[tap]).expect("a tap")
+            let taps = [(0.0, 0.5, 0), (480.0, 0.4, 0), (911.0, 0.3, 1), (1_322.5, 0.2, 0)]
+                .map(|(delay, gain, channel)| Tap {
+                    delay: SampleSpan::new(delay).expect("a delay"),
+                    gain: Gain::new(gain),
+                    channel: ChannelIndex::new(channel).expect("a channel"),
+                });
+            EarlyReflections::new(STEREO, &taps).expect("the taps")
+        },
+        with: |instance: tutti_graph_contract::Instance<_>| {
+            instance.with_longest_delay(Samples::new(1_323))
         },
     }
     row! {
@@ -550,22 +573,34 @@ fn reverbs() {
             }
         }),
     }
+}
+
+#[test]
+fn freeverb_and_spring() {
     row! {
         node: Freeverb<F>,
         spec: no_impulse("freeverb", 1, 0, "its output is wet alone, whose first reflection is musical"),
         knobs: set(Freeverb::new(STEREO), |c| c.room.store(tutti_units::Mix::new(0.0).expect("dry"))),
     }
     row! {
-        node: Plate<F>,
-        spec: no_impulse("plate", 1, 0, "its output is wet alone, whose first reflection is musical"),
-        knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| c.decay.store(Seconds::new(0.1))),
-    }
-    row! {
         node: Spring<F>,
         spec: no_impulse("spring", 1, 0, "its output is wet alone, whose first reflection is musical"),
         knobs: set(Spring::new(STEREO, Default::default()), |c| c.decay.store(Seconds::new(0.25))),
     }
-    #[cfg(feature = "fft")]
+}
+
+#[test]
+fn plate() {
+    row! {
+        node: Plate<F>,
+        spec: no_impulse("plate", 1, 0, "its output is wet alone, whose first reflection is musical"),
+        knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| c.decay.store(Seconds::new(0.1))),
+    }
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn shimmer() {
     row! {
         node: Shimmer<F>,
         spec: no_impulse("shimmer", 1, 0, "its output is wet alone, whose first reflection is musical"),
@@ -748,7 +783,8 @@ fn modulation() {
     }
     row! {
         node: Envelope<F>,
-        spec: no_impulse("envelope", 1, 0, "its input is a gate, and its output rises over the attack").leaves_out(Check::Wakes, "with its gate closed a knob is not heard until the next gate; its own test writes each one while a gate holds it"),
+        // Its two signals are the gate and the trigger.
+        spec: no_impulse("envelope", 2, 0, "its input is a gate, and its output rises over the attack"),
         knobs: Envelope::new(Seconds::new(0.005), Seconds::new(0.005), unit(0.5), Seconds::new(0.005)),
         // Noise of half scale opens no gate.
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Constant(1.0)),
@@ -810,7 +846,7 @@ fn modulation() {
     }
 }
 
-/// Two thousand stereo frames of 0.25.
+/// A thousand stereo frames of 0.25.
 fn clip_take<F: crate::row::Width>() -> Arc<AudioBuf<F>> {
     let samples = vec![<F as tutti_buffers::Float>::from_f32(0.25); 2_000];
     Arc::new(AudioBuf::from_planes(

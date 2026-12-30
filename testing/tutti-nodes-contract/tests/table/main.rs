@@ -1,14 +1,12 @@
 //! The table of every node of the repository, with the latency each states, and the checks each
 //! entry runs (N111). `docs/check-nodes.sh` refuses a node the table lacks.
 //!
-//! An entry runs, at f32 and at f64: the node declares the stated latency; for an entry whose path
-//! is [`Path::Impulse`], an impulse comes out that many frames late, and for one whose path is
-//! [`Path::GroupDelay`], a tone's fundamental is delayed by that many; a node with audio outputs
-//! writes every sample; a node with any output gives the same stream however it is cut into blocks,
-//! and the same at both widths within the stated bound; and no call allocates. A sink, a node with
-//! no output, gives the same checks of its readings: the same however the stream is cut and with or
-//! without its idle reports, the same at both widths within the bound, and finite after a block of
-//! non-finite input.
+//! An entry runs `check_node` on the node at f32, with f64 beside it and a change of each knob and
+//! setting, leaving out what the entry names with its reason. At both widths it also checks the
+//! declared latency and the main audio input, and runs on their own the checks of latency, of the
+//! samples written, of the cut and of allocation. What a node sends or stops when it is removed is
+//! held to what the entry says it releases. A sink, a node with no output, has its readings
+//! checked at f64 too.
 
 mod row;
 mod sinks;

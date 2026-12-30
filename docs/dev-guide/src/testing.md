@@ -55,11 +55,13 @@ processing latency, or `docs/check-nodes.sh` fails. The plugin node's entry is i
 since a plugin is loaded on the main thread and libtest runs every test on another. A sink's entry also names what reads
 it (`tests/table/sinks.rs`), and runs the checks of its readings.
 
-An entry runs `check_node`, which is every check above that applies to what the node declares, at `f32` with `f64` beside
-it, and a change of each knob and setting its controls list. An entry says what does not fit its node, with the reason:
-a check the node does not pass by design (`leaves_out`), that the node never rests (`never_rests`, held to what the
-check of idle finds), or the frame a node joins at for the check of its first call (`joins_at`). An entry may set short
-times on the knobs (`set`), so that the node rests within the checks' silences.
+An entry runs `check_node` at `f32`, with `f64` beside it and a change of each knob and setting its controls list.
+`check_node` runs the checks above that apply to what the node declares, but two: `change_while_skipped_is_heard` and
+`event_while_skipped_is_heard`, which take a write or an event that the test states. No entry runs those, so a node
+whose write or event must be heard has its own test of it. An entry says what does not fit its node, with the reason: a
+check the node does not pass by design (`leaves_out`), that the node never rests (`never_rests`, held to what the check
+of idle finds), or the frame a node joins at for the check of its first call (`joins_at`). An entry may set short times
+on the knobs (`set`), so that the node rests within the checks' silences.
 
 ## Commands
 
