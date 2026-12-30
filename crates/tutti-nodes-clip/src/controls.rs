@@ -2,8 +2,8 @@
 
 use core::fmt;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_controls::{SetError, Setting};
@@ -14,7 +14,7 @@ use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{
     Counter, Gauge, SharedCounter, SharedCounterWriter, counter, gauge, shared_counter,
 };
-use tutti_rt_seqlock::Generation;
+use tutti_rt_seqlock::{Generation, SeqLockReader};
 use tutti_units::{Beat, Losses, SampleRate, Samples};
 
 use crate::check::{
@@ -44,10 +44,36 @@ pub(crate) struct ClipControlsCell<F: Float> {
     pub(crate) not_loaded: Counter<Samples>,
     pub(crate) unprepared_starts: Counter<Losses>,
     pub(crate) transport_losses: (SharedCounterWriter<Losses>, SharedCounter<Losses>),
-    /// The id of the move the processor is ready for, or 0, which is no id.
-    pub(crate) ready_locate_id: Gauge<u64>,
+    /// Whether the clip has anything to get ready: not one whose sound is loaded and follows the
+    /// speed, which is ready as it is.
+    has_to_prepare: bool,
+    /// The number of the config in force.
+    config_version: AtomicU64,
+    /// The request that the processor of the last `prepare` says it is ready for.
+    pub(crate) ready_request: Mutex<Option<SeqLockReader<[u64; 3]>>>,
+    /// Closed once that processor is gone.
+    pub(crate) processor_alive: Gauge<u64>,
     /// Whether the node has had a processor.
     pub(crate) has_processor: AtomicBool,
+}
+
+/// What a clip is asked to be ready for: all that changes what it has to have. Whoever changes
+/// one of these has asked anew.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadinessRequest {
+    /// The revision of the song, which covers the changes that wait in it.
+    pub(crate) revision: u64,
+    pub(crate) config_version: u64,
+    pub(crate) retry_count: u64,
+}
+
+impl ReadinessRequest {
+    /// The words of no request: no song has the revision 0.
+    pub(crate) const NONE: [u64; 3] = [0; 3];
+
+    pub(crate) fn to_words(self) -> [u64; 3] {
+        [self.revision, self.config_version, self.retry_count]
+    }
 }
 
 /// The config in force and what its number was counted from.
@@ -167,6 +193,8 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if current.config.cues != config.cues {
             self.cues.set(Arc::clone(&config.cues));
         }
+        // Before the config, so that it is not ready from here on.
+        self.config_version.store(current.config_version, Release);
         // For the errors of the work that reads it.
         self.stream_state.set_sound_name(sound.shared_name());
         current.sound = sound;
@@ -213,12 +241,16 @@ impl<F: ClipFloat> ClipControlsCell<F> {
     }
 
     pub(crate) fn is_ready(&self) -> bool {
+        if !self.has_to_prepare {
+            return true;
+        }
         // Out of its graph, or with nothing to read for it, it will not be more ready: the graph
         // answers so too.
-        let is_removed = self.has_processor.load(Acquire) && self.ready_locate_id.is_closed();
+        let is_removed = self.has_processor.load(Acquire) && self.processor_alive.is_closed();
         if is_removed || self.stream_state.has_no_work() {
             return true;
         }
+        // A config that no block has taken: a clip that has failed says so only once it runs it.
         if !self
             .published_configs
             .running()
@@ -231,7 +263,21 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if self.stream_state.is_failed() && !self.stream_state.is_retrying() {
             return true;
         }
-        self.ready_locate_id.get() == self.transport.locate_id().get().get()
+        // A transport with no revision is not the whole song, and nothing is ready for it.
+        let Some(revision) = self.transport.current().revision() else {
+            return false;
+        };
+        let request = ReadinessRequest {
+            revision: revision.get(),
+            config_version: self.config_version.load(Acquire),
+            retry_count: self.stream_state.retry_count(),
+        };
+        let ready_for = self
+            .ready_request
+            .lock()
+            .as_ref()
+            .and_then(SeqLockReader::read);
+        ready_for == Some(request.to_words())
     }
 }
 
@@ -250,7 +296,8 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
     let (_, other_rate) = counter();
     let (_, starved) = counter();
     let (_, late_primings) = counter();
-    let (_, prepared) = gauge(0);
+    let (_, processor_alive) = gauge(0);
+    let has_to_prepare = sound.is_streamed() || !matches!(config.pitch, ClipPitch::FollowsSpeed(_));
     let cues = Arc::clone(&config.cues);
     let stream_state: Arc<StreamState> = Arc::default();
     stream_state.set_sound_name(sound.shared_name());
@@ -274,7 +321,10 @@ pub(crate) fn new_controls_cell<F: ClipFloat>(
         not_loaded: starved,
         unprepared_starts: late_primings,
         transport_losses: shared_counter(),
-        ready_locate_id: prepared,
+        has_to_prepare,
+        config_version: AtomicU64::new(0),
+        ready_request: Mutex::new(None),
+        processor_alive,
         has_processor: AtomicBool::new(false),
     }))
 }
@@ -673,15 +723,34 @@ impl<F: ClipFloat> ClipControls<F> {
         stream.memory_bytes.load(Relaxed)
     }
 
-    /// Returns whether the clip has what a play from where the song is, or is going, starts with.
+    /// Returns whether the clip has what a play from where the song is, or is going, starts with,
+    /// for the song and the config as they are now and for the last [`retry`](Self::retry).
     ///
-    /// It is what the clip tells its graph, so a program in a graph asks the graph. A clip that
-    /// has failed is ready, as it will not be more so. So is one taken out of its graph, or whose
-    /// work was dropped with its queue, as the graph waits for neither.
+    /// It is what the clip tells its graph, so a program in a graph asks the graph. It means that
+    /// waiting longer changes nothing, the rule of [`Readiness::is_ready`]. The answer is about
+    /// blocks that are rendered. A program that renders by hand goes on rendering while it waits:
+    /// one that sends a change, waits and only then renders never sees the clip ready.
     ///
-    /// Ready means that waiting longer changes nothing. So a clip that keeps its pitch inside a
-    /// loop too short to prime its vocoder for is ready too: it sounds, and goes on as it is.
-    /// In a loop a little longer, this can come and go.
+    /// - A change of the song or of the config, and a retry, make it `false` from the call on,
+    ///   until a block has seen that what the clip needs is read. Every command changes the song:
+    ///   play, stop, seek, loop and tempo.
+    /// - Once `true`, it stays `true` until the next of those. A command coming due does not take
+    ///   it back, and neither does a loop's wrap the clip was not primed for or a page that comes
+    ///   late. The last two are counted in [`losses`](Self::losses).
+    /// - While the song plays, a streamed clip waits for one place a waiting command goes to: that
+    ///   of the first queued command that starts the song or moves it, or, with none, the start of
+    ///   the first queued loop. Places of later commands, and cues, are read without being waited
+    ///   for. A clip that keeps its pitch primes for a queued move only shortly before it. What is
+    ///   late is counted.
+    /// - A loaded clip that follows the speed has nothing to read, and is always `true`.
+    /// - A clip that has failed is `true`, as it will not be more so: [`fault`](Self::fault) says
+    ///   why. So is one taken out of its graph, or whose work was dropped with its queue, as the
+    ///   graph waits for neither.
+    /// - Under a transport with no revision, as one made from a zeroed host snapshot is, it is
+    ///   `false`.
+    ///
+    /// A clip that keeps its pitch inside a loop too short to prime its vocoder for is ready too:
+    /// it sounds, and goes on as it is.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.controls.is_ready()

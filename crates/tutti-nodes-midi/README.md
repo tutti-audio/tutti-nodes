@@ -33,7 +33,7 @@ use tutti_nodes_midi::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber}
 use tutti_nodes_midi::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_nodes_midi::tutti_ump::{Message, Ump};
 use tutti_nodes_midi::tutti_units::{Frame, Semitones};
-use tutti_nodes_tap::{EventTap, Pull};
+use tutti_nodes_tap::{EventTap, Pull, TapItem};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // On the audio thread.
     renderer.render(Samples::new(64), |_, _, _| {});
 
-    let Pull::Ready(event) = heard.pull() else { panic!("nothing came out") };
+    let Pull::Ready(TapItem::Event(event)) = heard.pull() else { panic!("nothing came out") };
     let (_address, note) = event.event.decode()?.started_note().unwrap();
     assert_eq!(note.get(), 72); // an octave up
     Ok(())
