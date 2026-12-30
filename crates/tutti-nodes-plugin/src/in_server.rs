@@ -371,7 +371,8 @@ async fn build_hosted<F: Float>(
             return Err(Failed::new(plugin.map(|plugin| (plugin, reports)), error));
         }
     };
-    // From here on, only a server that has ended makes this fail.
+    // From here on, only a server that has ended or a failed reading of the values makes this
+    // fail, and neither gives the plugin back.
     let lost = |error| Failed::new(None, error);
     set_pending_values(&mut controller, state.as_ref());
     let asked = controller.read_values().map_err(lost)?;

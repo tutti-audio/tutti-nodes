@@ -473,8 +473,8 @@ allocator crate's, and serves the CV nodes and the instrument.
 ## Recorded audio
 
 Recorded audio is read, paged and converted by [tutti-stream](https://github.com/tutti-audio/tutti-stream), which needs no
-graph and keeps the decisions about its sources and conversion; `tutti-nodes-stream` runs its voice
-feeder as a node's background work.
+graph and has the decisions about its feeder, sources and conversion in its CONTRIBUTING.md; `tutti-nodes-stream`
+runs its voice feeder as a node's background work.
 
 ### Clips
 
@@ -509,18 +509,14 @@ feeder as a node's background work.
 
 ### Paged sources and streamed clips
 
-- The feeder knows no transport: `Feeder::fill` is given spans of stored frames in order of need. Two `rtrb` rings of
-  one place a slot carry the slots, and a slot has one swap unanswered, so neither ring is full and no buffer is freed
-  on the audio side. There is no loom model of them, because the only shared state is the rings and `rtrb` is not built
-  on loom's atomics.
 - One processor plays memory and pages, generic over where its frames come from, so the two cannot drift.
 - The order "drain, then borrow" is one function, modelled in loom over a ring with release and acquire.
 - The feeder plans from what the node reads (the transport, the value, one gauge of the output frame), so a seek, a
-  `set` or a loop needs no message of its own. It plans the clip's own place function, plus 64 frames past each cut for
-  the old side of the splice; stopped, as though the transport played. A plan is bounded at 8 192 pieces, a lookahead
-  that is not finite or is below 0 is refused (a long one keeps at most the source's pages), and `VoiceFillProgress`'s `within` says
-  how far a plan got. The plan is kept while nothing changes, since under a transport loop of a few hundred frames a
-  plan costs more than the read of a page.
+  `set` or a loop needs no message of its own. It plans the clip's own place function, plus 64 frames past each cut
+  for the old side of the splice; stopped, as though the transport played. A plan is bounded at 8 192 pieces, and a
+  lookahead that is not finite or is below 0 is refused (a long one keeps at most the source's pages). The plan is
+  kept while nothing changes, since under a transport loop of a few hundred frames a plan costs more than the read of
+  a page.
 - A frame is there only with the 64 after it, so a gap is seen while the old side can still be read, and it is a jump
   to silence for the splice. `missing` counts silent frames as they are emitted. A frame composed ahead without its
   pages is composed again when they arrive.
