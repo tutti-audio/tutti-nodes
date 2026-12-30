@@ -217,7 +217,7 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
         let channels = width.count();
         let block = config.max_block().get();
         let processor = PitchShifterProcessor {
-            tail: frames_of(shifter.tail()),
+            tail: frames_of(shifter.tail(Idle::FLOOR)),
             longest_tail: 0,
             designed: DesignedValues::new([designed]),
             shifter,
@@ -276,7 +276,7 @@ impl<F: Float + FftFloat> PitchShifterProcessor<F> {
         if self.designed.update([semitones]) {
             self.shifter
                 .retarget(StretchFactor::UNITY, shift_of(semitones));
-            self.tail = frames_of(self.shifter.tail());
+            self.tail = frames_of(self.shifter.tail(Idle::FLOOR));
         }
         self.longest_tail = self.longest_tail.max(self.tail);
     }
@@ -386,7 +386,7 @@ impl<F: Float + FftFloat> Processor<F> for PitchShifterProcessor<F> {
                     if (0..self.dry.len()).any(|c| input.plane(c)[i] != F::ZERO) {
                         if self.resting {
                             if core::mem::replace(&mut self.fresh, false) {
-                                self.shifter.reset();
+                                self.shifter.restart();
                             } else {
                                 self.pass((i - from) as u64);
                             }

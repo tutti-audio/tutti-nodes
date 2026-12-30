@@ -216,8 +216,8 @@ struct HpssEngine<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Engine<F> for HpssEngine<F> {
-    fn reset(&mut self) {
-        self.hpss.reset();
+    fn restart(&mut self) {
+        self.hpss.restart();
     }
 
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
@@ -306,7 +306,7 @@ impl<F: Float + FftFloat> Node<F> for Hpss<F> {
         engine.aim(None);
         let latency = engine.hpss.latency();
         ports.set_latency(latency);
-        let ring = ring(latency, engine.hpss.tail());
+        let ring = ring(latency, engine.hpss.tail(Idle::FLOOR));
         let processor = Streamed::new(
             engine,
             vec![(signal, width.count())],

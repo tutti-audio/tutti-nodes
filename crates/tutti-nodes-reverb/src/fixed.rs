@@ -23,7 +23,7 @@ impl<F: Float> Taps<F> for EarlyReflections<F> {
     }
 
     fn tail(&self) -> Tail {
-        EarlyReflections::tail(self)
+        EarlyReflections::tail(self, Idle::FLOOR)
     }
 
     fn reset(&mut self) {
@@ -37,7 +37,7 @@ impl<F: Float> Taps<F> for Decorrelator<F> {
     }
 
     fn tail(&self) -> Tail {
-        Decorrelator::tail(self)
+        Decorrelator::tail(self, Idle::FLOOR)
     }
 
     fn reset(&mut self) {

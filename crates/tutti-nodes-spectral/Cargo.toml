@@ -25,6 +25,7 @@ fft = [
     "dep:thiserror",
     "dep:tutti-dsp-delay-line",
     "dep:tutti-graph-controls",
+    "dep:tutti-graph-idle",
     "dep:tutti-dsp-spectral-mask",
     "tutti-dsp-spectral-mask/stft",
     "tutti-dsp-spectral-mask/param",
@@ -49,6 +50,7 @@ serde = [
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `DesignedValues`: the controls and where they are read.
 tutti-graph-controls = { workspace = true, optional = true }
+tutti-graph-idle = { workspace = true, optional = true }
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
 # `Semitones`, `Mix`, `Samples`, `Latency` and `Tail`.

@@ -241,7 +241,7 @@ impl<F: Float> Node<F> for Metronome<F> {
         let out = ports.audio_output(ChannelMap::MONO);
         let click = Click::new(cx.config().sample_rate(), self.clicks);
         let mut idle = Idle::new(Latency::ZERO, Tail::None);
-        idle.set_tail(click.tail());
+        idle.set_tail(click.tail(Idle::FLOOR));
         let designed = level.value();
         let processor = MetronomeProcessor {
             click,

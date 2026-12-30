@@ -195,7 +195,7 @@ impl<F: Float + FftFloat> Steer<F, 2> for HrtfSteer<F> {
     }
 
     fn tail(&self) -> Tail {
-        self.dsp.tail()
+        self.dsp.tail(Idle::FLOOR)
     }
 
     fn clear(&mut self) {

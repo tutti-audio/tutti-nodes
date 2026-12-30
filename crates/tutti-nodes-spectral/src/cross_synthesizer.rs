@@ -7,6 +7,7 @@ use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask::{self as dsp, CrossSynthesisError, Lifter};
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_controls::{Choice, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
@@ -198,9 +199,9 @@ struct CrossEngine<F: Float + FftFloat> {
 }
 
 impl<F: Float + FftFloat> Engine<F> for CrossEngine<F> {
-    fn reset(&mut self) {
+    fn restart(&mut self) {
         for channel in &mut self.channels {
-            channel.reset();
+            channel.restart();
         }
     }
 
@@ -269,7 +270,7 @@ impl<F: Float + FftFloat> Node<F> for CrossSynthesizer<F> {
         let Some(first) = channels.first() else {
             return Err(PrepareError::failed("no channels"));
         };
-        let (latency, tail) = (first.latency(), first.tail());
+        let (latency, tail) = (first.latency(), first.tail(Idle::FLOOR));
         ports.set_latency(latency);
         let engine = CrossEngine {
             channels,

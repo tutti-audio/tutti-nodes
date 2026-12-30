@@ -353,7 +353,7 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
         // reports when the runner says it is at rest, and is not cleared.
         if quiet {
             let tail = if self.leveller.gain().get() == 0.0 {
-                self.leveller.tail(Idle::FLOOR)
+                self.leveller.gain_tail(Idle::FLOOR)
             } else {
                 Tail::Unknown
             };

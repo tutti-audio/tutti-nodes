@@ -204,7 +204,7 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.crusher.tail());
+            self.idle.set_tail(self.crusher.tail(Idle::FLOOR));
         }
         if self.idle.rest(quiet, frames, || self.crusher.reset()) {
             io.report_idle();
