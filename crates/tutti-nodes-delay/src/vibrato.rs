@@ -5,6 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_time_varying_delay::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep, Vibrato as Engine,
     VibratoSignals,
@@ -413,7 +414,13 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             frames,
             &mut self.delay,
             Engine::is_at_rest,
-            Engine::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }
@@ -569,7 +576,13 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
             frames,
             &mut self.delay,
             ModulatedDelay::is_at_rest,
-            ModulatedDelay::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

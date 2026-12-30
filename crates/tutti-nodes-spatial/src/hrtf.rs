@@ -199,7 +199,10 @@ impl<F: Float + FftFloat> Steer<F, 2> for HrtfSteer<F> {
     }
 
     fn clear(&mut self) {
-        self.dsp.reset();
+        // A reset would end the blend to a new direction.
+        if !StatefulProcessor::is_ramping(&self.dsp) {
+            self.dsp.reset();
+        }
     }
 
     fn takes_whole_blocks(&self) -> bool {

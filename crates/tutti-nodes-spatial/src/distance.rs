@@ -188,7 +188,11 @@ impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
     }
 
     fn clear(&mut self) {
-        self.dsp.reset();
+        // A reset would end the glide: the source would be at its new distance when the sound
+        // comes back. `advance` forgets the lines of a node that is skipped meanwhile.
+        if !self.dsp.is_ramping() {
+            self.dsp.reset();
+        }
     }
 
     fn advance(&mut self, frames: Samples) {

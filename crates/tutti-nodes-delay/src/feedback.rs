@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_delay_line::{
     Delay, DelayControls, DelayLayout, DelayLayoutError, DelaySignals, DelaySync, DelayTime,
     NoteTimes,
@@ -543,7 +544,13 @@ impl<F: Float> Core<F> {
             frames,
             &mut self.delay,
             Delay::is_at_rest,
-            Delay::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

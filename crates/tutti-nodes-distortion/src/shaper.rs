@@ -30,7 +30,8 @@ pub(crate) trait Circuit<F: Float, const N: usize>: Send + 'static {
     /// Runs `block` through the circuit.
     fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch>;
 
-    /// Clears the circuit's state.
+    /// Clears the circuit's state, unless a ramp is under way: a reset would end it, and the
+    /// circuit would be at its aim when the sound comes back.
     fn reset(&mut self);
 
     /// The ring-out down to [`Idle::FLOOR`], in frames of its rate.

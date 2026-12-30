@@ -141,7 +141,9 @@ impl<F: Float> Circuit<F, 2> for Dsp<F> {
     }
 
     fn reset(&mut self) {
-        Dsp::reset(self);
+        if !self.is_ramping() {
+            Dsp::reset(self);
+        }
     }
 
     fn tail(&self) -> Tail {
