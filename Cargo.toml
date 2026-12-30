@@ -41,6 +41,7 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-tap = { path = "crates/tutti-nodes-tap", version = "0.1.0" }
+tutti-nodes-effect = { path = "crates/tutti-nodes-effect", version = "0.1.0" }
 tutti-nodes-convolution = { path = "crates/tutti-nodes-convolution", version = "0.1.0" }
 tutti-nodes-instrument = { path = "crates/tutti-nodes-instrument", version = "0.1.0" }
 #
@@ -103,6 +104,7 @@ tutti-dsp-delay-line = { git = "https://github.com/tutti-audio/tutti-dsp", rev =
 tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }
 tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }
+tutti-dsp-processor = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }
 # The reader of a clip's audio, the joining of the two sides of a jump, and the window of the sinc kernel.
 tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }
 tutti-dsp-splice = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "7965e2db63042118fd1fb74118522f741b57cf10", version = "0.1.0" }

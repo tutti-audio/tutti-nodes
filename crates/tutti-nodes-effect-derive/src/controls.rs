@@ -1,0 +1,354 @@
+//! `#[derive(EffectControls)]`.
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote, quote_spanned};
+use syn::parse::ParseStream;
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{Data, DeriveInput, Expr, Field, Fields, Ident, Token, Type};
+
+#[cfg(test)]
+mod tests;
+
+/// What `#[control(..)]` says of a number.
+struct Control {
+    law: Ident,
+    range: Expr,
+    is_per_frame: bool,
+    change: Ident,
+}
+
+const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH, glides)]";
+const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH, glides)]";
+const NEEDS_CHANGE: &str = "say how a change arrives: `glides`, `ramped` or `steps`";
+const UNKNOWN_WORD: &str = "expected `per_frame`, `glides`, `ramped` or `steps`";
+const ONE_CHANGE: &str = "say how a change arrives once";
+const SKIP_IS_CONTROLS: &str =
+    "`skip` goes in `#[controls(skip)]`, which `Controls` and `EffectControls` both read";
+const LAW_IS_CONTROL: &str = "`#[controls(..)]` takes `skip` alone: the law and range of a control \
+                              go in `#[control(..)]`";
+const SKIPPED_HAS_NONE: &str = "a field left out by `#[controls(skip)]` has no `#[control(..)]`";
+const NOT_A_NUMBER: &str = "`#[control(..)]` goes on a `Param<U>` or a `Vec<Param<U>>`";
+
+fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
+    let law: Ident = input.parse()?;
+    if law == "skip" {
+        return Err(syn::Error::new(law.span(), SKIP_IS_CONTROLS));
+    }
+    if input.is_empty() {
+        return Err(input.error(NEEDS_RANGE));
+    }
+    input.parse::<Token![,]>()?;
+    let mut rest = Punctuated::<Expr, Token![,]>::parse_terminated(input)?.into_iter();
+    let range = rest.next().ok_or_else(|| input.error(NEEDS_RANGE))?;
+    // Any expression of a range does, so a word in its place is the one slip to name.
+    let words = ["per_frame", "glides", "ramped", "steps"];
+    if matches!(&range, Expr::Path(path) if words.iter().any(|word| path.path.is_ident(word))) {
+        return Err(syn::Error::new(range.span(), NEEDS_RANGE));
+    }
+    let (mut is_per_frame, mut change) = (false, None);
+    for word in rest {
+        let is = |name: &str| matches!(&word, Expr::Path(path) if path.path.is_ident(name));
+        let said = if is("per_frame") {
+            is_per_frame = true;
+            continue;
+        } else if is("glides") {
+            "Glides"
+        } else if is("ramped") {
+            "Ramped"
+        } else if is("steps") {
+            "Steps"
+        } else {
+            return Err(syn::Error::new(word.span(), UNKNOWN_WORD));
+        };
+        if change.replace(Ident::new(said, word.span())).is_some() {
+            return Err(syn::Error::new(word.span(), ONE_CHANGE));
+        }
+    }
+    let change = change.ok_or_else(|| input.error(NEEDS_CHANGE))?;
+    Ok(Control {
+        law,
+        range,
+        is_per_frame,
+        change,
+    })
+}
+
+/// Whether the field has `#[controls(skip)]`, the attribute `Controls` reads.
+fn is_skipped(field: &Field) -> syn::Result<bool> {
+    let mut is_skipped = false;
+    for attribute in &field.attrs {
+        if attribute.path().is_ident("controls") {
+            let word = attribute.parse_args::<Ident>();
+            if !word.is_ok_and(|word| word == "skip") {
+                return Err(syn::Error::new_spanned(attribute, LAW_IS_CONTROL));
+            }
+            is_skipped = true;
+        }
+    }
+    Ok(is_skipped)
+}
+
+fn control_attribute(field: &Field) -> syn::Result<Option<Control>> {
+    let mut found = None;
+    for attribute in &field.attrs {
+        if attribute.path().is_ident("control") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(
+                    attribute,
+                    "one `#[control(..)]` a field",
+                ));
+            }
+            if !matches!(attribute.meta, syn::Meta::List(_)) {
+                return Err(syn::Error::new_spanned(attribute, EXPECTED_FORM));
+            }
+            found = Some(attribute.parse_args_with(parse)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The `T` of a `name<T>`.
+fn type_argument(ty: &Type, name: &str) -> Option<Type> {
+    let Type::Path(path) = ty else { return None };
+    let last = path.path.segments.last()?;
+    if last.ident != name {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return None;
+    };
+    match arguments.args.first()? {
+        syn::GenericArgument::Type(ty) => Some(ty.clone()),
+        _ => None,
+    }
+}
+
+/// The pieces of the generated code, one entry a field.
+#[derive(Default)]
+struct GeneratedFields {
+    list: Vec<TokenStream>,
+    value_fields: Vec<TokenStream>,
+    values: Vec<TokenStream>,
+    read: Vec<TokenStream>,
+    place_fields: Vec<TokenStream>,
+    places: Vec<TokenStream>,
+    modulation_fields: Vec<TokenStream>,
+    modulations: Vec<TokenStream>,
+}
+
+impl GeneratedFields {
+    fn add(&mut self, field: &Field) -> syn::Result<()> {
+        let is_skipped = is_skipped(field)?;
+        let control = control_attribute(field)?;
+        if is_skipped {
+            return match control {
+                Some(_) => Err(syn::Error::new(field.span(), SKIPPED_HAS_NONE)),
+                None => Ok(()),
+            };
+        }
+        let name = field.ident.as_ref().expect("a named field has a name");
+        let visibility = &field.vis;
+        let ty = &field.ty;
+        let effect = quote!(::tutti_nodes_effect);
+        let next = quote!({
+            let place = *next;
+            *next += 1;
+            place
+        });
+        let element = type_argument(ty, "Vec").and_then(|ty| type_argument(&ty, "Param"));
+        let single = type_argument(ty, "Param");
+        let is_list = element.is_some();
+        let Some(value) = element.or(single) else {
+            if control.is_some() {
+                return Err(syn::Error::new(ty.span(), NOT_A_NUMBER));
+            }
+            let group = quote_spanned!(ty.span()=> <#ty as #effect::EffectControls>);
+            self.list
+                .push(quote!(#group::list_ports(&self.#name, rate, list);));
+            self.value_fields
+                .push(quote!(#visibility #name: #group::Values));
+            self.values.push(quote!(#name: #group::values(&self.#name)));
+            self.read
+                .push(quote!(#group::read_values(&mut values.#name, from);));
+            self.place_fields
+                .push(quote!(#visibility #name: #group::Places));
+            self.places
+                .push(quote!(#name: #group::places(&self.#name, next)));
+            self.modulation_fields
+                .push(quote!(#visibility #name: #group::Modulations<'s, F>));
+            self.modulations
+                .push(quote!(#name: #group::modulations(&places.#name, source)));
+            return Ok(());
+        };
+
+        // One port, for the parameter `cell`.
+        let port = |cell: TokenStream| match &control {
+            Some(Control {
+                law,
+                range,
+                is_per_frame,
+                change,
+            }) => quote_spanned!(range.span()=> #effect::PortList::number(
+                list,
+                #cell,
+                #effect::Offset::#law,
+                #range,
+                #is_per_frame,
+                #effect::Change::#change,
+            );),
+            // No attribute: a choice, which has no input. A number without one does not compile.
+            None => quote_spanned!(value.span()=> #effect::PortList::choice(
+                list,
+                #effect::choice_cell(#cell),
+            );),
+        };
+        let read = match &control {
+            Some(_) => quote!(from.number()),
+            None => quote!(from.choice()),
+        };
+        let is_per_frame = control.as_ref().is_some_and(|control| control.is_per_frame);
+        if is_list {
+            let port = port(quote!(cell));
+            self.list.push(quote!(for cell in &self.#name { #port }));
+            self.value_fields
+                .push(quote!(#visibility #name: ::std::vec::Vec<#value>));
+            self.values
+                .push(quote!(#name: self.#name.iter().map(|cell| cell.load()).collect()));
+            self.read
+                .push(quote!(for value in &mut values.#name { *value = #read; }));
+            self.place_fields
+                .push(quote!(#visibility #name: ::std::vec::Vec<usize>));
+            self.places
+                .push(quote!(#name: self.#name.iter().map(|_| #next).collect()));
+            if is_per_frame {
+                self.modulation_fields
+                    .push(quote!(#visibility #name: #effect::ModulationList<'s, F>));
+                self.modulations
+                    .push(quote!(#name: #effect::ModulationList::new(&places.#name, source)));
+            }
+        } else {
+            self.list.push(port(quote!(&self.#name)));
+            self.value_fields.push(quote!(#visibility #name: #value));
+            self.values.push(quote!(#name: self.#name.load()));
+            self.read.push(quote!(values.#name = #read;));
+            self.place_fields.push(quote!(#visibility #name: usize));
+            self.places.push(quote!(#name: #next));
+            if is_per_frame {
+                self.modulation_fields
+                    .push(quote!(#visibility #name: #effect::Modulation<'s, F>));
+                self.modulations
+                    .push(quote!(#name: source.at_place(places.#name)));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    let input: DeriveInput = syn::parse2(input)?;
+    let name = &input.ident;
+    let refuse = |why: &str| {
+        Err(syn::Error::new(
+            name.span(),
+            format!("`{name}` cannot derive EffectControls: {why}"),
+        ))
+    };
+    if !input.generics.params.is_empty() {
+        return refuse("a struct of controls has no generic parameters");
+    }
+    let Data::Struct(data) = &input.data else {
+        return refuse("only the named fields of a struct name controls");
+    };
+    let Fields::Named(fields) = &data.fields else {
+        return refuse("only the named fields of a struct name controls");
+    };
+    if let Some(attribute) = input
+        .attrs
+        .iter()
+        .find(|attribute| attribute.path().is_ident("control"))
+    {
+        return Err(syn::Error::new_spanned(attribute, NOT_A_NUMBER));
+    }
+    let mut generated = GeneratedFields::default();
+    for field in &fields.named {
+        generated.add(field)?;
+    }
+    let GeneratedFields {
+        list,
+        value_fields,
+        values,
+        read,
+        place_fields,
+        places,
+        modulation_fields,
+        modulations,
+    } = generated;
+    let visibility = &input.vis;
+    let values_name = format_ident!("{name}Values");
+    let places_name = format_ident!("{name}Places");
+    let modulations_name = format_ident!("{name}Modulations");
+    let values_doc = format!("The values of [`{name}`], under its names.");
+    let places_doc = format!("Which port each control of [`{name}`] is.");
+    let modulations_doc =
+        format!("The modulation inputs of the `per_frame` controls of [`{name}`].");
+    let effect = quote!(::tutti_nodes_effect);
+    Ok(quote! {
+        #[doc = #values_doc]
+        #[allow(missing_docs, missing_debug_implementations, dead_code)]
+        #visibility struct #values_name { #(#value_fields,)* }
+
+        #[doc = #places_doc]
+        #[doc(hidden)]
+        #[allow(missing_docs, missing_debug_implementations, dead_code)]
+        #visibility struct #places_name { #(#place_fields,)* }
+
+        #[doc = #modulations_doc]
+        #[allow(missing_docs, missing_debug_implementations, dead_code)]
+        #visibility struct #modulations_name<'s, F: #effect::tutti_buffers::Float> {
+            #(#modulation_fields,)*
+            samples: ::core::marker::PhantomData<&'s F>,
+        }
+
+        #[automatically_derived]
+        impl #effect::EffectControls for #name {
+            type Values = #values_name;
+            type Places = #places_name;
+            type Modulations<'s, F: #effect::tutti_buffers::Float> = #modulations_name<'s, F>;
+
+            #[allow(unused_variables)]
+            fn list_ports<L: #effect::PortList>(
+                &self,
+                rate: #effect::tutti_units::SampleRate,
+                list: &mut L,
+            ) {
+                #(#list)*
+            }
+
+            fn values(&self) -> #values_name {
+                #values_name { #(#values,)* }
+            }
+
+            #[allow(unused_variables)]
+            fn read_values(values: &mut #values_name, from: &mut #effect::ValuesInOrder<'_>) {
+                #(#read)*
+            }
+
+            #[allow(unused_variables)]
+            fn places(&self, next: &mut usize) -> #places_name {
+                #places_name { #(#places,)* }
+            }
+
+            #[allow(unused_variables)]
+            fn modulations<'s, F: #effect::tutti_buffers::Float>(
+                places: &'s #places_name,
+                source: #effect::ModulationSource<'s, F>,
+            ) -> #modulations_name<'s, F> {
+                #modulations_name {
+                    #(#modulations,)*
+                    samples: ::core::marker::PhantomData,
+                }
+            }
+        }
+    })
+}

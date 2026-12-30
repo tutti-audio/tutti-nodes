@@ -1,0 +1,24 @@
+[package]
+name = "tutti-nodes-effect-derive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The derives of tutti-nodes-effect: EffectControls and AudioEffectNode"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "node", "derive"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Reads the struct and writes the impls; `full` is for the range, which is any expression.
+syn = { version = "2.0.119", default-features = false, features = ["derive", "full", "parsing", "printing", "proc-macro", "clone-impls"] }
+quote = "1.0.37"
+proc-macro2 = "1.0.91"

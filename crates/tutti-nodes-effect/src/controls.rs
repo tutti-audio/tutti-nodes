@@ -1,0 +1,399 @@
+//! The controls of an effect node: a struct of parameters, listed once.
+
+use core::ops::RangeInclusive;
+
+use tutti_buffers::Float;
+use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_node::AudioInputs;
+use tutti_param::{Controls, Param, ParamValue, Stepped};
+use tutti_units::{Quantity, SampleRate, Unit};
+
+use crate::runner::ControlPort;
+
+/// The controls of an effect node.
+///
+/// Derive it beside [`Controls`], on a struct with named fields. It is not implemented by hand.
+///
+/// | Field | Becomes |
+/// |---|---|
+/// | `Param<U>` with `#[control(..)]` | a number with a modulation input |
+/// | `Vec<Param<U>>` with `#[control(..)]` | one such number for each |
+/// | `Param<S>` with no attribute | a choice or switch, `S` being [`Stepped`]: no input |
+/// | another struct of controls, or a `Vec` or `Option` of one | its controls, as a group |
+/// | a field with `#[controls(skip)]` | nothing, as for [`Controls`] |
+///
+/// `#[control(Law, LOW..=HIGH, HOW)]` says how modulation moves the value ([`Offset::Linear`],
+/// [`Offset::Octaves`] or [`Offset::Decibels`]), the range it is kept in, and how a new value
+/// arrives. The range may use `rate`, the [`SampleRate`] the node is prepared for. `HOW` is one of
+/// these, and has no default:
+///
+/// - `glides`: the node moves there over 10 ms, in steps of 16 frames. An angle goes the short way.
+/// - `ramped`: the state ramps it itself. It then says so in
+///   [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
+/// - `steps`: it arrives at once.
+///
+/// `per_frame` after the range means that the effect applies the modulation itself, frame by frame,
+/// from [`Stretch::modulation`](crate::Stretch::modulation). The value handed to
+/// [`set_controls`](crate::AudioEffect::set_controls) then has no modulation in it.
+///
+/// The derive writes `NameValues`, the values under the same names and in their units, and
+/// `NameModulations`, the `per_frame` modulation inputs under theirs.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_effect::{EffectControls, tutti_units::{Db, Hz}};
+/// use tutti_param::{Controls, Param, Stepped};
+///
+/// #[derive(Clone, Copy, PartialEq, Stepped)]
+/// enum Shape {
+///     Peak,
+///     Shelf,
+/// }
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct BandControls {
+///     #[control(Octaves, Hz::new(20.0)..=Hz::new(rate.get() / 2.0), glides)]
+///     cutoff: Param<Hz>,
+///     #[control(Linear, Db::new(-24.0)..=Db::new(24.0), per_frame, steps)]
+///     gain: Param<Db>,
+///     shape: Param<Shape>,
+/// }
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct EqualizerControls {
+///     bands: Vec<BandControls>,
+/// }
+///
+/// let band = BandControls {
+///     cutoff: Param::new(Hz::new(1_000.0)),
+///     gain: Param::new(Db::new(0.0)),
+///     shape: Param::new(Shape::Peak),
+/// };
+/// let equalizer = EqualizerControls { bands: vec![band] };
+/// assert_eq!(equalizer.values().bands[0].cutoff, Hz::new(1_000.0));
+/// ```
+///
+/// A number needs its law and range:
+///
+/// ```compile_fail
+/// use tutti_nodes_effect::{EffectControls, tutti_units::Db};
+/// use tutti_param::{Controls, Param};
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct VolumeControls {
+///     volume: Param<Db>,
+/// }
+/// ```
+///
+/// [`Controls`] must be derived too:
+///
+/// ```compile_fail
+/// use tutti_nodes_effect::{EffectControls, tutti_units::Db};
+/// use tutti_param::Param;
+///
+/// #[derive(Clone, EffectControls)]
+/// struct VolumeControls {
+///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), glides)]
+///     volume: Param<Db>,
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a struct of effect controls",
+    label = "derive `Controls` and `EffectControls` on it"
+)]
+pub trait EffectControls: Controls {
+    /// The values, under the controls' names.
+    type Values: Send + 'static;
+    /// Which port each control is.
+    #[doc(hidden)]
+    type Places: Send + 'static;
+    /// The modulation inputs of the `per_frame` controls, under their names.
+    type Modulations<'s, F: Float>;
+
+    /// Lists the controls, in the order of their ports.
+    #[doc(hidden)]
+    fn list_ports<L: PortList>(&self, rate: SampleRate, list: &mut L);
+
+    /// Reads every control.
+    fn values(&self) -> Self::Values;
+
+    #[doc(hidden)]
+    fn read_values(values: &mut Self::Values, from: &mut ValuesInOrder<'_>);
+
+    #[doc(hidden)]
+    fn places(&self, next: &mut usize) -> Self::Places;
+
+    #[doc(hidden)]
+    fn modulations<'s, F: Float>(
+        places: &'s Self::Places,
+        source: ModulationSource<'s, F>,
+    ) -> Self::Modulations<'s, F>;
+}
+
+/// How a new value of a control reaches the effect. Written by the derive.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Glides,
+    Ramped,
+    Steps,
+}
+
+/// The values in the order of the ports, taken one by one. Used by the derive.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ValuesInOrder<'v> {
+    values: core::slice::Iter<'v, f64>,
+}
+
+impl<'v> ValuesInOrder<'v> {
+    pub(crate) fn new(values: &'v [f64]) -> Self {
+        Self {
+            values: values.iter(),
+        }
+    }
+
+    fn next_value(&mut self) -> f64 {
+        // As many values as `list_ports` listed: the derive writes both from the same fields. A
+        // `Vec` of controls has the length it had then, since the node owns its clone.
+        self.values.next().copied().unwrap_or_default()
+    }
+
+    pub fn number<U: Unit>(&mut self) -> U {
+        U::from_raw(self.next_value())
+    }
+
+    pub fn choice<S: Stepped>(&mut self) -> S {
+        S::from_step(self.next_value() as u32)
+    }
+}
+
+/// What [`EffectControls::list_ports`] tells the node. Used by the derive.
+#[doc(hidden)]
+pub trait PortList {
+    fn number<U>(
+        &mut self,
+        cell: &Param<U>,
+        law: Offset,
+        range: RangeInclusive<U>,
+        is_per_frame: bool,
+        change: Change,
+    ) where
+        U: ParamValue + Quantity + Send + Sync + 'static;
+
+    fn choice<S: Stepped + Send + Sync + 'static>(&mut self, cell: &Param<S>);
+}
+
+/// A value that is one of a few steps, so a control with no modulation input. A number is not one.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is a number: say its law, its range and how a change arrives",
+    label = "needs `#[control(Linear, LOW..=HIGH, glides)]` above this field"
+)]
+pub trait ChoiceValue: Stepped + Send + Sync + 'static {}
+
+impl<S: Stepped + Send + Sync + 'static> ChoiceValue for S {}
+
+/// What the derive calls for a field with no `#[control]`.
+#[doc(hidden)]
+pub fn choice_cell<S: ChoiceValue>(cell: &Param<S>) -> &Param<S> {
+    cell
+}
+
+/// The modulation inputs over one stretch of a block.
+#[doc(hidden)]
+pub struct ModulationSource<'s, F: Float> {
+    pub(crate) ports: &'s [Box<dyn ControlPort<F>>],
+    pub(crate) inputs: &'s AudioInputs<'s, 's, F>,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+impl<F: Float> Clone for ModulationSource<'_, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<F: Float> Copy for ModulationSource<'_, F> {}
+
+impl<F: Float> core::fmt::Debug for ModulationSource<'_, F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ModulationSource")
+            .field("start", &self.start)
+            .field("end", &self.end)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'s, F: Float> ModulationSource<'s, F> {
+    pub fn at_place(self, place: usize) -> Modulation<'s, F> {
+        self.ports[place].modulation(self.inputs, self.start..self.end)
+    }
+}
+
+/// The modulation inputs of a `Vec` of `per_frame` controls.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_effect::{ModulationList, tutti_buffers::Float};
+///
+/// /// The sum of the offsets of every input at `frame` of the stretch.
+/// fn total<F: Float>(list: &ModulationList<'_, F>, frame: usize) -> f64 {
+///     (0..list.len()).map(|index| list.get(index).frames[frame].into()).sum()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ModulationList<'s, F: Float> {
+    places: &'s [usize],
+    source: ModulationSource<'s, F>,
+}
+
+impl<'s, F: Float> ModulationList<'s, F> {
+    #[doc(hidden)]
+    pub fn new(places: &'s [usize], source: ModulationSource<'s, F>) -> Self {
+        Self { places, source }
+    }
+
+    /// Returns how many controls the `Vec` has.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    /// Returns whether the `Vec` has none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+
+    /// Returns the modulation of control `index` over the stretch.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not below [`len`](Self::len).
+    #[must_use]
+    pub fn get(&self, index: usize) -> Modulation<'s, F> {
+        self.source.at_place(self.places[index])
+    }
+}
+
+/// The modulation inputs of a `Vec` of groups of controls.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_effect::{EffectControls, GroupModulations, tutti_buffers::Float};
+///
+/// /// The modulation inputs of the group at `index`, if there is one.
+/// fn group<'s, C: EffectControls, F: Float>(
+///     groups: &GroupModulations<'s, C, F>,
+///     index: usize,
+/// ) -> Option<C::Modulations<'s, F>> {
+///     (index < groups.len()).then(|| groups.get(index))
+/// }
+/// ```
+pub struct GroupModulations<'s, C: EffectControls, F: Float> {
+    places: &'s [C::Places],
+    source: ModulationSource<'s, F>,
+}
+
+impl<C: EffectControls, F: Float> core::fmt::Debug for GroupModulations<'_, C, F> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("GroupModulations")
+            .field("len", &self.places.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'s, C: EffectControls, F: Float> GroupModulations<'s, C, F> {
+    /// Returns how many groups the `Vec` has.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    /// Returns whether the `Vec` has none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+
+    /// Returns the modulation inputs of group `index`.
+    ///
+    /// # Panics
+    ///
+    /// If `index` is not below [`len`](Self::len).
+    #[must_use]
+    pub fn get(&self, index: usize) -> C::Modulations<'s, F> {
+        C::modulations(&self.places[index], self.source)
+    }
+}
+
+impl<C: EffectControls> EffectControls for Option<C> {
+    type Values = Option<C::Values>;
+    type Places = Option<C::Places>;
+    type Modulations<'s, F: Float> = Option<C::Modulations<'s, F>>;
+
+    fn list_ports<L: PortList>(&self, rate: SampleRate, list: &mut L) {
+        if let Some(controls) = self {
+            controls.list_ports(rate, list);
+        }
+    }
+
+    fn values(&self) -> Self::Values {
+        self.as_ref().map(C::values)
+    }
+
+    fn read_values(values: &mut Self::Values, from: &mut ValuesInOrder<'_>) {
+        if let Some(values) = values {
+            C::read_values(values, from);
+        }
+    }
+
+    fn places(&self, next: &mut usize) -> Self::Places {
+        self.as_ref().map(|controls| controls.places(next))
+    }
+
+    fn modulations<'s, F: Float>(
+        places: &'s Self::Places,
+        source: ModulationSource<'s, F>,
+    ) -> Self::Modulations<'s, F> {
+        places.as_ref().map(|places| C::modulations(places, source))
+    }
+}
+
+impl<C: EffectControls> EffectControls for Vec<C> {
+    type Values = Vec<C::Values>;
+    type Places = Vec<C::Places>;
+    type Modulations<'s, F: Float> = GroupModulations<'s, C, F>;
+
+    fn list_ports<L: PortList>(&self, rate: SampleRate, list: &mut L) {
+        for controls in self {
+            controls.list_ports(rate, list);
+        }
+    }
+
+    fn values(&self) -> Self::Values {
+        self.iter().map(C::values).collect()
+    }
+
+    fn read_values(values: &mut Self::Values, from: &mut ValuesInOrder<'_>) {
+        for values in values {
+            C::read_values(values, from);
+        }
+    }
+
+    fn places(&self, next: &mut usize) -> Self::Places {
+        self.iter().map(|controls| controls.places(next)).collect()
+    }
+
+    fn modulations<'s, F: Float>(
+        places: &'s Self::Places,
+        source: ModulationSource<'s, F>,
+    ) -> Self::Modulations<'s, F> {
+        GroupModulations { places, source }
+    }
+}
