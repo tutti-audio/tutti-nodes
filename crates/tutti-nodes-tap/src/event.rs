@@ -56,7 +56,7 @@ pub enum TapItem {
 /// the queue then says [`TapItem::Lost`] with the frame of the first one, in its place among the
 /// events, and [`EventTapReader::losses`] counts them. After the queue has said a loss, it says the
 /// next one only once an event has been queued since. It keeps one place beyond its capacity to say
-/// it, and an unread one of these takes a place of the capacity.
+/// it, and an unread [`TapItem::Lost`] takes a place of the capacity.
 ///
 /// [`EventTapReader::end_frame`] is how far the tap has come: once [`pull`](EventTapReader::pull)
 /// answers [`Pull::Ended`], it is where the tap ended.

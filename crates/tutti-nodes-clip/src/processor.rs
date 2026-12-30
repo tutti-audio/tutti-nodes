@@ -836,6 +836,10 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.spliced_output.clear();
             self.clip_renderer.clear();
             self.readiness.clear();
+            // Ready, as nothing changes until the next transport: who waits looks again.
+            if moved {
+                self.frame_source.notify_ready();
+            }
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             io.report_idle();
             return;

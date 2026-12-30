@@ -496,11 +496,12 @@ runs its voice feeder as a node's background work.
   named by everything that can change it: the revision of the song, the number of the config and the count of retries.
   The processor reports the one it is ready for and `ClipControls::is_ready` compares, so whoever changes one of them
   has asked anew, and the answer is false from the call on. The report stays until the request changes: a command
-  coming due, a loop's wrap the clip was not primed for and a late page take nothing back, and the last two are counted
-  as losses. A waiting command is covered before it comes, as far as the work reads ahead: the first queued change that
-  starts or moves the roll, or with none the first queued loop's start. All of them was not possible, as the queue
-  holds more than the slots do. Being ready and being prepared are two things: a clip that is not prepared goes on
-  priming and looking for pages.
+  coming due, a loop's wrap the clip was not primed for and a late page take nothing back, and the last two are
+  counted as losses. Under a transport at another rate than the graph's the clip is silent whatever one waits, so it
+  is ready. A waiting command is covered before it comes, as far as the work reads ahead: the first queued change that
+  starts or moves the roll, or with none the first queued loop's start. Covering all of them was not possible, as the
+  queue holds more than the slots do. A ready clip can still be short of something, after a wrap it was not primed
+  for, and then goes on priming and looking for pages.
 - A clip that keeps its pitch follows a queued tempo change its frames can reach (a window forward, a hop back), and primes its
   other vocoder for a longer move.
 

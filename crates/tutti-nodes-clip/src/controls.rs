@@ -250,6 +250,11 @@ impl<F: ClipFloat> ClipControlsCell<F> {
         if is_removed || self.stream_state.has_no_work() {
             return true;
         }
+        // Silent under a transport at another rate, however long one waits.
+        let transport = self.transport.current();
+        if transport.sample_rate() != self.session {
+            return true;
+        }
         // A config that no block has taken: a clip that has failed says so only once it runs it.
         if !self
             .published_configs
@@ -264,7 +269,7 @@ impl<F: ClipFloat> ClipControlsCell<F> {
             return true;
         }
         // A transport with no revision is not the whole song, and nothing is ready for it.
-        let Some(revision) = self.transport.current().revision() else {
+        let Some(revision) = transport.revision() else {
             return false;
         };
         let request = ReadinessRequest {
@@ -729,25 +734,29 @@ impl<F: ClipFloat> ClipControls<F> {
     /// It is what the clip tells its graph, so a program in a graph asks the graph. It means that
     /// waiting longer changes nothing, the rule of [`Readiness::is_ready`]. The answer is about
     /// blocks that are rendered. A program that renders by hand goes on rendering while it waits:
-    /// one that sends a change, waits and only then renders never sees the clip ready.
+    /// one that sends a change, waits and only then renders never sees ready a clip that has
+    /// something to read or to prime.
     ///
     /// - A change of the song or of the config, and a retry, make it `false` from the call on,
     ///   until a block has seen that what the clip needs is read. Every command changes the song:
     ///   play, stop, seek, loop and tempo.
-    /// - Once `true`, it stays `true` until the next of those. A command coming due does not take
-    ///   it back, and neither does a loop's wrap the clip was not primed for or a page that comes
-    ///   late. The last two are counted in [`losses`](Self::losses).
+    /// - Once `true`, it stays `true` until the next of those, or until its node is prepared again.
+    ///   A command coming due does not take it back, and neither does a loop's wrap the clip was
+    ///   not primed for or a page that comes late. The last two are counted in
+    ///   [`losses`](Self::losses).
     /// - While the song plays, a streamed clip waits for one place a waiting command goes to: that
-    ///   of the first queued command that starts the song or moves it, or, with none, the start of
-    ///   the first queued loop. Places of later commands, and cues, are read without being waited
-    ///   for. A clip that keeps its pitch primes for a queued move only shortly before it. What is
-    ///   late is counted.
+    ///   of the first queued command that starts the song or moves it while it plays, or, with
+    ///   none, the start of the first queued loop. Places of later commands, and cues, are read
+    ///   without being waited for. A clip that keeps its pitch primes for a queued move only
+    ///   shortly before it. What is late is counted.
     /// - A loaded clip that follows the speed has nothing to read, and is always `true`.
     /// - A clip that has failed is `true`, as it will not be more so: [`fault`](Self::fault) says
     ///   why. So is one taken out of its graph, or whose work was dropped with its queue, as the
     ///   graph waits for neither.
-    /// - Under a transport with no revision, as one made from a zeroed host snapshot is, it is
-    ///   `false`.
+    /// - Under a transport at another rate than the graph's, it is `true`: the clip is silent,
+    ///   which [`losses`](Self::losses) counts in `other_rate`.
+    /// - Under a transport with no revision, as one made from a zeroed host snapshot is, a clip
+    ///   that has something to wait for and has not failed is `false`.
     ///
     /// A clip that keeps its pitch inside a loop too short to prime its vocoder for is ready too:
     /// it sounds, and goes on as it is.

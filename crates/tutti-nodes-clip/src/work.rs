@@ -101,8 +101,9 @@ pub(crate) struct ClipWork<F: ClipFloat> {
     stopped_span_count: usize,
     /// The source frames each place playback can jump to reads.
     jump_target_spans: Vec<Vec<Range<Samples>>>,
-    /// The place among them that a waiting change moves to.
-    waiting_move_target: Option<usize>,
+    /// The one among them that readiness waits for while a change waits: where it moves to, or
+    /// the start of a loop.
+    target_to_wait_for: Option<usize>,
     last_plan: Option<LastPlan>,
     /// The output frame up to which everything requested has been sent, under `last_plan`.
     sent_until: Option<u64>,
@@ -123,8 +124,8 @@ struct PlanInput<'a> {
 
 impl PlanInput<'_> {
     /// Lists the source frames read from each place playback can jump to, the most urgent first:
-    /// the loop's start, the queued jump and the cues. Returns where in the list the queued jump
-    /// is.
+    /// the loop's start, the queued jump and the cues. Returns where in the list the one that
+    /// readiness waits for is: the queued jump's, or with none the first queued loop's start.
     fn jump_targets<F: ClipFloat>(
         &self,
         clip: Option<&PreparedConfig<F, LoadedAudio<F>>>,
@@ -152,7 +153,7 @@ impl PlanInput<'_> {
                 (now.loop_region() != Some(region)).then(|| (then, region.start()))
             })
         });
-        let waiting_move = jump.map(|_| usize::from(loop_start.is_some()));
+        let to_wait_for = jump.map(|_| usize::from(loop_start.is_some()));
         let cues = cues.iter().map(|beat| (now, *beat));
         for (then, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
             // What plays from the beat, as a transport that had just come to it. Nothing for a
@@ -167,7 +168,7 @@ impl PlanInput<'_> {
             }
             targets.push(spans);
         }
-        waiting_move
+        to_wait_for
     }
 
     /// `clip`, if it keeps its pitch and the transport is at the clip's rate.
@@ -287,7 +288,7 @@ impl<F: ClipFloat> ClipWork<F> {
             planned_extent: (None, 0),
             stopped_span_count: 0,
             jump_target_spans: Vec::new(),
-            waiting_move_target: None,
+            target_to_wait_for: None,
             last_plan: None,
             sent_until: None,
             next_step: NextStep::Now,
@@ -352,7 +353,7 @@ impl<F: ClipFloat> ClipWork<F> {
         let (last_plan, covered) = (&self.last_plan, &mut self.sent_until);
         let (spans, targets) = (&mut self.planned_spans, &mut self.jump_target_spans);
         let (window_of_spans, first) = (&mut self.planned_extent, &mut self.stopped_span_count);
-        let waiting_move = &mut self.waiting_move_target;
+        let to_wait_for = &mut self.target_to_wait_for;
         let (number, cue_generation) = self.parts.published_configs.peek(|value| {
             cues.peek_with_generation(|cues, generation| {
                 let generation = generation.get();
@@ -372,7 +373,7 @@ impl<F: ClipFloat> ClipWork<F> {
                     });
                 let clip = value.clip.as_ref();
                 if !same_targets {
-                    *waiting_move = input.jump_targets(clip, cues, node, targets);
+                    *to_wait_for = input.jump_targets(clip, cues, node, targets);
                 }
                 if !same || window_of_spans.0 != start {
                     let (to, needs) = input.plan_reads(clip, from, spans);
@@ -387,7 +388,7 @@ impl<F: ClipFloat> ClipWork<F> {
                 }
                 if !same || !same_targets {
                     let play = if stopped { &spans[..*first] } else { &[] };
-                    let moved_to = waiting_move.and_then(|index| targets.get(index));
+                    let moved_to = to_wait_for.and_then(|index| targets.get(index));
                     needed.publish(Some(ReadinessSpans {
                         transport: Arc::clone(&transport),
                         config_version: value.config_version,
