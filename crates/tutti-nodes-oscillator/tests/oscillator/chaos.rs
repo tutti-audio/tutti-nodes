@@ -3,9 +3,12 @@
 use crate::support::{coefficient, play_shaped, play_unwired, system};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_chaos as dsp;
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, assert_near, bits, render};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
+use tutti_nodes_contract::{assert_near, bits};
 use tutti_nodes_oscillator::{
     Chaos, ChaosCoefficients, ChaosReadings, ChaosSystem, Henon, HenonA, HenonB, Logistic,
     LogisticRate, Lorenz, Rossler, StepSize,
@@ -13,10 +16,7 @@ use tutti_nodes_oscillator::{
 use tutti_units::{Amplitude, Losses};
 
 /// The amplitude input of the logistic map and its rate's.
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(0, 2);
 
 /// The control inputs of a chaos node of system `which` of the support.
 fn shape(which: usize) -> Shape {
@@ -25,10 +25,7 @@ fn shape(which: usize) -> Shape {
         7 => 2,
         _ => 4,
     };
-    Shape {
-        signals: 0,
-        controls: 1 + coefficients,
-    }
+    Shape::new(0, 1 + coefficients)
 }
 
 fn chaos(system: ChaosSystem, amplitude: f64) -> Chaos<f64> {
@@ -208,7 +205,6 @@ fn an_amplitude_input_of_minus_20_db_divides_the_logistic_output_by_ten() {
 
 #[test]
 fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
-    use tutti_nodes_contract::render_honouring_idle;
     let rate = LogisticRate::new(2.5).unwrap();
     let (node, controls) =
         Chaos::<f64>::new(ChaosSystem::logistic(rate), Amplitude::new(0.0).unwrap()).unwrap();
@@ -217,7 +213,7 @@ fn the_orbit_stays_at_its_start_while_the_amplitude_is_zero() {
             controls.amplitude.store(Amplitude::new(1.0).unwrap());
         }
     });
-    let script = vec![Step::new(16, Source::Silence, Source::Silence); 4];
+    let script = vec![InputBlock::new(16, Source::Silence, Source::Silence); 4];
     let blocks = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script).blocks;
     // Three silent blocks, then the first step of the orbit from 0.3.
     assert_near(
@@ -266,8 +262,8 @@ fn retargeted(
             write(&controls.coefficients);
         }
     });
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
-    let out = render(instance, shape(8), RenderConfig::default(), &script);
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); blocks];
+    let out = rendered_every_block(instance, shape(8), RenderConfig::default(), &script);
     (out.concat(), readings)
 }
 
@@ -374,7 +370,7 @@ fn a_coefficient_written_while_the_amplitude_is_zero_is_taken_at_the_next_grid_p
             controls.amplitude.store(Amplitude::new(1.0).unwrap());
         }
     });
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 4];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 4];
     let out = tutti_nodes_contract::render_honouring_idle(
         instance,
         SHAPE,

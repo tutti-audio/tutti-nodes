@@ -3,9 +3,9 @@
 
 use crate::support::{control, frequency, on, real_time, rules, streams, sysex};
 use tutti_events::Timed;
+use tutti_graph_contract::Instance;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::Instance;
 use tutti_nodes_instrument::{Instrument, InstrumentConfig, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;
 use tutti_ump::midi1::system::RealTime;

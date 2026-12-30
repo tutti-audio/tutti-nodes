@@ -1,12 +1,12 @@
 //! The meter nodes: the checks every node passes, the figures the standards give, the stamps of
 //! the readings, the controls and the request that clears a meter.
 //!
-//! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
+//! The binary installs `Counting`, so the allocation check aborts on an allocation in `process`.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod contract;
 mod level;

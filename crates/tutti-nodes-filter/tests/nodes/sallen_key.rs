@@ -9,16 +9,13 @@ use crate::common::{
     idle_reports_are_honest,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{AnalogControls, SallenKey, SallenKeyMode, SallenKeySaturation};
 use tutti_units::{Drive, Hz, Normalized, Resonance};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 const MODES: [SallenKeyMode; 3] = [
     SallenKeyMode::LowPass,

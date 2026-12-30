@@ -6,17 +6,14 @@ use crate::support::{
     script,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Width, WidthControls};
 use tutti_units::StereoWidth;
 
 /// One signal input and the width control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// A width at `width` and its cell.
 fn width<F: Float>(width: f64) -> (Width<F>, WidthControls) {
@@ -55,8 +52,10 @@ fn the_two_widths_play_the_same_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -257,7 +256,8 @@ fn moving_sparsely<F: Float>() -> Instance<F> {
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let config = RenderConfig::default();
     for block in [64, 100] {
-        let summary = idle_is_honest(moving_sparsely::<f32>, SHAPE, config, &idle_script(block));
+        let summary =
+            idle_is_honest(moving_sparsely::<f32>, SHAPE, config, &idle_script(block)).unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
     }
 }

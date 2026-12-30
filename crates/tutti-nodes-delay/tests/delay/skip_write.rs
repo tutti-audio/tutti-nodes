@@ -5,11 +5,11 @@ use std::num::NonZeroUsize;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_time_varying_delay::SweepRange;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, Step, every_cell_wakes,
-    first_call_equals_silence_before, idle_is_honest, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, InputBlock, Instance, Shape, Source, change_while_skipped_is_heard,
+    every_change_wakes, first_call_equals_silence_before, idle_is_honest,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_delay::{
     FeedbackDelay, FeedbackDelayControls, Phaser, PhaserControls, SweptDelay, SweptDelayControls,
     Vibrato, VibratoControls,
@@ -29,46 +29,42 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     silent: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
-        SkipWrite::new(silent),
+        Gap::new(silent),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it.
 fn cells<N: Node<f64> + 'static>(
     controls: usize,
     silent: usize,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         0,
         RenderConfig::default(),
-        SkipWrite::new(silent),
+        Gap::new(silent),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// A node first called at frame 1003 whose cells were written before that call plays as the node
@@ -83,13 +79,11 @@ fn written_before_the_first_call<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             let (node, write) = make();
             Instance::new(node).with_tweak_at(0, write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 fn delay() -> (FeedbackDelay<f64>, FeedbackDelayControls) {
@@ -281,25 +275,24 @@ fn a_phaser_whose_rate_input_falls_silent_between_grid_points_is_skipped_at_the_
     // The rate input is driven while the chains die away, and falls silent in a call of 5 frames
     // that holds no point of the grid: the aim is still the driven rate there.
     let driven = |frames| {
-        Step::new(frames, Source::Silence, Source::Silence).with_control(0, Source::Constant(1.0))
+        InputBlock::new(frames, Source::Silence, Source::Silence)
+            .with_control(0, Source::Constant(1.0))
     };
-    let quiet = Step::new(64, Source::Silence, Source::Silence);
-    let sound = Step::new(64, Source::Noise(0.5), Source::Silence);
+    let quiet = InputBlock::new(64, Source::Silence, Source::Silence);
+    let sound = InputBlock::new(64, Source::Noise(0.5), Source::Silence);
     let mut script = vec![sound; 4];
     script.extend(vec![driven(64); PHASER_SILENT]);
     script.push(driven(3));
-    script.push(Step::new(5, Source::Silence, Source::Silence));
+    script.push(InputBlock::new(5, Source::Silence, Source::Silence));
     script.extend(vec![quiet; 100]);
     script.extend(vec![sound; 4]);
     let summary = idle_is_honest(
         || Instance::new(phaser().0),
-        Shape {
-            signals: 1,
-            controls: 3,
-        },
+        Shape::new(1, 3),
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 90,
         "skipped in {} blocks",

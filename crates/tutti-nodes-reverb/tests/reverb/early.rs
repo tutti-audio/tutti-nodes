@@ -4,21 +4,19 @@
 use crate::support::{BLOCK, assert_near, channel, played};
 use tutti_buffers::{ChannelIndex, ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::Tap;
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::EarlyReflections;
 use tutti_units::{Gain, SampleRate, SampleSpan, Samples};
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn tap(delay: f64, gain: f64, channel: usize) -> Tap {
     Tap {
@@ -40,7 +38,7 @@ fn taps() -> [Tap; 3] {
 /// The two output channels over `blocks` blocks of `signal` on a signal of `map`.
 fn response(map: ChannelMap, signal: Source, blocks: usize) -> Vec<Vec<f64>> {
     let node = EarlyReflections::<f64>::new(map, &taps()).unwrap();
-    let steps = vec![Step::new(BLOCK, signal, Source::Silence); blocks];
+    let steps = vec![InputBlock::new(BLOCK, signal, Source::Silence); blocks];
     let out = played(Instance::new(node), SHAPE, &steps);
     (0..2).map(|c| channel(&out, BLOCK, 2, c)).collect()
 }
@@ -108,7 +106,7 @@ fn the_input_is_the_mean_of_its_channels() {
 #[test]
 fn a_tap_at_a_delay_of_zero_is_the_direct_sound() {
     let node = EarlyReflections::<f64>::new(ChannelMap::MONO, &[tap(0.0, 0.5, 0)]).unwrap();
-    let steps = vec![Step::new(BLOCK, Source::Impulse(5), Source::Silence); 2];
+    let steps = vec![InputBlock::new(BLOCK, Source::Impulse(5), Source::Silence); 2];
     let out = played(Instance::new(node), SHAPE, &steps);
     assert_near(out[5], 0.5, 1e-15, "the direct tap");
 }
@@ -124,10 +122,10 @@ fn every_check<F: Float>(map: ChannelMap) {
     // nor the check of a silent control input is one of them.
     let config = RenderConfig::default();
     let make = || Instance::new(EarlyReflections::<F>::new(map, &taps()).unwrap());
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -160,9 +158,9 @@ fn the_reflections_pass_the_checks_in_blocks_of_one_frame_and_at_the_largest_blo
         );
         let make =
             || Instance::new(EarlyReflections::<f32>::new(ChannelMap::MONO, &taps()).unwrap());
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -173,15 +171,17 @@ fn the_two_widths_play_the_same_stream() {
         || Instance::new(EarlyReflections::<f64>::new(ChannelMap::STEREO, &taps()).unwrap()),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 /// An impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+fn ring_script(silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -206,7 +206,7 @@ fn the_reflections_report_idle_once_the_last_tap_has_passed_and_not_before() {
 #[test]
 fn a_reflection_never_reports_idle_while_its_input_has_sound() {
     let node = EarlyReflections::<f64>::new(ChannelMap::MONO, &taps()).unwrap();
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -218,8 +218,8 @@ fn a_reflection_never_reports_idle_while_its_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(40));
     steps.extend(sound(3));
@@ -230,7 +230,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             RenderConfig::default(),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 50,
             "skipped in {} blocks",

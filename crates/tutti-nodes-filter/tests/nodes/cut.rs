@@ -11,19 +11,17 @@ use crate::common::{
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_section::SeriesFilter;
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::{
     Cut, CutAlignment, CutControls, CutDesign, EllipticTolerances, FilterType, LinkwitzRileyOrder,
     Order, PassbandRipple, StopbandAttenuation,
 };
 use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 fn order(n: u8) -> Order {
     Order::new(n).unwrap()
@@ -253,7 +251,7 @@ fn a_linkwitz_riley_low_pass_and_high_pass_sum_to_a_flat_magnitude() {
     for n in [4, 8] {
         for hz in [100.0, 1_000.0, 5_000.0] {
             let cycles = hz / RATE;
-            let script = vec![Step::new(480, Source::Sine(cycles), Source::Silence); 48];
+            let script = vec![InputBlock::new(480, Source::Sine(cycles), Source::Silence); 48];
             let low = samples(
                 mono_cut(FilterType::LowPass, linkwitz_riley(n)),
                 SHAPE,
@@ -393,8 +391,11 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
                 controls.cutoff.store(Hz::new(5_000.0));
             }
         });
-        let mut script = vec![Step::new(4, Source::Noise(0.5), Source::Silence)];
-        script.extend(vec![Step::new(4, Source::Silence, Source::Silence); 500]);
+        let mut script = vec![InputBlock::new(4, Source::Noise(0.5), Source::Silence)];
+        script.extend(vec![
+            InputBlock::new(4, Source::Silence, Source::Silence);
+            500
+        ]);
         let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
         script.len() - rendered.skipped
     };

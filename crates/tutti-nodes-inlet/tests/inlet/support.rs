@@ -82,7 +82,7 @@ impl<F: Float> Rig<F> {
         Self { rig, out, frame: 0 }
     }
 
-    /// One call of `frames` frames, inside `assert_no_alloc`, which aborts on an allocation or a
+    /// One call of `frames` frames, inside `allocates_nothing`, which fails on an allocation or a
     /// free in the call.
     pub(crate) fn run(&mut self, frames: usize) {
         let output = OutputFrame::new(
@@ -90,7 +90,7 @@ impl<F: Float> Rig<F> {
             Alignment::new(Samples::ZERO),
             Arrival::new(Samples::ZERO),
         );
-        assert_no_alloc::assert_no_alloc(|| {
+        tutti_nodes_contract::allocates_nothing(|| {
             self.rig
                 .run(Samples::new(frames), output)
                 .expect("the rig runs");

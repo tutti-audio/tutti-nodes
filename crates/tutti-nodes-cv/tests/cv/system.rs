@@ -3,11 +3,13 @@
 
 use crate::support::{BLOCK, assert_stream, sent, sysex};
 use tutti_events::Timed;
+use tutti_graph_contract::{Instance, Source};
 use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::midi::{
     EVENTS_ONLY, control_change, note_number, note_off, note_on, outputs, pitch_bend, timed,
 };
-use tutti_nodes_contract::{Instance, Source, render, script};
+use tutti_nodes_contract::rendered_every_block;
+use tutti_nodes_contract::script;
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, Signal};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{self, RealTime};
@@ -346,7 +348,7 @@ fn the_active_sensing_time_is_counted_in_frames_at_the_graphs_rate() {
     let events = [active_sensing(0), sent(441, note_on(60, FULL))];
     let instance = Instance::<f64>::new(mono()).with_events(0, events);
     let steps = script(256, BLOCK, Source::Silence, Source::Silence);
-    let blocks = render(instance, EVENTS_ONLY, config, &steps);
+    let blocks = rendered_every_block(instance, EVENTS_ONLY, config, &steps);
     let gate_out: Vec<f64> = blocks
         .iter()
         .flat_map(|planes| planes[..BLOCK].iter().copied())

@@ -2,12 +2,13 @@
 
 use crate::support::{RESPONSES, SHAPE};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_arrives_at_latency, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
+use tutti_graph_contract::{
+    InputBlock, Instance, LatencyBy, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, latency_is_as_declared, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
+    writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_filter::{Response, Svf};
 use tutti_units::{Hz, Q};
 
@@ -35,12 +36,12 @@ fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     for response in RESPONSES {
         let make = || moving::<F>(map, response);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        impulse_arrives_at_latency(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
-        process_does_not_allocate(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        latency_is_as_declared(make, SHAPE, config, LatencyBy::Onset).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+        process_does_not_allocate(make, SHAPE, config).unwrap();
     }
 }
 
@@ -78,8 +79,10 @@ fn the_two_widths_play_the_same_stream_for_every_response() {
             || moving::<f64>(ChannelMap::STEREO, response),
             SHAPE,
             config,
+            None,
             WIDTH_BOUND,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -95,17 +98,17 @@ fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO, Response::LowPass);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
 /// Sound, a long silence on every input (the cells move during it), sound again, a burst on the
 /// control inputs over a silent signal, silence, sound on the signal and on the control inputs.
-fn idle_script(block: usize) -> Vec<Step> {
-    let step = |signal, control| Step::new(block, signal, control);
+fn idle_script(block: usize) -> Vec<InputBlock> {
+    let step = |signal, control| InputBlock::new(block, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
     script.extend(vec![step(Source::Silence, Source::Silence); 200]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
@@ -127,7 +130,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_res
             SHAPE,
             config,
             &idle_script(64),
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "{response:?}: the filter was skipped in {} blocks",
@@ -138,7 +142,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_res
             SHAPE,
             config,
             &idle_script(100),
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "{response:?}: the filter was skipped in {} blocks",
@@ -165,8 +170,9 @@ fn a_filter_first_called_mid_stream_counts_its_frames_from_the_graphs_frame_0() 
                 },
                 SHAPE,
                 RenderConfig::default(),
-                first,
-            );
+                tutti_units::Frame::new(first),
+            )
+            .unwrap();
         }
     }
 }

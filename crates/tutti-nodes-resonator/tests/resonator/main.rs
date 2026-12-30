@@ -1,12 +1,12 @@
 //! The resonator nodes: each against what it should ring at, and the checks every node
 //! passes.
 //!
-//! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
+//! The binary installs `Counting`, so the allocation check aborts on an allocation in `process`.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod contract;
 mod formant;

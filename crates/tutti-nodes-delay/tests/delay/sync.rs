@@ -4,15 +4,15 @@
 use arc_lend::Publisher;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_delay_line::{DelayTime, NoteTimes};
+use tutti_graph_contract::{
+    Gap, Instance, Shape, Source, change_while_skipped_is_heard, f32_agrees_with_f64,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, RenderMode};
 use tutti_music::NoteDuration;
 use tutti_music::NoteValue;
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, write_while_skipped_is_heard, writes_every_output_sample,
-};
 use tutti_nodes_delay::FeedbackDelay;
 use tutti_nodes_delay::tutti_timeline::{Playback, Transport};
 use tutti_tempo::{TempoMap, TempoPoint};
@@ -21,10 +21,7 @@ use tutti_units::{Beat, Bpm, Feedback, Frame, SampleRate, Samples, Seconds};
 use crate::support::{assert_near, script};
 
 /// One signal input and the feedback control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// The frames of a block of the renders here.
 const BLOCK: usize = 480;
@@ -288,19 +285,19 @@ fn moving<F: Float>() -> Instance<F> {
 #[test]
 fn a_synced_delay_passes_the_checks() {
     let config = RenderConfig::default();
-    writes_every_output_sample(moving::<f64>, SHAPE, config);
-    non_finite_input_does_not_latch(moving::<f64>, SHAPE, config);
-    silent_control_equals_cell(moving::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(moving::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(moving::<f32>, SHAPE, config);
-    f32_agrees_with_f64(moving::<f32>, moving::<f64>, SHAPE, config, 1e-4);
+    writes_every_output_sample(moving::<f64>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(moving::<f64>, SHAPE, config).unwrap();
+    silent_control_equals_knob(moving::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(moving::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(moving::<f32>, SHAPE, config).unwrap();
+    f32_agrees_with_f64(moving::<f32>, moving::<f64>, SHAPE, config, None, 1e-4).unwrap();
     let offline = RenderConfig::new(
         SampleRate::HZ_48000,
         MaxBlock::new(Samples::new(64)).unwrap(),
         RenderMode::Offline,
     );
-    writes_every_output_sample(moving::<f64>, SHAPE, offline);
-    process_does_not_allocate(moving::<f64>, SHAPE, config);
+    writes_every_output_sample(moving::<f64>, SHAPE, offline).unwrap();
+    process_does_not_allocate(moving::<f64>, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -322,7 +319,7 @@ fn a_synced_delay_reports_idle_once_it_has_rung_out() {
         Source::Noise(0.5),
         Source::Silence,
     ));
-    let summary = idle_is_honest(steady, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(steady, SHAPE, RenderConfig::default(), &script).unwrap();
     assert!(summary.skipped > 100, "{summary:?}");
 }
 
@@ -346,7 +343,7 @@ fn a_tempo_that_changes_along_the_song_reaches_a_silent_synced_delay() {
         Source::Noise(0.5),
         Source::Silence,
     ));
-    let _ = idle_is_honest(moves, SHAPE, RenderConfig::default(), &script);
+    let _ = idle_is_honest(moves, SHAPE, RenderConfig::default(), &script).unwrap();
 }
 
 #[test]
@@ -373,7 +370,7 @@ fn a_moving_tempo_map_published_to_a_silent_synced_delay_keeps_it_called() {
         Source::Noise(0.5),
         Source::Silence,
     ));
-    let _ = idle_is_honest(moves, SHAPE, RenderConfig::default(), &script);
+    let _ = idle_is_honest(moves, SHAPE, RenderConfig::default(), &script).unwrap();
 }
 
 #[test]
@@ -388,14 +385,10 @@ fn a_publication_wakes_a_silent_synced_delay() {
                 transport.publish(at(150.0));
             })
         };
-        let skip = SkipWrite {
-            signal: Source::Sine(1.0 / 100.0),
-            block,
-            // The sound comes back off the grid, so writes land off it too.
-            silent: 40_000 / block + 1,
-            after: 4_000 / block,
-            marked_reference: false,
-        };
-        write_while_skipped_is_heard(make, SHAPE, RenderConfig::default(), skip, 1e-5);
+        let skip = Gap::new(40_000 / block + 1)
+            .with_signal(Source::Sine(1.0 / 100.0))
+            .with_block(block)
+            .with_after(4_000 / block);
+        change_while_skipped_is_heard(make, SHAPE, RenderConfig::default(), skip, 1e-5).unwrap();
     }
 }

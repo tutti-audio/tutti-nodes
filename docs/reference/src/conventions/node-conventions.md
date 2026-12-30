@@ -104,8 +104,7 @@ the same output whether the input is flagged silent (`AudioInputs::is_silent`, r
 `Io::audio` returns) or reads explicit zeros. A node may skip the per-frame read while its control inputs
 are flagged silent; `Control::value_at` does.
 
-*Test* (`tutti-nodes-contract`): `silent_control_equals_cell`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`;
-(`tutti-graph-controls`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
+*Test* (`tutti-graph-contract`): `silent_control_equals_knob`; `a_node_that_reads_the_silence_flag_as_a_value_is_caught`; (`tutti-graph-controls`): `a_silent_input_reads_the_cell`; `an_input_of_zeros_flagged_silent_reads_what_the_unflagged_zeros_read_bit_for_bit`;
 (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`;
 (`tutti-nodes-dynamics`): `the_compressor_passes_the_checks_on_its_own_signal`; (`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f64_mono`; `the_mix_passes_the_checks_at_f64_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_mono`; `the_swept_delay_passes_the_checks_at_f64_mono`; `the_vibrato_passes_the_checks_at_f64_mono`; `the_phaser_passes_the_checks_at_f64_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_mono`; `the_auto_pan_passes_the_checks_at_f64`; `the_ring_modulator_passes_the_checks_at_f64_mono`; `the_frequency_shifter_passes_the_checks_at_f64_mono`.
 
@@ -358,17 +357,7 @@ event, and gives the events at their offsets within the block. A node with an ev
 checks with events in the stream, and shall not report idle while what an event started is still to be
 heard.
 
-*Test* (`tutti-nodes-contract`): `event_while_skipped_is_heard`; `an_honest_gate_passes_every_check_at_f32`;
-`an_honest_gate_passes_every_check_at_f64`; `an_honest_gate_agrees_across_the_widths`;
-`an_honest_gate_sleeps_between_its_notes_and_is_woken_by_the_next`; `an_honest_gate_passes_the_skipped_writes`;
-`a_gate_that_opens_before_the_frame_of_its_note_is_caught_at_the_wake`;
-`a_gate_that_ignores_the_frame_of_its_note_is_caught_by_the_cut`; `a_gate_that_drops_the_note_that_woke_it_is_caught`;
-`a_note_that_is_not_heard_is_refused`; `a_gate_that_stays_idle_after_a_note_on_is_caught`;
-`a_gate_that_stops_writing_at_an_event_is_caught`; `a_gate_that_counts_the_frames_it_was_called_for_is_caught`;
-`a_gate_that_does_not_wake_for_its_level_is_caught`; `a_case_whose_events_miss_the_cut_check_is_refused`;
-`a_case_whose_events_miss_the_written_samples_check_is_refused`;
-`a_case_whose_events_miss_the_first_call_check_is_refused`; `a_case_whose_events_miss_the_idle_script_is_refused`;
-`events_for_a_port_the_node_has_not_are_refused`.
+*Test* (`tutti-graph-contract`): `event_while_skipped_is_heard`; `an_honest_gate_passes_every_check_at_f32`; `an_honest_gate_passes_every_check_at_f64`; `an_honest_gate_agrees_across_the_widths`; `an_honest_gate_sleeps_between_its_notes_and_is_woken_by_the_next`; `an_honest_gate_passes_the_skipped_writes`; `a_gate_that_opens_before_the_frame_of_its_note_is_caught_at_the_wake`; `a_gate_that_ignores_the_frame_of_its_note_is_caught_by_the_cut`; `a_gate_that_drops_the_note_that_woke_it_is_caught`; `a_note_that_is_not_heard_is_refused`; `a_gate_that_stays_idle_after_a_note_on_is_caught`; `a_gate_that_stops_writing_at_an_event_is_caught`; `a_gate_that_counts_the_frames_it_was_called_for_is_caught`; `a_gate_that_does_not_wake_for_its_level_is_caught`; `a_case_whose_events_miss_the_cut_check_is_refused`; `a_case_whose_events_miss_the_written_samples_check_is_refused`; `a_case_whose_events_miss_the_first_call_check_is_refused`; `a_case_whose_events_miss_the_idle_script_is_refused`; `events_for_a_port_the_node_has_not_are_refused`.
 
 <a id="n86"></a>**N86.** A node with an event output shall give the same events, the same packets at the
 same frames:
@@ -382,17 +371,7 @@ It shall give no more events in any window of the largest block than the rate it
 and `process` shall not allocate to give one (N11). The renderer's own check of an idle report in a debug
 build reads audio outputs alone, so an event given after a report is for the node's tests to find.
 
-*Test* (`tutti-nodes-contract`): `output_does_not_depend_on_the_cut`; `idle_is_honest`; `events_stay_within_the_declared_rate`;
-`f32_agrees_with_f64`; `process_does_not_allocate`; `an_honest_echo_passes_every_check_of_its_events`;
-`an_event_timed_by_the_block_is_caught_by_the_cut`; `an_event_given_before_its_cause_is_caught_at_the_wake`;
-`an_event_dropped_by_a_skip_is_caught`; `an_event_after_an_idle_report_is_caught_though_no_call_is_skipped`;
-`an_event_dropped_in_the_call_that_wakes_is_caught`; `a_write_that_reaches_no_event_of_a_woken_node_is_caught`;
-`a_cell_whose_value_a_woken_node_keeps_old_is_caught`; `more_events_than_the_declared_factor_are_caught`;
-`an_event_refused_past_a_fixed_rate_is_caught`; `events_that_differ_across_the_widths_are_caught`;
-`events_that_depend_on_when_the_node_was_added_are_caught`; `an_event_that_depends_on_the_silence_flag_is_caught`;
-`an_event_output_that_gives_nothing_is_refused`; `a_figure_of_samples_is_refused_for_a_node_with_an_event_output`;
-`a_node_that_gives_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_it_gives_aborts_the_check`;
-(`tutti-nodes-inlet`): `the_event_inlet_passes_the_checks_at_f32`; `the_event_inlet_passes_the_checks_at_f64`;
+*Test* (`tutti-graph-contract`): `output_does_not_depend_on_the_cut`; `idle_is_honest`; `events_stay_within_the_declared_rate`; `f32_agrees_with_f64`; `process_does_not_allocate`; `an_honest_echo_passes_every_check_of_its_events`; `an_event_timed_by_the_block_is_caught_by_the_cut`; `an_event_given_before_its_cause_is_caught_at_the_wake`; `an_event_dropped_by_a_skip_is_caught`; `an_event_after_an_idle_report_is_caught_though_no_call_is_skipped`; `an_event_dropped_in_the_call_that_wakes_is_caught`; `a_write_that_reaches_no_event_of_a_woken_node_is_caught`; `a_cell_whose_value_a_woken_node_keeps_old_is_caught`; `more_events_than_the_declared_factor_are_caught`; `an_event_refused_past_a_fixed_rate_is_caught`; `events_that_differ_across_the_widths_are_caught`; `events_that_depend_on_when_the_node_was_added_are_caught`; `an_event_that_depends_on_the_silence_flag_is_caught`; `an_event_output_that_gives_nothing_is_refused`; `a_node_that_allocates_in_process_is_caught`; (`tutti-nodes-contract`): `a_figure_of_samples_is_refused_for_a_node_with_an_event_output`; (`tutti-nodes-inlet`): `the_event_inlet_passes_the_checks_at_f32`; `the_event_inlet_passes_the_checks_at_f64`;
 `the_event_inlet_gives_the_same_events_at_both_widths`.
 
 **Staying idle.** A node that has reported idle shall stay idle through the silent calls that follow,
@@ -433,14 +412,7 @@ with no cells (the decorrelator, the early reflections, the decoder, the fold, t
 polarity node) has nothing to write. A node that never reports idle (the hysteresis stage, the meters, the
 taps and the other ends of a ring, N49) is never skipped.
 
-*Test* (`tutti-nodes-contract`): `write_while_skipped_is_heard`; `write_while_skipped_gives`;
-`a_write_that_is_not_heard_is_refused`;
-`a_write_that_does_not_give_the_stated_figure_is_caught`; `every_cell_wakes`;
-`a_node_that_wakes_for_its_cell_passes_the_waking_checks`; `a_node_that_does_not_wake_for_a_write_is_caught`;
-`a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`;
-`a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`;
-`a_cell_with_no_write_is_refused`;
-(`tutti-graph-controls`): `a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read`;
+*Test* (`tutti-graph-contract`): `change_while_skipped_is_heard`; `a_write_that_is_not_heard_is_refused`; `every_change_wakes`; `a_node_that_wakes_for_its_cell_passes_the_waking_checks`; `a_node_that_does_not_wake_for_a_write_is_caught`; `a_node_that_takes_the_write_it_woke_for_a_call_late_is_caught`; `a_write_to_a_node_that_was_not_asleep_is_refused`; `a_cell_that_does_not_wake_is_caught_by_name`; `a_node_that_keeps_waking_for_a_value_it_read_is_caught`; `a_cell_with_no_write_is_refused`; (`tutti-nodes-contract`): `write_while_skipped_gives`; `a_write_that_does_not_give_the_stated_figure_is_caught`; (`tutti-graph-controls`): `a_write_to_a_control_or_a_choice_wakes_until_the_cell_is_read`;
 `a_processor_that_wakes_of_its_own_still_does_on_ports_with_no_write`;
 (`tutti-graph-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
 `a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;
@@ -505,10 +477,7 @@ that follows a control moving during the ring-out. Honouring and ignoring a repo
 a node that reports too early as well, because the node clears its state in the call that reports; the
 floor is what catches that node.
 
-*Test* (`tutti-nodes-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`;
-`a_report_before_the_ring_out_is_caught_though_both_passes_clear_at_the_same_call`;
-`a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`;
-(`tutti-graph-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
+*Test* (`tutti-graph-contract`): `idle_is_honest`; `an_idle_report_over_a_kept_state_is_caught`; `a_report_before_the_ring_out_is_caught_though_both_passes_clear_at_the_same_call`; `a_node_that_reports_idle_once_its_ring_is_under_the_floor_is_honest_and_is_skipped`; (`tutti-graph-idle`): `a_runner_at_rest_reports_without_clearing_and_a_runner_not_at_rest_does_not`; `a_block_with_sound_reports_nothing_even_for_a_runner_at_rest`;
 `a_report_at_rest_is_not_taken_back_by_a_runner_that_moved_after_it`; `a_ring_out_clears_the_runner_once_and_the_silent_calls_after_it_clear_nothing`;
 `the_frames_skipped_after_a_report_that_cleared_once_are_the_gap_between_calls`; `the_state_is_cleared_in_the_call_that_reports_and_in_no_other`; `the_call_after_a_report_is_the_only_one_that_resumes`; `a_tail_that_grows_after_a_report_does_not_take_it_back`; `a_block_with_sound_ends_the_latch_and_the_next_tail_applies`; `a_tail_set_before_any_report_applies_at_once`;
 `a_report_that_goes_on_resumes_after_each_call`; (`tutti-nodes-dynamics`): `honouring_the_idle_reports_gives_the_same_bits_as_dropping_them`; `a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the_first_call_after_it`;
@@ -529,8 +498,7 @@ The audio thread must never wait, allocate or pass on a broken number for good. 
 <a id="n9"></a>**N9.** A node shall write every sample of every audio output on every call. A node that
 marks an output silent (`Io::silence_audio_output`) shall have written `+0.0` to it.
 
-*Test* (`tutti-nodes-contract`): `writes_every_output_sample`; `an_unwritten_sample_is_caught`; `an_output_marked_silent_and_not_written_reads_as_zeros_and_counts_as_written`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; `every_response_passes_the_checks_at_f32_stereo`;
+*Test* (`tutti-graph-contract`): `writes_every_output_sample`; `an_unwritten_sample_is_caught`; `an_output_marked_silent_and_not_written_reads_as_zeros_and_counts_as_written`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; `every_response_passes_the_checks_at_f32_stereo`;
 `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f32`;
 `an_amplitude_of_zero_writes_positive_zero_and_marks_the_output_silent`;
 (`tutti-nodes-gain`): `the_gain_passes_the_checks_at_f32_mono`; `the_mix_passes_the_checks_at_f32_stereo`; `the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_delay_passes_the_checks_at_f32_stereo`; `the_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_stereo`; `the_swept_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_stereo`; `the_vibrato_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_phaser_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_stereo`; `the_phaser_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_tremolo_passes_the_checks_at_f32_stereo`; `the_tremolo_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_auto_pan_passes_the_checks_at_f32`; `the_auto_pan_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_ring_modulator_passes_the_checks_at_f32_stereo`; `the_ring_modulator_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`; `the_frequency_shifter_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_stereo`; `the_frequency_shifter_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block`.
@@ -539,15 +507,12 @@ marks an output silent (`Io::silence_audio_output`) shall have written `+0.0` to
 one is passed on, and the node's recursive state is cleared after it, so the block after it is finite. A
 NaN or infinity on a control input is no offset (N4).
 
-*Test* (`tutti-nodes-contract`): `non_finite_input_does_not_latch`; `a_latched_nan_is_caught`; `an_infinity_is_delivered_to_the_node_as_an_infinity_at_f32`;
-`an_infinity_is_delivered_to_the_node_as_an_infinity_at_f64`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_stereo`;
+*Test* (`tutti-graph-contract`): `non_finite_input_does_not_latch`; `a_latched_nan_is_caught`; `an_infinity_is_delivered_to_the_node_as_an_infinity_at_f32`; `an_infinity_is_delivered_to_the_node_as_an_infinity_at_f64`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f64_stereo`;
 (`tutti-nodes-gain`): `a_nan_in_the_signal_is_passed_on_and_not_kept`; `the_gain_passes_the_checks_at_f64_stereo`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f64_stereo`; `the_swept_delay_passes_the_checks_at_f64_stereo`; `the_vibrato_passes_the_checks_at_f64_stereo`; `the_phaser_passes_the_checks_at_f64_stereo`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f64_stereo`; `the_ring_modulator_passes_the_checks_at_f64_stereo`; `the_frequency_shifter_passes_the_checks_at_f64_stereo`.
 
 <a id="n11"></a>**N11.** `process` shall not allocate or free. A node builds every buffer in `prepare`.
 
-*Test* (`tutti-nodes-contract`): `process_does_not_allocate`; `a_node_that_allocates_nothing_in_process_passes_at_f32_and_f64`;
-`a_node_that_reads_its_events_without_allocating_passes`; `a_node_that_allocates_for_an_event_aborts_the_check`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
+*Test* (`tutti-graph-contract`): `process_does_not_allocate`; `a_node_that_allocates_in_process_is_caught`; `the_allocation_check_refuses_to_pass_without_its_allocator`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-oscillator`): `every_wave_passes_the_checks_at_f64`; (`tutti-nodes-gain`): `the_crossfade_passes_the_checks_at_f32_mono`; (`tutti-nodes-delay`): `the_delay_passes_the_checks_at_f32_mono`; `the_swept_delay_passes_the_checks_at_f32_mono`; `the_vibrato_passes_the_checks_at_f32_mono`; `the_phaser_passes_the_checks_at_f32_mono`; (`tutti-nodes-modulator`): `the_tremolo_passes_the_checks_at_f32_mono`; `the_auto_pan_passes_the_checks_at_f32`; `the_ring_modulator_passes_the_checks_at_f32_mono`; `the_frequency_shifter_passes_the_checks_at_f32_mono`.
 
 <a id="n110"></a>**N110.** A node shall build every reader of an `arc_lend` cell (a published transport, a
 published setting, a response, a noise profile) in `Node::prepare`. It uses
@@ -586,14 +551,9 @@ A node whose effect is a delay declares no latency and is exempt from the contra
 A node whose response is symmetric (a linear-phase filter such as the half-band oversampler, or the mean
 of two inputs) answers before its centre, and its latency is the centre. The response shall be centred on
 the impulse's frame plus the latency: the centroid of its energy is there to within half a frame
-(`impulse_is_centred_on_latency`; a declared latency is a whole number of frames).
+(`latency_is_as_declared` by `LatencyBy::Centre`; a declared latency is a whole number of frames).
 
-*Test* (`tutti-nodes-contract`): `impulse_arrives_at_latency`; `a_delay_that_is_not_declared_is_caught`; `a_latency_that_is_not_delivered_is_caught`;
-`impulse_is_centred_on_latency`; `a_source_that_differs_per_channel_reads_each_channel_its_own_value`;
-`a_stereo_pass_through_returns_each_channel_its_own_level`; `a_symmetric_response_is_centred_on_its_declared_latency`;
-`a_response_half_a_frame_late_declared_as_one_frame_is_centred_to_within_half_a_frame`;
-`a_symmetric_response_that_declares_no_latency_is_caught`; `a_response_half_a_frame_late_that_declares_two_frames_is_caught`;
-(`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`;
+*Test* (`tutti-graph-contract`): `latency_is_as_declared`; `a_delay_that_is_not_declared_is_caught`; `a_latency_that_is_not_delivered_is_caught`; `a_source_that_differs_per_channel_reads_each_channel_its_own_value`; `a_stereo_pass_through_returns_each_channel_its_own_level`; `a_symmetric_response_is_centred_on_its_declared_latency`; `a_response_half_a_frame_late_declared_as_one_frame_is_centred_to_within_half_a_frame`; `a_symmetric_response_that_declares_no_latency_is_caught`; `a_response_half_a_frame_late_that_declares_two_frames_is_caught`; (`tutti-nodes-filter`): `every_response_passes_the_checks_at_f32_mono`; (`tutti-nodes-gain`): `the_fade_passes_the_checks_at_f32_mono`;
 (`tutti-nodes-dynamics`): `the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late`; `a_true_peak_limiter_declares_the_detector_delay_on_top_of_the_lookahead`.
 
 <a id="n13"></a>**N13.** A node shall be a `Node<F>` for every graph float `F`, and its `f32` and `f64`
@@ -601,8 +561,7 @@ outputs shall agree to a few units in the last place of an `f32`. The bound is 1
 oscillator at the amplitudes the tests use, and for other nodes the one each states for the contract's
 `f32_agrees_with_f64` over a stream whose cells move.
 
-*Test* (`tutti-nodes-contract`): `an_honest_pass_through_differs_across_the_widths_by_the_rounding_of_its_input`; `a_node_whose_f32_output_strays_from_its_f64_output_is_caught`;
-(`tutti-nodes-filter`): `f32_and_f64_agree_to_the_bound_for_every_response`; `the_two_widths_play_the_same_stream_for_every_response`;
+*Test* (`tutti-graph-contract`): `an_honest_pass_through_differs_across_the_widths_by_the_rounding_of_its_input`; `a_node_whose_f32_output_strays_from_its_f64_output_is_caught`; (`tutti-nodes-filter`): `f32_and_f64_agree_to_the_bound_for_every_response`; `the_two_widths_play_the_same_stream_for_every_response`;
 (`tutti-nodes-oscillator`): `f32_and_f64_agree_to_a_few_units_in_the_last_place`; `the_two_widths_play_the_same_sine_and_triangle`;
 (`tutti-nodes-dynamics`): `the_two_widths_play_the_same_stream`;
 (`tutti-nodes-gain`): `the_two_widths_play_the_same_mix`; `the_two_widths_play_the_same_crossfade`; `the_two_widths_play_the_same_fade`; (`tutti-nodes-delay`): `the_two_widths_play_the_same_stream`; `the_two_widths_play_the_same_swept_stream`; `the_two_widths_play_the_same_vibrato_stream`; `the_two_widths_play_the_same_phaser_stream`; (`tutti-nodes-modulator`): `the_two_widths_play_the_same_tremolo_stream`; `the_two_widths_play_the_same_auto_pan_stream`; `the_two_widths_play_the_same_ring_modulator_stream`; `the_two_widths_play_the_same_frequency_shifter_stream`.
@@ -629,13 +588,7 @@ of a sink (a node with no output) names what reads it and runs the checks of its
 every cut and with or without the idle reports, the same at both widths, and finite after a block of
 non-finite input.
 
-*Test* (`tutti-nodes-contract`): `convolution`; `delays`; `distortion`; `dynamics`; `filters`; `gains`; `modulators`; `reverbs`; `spatial`;
-`spectral`; `modulation`; `oscillators`; `resonators`; `synthesis`; `inlets_and_the_feedback_return`;
-`taps_and_the_feedback_send`; `level_and_stereo_meters`; `loudness_meters`; `midi_to_cv`;
-`instruments`; `midi_effects`; `a_sink_read_by_the_call_is_given_the_frames_of_each_call`;
-`noise_between_the_steps_is_exact_at_both_widths`; `widths_that_stray_within_a_horizon_are_caught`;
-`a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing`;
-`a_late_response_on_the_output_read_is_caught`; `a_centre_read_on_an_output_the_node_lacks_is_refused`.
+*Test* (`tutti-graph-contract`): `a_sink_read_by_the_call_is_given_the_frames_of_each_call`; `noise_between_the_steps_is_exact_at_both_widths`; `widths_that_stray_within_a_horizon_are_caught`; `a_centre_read_on_one_output_passes_beside_an_output_that_holds_nothing`; `a_late_response_on_the_output_read_is_caught`; `a_centre_read_on_an_output_the_node_lacks_is_refused`; (`tutti-nodes-contract`): `convolution`; `delays`; `distortion`; `diode_and_tube`; `hysteresis`; `dynamics`; `leveller_and_limiters`; `multiband_and_upward`; `filters`; `gains`; `modulators`; `reverbs`; `freeverb_and_spring`; `plate`; `shimmer`; `spatial`; `spectral`; `modulation`; `oscillators`; `resonators`; `synthesis`; `inlets_and_the_feedback_return`; `taps_and_the_feedback_send`; `level_and_stereo_meters`; `loudness_meters`; `midi_to_cv`; `instruments`; `midi_effects`.
 
 ## 1.5 The responses
 
@@ -715,11 +668,8 @@ The exceptions and limits:
 - A cell written at a stated frame (`Instance::with_tweak_at`) lands at that frame at every block length,
   and the output is still the same bits.
 
-*Test* (`tutti-nodes-contract`): `a_tweak_at_a_frame_lands_at_that_frame_whatever_the_blocks_are`;
-`a_node_whose_cell_is_written_at_a_frame_passes_the_check_of_the_cut`;
-(`tutti-graph-controls`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
-(`tutti-nodes-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`;
-(`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
+*Test* (`tutti-graph-contract`): `a_tweak_at_a_frame_lands_at_that_frame_whatever_the_blocks_are`; `a_node_whose_cell_is_written_at_a_frame_passes_the_check_of_the_cut`; (`tutti-graph-controls`): `the_points_are_the_multiples_of_the_step_however_the_stream_is_cut`; `the_cells_tile_the_block`;
+(`tutti-graph-contract`): `an_output_that_depends_on_where_the_stream_is_cut_is_caught`; (`tutti-nodes-filter`): `a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 (`tutti-nodes-dynamics`): `a_modulated_compressor_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 `a_driven_upward_node_is_the_same_bits_whatever_the_blocks_are_cut_at`; `a_driven_multiband_is_the_same_bits_whatever_the_blocks_are_cut_at`;
 `a_driven_gate_is_the_same_bits_whatever_the_blocks_are_cut_at`; `a_driven_limiter_is_the_same_bits_whatever_the_blocks_are_cut_at`;
@@ -735,8 +685,7 @@ no design at all. Skipping a design the runner already has changes no output bit
 a target it already has as it is. The steady path is therefore a saving and never a different output.
 
 *Test* (`tutti-graph-controls`): `the_values_a_record_was_made_with_have_not_moved`; `a_changed_value_has_moved_once_and_then_has_not`;
-`values_are_compared_bit_for_bit`; (`tutti-nodes-contract`): `silent_control_equals_cell`;
-(`tutti-nodes-filter`): `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
+`values_are_compared_bit_for_bit`; (`tutti-graph-contract`): `silent_control_equals_knob`; (`tutti-nodes-filter`): `a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block`;
 (`tutti-nodes-dynamics`): `a_write_to_the_ratio_cell_after_prepare_moves_the_cut_from_the_next_block`.
 
 <a id="n17"></a>**N17.** A node whose processing reads a *key* (a signal it measures in order to decide its
@@ -832,7 +781,7 @@ A delay node plays the signal again later. The delay is the effect, so none of i
 past samples) in `prepare`, for the largest time its time control allows. That largest time shall be an
 argument of its constructor and the upper end of the control's range. The node shall declare no latency:
 its first response to an impulse is at the impulse's frame plus the delay. The contract's
-`impulse_arrives_at_latency` needs a response at the first frame and is therefore not run on a delay node;
+`latency_is_as_declared` by `LatencyBy::Onset` needs a response at the first frame and is therefore not run on a delay node;
 the node's own figure (N22) is.
 
 *Test* (`tutti-nodes-delay`): `a_time_above_the_longest_reads_as_the_longest`; `the_delay_is_not_latency`.
@@ -1075,7 +1024,7 @@ plus the delay of the antialiasing order at that rate (`Antialiasing::latency` w
 - The first order of antialiasing is the mean of two inputs, centred half a frame late and declared as one.
   The second is the mean of three.
 
-The contract's `impulse_arrives_at_latency` needs a first response at the declared latency, which a filter
+The contract's `latency_is_as_declared` by `LatencyBy::Onset` needs a first response at the declared latency, which a filter
 that starts before its centre does not give. So it runs only on the nodes with no oversampler and no order
 of antialiasing; these figures are the others'.
 
@@ -1218,7 +1167,7 @@ the frames before the call at the hold it takes there. The HRTF renderer is move
 (`tutti-nodes-oscillator`):
 `an_oscillator_starts_its_phase_at_its_first_call`; `a_minblep_oscillator_starts_its_phase_at_its_first_call`;
 `a_wavetable_oscillator_starts_its_phase_at_its_first_call`; `a_noise_starts_its_stream_when_it_is_added`;
-`a_chaos_starts_its_orbit_when_it_is_added`; (`tutti-nodes-contract`): `a_node_that_counts_the_frames_it_was_called_for_is_caught`.
+`a_chaos_starts_its_orbit_when_it_is_added`; (`tutti-graph-contract`): `a_node_that_counts_the_frames_it_was_called_for_is_caught`.
 
 **Rest is exact.** A runner at rest is at rest exactly: the filter states of a ring end at 0 under
 flush-to-zero. So a skipped band that lifts silence gives the bits of running the silence, which the

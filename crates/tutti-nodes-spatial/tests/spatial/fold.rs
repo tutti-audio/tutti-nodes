@@ -9,17 +9,14 @@ use tutti_buffers::{
     ChannelMap, Float, SoundSystem,
 };
 use tutti_dsp_spatial::{FoldError, FoldLevels};
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::Fold;
 use tutti_units::Amplitude;
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 const MINUS_3_DB: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
@@ -53,8 +50,10 @@ fn the_two_widths_play_the_same_stream() {
         node::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -249,7 +248,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 

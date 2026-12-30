@@ -2,13 +2,13 @@
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
+use tutti_graph_contract::{
+    Gap, Instance, change_while_skipped_is_heard, events_stay_within_the_declared_rate,
+    f32_agrees_with_f64, output_does_not_depend_on_the_cut, process_does_not_allocate,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::EVENTS_ONLY;
-use tutti_nodes_contract::{
-    Instance, SkipWrite, events_stay_within_the_declared_rate, f32_agrees_with_f64,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, song_at,
-    write_while_skipped_is_heard,
-};
+use tutti_nodes_contract::song_at;
 use tutti_nodes_midi::MtcOut;
 use tutti_nodes_midi::tutti_universal_sysex::mtc::{Rate, TimeCode};
 use tutti_ump::midi1::system::{Common, Message as System};
@@ -30,16 +30,16 @@ fn played<F: Float>() -> Instance<F> {
 fn an_mtc_out_cuts_allocates_and_keeps_its_rate() {
     // The transport of `session` wraps every 12 000 frames: a Full Message each time.
     let config = RenderConfig::default();
-    output_does_not_depend_on_the_cut(played::<f32>, EVENTS_ONLY, config);
-    process_does_not_allocate(played::<f32>, EVENTS_ONLY, config);
-    process_does_not_allocate(played::<f64>, EVENTS_ONLY, config);
-    events_stay_within_the_declared_rate(played::<f64>, EVENTS_ONLY, config);
-    f32_agrees_with_f64(played::<f32>, played::<f64>, EVENTS_ONLY, config, 0.0);
+    output_does_not_depend_on_the_cut(played::<f32>, EVENTS_ONLY, config).unwrap();
+    process_does_not_allocate(played::<f32>, EVENTS_ONLY, config).unwrap();
+    process_does_not_allocate(played::<f64>, EVENTS_ONLY, config).unwrap();
+    events_stay_within_the_declared_rate(played::<f64>, EVENTS_ONLY, config).unwrap();
+    f32_agrees_with_f64(played::<f32>, played::<f64>, EVENTS_ONLY, config, None, 0.0).unwrap();
 }
 
 #[test]
 fn an_mtc_out_sleeps_while_stopped_and_a_published_play_wakes_it() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let session = Publisher::new(stopped());
             let (node, _) = MtcOut::new(&session, origin());
@@ -49,9 +49,10 @@ fn an_mtc_out_sleeps_while_stopped_and_a_published_play_wakes_it() {
         },
         EVENTS_ONLY,
         RenderConfig::default(),
-        SkipWrite::new(200),
+        Gap::new(200),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]

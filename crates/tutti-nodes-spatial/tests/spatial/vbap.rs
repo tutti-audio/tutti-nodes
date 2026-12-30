@@ -7,17 +7,14 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle};
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Vbap, VbapControls};
 use tutti_units::{Azimuth, Direction, Elevation};
 
 /// One signal input and the bearing, height and spread control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 fn direction(azimuth: f64, elevation: f64) -> Direction {
     Direction::new(Azimuth::new(azimuth), Elevation::new(elevation).unwrap())
@@ -94,8 +91,10 @@ fn the_two_widths_play_the_same_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -408,7 +407,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 

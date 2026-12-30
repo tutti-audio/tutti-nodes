@@ -5,8 +5,8 @@
 use crate::hrtf::long_measurement_set;
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
+use tutti_graph_contract::{Instance, Shape, first_call_equals_silence_before};
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, first_call_equals_silence_before};
 use tutti_nodes_spatial::{
     AmbisonicEncoder, AmbisonicRotator, Distance, PanLaw, Panner, SpeakerLayout, Vbap, Width,
 };
@@ -39,13 +39,16 @@ fn first_call<N: Node<f64> + 'static, W: FnOnce() + Send + 'static>(
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
-    let shape = Shape {
-        signals: 1,
-        controls,
-    };
+    let shape = Shape::new(1, controls);
     let config = RenderConfig::default();
     for first in [3, 1003] {
-        first_call_equals_silence_before(|| Instance::new(make().0), shape, config, first);
+        first_call_equals_silence_before(
+            || Instance::new(make().0),
+            shape,
+            config,
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
     let written = || {
         let (node, write) = make();
@@ -54,7 +57,8 @@ fn first_call<N: Node<f64> + 'static, W: FnOnce() + Send + 'static>(
             write: Some(write),
         })
     };
-    first_call_equals_silence_before(written, shape, config, 1003);
+    first_call_equals_silence_before(written, shape, config, tutti_units::Frame::new(1003))
+        .unwrap();
 }
 
 fn direction(azimuth: f64) -> Direction {

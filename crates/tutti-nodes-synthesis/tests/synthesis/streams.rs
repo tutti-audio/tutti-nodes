@@ -2,9 +2,10 @@
 
 use crate::support::{PARTIALS, RATE, additive, fm, fof, grains, pair, play, quiet, shape, vosim};
 use std::f64::consts::{PI, TAU};
+use tutti_graph_contract::Instance;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, assert_near, tone};
+use tutti_nodes_contract::{assert_near, tone};
 use tutti_nodes_synthesis::Fm;
 use tutti_units::{Hz, ModulationIndex, Normalized};
 

@@ -29,10 +29,10 @@ tutti-buffers.workspace = true
 tutti-rt-metrics.workspace = true
 
 [dev-dependencies]
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+tutti-graph-contract.workspace = true
 # The graph the loops are built and rendered in.
 tutti-graph.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [[test]]

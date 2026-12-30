@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2};
 use crate::support::{One, control, every_stream, on, rules};
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_instrument::{
     ChannelStrip, Instrument, InstrumentVoice, VoiceChannel, VoiceOutputs,
 };

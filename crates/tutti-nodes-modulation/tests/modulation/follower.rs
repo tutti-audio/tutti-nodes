@@ -3,23 +3,21 @@
 
 use std::f64::consts::E;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, LatencyBy, Shape, Source, change_while_skipped_is_heard,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_knob, sound_between_silences, writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_after, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, render_honouring_idle, script, silent_control_equals_cell,
-    sound_between_silences, write_while_skipped_is_heard, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{assert_near, assert_same_after, played, script};
 use tutti_nodes_modulation::{EnvelopeFollower, EnvelopeFollowerControls};
 use tutti_units::{SampleRate, Samples, Seconds};
 
 /// The signal and the attack and release control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// 10 ms at 48 kHz is a time constant of 480 frames.
 const TIME: f64 = 0.01;
@@ -78,7 +76,7 @@ fn the_follower_reads_the_loudest_channel() {
 fn each_control_input_adds_seconds_to_its_time() {
     let steps = |attack_input: f64, release_input: f64| {
         let step = |signal| {
-            Step::new(64, signal, Source::Silence)
+            InputBlock::new(64, signal, Source::Silence)
                 .with_control(0, Source::Constant(attack_input))
                 .with_control(1, Source::Constant(release_input))
         };
@@ -99,8 +97,8 @@ fn a_time_written_between_grid_points_is_taken_at_the_next_one() {
     let instance =
         Instance::new(node).with_tweak_at(40, move || controls.release.store(Seconds::new(0.0)));
     let steps = [
-        Step::new(32, Source::Constant(1.0), Source::Silence),
-        Step::new(64, Source::Silence, Source::Silence),
+        InputBlock::new(32, Source::Constant(1.0), Source::Silence),
+        InputBlock::new(64, Source::Silence, Source::Silence),
     ];
     let out = played(instance, SHAPE, &steps);
     assert!(out[47] > 0.99, "before the grid point {}", out[47]);
@@ -129,7 +127,8 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 600, "skipped {}", summary.skipped);
 }
 
@@ -140,7 +139,7 @@ fn a_follower_that_a_step_no_longer_moves_is_skipped_at_its_level() {
     let make = || Instance::new(follower::<f32>(ChannelMap::MONO, 0.0, 1.0e300).0);
     let mut steps = script(2, 64, Source::Constant(0.5), Source::Silence);
     steps.extend(script(20, 64, Source::Silence, Source::Silence));
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps).unwrap();
     assert!(summary.skipped >= 18, "{summary:?}");
     let out = played(make(), SHAPE, &steps);
     assert!(out[out.len() - 1] > 0.4, "{}", out[out.len() - 1]);
@@ -148,7 +147,7 @@ fn a_follower_that_a_step_no_longer_moves_is_skipped_at_its_level() {
 
 #[test]
 fn a_release_written_while_the_follower_rests_at_a_level_wakes_it() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = follower::<f32>(ChannelMap::MONO, 0.0, 1.0e300);
             let release = controls.release;
@@ -158,9 +157,10 @@ fn a_release_written_while_the_follower_rests_at_a_level_wakes_it() {
         },
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 /// A follower whose times move before every block.
@@ -178,12 +178,12 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 
 fn every_check<F: Float>(map: ChannelMap, config: RenderConfig) {
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    impulse_arrives_at_latency(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    latency_is_as_declared(make, SHAPE, config, LatencyBy::Onset).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -219,8 +219,10 @@ fn the_two_widths_play_the_same_follower_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-5,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -230,8 +232,9 @@ fn a_follower_first_called_mid_stream_matches_one_called_through_silence() {
             || mono(0.001, 0.01),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -265,7 +268,8 @@ fn a_follower_first_called_mid_stream_takes_the_cells_written_before_that_call()
             },
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

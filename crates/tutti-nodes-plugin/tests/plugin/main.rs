@@ -26,7 +26,7 @@ mod table;
 
 #[cfg(not(target_family = "wasm"))]
 #[global_allocator]
-static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+static ALLOCATOR: tutti_graph_contract::Counting = tutti_graph_contract::Counting;
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {

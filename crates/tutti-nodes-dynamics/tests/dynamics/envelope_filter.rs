@@ -11,16 +11,13 @@ use tutti_dsp_dynamics::{
     EnvelopeFilter as Dsp, EnvelopeFilterControls as DspControls, EnvelopeFilterSignals,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source, first_call_equals_silence_before};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{EnvelopeFilter, EnvelopeFilterControls, FilterResponse};
 use tutti_units::{Ballistics, Db, Hz, Q, SampleRate, Samples, Seconds, Semitones, Tail};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 5,
-};
+const SHAPE: Shape = Shape::new(1, 5);
 
 /// A sine of amplitude 1 at 1 kHz at the rate of the tests.
 const KILOHERTZ: Source = Source::Sine(1_000.0 / 48_000.0);
@@ -82,15 +79,15 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 40 blocks of 480 frames of `step`.
-fn steady_peak(node: impl Node<f64> + 'static, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, step: InputBlock) -> f64 {
     let out = played_unwired(node, SHAPE, &blocks(40, step));
     out[out.len() - 480..]
         .iter()
         .fold(0.0, |peak, x: &f64| peak.max(x.abs()))
 }
 
-fn sine(source: Source) -> Step {
-    Step::new(480, source, Source::Silence)
+fn sine(source: Source) -> InputBlock {
+    InputBlock::new(480, source, Source::Silence)
 }
 
 #[test]
@@ -222,9 +219,12 @@ fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
 }
 
 /// `loud` blocks of the sine, then `silent` blocks of silence.
-fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, KILOHERTZ, Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, KILOHERTZ, Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -350,7 +350,7 @@ fn the_filter_never_reports_idle_while_an_input_has_sound() {
     );
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     controls.release.store(Seconds::new(0.002));
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 400];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 400];
     assert_eq!(idle_of(node, SHAPE, &loud), (0, 0));
 }
 
@@ -415,7 +415,7 @@ fn the_base_depth_and_quality_inputs_act_from_the_next_8th_frame() {
     // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
     // frames and no multiple of the grid's 16, and a pulse of one frame at 1009, between two strides,
     // is never read.
-    let script = [Step::new(2_048, KILOHERTZ, Source::Silence)];
+    let script = [InputBlock::new(2_048, KILOHERTZ, Source::Silence)];
     for control in 0..3 {
         let step = first_frame_acted_on(
             following::<f64>,
@@ -446,7 +446,7 @@ fn the_attack_and_release_inputs_are_read_at_every_frame() {
     // and the designs after it see it: the attack of a level that rises from silence at 996, the
     // release of a level that falls after an impulse at 996.
     for (control, signal) in [(3, Source::Step(996)), (4, Source::Impulse(996))] {
-        let script = [Step::new(2_048, signal, Source::Silence)];
+        let script = [InputBlock::new(2_048, signal, Source::Silence)];
         let at = first_frame_acted_on(
             following::<f64>,
             SHAPE,
@@ -463,7 +463,7 @@ fn the_attack_and_release_inputs_are_read_at_every_frame() {
 fn a_cell_written_on_the_grid_ramps_as_the_dsp_filter_retargeted_there_does() {
     // The base is written to 4 kHz at frame 1024. The dsp filter, retargeted at 1024 and run on,
     // ramps to it over its 16-frame design interval.
-    let script = [Step::new(512, KILOHERTZ, Source::Silence); 4];
+    let script = [InputBlock::new(512, KILOHERTZ, Source::Silence); 4];
     let (node, controls) = filter::<f64>(FilterResponse::LowPass);
     let node = Instance::new(node).with_tweak_at(1_024, move || {
         controls.base.store(Hz::new(4_000.0));
@@ -538,9 +538,12 @@ fn honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them(
     // 17 is no multiple of the design interval or of the offsets' stride: the filter skipped is
     // moved on by the frames skipped, and the one called through the silence is cleared once, so
     // both design on the same frames.
-    let mut script = vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40];
-    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 800]);
-    script.extend(vec![Step::new(17, KILOHERTZ, Source::Noise(0.3)); 40]);
+    let mut script = vec![InputBlock::new(17, KILOHERTZ, Source::Noise(0.3)); 40];
+    script.extend(vec![
+        InputBlock::new(17, Source::Silence, Source::Silence);
+        800
+    ]);
+    script.extend(vec![InputBlock::new(17, KILOHERTZ, Source::Noise(0.3)); 40]);
     let skipped = honest_idle_skips(
         || {
             let (node, controls) =
@@ -558,7 +561,13 @@ fn honouring_the_reports_of_blocks_of_17_frames_gives_the_bits_of_dropping_them(
 #[test]
 fn a_filter_first_called_late_plays_as_one_called_from_the_start() {
     for first in [3, 1_003] {
-        first_call_equals_silence_before(following::<f32>, SHAPE, RenderConfig::default(), first);
+        first_call_equals_silence_before(
+            following::<f32>,
+            SHAPE,
+            RenderConfig::default(),
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -569,7 +578,7 @@ fn a_filter_first_called_late_plays_as_one_called_from_the_start() {
 fn what_follows_a_silence_does_not_depend_on_the_block_length() {
     let (sound, silence) = (38_400, 96_000);
     let run = |block: usize| {
-        let step = |source| Step::new(block, source, Source::Silence);
+        let step = |source| InputBlock::new(block, source, Source::Silence);
         let mut script = blocks(sound / block, step(KILOHERTZ));
         script.extend(blocks(silence / block, step(Source::Silence)));
         script.extend(blocks(sound / block, step(KILOHERTZ)));

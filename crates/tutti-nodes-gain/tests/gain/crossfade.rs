@@ -5,19 +5,16 @@ use crate::support::{
     assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{
+    InputBlock, Instance, Rendered, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Rendered, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-};
 use tutti_nodes_gain::{Crossfade, CrossfadeControls, FadeLaw};
 use tutti_units::Normalized;
 
 /// Two signal inputs and the position control input.
-const SHAPE: Shape = Shape {
-    signals: 2,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(2, 1);
 
 const LAWS: [FadeLaw; 2] = [FadeLaw::EqualAmplitude, FadeLaw::EqualPower];
 
@@ -90,8 +87,10 @@ fn the_two_widths_play_the_same_crossfade() {
             || moving::<f64>(ChannelMap::STEREO, law),
             SHAPE,
             RenderConfig::default(),
+            None,
             1e-6,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -120,7 +119,7 @@ fn the_ports_are_the_two_signals_then_the_position_input_then_the_output() {
 /// The steady output of a mono f64 crossfade at `fade_position` over constants `first` and `second`.
 fn steady_blend(law: FadeLaw, fade_position: f64, first: f64, second: f64) -> f64 {
     let (node, _) = crossfade::<f64>(law, fade_position);
-    let step = Step::new(64, Source::Constant(first), Source::Silence)
+    let step = InputBlock::new(64, Source::Constant(first), Source::Silence)
         .with_signal(1, Source::Constant(second));
     let heard = samples(Instance::new(node), SHAPE, &vec![step; 3]);
     assert!(
@@ -260,8 +259,8 @@ fn written_before_block_1(law: FadeLaw, fade_position: f64, block: usize) -> Vec
             controls.position.store(position(fade_position));
         }
     });
-    let step =
-        Step::new(block, Source::Constant(1.0), Source::Silence).with_signal(1, Source::Silence);
+    let step = InputBlock::new(block, Source::Constant(1.0), Source::Silence)
+        .with_signal(1, Source::Silence);
     samples(instance, SHAPE, &vec![step; 4])
 }
 
@@ -292,7 +291,7 @@ fn a_position_written_between_two_grid_points_is_aimed_at_the_next_one() {
 fn a_control_input_adds_to_the_position_and_the_sum_stays_between_0_and_1() {
     let with_input = |at: f64, input: f64| {
         let (node, _) = crossfade::<f64>(FadeLaw::EqualAmplitude, at);
-        let step = Step::new(64, Source::Constant(1.0), Source::Constant(input))
+        let step = InputBlock::new(64, Source::Constant(1.0), Source::Constant(input))
             .with_signal(1, Source::Silence);
         *samples(Instance::new(node), SHAPE, &vec![step; 3])
             .last()
@@ -338,20 +337,22 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
                 SHAPE,
                 config,
                 &idle_script(block),
-            );
+            )
+            .unwrap();
             assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
             let summary = idle_is_honest(
                 || moved_every::<f64>(ChannelMap::MONO, law, 5),
                 SHAPE,
                 config,
                 &idle_script(block),
-            );
+            )
+            .unwrap();
             assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
         }
     }
 }
 
-fn rendered_crossfade(node: Crossfade<f64>, steps: &[Step]) -> Rendered {
+fn rendered_crossfade(node: Crossfade<f64>, steps: &[InputBlock]) -> Rendered {
     rendered(Instance::new(node), SHAPE, steps)
 }
 
@@ -365,8 +366,8 @@ fn a_crossfade_reports_idle_once_both_signals_are_silent_and_never_while_either_
 
     for loud in [0, 1] {
         let (node, _) = crossfade::<f64>(FadeLaw::EqualPower, 0.3);
-        let step =
-            Step::new(64, Source::Silence, Source::Silence).with_signal(loud, Source::Noise(0.5));
+        let step = InputBlock::new(64, Source::Silence, Source::Silence)
+            .with_signal(loud, Source::Noise(0.5));
         let seen = rendered_crossfade(node, &vec![step; 40]);
         assert_eq!(
             (seen.reported, seen.skipped),
@@ -402,8 +403,8 @@ fn a_crossfade_does_not_report_idle_before_its_gains_have_arrived() {
 #[test]
 fn a_position_written_while_the_node_is_skipped_wakes_it_and_is_reached_over_silence() {
     let (node, controls) = crossfade::<f64>(FadeLaw::EqualAmplitude, 0.0);
-    let loud = Step::new(64, Source::Constant(1.0), Source::Silence);
-    let quiet = Step::new(64, Source::Silence, Source::Silence);
+    let loud = InputBlock::new(64, Source::Constant(1.0), Source::Silence);
+    let quiet = InputBlock::new(64, Source::Silence, Source::Silence);
     let mut steps = vec![loud; 2];
     steps.extend(vec![quiet; 4]);
     steps.push(loud);

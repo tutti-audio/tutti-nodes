@@ -1,17 +1,17 @@
 //! What the tests of the node crates share: a script of equal blocks, a render read as one stream,
 //! and the figures read off a stream (a sinusoid's amplitude and phase, a channel, a bound).
 
-use crate::{Instance, Rendered, Shape, Source, Step, render, render_honouring_idle};
 use std::f64::consts::TAU;
 use std::ops::Range;
 use tutti_buffers::{Block, ChannelCount, Float, Planes, PlanesMut};
+use tutti_graph_contract::{Calls, InputBlock, Instance, Rendered, Shape, Source, render};
 use tutti_graph_node::RenderConfig;
 
 /// `blocks` blocks of `block` frames of `signal` on every signal input, the control inputs reading
 /// `control`.
 #[must_use]
-pub fn script(blocks: usize, block: usize, signal: Source, control: Source) -> Vec<Step> {
-    vec![Step::new(block, signal, control); blocks]
+pub fn script(blocks: usize, block: usize, signal: Source, control: Source) -> Vec<InputBlock> {
+    vec![InputBlock::new(block, signal, control); blocks]
 }
 
 /// The output of `instance` over `script` with every block called, at the default configuration, as
@@ -22,7 +22,7 @@ pub fn script(blocks: usize, block: usize, signal: Source, control: Source) -> V
 ///
 /// When the node panics.
 #[must_use]
-pub fn played<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) -> Vec<f64> {
+pub fn played<F: Float>(instance: Instance<F>, shape: Shape, script: &[InputBlock]) -> Vec<f64> {
     played_with_config(instance, shape, RenderConfig::default(), script)
 }
 
@@ -36,9 +36,10 @@ pub fn played_with_config<F: Float>(
     instance: Instance<F>,
     shape: Shape,
     config: RenderConfig,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> Vec<f64> {
-    render(instance, shape, config, script)
+    rendered(instance, shape, config, script, Calls::EveryBlock)
+        .blocks
         .into_iter()
         .flatten()
         .collect()
@@ -52,9 +53,13 @@ pub fn played_with_config<F: Float>(
 ///
 /// When the node panics.
 #[must_use]
-pub fn played_unwired<F: Float>(instance: Instance<F>, shape: Shape, script: &[Step]) -> Vec<f64> {
-    let Rendered { blocks, .. } =
-        render_honouring_idle(instance, shape, RenderConfig::default(), script);
+pub fn played_unwired<F: Float>(
+    instance: Instance<F>,
+    shape: Shape,
+    script: &[InputBlock],
+) -> Vec<f64> {
+    let config = RenderConfig::default();
+    let Rendered { blocks, .. } = rendered(instance, shape, config, script, Calls::AsAGraph);
     blocks.into_iter().flatten().collect()
 }
 
@@ -220,4 +225,67 @@ pub fn frames_to_rest<F: Float, R>(
         }
         panic!("the runner is not at rest after {limit} frames");
     })
+}
+
+/// The blocks of a node, or the failure in its words.
+pub(crate) fn rendered<F: Float>(
+    instance: Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    script: &[InputBlock],
+    calls: Calls,
+) -> Rendered {
+    render(instance, shape, config, script, calls).unwrap_or_else(|failure| panic!("{failure}"))
+}
+
+/// Blocks of uneven lengths of noise at 0.5, up to `max_block` frames, with `control` on the
+/// control inputs.
+#[must_use]
+pub fn standard_script(max_block: usize, control: Source) -> Vec<InputBlock> {
+    [
+        max_block,
+        1,
+        17.min(max_block),
+        (max_block / 2).max(1),
+        64.min(max_block),
+        3.min(max_block),
+        max_block,
+        max_block,
+        7.min(max_block),
+        max_block,
+    ]
+    .into_iter()
+    .map(|frames| InputBlock::new(frames, Source::Noise(0.5), control))
+    .collect()
+}
+
+/// The output of `instance` over `script`, block by block, with every block called.
+///
+/// # Panics
+///
+/// When the node panics.
+#[must_use]
+pub fn rendered_every_block<F: Float>(
+    instance: Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    script: &[InputBlock],
+) -> Vec<Vec<f64>> {
+    rendered(instance, shape, config, script, Calls::EveryBlock).blocks
+}
+
+/// The node over `script` as the renderer calls it: what each block gave, and how often the node
+/// was skipped and said it was idle.
+///
+/// # Panics
+///
+/// When the node panics.
+#[must_use]
+pub fn render_honouring_idle<F: Float>(
+    instance: Instance<F>,
+    shape: Shape,
+    config: RenderConfig,
+    script: &[InputBlock],
+) -> Rendered {
+    rendered(instance, shape, config, script, Calls::AsAGraph)
 }

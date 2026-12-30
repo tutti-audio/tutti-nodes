@@ -3,16 +3,13 @@
 
 use crate::support::{checks_at_every_block, every_check, idle_script, played, rendered, script};
 use tutti_buffers::{ChannelIndex, ChannelMap, Float, SoundSystem};
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{ChannelOutOfRange, Polarity};
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn channel(index: usize) -> ChannelIndex {
     ChannelIndex::new(index).unwrap()
@@ -45,8 +42,10 @@ fn the_two_widths_play_the_same_stream() {
         flip_right::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -153,7 +152,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 

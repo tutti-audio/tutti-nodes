@@ -3,12 +3,13 @@
 
 use core::num::NonZeroUsize;
 use std::f64::consts::FRAC_PI_4;
+use tutti_nodes_contract::rendered_every_block;
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_nodes_instrument::{
     ChannelStrip, Instrument, InstrumentControls, InstrumentVoice, VoiceChannel, VoiceOutputs,
 };
@@ -30,10 +31,7 @@ pub(crate) const BLOCK: usize = 64;
 const PLANES: usize = 11;
 
 /// The level control input and no signal.
-pub(crate) const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+pub(crate) const SHAPE: Shape = Shape::new(0, 1);
 
 /// The gain of a channel at its initial Volume of 100 and Expression of 127 (GM2 sections
 /// 3.3.4 and 3.3.6): each proportional to the square of its value, read on 14 bits with an LSB
@@ -230,8 +228,8 @@ pub(crate) fn setting_streams<F: Float>(instance: Instance<F>, blocks: usize) ->
 
 /// Every plane of the outputs.
 fn planes<F: Float>(instance: Instance<F>, blocks: usize) -> Vec<Vec<f64>> {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
-    let rendered = render(instance, SHAPE, RenderConfig::default(), &script);
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); blocks];
+    let rendered = rendered_every_block(instance, SHAPE, RenderConfig::default(), &script);
     let mut sides = vec![Vec::new(); PLANES];
     for planes in rendered {
         assert_eq!(

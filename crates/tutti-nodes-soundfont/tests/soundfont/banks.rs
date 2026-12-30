@@ -5,12 +5,12 @@
 
 use std::sync::{Arc, Weak};
 
-use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, BackgroundWork, Node, OutputFrame, PrepareError, RenderConfig,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
 use tutti_nodes_instrument::REPLIES_PER_BLOCK;
 use tutti_nodes_soundfont::{
@@ -114,7 +114,7 @@ impl Played {
             .0;
         self.rig.silence_audio_input(level);
         let rig = &mut self.rig;
-        assert_no_alloc(|| rig.run(frames, output)).unwrap();
+        allocates_nothing(|| rig.run(frames, output)).unwrap();
         self.frame += BLOCK as u64;
         self.left()[BLOCK - 1]
     }

@@ -2,16 +2,16 @@
 
 use crate::support::{OWN, SIDE_CHAIN, blocks, compressor, samples_unwired};
 use tutti_buffers::ChannelMap;
+use tutti_graph_contract::{InputBlock, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Source, Step};
 use tutti_nodes_dynamics::{Compressor, Key};
 
 #[test]
 fn a_loud_key_cuts_a_quiet_signal_by_the_level_of_the_key() {
     // The signal is -20 dB, under the threshold of -18 dB; the key is 0 dB, 18 dB over it: a cut of
     // 13.5 dB at 4:1, on the signal.
-    let step = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_signal(1, Source::Constant(1.0));
     let out = samples_unwired(
         compressor::<f64>(Key::SideChain).0,
@@ -28,7 +28,7 @@ fn a_loud_key_cuts_a_quiet_signal_by_the_level_of_the_key() {
 
 #[test]
 fn a_quiet_key_leaves_a_loud_signal_alone() {
-    let step = Step::new(480, Source::Constant(1.0), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_signal(1, Source::Constant(0.01));
     let out = samples_unwired(
         compressor::<f64>(Key::SideChain).0,
@@ -41,8 +41,8 @@ fn a_quiet_key_leaves_a_loud_signal_alone() {
 #[test]
 fn a_silent_key_cuts_nothing_whatever_the_signal() {
     // The signal of 1.0 is 18 dB over the threshold; a key with nothing on it is silence.
-    let step =
-        Step::new(480, Source::Constant(1.0), Source::Silence).with_signal(1, Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
+        .with_signal(1, Source::Silence);
     let out = samples_unwired(
         compressor::<f64>(Key::SideChain).0,
         SIDE_CHAIN,

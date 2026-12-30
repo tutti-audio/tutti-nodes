@@ -3,18 +3,15 @@
 
 use crate::support::{cut, matrix, response, swap};
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_convolution::{
     Convolver, ConvolverControls, Head, ImpulseResponse, MatrixImpulseResponse, ResponseHandle,
 };
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 /// A response of 40 frames, past two partitions of 16: a gain at its first frame and at its last.
 fn impulse_response(gain: f64) -> Vec<f64> {
@@ -37,31 +34,33 @@ fn two_two(gain: f64) -> MatrixImpulseResponse<f64> {
 
 fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(make: impl FnMut() -> (N, W)) {
     let mut make = make;
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(200),
+        Gap::new(200),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// The one thing written to a convolver from outside its ports is its response.
 fn wakes<N: Node<f64> + 'static, W: FnOnce() + 'static>(mut make: impl FnMut() -> (N, W)) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, write) = make();
-            (Instance::new(node), vec![CellWrite::new("response", write)])
+            (Instance::new(node), vec![Change::new("response", write)])
         },
         SHAPE,
         1,
         RenderConfig::default(),
-        SkipWrite::new(300),
+        Gap::new(300),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 fn set(head: Head) -> (Convolver<f64>, impl FnOnce()) {

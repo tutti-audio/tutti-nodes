@@ -9,20 +9,17 @@
 
 use crate::support::{RATE, config, note_on};
 use tutti_buffers::{ChannelMap, Float, Interleaved};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, events_stay_within_the_declared_rate, f32_agrees_with_f64,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, events_stay_within_the_declared_rate, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    writes_every_output_sample,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_inlet::{EventInlet, FollowingInlet, Inlet};
 use tutti_units::{Frame, Samples};
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(0, 0);
 
 /// The frames each ring is filled with: more than any script of the checks plays.
 const PREFILL: usize = 12_000;
@@ -57,17 +54,17 @@ fn following<F: Float + rubato::Sample>(map: ChannelMap) -> Instance<F> {
 
 fn every_plain_check<F: Float>(map: ChannelMap) {
     let config: RenderConfig = config(512);
-    writes_every_output_sample(|| filled_inlet::<F>(map), SHAPE, config);
-    non_finite_input_does_not_latch(|| filled_inlet::<F>(map), SHAPE, config);
-    output_does_not_depend_on_the_cut(|| filled_inlet::<F>(map), SHAPE, config);
-    process_does_not_allocate(|| filled_inlet::<F>(map), SHAPE, config);
+    writes_every_output_sample(|| filled_inlet::<F>(map), SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(|| filled_inlet::<F>(map), SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(|| filled_inlet::<F>(map), SHAPE, config).unwrap();
+    process_does_not_allocate(|| filled_inlet::<F>(map), SHAPE, config).unwrap();
 }
 
 fn every_following_check<F: Float + rubato::Sample>(map: ChannelMap) {
     let config: RenderConfig = config(512);
-    writes_every_output_sample(|| following::<F>(map), SHAPE, config);
-    non_finite_input_does_not_latch(|| following::<F>(map), SHAPE, config);
-    process_does_not_allocate(|| following::<F>(map), SHAPE, config);
+    writes_every_output_sample(|| following::<F>(map), SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(|| following::<F>(map), SHAPE, config).unwrap();
+    process_does_not_allocate(|| following::<F>(map), SHAPE, config).unwrap();
 }
 
 #[test]
@@ -97,8 +94,10 @@ fn the_plain_inlet_plays_the_same_stream_at_both_widths() {
         || filled_inlet::<f64>(ChannelMap::STEREO),
         SHAPE,
         config(512),
+        None,
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// The two widths of the resampler differ by the rounding of an f32 in a 64-tap sum of values under
@@ -110,8 +109,10 @@ fn the_following_inlet_plays_the_same_stream_at_both_widths() {
         || following::<f64>(ChannelMap::STEREO),
         SHAPE,
         config(512),
+        None,
         1e-5,
-    );
+    )
+    .unwrap();
 }
 
 /// An event inlet of a ring of 64 events holding a note every 37 frames from `from`, 16 of them,
@@ -128,14 +129,20 @@ fn filled_events<F: Float>(from: u64) -> Instance<F> {
 
 fn every_event_check<F: Float>() {
     let config: RenderConfig = config(512);
-    writes_every_output_sample(|| filled_events::<F>(0), SHAPE, config);
-    output_does_not_depend_on_the_cut(|| filled_events::<F>(0), SHAPE, config);
+    writes_every_output_sample(|| filled_events::<F>(0), SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(|| filled_events::<F>(0), SHAPE, config).unwrap();
     // The frames of the ring are the graph's, so both runs of the check play the events from 1003.
-    first_call_equals_silence_before(|| filled_events::<F>(1003), SHAPE, config, 1003);
-    events_stay_within_the_declared_rate(|| filled_events::<F>(0), SHAPE, config);
-    process_does_not_allocate(|| filled_events::<F>(0), SHAPE, config);
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 20];
-    let idle = idle_is_honest(|| filled_events::<F>(0), SHAPE, config, &script);
+    first_call_equals_silence_before(
+        || filled_events::<F>(1003),
+        SHAPE,
+        config,
+        tutti_units::Frame::new(1003),
+    )
+    .unwrap();
+    events_stay_within_the_declared_rate(|| filled_events::<F>(0), SHAPE, config).unwrap();
+    process_does_not_allocate(|| filled_events::<F>(0), SHAPE, config).unwrap();
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 20];
+    let idle = idle_is_honest(|| filled_events::<F>(0), SHAPE, config, &script).unwrap();
     assert_eq!(idle.skipped, 0);
 }
 
@@ -156,15 +163,17 @@ fn the_event_inlet_gives_the_same_events_at_both_widths() {
         || filled_events::<f64>(0),
         SHAPE,
         config(512),
+        None,
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// Nothing in a ring wakes a skipped inlet, so none reports idle: a script of sound and long
 /// silences on the (absent) inputs skips no call.
 #[test]
 fn no_inlet_reports_idle() {
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 200];
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 200];
     let rendered = render_honouring_idle(
         filled_inlet::<f32>(ChannelMap::MONO),
         SHAPE,

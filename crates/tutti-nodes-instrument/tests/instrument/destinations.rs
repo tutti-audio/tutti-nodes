@@ -5,7 +5,7 @@
 use crate::support::{assert_stream, control, on, rules, streams, sysex};
 use crate::vibrato::{CYCLE, assert_swing};
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, timed};
 use tutti_nodes_instrument::{GAIN_RAMP, Instrument, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;

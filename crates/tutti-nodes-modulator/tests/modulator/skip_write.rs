@@ -7,11 +7,12 @@ use std::f64::consts::TAU;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, first_call_equals_silence_before,
-    write_while_skipped_gives, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    first_call_equals_silence_before,
 };
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::write_while_skipped_gives;
 use tutti_nodes_modulator::{
     AutoPan, AutoPanControls, FrequencyShifter, FrequencyShifterControls, LfoWave, RingModulator,
     RingModulatorControls, Tremolo, TremoloControls,
@@ -19,14 +20,8 @@ use tutti_nodes_modulator::{
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Bipolar, Hz, SampleRate, Samples};
 
-const ONE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
-const TWO: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const ONE: Shape = Shape::new(1, 1);
+const TWO: Shape = Shape::new(1, 2);
 
 /// The blocks of silence, longer than the tail of every node here and the hundred blocks that
 /// follow the write.
@@ -36,16 +31,17 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     shape: Shape,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
         shape,
         RenderConfig::default(),
-        SkipWrite::new(SILENT),
+        Gap::new(SILENT),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -77,11 +73,11 @@ fn an_auto_pan_depth_written_while_skipped_is_heard_from_the_first_call_after_it
 
 #[test]
 fn a_carrier_frequency_written_while_skipped_applies_from_the_writes_block() {
-    let script = SkipWrite::new(SILENT);
+    let script = Gap::new(SILENT);
     write_while_skipped_gives(
         || {
             let (node, controls) = RingModulator::<f64>::new(ChannelMap::MONO, Hz::new(1_000.0));
-            (Instance::new(node), move || {
+            (node, move || {
                 controls.frequency.store(Hz::new(1_500.0));
             })
         },
@@ -98,7 +94,7 @@ fn a_carrier_frequency_written_while_skipped_applies_from_the_writes_block() {
 
 /// The sound that follows the silence of `script` through a shifter whose carrier ran at 1 kHz up
 /// to graph frame `write` and at 1.5 kHz from there, its networks clear when the sound comes.
-fn shifted_after(script: SkipWrite, write: usize) -> Vec<f64> {
+fn shifted_after(script: Gap, write: usize) -> Vec<f64> {
     let aim = |shift| dsp::FrequencyShifterControls {
         shift: Hz::new(shift),
     };
@@ -130,13 +126,13 @@ fn shifted_after(script: SkipWrite, write: usize) -> Vec<f64> {
 
 #[test]
 fn a_shift_written_while_skipped_applies_from_the_writes_block() {
-    let script = SkipWrite::new(SILENT);
+    let script = Gap::new(SILENT);
     let resumed = (4 + SILENT) * script.block;
     let mut wanted: Option<(u64, Vec<f64>)> = None;
     write_while_skipped_gives(
         || {
             let (node, controls) = FrequencyShifter::<f64>::new(ChannelMap::MONO, Hz::new(1_000.0));
-            (Instance::new(node), move || {
+            (node, move || {
                 controls.shift.store(Hz::new(1_500.0));
             })
         },
@@ -156,17 +152,17 @@ fn a_shift_written_while_skipped_applies_from_the_writes_block() {
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it.
 fn cells<N: Node<f64> + 'static>(
     shape: Shape,
-    script: SkipWrite,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    script: Gap,
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
@@ -176,12 +172,13 @@ fn cells<N: Node<f64> + 'static>(
         RenderConfig::default(),
         script,
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn every_cell_of_the_tremolo_wakes_it() {
-    cells(TWO, SkipWrite::new(SILENT), || {
+    cells(TWO, Gap::new(SILENT), || {
         let (node, controls) = Tremolo::new(
             ChannelMap::MONO,
             LfoWave::Sine,
@@ -199,7 +196,7 @@ fn every_cell_of_the_tremolo_wakes_it() {
 
 #[test]
 fn every_cell_of_the_auto_pan_wakes_it() {
-    cells(TWO, SkipWrite::new(SILENT), || {
+    cells(TWO, Gap::new(SILENT), || {
         let (node, controls) =
             AutoPan::new(LfoWave::Sine, Hz::new(5.0), Bipolar::new(0.2).unwrap());
         let AutoPanControls { rate, depth } = controls;
@@ -213,7 +210,7 @@ fn every_cell_of_the_auto_pan_wakes_it() {
 
 #[test]
 fn every_cell_of_the_ring_modulator_wakes_it() {
-    cells(ONE, SkipWrite::new(SILENT), || {
+    cells(ONE, Gap::new(SILENT), || {
         let (node, controls) = RingModulator::new(ChannelMap::MONO, Hz::new(1_000.0));
         let RingModulatorControls { frequency } = controls;
         (
@@ -227,7 +224,7 @@ fn every_cell_of_the_ring_modulator_wakes_it() {
 fn every_cell_of_the_frequency_shifter_wakes_it() {
     // The networks ring under the idle floor long after the node reports: the node called all along
     // is given its silent inputs marked, so it clears where the skipped one does.
-    cells(ONE, SkipWrite::new(SILENT).with_marked_reference(), || {
+    cells(ONE, Gap::new(SILENT).with_marked_reference(), || {
         let (node, controls) = FrequencyShifter::new(ChannelMap::MONO, Hz::new(1_000.0));
         let FrequencyShifterControls { shift } = controls;
         (node, vec![cell_write("shift", shift, Hz::new(1_500.0))])
@@ -248,8 +245,9 @@ fn written_before_the_first_call<N: Node<f64> + 'static, W: FnOnce() + 'static>(
         },
         shape,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]

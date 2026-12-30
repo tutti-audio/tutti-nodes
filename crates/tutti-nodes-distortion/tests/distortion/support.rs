@@ -3,8 +3,10 @@
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{HysteresisMaterial, Waveshape};
+use tutti_graph_contract::{InputBlock, Instance, Shape};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Shape, Step, played, render_honouring_idle};
+use tutti_nodes_contract::played;
+use tutti_nodes_contract::render_honouring_idle;
 pub(crate) use tutti_nodes_contract::{amplitude, script};
 use tutti_nodes_distortion::{
     BitCrusher, ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
@@ -29,10 +31,7 @@ impl Kind {
             Self::Shaper(_) | Self::Tube | Self::Hysteresis => 1,
             Self::Clipper | Self::Crusher => 2,
         };
-        Shape {
-            signals: 1,
-            controls,
-        }
+        Shape::new(1, controls)
     }
 }
 
@@ -118,13 +117,17 @@ fn tweaked<F: Float>(
 }
 
 /// The output of a mono f64 node over `script`, as one sequence of samples.
-pub(crate) fn samples(instance: Instance<f64>, kind: Kind, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples(instance: Instance<f64>, kind: Kind, script: &[InputBlock]) -> Vec<f64> {
     played(instance, kind.shape(), script)
 }
 
 /// The output of a mono f64 node over `script`, called as the renderer calls a node whose control
 /// inputs are unwired.
-pub(crate) fn samples_unwired(instance: Instance<f64>, kind: Kind, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples_unwired(
+    instance: Instance<f64>,
+    kind: Kind,
+    script: &[InputBlock],
+) -> Vec<f64> {
     render_honouring_idle(instance, kind.shape(), RenderConfig::default(), script)
         .blocks
         .into_iter()

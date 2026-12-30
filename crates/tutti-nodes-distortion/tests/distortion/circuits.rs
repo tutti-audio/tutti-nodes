@@ -3,7 +3,7 @@
 use crate::support::{Kind, amplitude, samples, samples_unwired, script};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_nonlinear::HysteresisMaterial;
-use tutti_nodes_contract::{Instance, Source, Step};
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_nodes_distortion::{
     ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
 };
@@ -93,7 +93,7 @@ fn a_control_input_of_one_octave_doubles_the_clippers_cutoff() {
     controls
         .drive
         .store(ClipperDrive::new(Db::new(-60.0)).unwrap());
-    let steps = [Step::new(480, Source::Sine(1.0 / 48.0), Source::Silence)
+    let steps = [InputBlock::new(480, Source::Sine(1.0 / 48.0), Source::Silence)
         .with_control(0, Source::Constant(1.0))
         .with_control(1, Source::Silence); 48];
     let out = samples(Instance::new(node), Kind::Clipper, &steps);
@@ -209,7 +209,7 @@ fn a_hysteresis_stage_is_odd_in_its_steady_state() {
 #[test]
 fn a_control_input_adds_decibels_to_the_clippers_drive() {
     // A cell at 0 dB with +12 dB on its drive input is the +12 dB of the knee figure.
-    let steps = [Step::new(480, Source::Constant(1.0), Source::Silence)
+    let steps = [InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_control(0, Source::Silence)
         .with_control(1, Source::Constant(12.0)); 8];
     let out = samples(clipper(5_000.0, 0.0), Kind::Clipper, &steps);
@@ -220,7 +220,7 @@ fn a_control_input_adds_decibels_to_the_clippers_drive() {
 #[test]
 fn a_control_input_adds_decibels_to_the_tube_stages_drive() {
     // A cell at 0 dB with -60 dB on the input is the small-signal stage of -60 dB.
-    let step = Step::new(480, Source::Sine(1.0 / 48.0), Source::Constant(-60.0));
+    let step = InputBlock::new(480, Source::Sine(1.0 / 48.0), Source::Constant(-60.0));
     let out = samples(tube_stage(0.0), Kind::Tube, &[step; 48]);
     let gain = amplitude(&out, 1.0 / 48.0, 4_800) / 1e-3;
     assert!((gain - 1.0).abs() < 5e-3, "{gain}");
@@ -231,7 +231,7 @@ fn a_control_input_adds_decibels_to_the_hysteresis_drive() {
     // With no loop (a saturation of 1) the magnetization is a function of the field alone: a cell
     // at -24 dB with +12 dB on the input gives what a cell at -12 dB gives, from the second grid
     // step on, when the drive has arrived.
-    let steps = |control| [Step::new(480, Source::Sine(1.0 / 32.0), control); 4];
+    let steps = |control| [InputBlock::new(480, Source::Sine(1.0 / 32.0), control); 4];
     let moved = samples(
         hysteresis(1.0, -24.0),
         Kind::Hysteresis,

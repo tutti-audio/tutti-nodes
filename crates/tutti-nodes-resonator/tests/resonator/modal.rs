@@ -3,7 +3,7 @@
 use crate::support::{RATE, assert_frames, driven, impulse, ring};
 use std::f64::consts::TAU;
 use tutti_buffers::ChannelMap;
-use tutti_nodes_contract::{Instance, Source};
+use tutti_graph_contract::{Instance, Source};
 use tutti_nodes_resonator::{ModalResonator, ModalResonatorControls, Mode, Modes};
 use tutti_units::{Gain, Hz, Seconds};
 

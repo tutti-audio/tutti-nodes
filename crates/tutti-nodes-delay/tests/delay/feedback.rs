@@ -5,21 +5,20 @@ use crate::support::{RATE, assert_near, channel, loudest, played, played_unwired
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MAX_CHANNELS, MaxBlock};
 use tutti_dsp_delay_line::DelayTime;
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::assert_same_bits;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_delay::{DelayLayoutError, FeedbackDelay, FeedbackDelayControls};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds};
 
 /// One signal input and the time and the feedback control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// A mono delay of up to `max` seconds at `frames` frames of delay and `feedback`, and its cells.
 fn delay<F: Float>(
@@ -130,8 +129,8 @@ fn a_time_input_adds_seconds_to_the_cell() {
     // 480 frames in the cell and +0.01 s (480 frames) on the input: 960 frames from the first
     // frame, since the input is added as it is and not ramped.
     let (node, _) = delay::<f64>(2.0, 480.0, 0.0);
-    let step =
-        Step::new(64, Source::Impulse(0), Source::Silence).with_control(0, Source::Constant(0.01));
+    let step = InputBlock::new(64, Source::Impulse(0), Source::Silence)
+        .with_control(0, Source::Constant(0.01));
     let out = played_unwired(node, SHAPE, &vec![step; 20]);
     assert_near(out[960], 1.0, 1e-9, "the impulse at the summed delay");
     assert_near(out[480], 0.0, 1e-9, "nothing at the cell's delay");
@@ -145,7 +144,7 @@ fn a_time_input_moves_the_read_at_the_frame_it_moves() {
     // stretch of the grid (1088 to 1104).
     for (at, heard_short) in [(1_101, true), (1_100, false)] {
         let (node, _) = delay::<f64>(2.0, 100.0, 0.0);
-        let step = Step::new(64, Source::Impulse(1_000), Source::Silence)
+        let step = InputBlock::new(64, Source::Impulse(1_000), Source::Silence)
             .with_control(0, Source::Step(at));
         let out = played_unwired(node, SHAPE, &vec![step; 800]);
         let short = if heard_short { 1.0 } else { 0.0 };
@@ -171,8 +170,8 @@ fn a_sine_on_the_time_input_moves_the_read_frame_by_frame() {
     // frames a cycle and the line reads between two frames linearly, which is within
     // (2 pi / 1000)^2 / 8 = 4.9e-6 of the sine at n - d(n).
     let (node, _) = delay::<f64>(3.0, 72_000.0, 0.0);
-    let step =
-        Step::new(64, Source::Sine(0.001), Source::Silence).with_control(0, Source::Sine(0.01));
+    let step = InputBlock::new(64, Source::Sine(0.001), Source::Silence)
+        .with_control(0, Source::Sine(0.01));
     let out = played_unwired(node, SHAPE, &vec![step; 2_100]);
     for (n, &y) in out.iter().enumerate().skip(130_000) {
         let delayed = n as f64 - (72_000.0 + 48_000.0 * (TAU * 0.01 * n as f64).sin());
@@ -195,7 +194,7 @@ fn a_cell_written_under_a_wired_time_input_still_glides() {
     let instance = Instance::new(node).with_tweak_at(2_048, move || {
         controls.time.store(Seconds::new(200.0 / RATE))
     });
-    let step = Step::new(64, Source::Impulse(2_048), Source::Silence)
+    let step = InputBlock::new(64, Source::Impulse(2_048), Source::Silence)
         .with_control(0, Source::Constant(100.0 / RATE));
     let out = played(instance, SHAPE, &vec![step; 64]);
     let at = loudest(&out);
@@ -239,8 +238,8 @@ fn control_inputs_of_zeros_and_of_nan_leave_the_echo_train_of_the_cells_to_the_b
 fn a_feedback_input_adds_to_the_cell_and_stops_at_the_largest() {
     // 0.5 in the cell and +1 on the input: the feedback is the largest, 0.99.
     let (node, _) = delay::<f64>(2.0, 100.0, 0.5);
-    let step =
-        Step::new(64, Source::Impulse(0), Source::Silence).with_control(1, Source::Constant(1.0));
+    let step = InputBlock::new(64, Source::Impulse(0), Source::Silence)
+        .with_control(1, Source::Constant(1.0));
     let out = played_unwired(node, SHAPE, &vec![step; 8]);
     assert_near(out[200], 0.99, 1e-12, "echo 1 at the largest feedback");
     assert_near(
@@ -338,7 +337,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
             controls.time.store(Seconds::new(1_200.0 / RATE));
             controls.feedback.store(Feedback::new(0.3).unwrap());
         });
-        let step = Step::new(block, Source::Noise(0.5), Source::Noise(0.003))
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Noise(0.003))
             .with_control(1, Source::Noise(0.2));
         played(instance, SHAPE, &vec![step; FRAMES / block])
     };
@@ -373,11 +372,11 @@ fn every_check<F: Float>(map: ChannelMap) {
     // that, is not one of them.
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -409,10 +408,10 @@ fn the_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block()
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -428,16 +427,21 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 const BLOCK: usize = 64;
 
 /// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn ring_script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -497,7 +501,7 @@ fn a_delay_never_reports_idle_while_a_control_input_has_sound() {
         let (node, _) = delay::<f64>(2.0, 480.0, 0.0);
         let mut steps = ring_script(1, 0, Source::Silence);
         steps.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence)
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
             400
         ]);
@@ -514,7 +518,7 @@ fn a_delay_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_delay_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = delay::<f64>(2.0, 480.0, 0.0);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 400];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 400];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -530,7 +534,7 @@ fn a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count() {
     // frames with a loud block between them add up to more than that, but neither is long enough.
     let (node, _) = delay::<f64>(2.0, 480.0, 0.5);
     let mut steps = ring_script(1, 100, Source::Silence);
-    steps.push(Step::new(BLOCK, Source::Noise(0.5), Source::Silence));
+    steps.push(InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence));
     steps.extend(ring_script(0, 100, Source::Silence));
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
@@ -539,17 +543,21 @@ fn a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let mut steps = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+    let mut steps = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         400
     ]);
     steps.extend(vec![
-        Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
+        InputBlock::new(
+            BLOCK,
+            Source::Noise(0.5),
+            Source::Silence
+        );
         3
     ]);
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         400
     ]);
     for (map, frames) in [(ChannelMap::STEREO, 480.0), (ChannelMap::MONO, 97.0)] {
@@ -567,7 +575,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             RenderConfig::default(),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "the delay was skipped in {} blocks",
@@ -579,9 +588,9 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
     // Skipped stretches between sound on the signal and on both control inputs.
-    let loud = Step::new(BLOCK, Source::Noise(0.5), Source::Noise(0.003))
+    let loud = InputBlock::new(BLOCK, Source::Noise(0.5), Source::Noise(0.003))
         .with_control(1, Source::Noise(0.2));
-    let silent = Step::new(BLOCK, Source::Silence, Source::Silence);
+    let silent = InputBlock::new(BLOCK, Source::Silence, Source::Silence);
     let mut steps = vec![loud; 3];
     steps.extend(vec![silent; 400]);
     steps.extend(vec![loud; 3]);
@@ -594,7 +603,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         SHAPE,
         RenderConfig::default(),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 100,
         "the delay was skipped in {} blocks",
@@ -615,12 +625,15 @@ fn a_time_written_while_the_delay_is_skipped_is_heard_in_full_from_the_first_cal
         }
     });
     let mut steps = ring_script(1, 400, Source::Silence);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(loud_at as u64),
         Source::Silence,
     ));
-    steps.extend(vec![Step::new(BLOCK, Source::Silence, Source::Silence); 20]);
+    steps.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
+        20
+    ]);
     let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &steps);
     assert!(
         rendered.skipped > 100,

@@ -2,13 +2,13 @@
 //! tail against their closed forms, the refusals, the live swap of a response and the checks every
 //! node passes.
 //!
-//! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
+//! The binary installs `Counting`, so the allocation check aborts on an allocation in `process`.
 #![cfg(not(loom))]
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod checks;
 mod response;

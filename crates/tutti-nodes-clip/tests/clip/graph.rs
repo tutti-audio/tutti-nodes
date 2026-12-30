@@ -3,10 +3,10 @@
 use crate::clip_test_setup::*;
 use crate::drive::{Built, memory_clip};
 use arc_lend::Publisher;
-use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::{Declaration, Io, Node, PrepareContext, PrepareError, Processor};
+use tutti_nodes_contract::allocates_nothing;
 use tutti_units::{Latency, Samples};
 
 const BLOCK: usize = 512;
@@ -90,7 +90,7 @@ impl Playing {
         for _ in 0..blocks {
             out.reserve(BLOCK);
             let renderer = &mut self.renderer;
-            assert_no_alloc(|| {
+            allocates_nothing(|| {
                 renderer.render(Samples::new(BLOCK), |_, _, planes| {
                     out.extend(planes.plane(0).iter().map(|&x| f64::from(x)));
                 });

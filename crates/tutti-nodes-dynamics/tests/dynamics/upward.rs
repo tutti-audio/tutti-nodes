@@ -9,20 +9,14 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Key, UpwardCompressor, UpwardControls, UpwardExpander};
 use tutti_units::{CompressionRatio, Db, Seconds};
 
-const OWN: Shape = Shape {
-    signals: 1,
-    controls: 6,
-};
-const SIDE_CHAIN: Shape = Shape {
-    signals: 2,
-    controls: 6,
-};
+const OWN: Shape = Shape::new(1, 6);
+const SIDE_CHAIN: Shape = Shape::new(2, 6);
 
 /// The cells at 2:1, an attack of 1 ms, a release of 5 ms, no makeup and a range of 12 dB.
 fn set_controls(controls: &UpwardControls, threshold: f64) {
@@ -110,14 +104,14 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The last sample of `node` over 96 blocks of 480 frames of `step`.
-fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: Step) -> f64 {
+fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: InputBlock) -> f64 {
     *played_unwired(node, shape, &blocks(96, step))
         .last()
         .unwrap()
 }
 
-fn constant(level: f64) -> Step {
-    Step::new(480, Source::Constant(amplitude(level)), Source::Silence)
+fn constant(level: f64) -> InputBlock {
+    InputBlock::new(480, Source::Constant(amplitude(level)), Source::Silence)
 }
 
 #[test]
@@ -163,8 +157,8 @@ fn a_level_under_the_threshold_passes_through_the_upward_expander() {
 fn a_silent_key_is_lifted_by_the_range_in_an_upward_compressor_and_by_nothing_in_an_expander() {
     // A key with nothing on it is at -144 dB, 104 dB under the threshold of -40 dB: the signal is
     // lifted by the range.
-    let step =
-        Step::new(480, Source::Constant(0.1), Source::Silence).with_signal(1, Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
+        .with_signal(1, Source::Silence);
     let got = at_rest(compressor::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
     assert_near(
         got,
@@ -179,7 +173,7 @@ fn a_silent_key_is_lifted_by_the_range_in_an_upward_compressor_and_by_nothing_in
 #[test]
 fn a_loud_key_lifts_a_quiet_signal_in_an_upward_expander() {
     // The key at -20 dB is 10 dB over -30 dB: a lift of 10 dB on the signal.
-    let step = Step::new(480, Source::Constant(0.001), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.001), Source::Silence)
         .with_signal(1, Source::Constant(amplitude(-20.0)));
     let got = at_rest(expander::<f64>(Key::SideChain).0, SIDE_CHAIN, step);
     assert_near(
@@ -248,7 +242,7 @@ fn a_threshold_input_of_plus_twenty_db_is_a_threshold_of_minus_twenty_db() {
 fn a_non_finite_control_input_moves_nothing() {
     let want = at_rest(compressor::<f64>(Key::Own).0, OWN, constant(-60.0));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let step = Step::new(
+        let step = InputBlock::new(
             480,
             Source::Constant(amplitude(-60.0)),
             Source::Constant(bad),
@@ -259,14 +253,14 @@ fn a_non_finite_control_input_moves_nothing() {
 }
 
 /// Sound, `silent` blocks of silence on every input.
-fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step> {
+fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<InputBlock> {
     let mut script = vec![
-        Step::new(BLOCK, Source::Constant(0.5), Source::Silence)
+        InputBlock::new(BLOCK, Source::Constant(0.5), Source::Silence)
             .with_signal(1, Source::Constant(0.5));
         loud
     ];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, control)
+        InputBlock::new(BLOCK, Source::Silence, control)
             .with_signal(1, key);
         silent
     ]);
@@ -354,9 +348,10 @@ fn an_upward_compressor_that_lifts_silence_gives_the_bits_of_one_that_runs_the_s
 
 /// The level of a constant -50 dB, then of one of -30 dB, in blocks of `first` and `second`
 /// frames: the lift of the compressor over -40 dB comes in, then goes.
-fn lift_then_loud(first: usize, second: usize) -> Vec<Step> {
-    let step =
-        |frames, level| Step::new(frames, Source::Constant(amplitude(level)), Source::Silence);
+fn lift_then_loud(first: usize, second: usize) -> Vec<InputBlock> {
+    let step = |frames, level| {
+        InputBlock::new(frames, Source::Constant(amplitude(level)), Source::Silence)
+    };
     vec![step(first, -50.0), step(second, -30.0)]
 }
 

@@ -2,7 +2,7 @@
 
 use crate::support::{Kind, samples, script};
 use tutti_buffers::ChannelMap;
-use tutti_nodes_contract::{Instance, Source, Step};
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_nodes_distortion::BitCrusher;
 use tutti_units::{BitDepth, HoldFactor};
 
@@ -87,7 +87,7 @@ fn each_captured_value_lasts_for_the_hold_rounded_to_a_whole_number_of_frames() 
 #[test]
 fn the_control_inputs_add_bits_and_double_the_hold_by_octaves() {
     // 3 bits plus 1 on the depth input is 4 bits (a step of 0.125); a hold of 1 plus 2 octaves is 4.
-    let step = Step::new(64, Source::Sine(1.0 / 23.0), Source::Silence)
+    let step = InputBlock::new(64, Source::Sine(1.0 / 23.0), Source::Silence)
         .with_control(0, Source::Constant(1.0))
         .with_control(1, Source::Constant(2.0));
     let out = samples(crusher(3.0, 1.0), Kind::Crusher, &[step; 4]);
@@ -107,7 +107,7 @@ fn the_depth_and_the_hold_are_kept_in_their_ranges() {
         &script(1, 8, Source::Constant(0.3), Source::Silence),
     );
     assert!((out[7] - 0.3).abs() <= 2.0f64.powi(-32));
-    let step = Step::new(8, Source::Constant(0.3), Source::Silence)
+    let step = InputBlock::new(8, Source::Constant(0.3), Source::Silence)
         .with_control(0, Source::Constant(-100.0));
     let out = samples(crusher(3.0, 1.0), Kind::Crusher, &[step]);
     // One bit has the levels -1, 0 and 1; 0.3 rounds to 0.

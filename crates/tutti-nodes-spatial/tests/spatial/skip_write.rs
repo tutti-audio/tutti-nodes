@@ -10,10 +10,10 @@ use crate::hrtf::{long_measurement_set, measurement_set};
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, ChannelMap};
 use tutti_dsp_spatial::DistanceDesign;
 use tutti_dsp_spatial::SpreadAngle;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_spatial::{
     AmbisonicEncoder, AmbisonicEncoderControls, AmbisonicRotator, AmbisonicRotatorControls,
     Distance, DistanceControls, PanLaw, Panner, PannerControls, SpeakerLayout, Vbap, VbapControls,
@@ -26,13 +26,8 @@ use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Metres, Pan, Stereo
 /// the earliest write.
 const SILENT: usize = 600;
 
-fn script() -> SkipWrite {
-    SkipWrite {
-        block: 8,
-        // A source 10 m away is heard 1400 frames after the sound comes back.
-        after: 200,
-        ..SkipWrite::new(SILENT)
-    }
+fn script() -> Gap {
+    Gap::new(SILENT).with_block(8).with_after(200)
 }
 
 fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
@@ -40,19 +35,17 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     bound: f64,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
         script(),
         bound,
-    );
+    )
+    .unwrap();
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it. Every cell here has a
@@ -60,27 +53,25 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
 fn cells<N: Node<f64> + 'static>(
     controls: usize,
     bound: f64,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         0,
         RenderConfig::default(),
         script(),
         bound,
-    );
+    )
+    .unwrap();
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 fn direction(azimuth: f64) -> Direction {

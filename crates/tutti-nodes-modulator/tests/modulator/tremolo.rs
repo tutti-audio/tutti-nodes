@@ -6,22 +6,19 @@ use crate::support::{
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_modulator::{LfoWave, Tremolo, TremoloControls};
 use tutti_units::{Bipolar, Hz, SampleRate, Samples};
 
 /// One signal input and the rate and depth control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// The wave's period of the figures below: 100 Hz at 48 kHz is 480 frames, the crest at frame 120
 /// and the trough at frame 360.
@@ -127,7 +124,7 @@ fn every_channel_has_the_same_gain() {
 /// The output of a mono tremolo over noise with `controls` on its control inputs.
 fn modulated(rate: f64, depth_value: f64, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = tremolo::<f64>(rate, depth_value);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = InputBlock::new(480, Source::Noise(0.5), Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -163,7 +160,7 @@ fn zero_and_non_finite_control_inputs_give_the_bits_of_the_cell_alone() {
 fn a_depth_moved_beyond_one_reads_as_one() {
     // A depth of 0.5 and an input of +7 is 7.5, which reads as 1: the gain falls to 0 at the trough.
     let (node, _) = tremolo::<f64>(RATE_HZ, 0.5);
-    let step = Step::new(480, Source::Constant(1.0), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_control(1, Source::Constant(7.0));
     let gain = played_unwired(node, SHAPE, &[step; 2]);
     assert_near(gain[360], 0.0, 1e-9, "the trough");
@@ -219,8 +216,8 @@ fn a_sine_on_the_depth_input_moves_the_gain_frame_by_frame() {
     // A rate of 0 parks the wave at its zero, so the gain of frame n is `1 - |d| / 2` for the depth
     // `d = 0.25 + sin(2 pi n / 20)`, clamped into -1..=1.
     let (node, _) = tremolo::<f64>(0.0, 0.25);
-    let step =
-        Step::new(64, Source::Constant(1.0), Source::Silence).with_control(1, Source::Sine(0.05));
+    let step = InputBlock::new(64, Source::Constant(1.0), Source::Silence)
+        .with_control(1, Source::Sine(0.05));
     let out = played_unwired(node, SHAPE, &vec![step; 4]);
     for (n, y) in out.iter().enumerate() {
         let d = (0.25 + (TAU * 0.05 * n as f64).sin()).clamp(-1.0, 1.0);
@@ -233,8 +230,8 @@ fn a_sine_on_the_rate_input_moves_the_wave_frame_by_frame() {
     // At a depth of 1 the gain is `(1 + u) / 2`. The step of frame k is 100 * 2^sin(2 pi k / 100)
     // Hz, and the wave at frame n is the sine of the sum of the steps of the frames before it.
     let (node, _) = tremolo::<f64>(RATE_HZ, 1.0);
-    let step =
-        Step::new(64, Source::Constant(1.0), Source::Silence).with_control(0, Source::Sine(0.01));
+    let step = InputBlock::new(64, Source::Constant(1.0), Source::Silence)
+        .with_control(0, Source::Sine(0.01));
     let out = played_unwired(node, SHAPE, &vec![step; 32]);
     let mut cycles = 0.0;
     for (n, y) in out.iter().enumerate() {
@@ -252,7 +249,7 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
     let instance = Instance::new(node).with_tweak_at(64, move || {
         controls.depth.store(depth(0.5));
     });
-    let step = Step::new(16, Source::Constant(1.0), Source::Silence)
+    let step = InputBlock::new(16, Source::Constant(1.0), Source::Silence)
         .with_control(1, Source::Constant(0.5));
     let out = played(instance, SHAPE, &vec![step; 8]);
     assert_near(out[63], 0.75, 1e-12, "before the write");
@@ -307,7 +304,8 @@ fn a_tremolo_is_skipped_after_the_first_silent_block_and_honouring_it_gives_the_
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -329,11 +327,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -365,10 +363,10 @@ fn the_tremolo_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -383,8 +381,10 @@ fn the_two_widths_play_the_same_tremolo_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -398,7 +398,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
         let instance = Instance::new(node).with_tweak_at(3_001, move || {
             controls.depth.store(depth(-0.75));
         });
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(1.0))
             .with_control(1, Source::Noise(0.5));
         played(instance, SHAPE, &vec![step; FRAMES / block])
@@ -412,7 +412,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
     let step = |signal, control: Source| {
-        Step::new(64, signal, Source::Silence)
+        InputBlock::new(64, signal, Source::Silence)
             .with_control(0, control)
             .with_control(1, control)
     };
@@ -430,7 +430,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -445,7 +446,8 @@ fn a_tremolo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase() {
             || Instance::new(tremolo::<f64>(RATE_HZ, 0.75).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

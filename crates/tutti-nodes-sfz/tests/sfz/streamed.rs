@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
 use arc_lend::Collector;
-use assert_no_alloc::assert_no_alloc;
 #[cfg(any(feature = "decode-flac", feature = "decode-vorbis"))]
 use tutti_buffers::AudioBuf;
 use tutti_buffers::{Float, MaxBlock};
@@ -21,6 +20,7 @@ use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, ErrorReceiver, EventInput,
     Node, OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_sfz::{
     Fault, Lead, LoadSfz, LoadedSfz, OpenSampleError, Outputs, SfzConfig, SfzControls, SfzNode,
     StreamSettings,
@@ -213,7 +213,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
 
     /// The left channel of each output over the next `length` frames, one block, given those of
     /// `events`, whose frames count from the node's first, that fall in it. A live node renders
-    /// under `assert_no_alloc`.
+    /// under `allocates_nothing`.
     fn block(&mut self, length: usize, events: &[Timed<Ump>]) -> Vec<Vec<f64>> {
         let slots = self.rig.event_input_mut(self.events);
         slots.clear();
@@ -241,7 +241,7 @@ impl<F: Float + tutti_dsp_sample::SamplePoint<F> + Into<f64>> Played<F> {
         if self.offline {
             run();
         } else {
-            assert_no_alloc(run);
+            allocates_nothing(run);
         }
         if let Some(errors) = &self.errors {
             self.failures.extend(errors.take_errors());

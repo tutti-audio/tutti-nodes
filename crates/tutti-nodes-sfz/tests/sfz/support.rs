@@ -5,7 +5,6 @@ use std::f64::consts::FRAC_PI_4;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use assert_no_alloc::assert_no_alloc;
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::tutti_rt_notify::Notifiers;
@@ -13,6 +12,7 @@ use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, EventInput, Node,
     OutputFrame, RenderConfig, WorkContext, WorkError,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, note_number, timed};
 use tutti_nodes_sfz::{LoadSfz, LoadedSfz, SfzConfig, SfzControls, SfzNode};
 use tutti_param::Param;
@@ -188,7 +188,7 @@ impl Rig {
     }
 
     /// Both sides of every output and send, as [`play_in`](Self::play_in) plays them. Every
-    /// block is rendered under `assert_no_alloc`, and a block of which the node says nothing
+    /// block is rendered under `allocates_nothing`, and a block of which the node says nothing
     /// sounds must be zeros.
     pub(crate) fn buses_in(
         &mut self,
@@ -241,7 +241,7 @@ impl Rig {
                 Arrival::new(Samples::ZERO),
             );
             let rig = &mut self.rig;
-            assert_no_alloc(|| rig.run(Samples::new(length), output)).expect("a block");
+            allocates_nothing(|| rig.run(Samples::new(length), output)).expect("a block");
             for (out, &port) in out.iter_mut().zip(&self.outputs) {
                 let planes = self.rig.audio_output(port);
                 for (side, out) in out.iter_mut().enumerate() {

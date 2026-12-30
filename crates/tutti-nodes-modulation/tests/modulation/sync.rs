@@ -5,13 +5,14 @@ use std::f64::consts::TAU;
 use tutti_graph_node::testing::prepare_alone;
 
 use tutti_buffers::Float;
+use tutti_graph_contract::{
+    Instance, Shape, f32_agrees_with_f64, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
-use tutti_nodes_contract::{
-    Instance, Shape, assert_near, f32_agrees_with_f64, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, writes_every_output_sample,
-};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_modulation::tutti_timeline::{LoopRegion, Playback, Transport};
 use tutti_nodes_modulation::{Lfo, LfoWave};
 use tutti_tempo::{TempoMap, TempoPoint};
@@ -252,21 +253,18 @@ fn a_random_wave_takes_the_value_of_its_place_in_the_song() {
 
 #[test]
 fn a_synced_lfo_passes_the_checks() {
-    const SHAPE: Shape = Shape {
-        signals: 0,
-        controls: 0,
-    };
+    const SHAPE: Shape = Shape::new(0, 0);
     fn make<F: Float>() -> Instance<F> {
         let tempo = TempoMap::constant(bpm(150.0));
         let session = play(transport(tempo, MeterMap::default()), 0, 0.0);
         Instance::new(sine::<F>(&Publisher::new(session), 1.0 / 64.0))
     }
     let config = RenderConfig::default();
-    writes_every_output_sample(make::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(make::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(make::<f32>, SHAPE, config);
-    f32_agrees_with_f64(make::<f32>, make::<f64>, SHAPE, config, 1e-6);
-    process_does_not_allocate(make::<f64>, SHAPE, config);
+    writes_every_output_sample(make::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make::<f32>, SHAPE, config).unwrap();
+    f32_agrees_with_f64(make::<f32>, make::<f64>, SHAPE, config, None, 1e-6).unwrap();
+    process_does_not_allocate(make::<f64>, SHAPE, config).unwrap();
     let (declaration, _) = prepare_alone(
         &mut sine::<f64>(&Publisher::new(playing(120.0)), 1.0),
         &config,

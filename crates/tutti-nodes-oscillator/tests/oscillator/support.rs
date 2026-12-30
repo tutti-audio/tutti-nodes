@@ -3,8 +3,10 @@
 use std::sync::{Arc, OnceLock};
 use tutti_buffers::Float;
 use tutti_dsp_fir::{MIN_BLEP_CROSSINGS, MIN_BLEP_OVERSAMPLING, min_blep_step};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_oscillator::{
     Chaos, ChaosSystem, Coefficient, HenonA, HenonB, LogisticRate, MinBlepTable, MinBlepWave,
     Noise, NoiseColour, Oscillator, OscillatorControls, OscillatorWave, StepSize, Wavetable,
@@ -14,10 +16,7 @@ use tutti_param::Param;
 use tutti_units::{Amplitude, Hz, Normalized};
 
 /// The two control inputs and no signal input.
-pub(crate) const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 2,
-};
+pub(crate) const SHAPE: Shape = Shape::new(0, 2);
 
 pub(crate) const RATE: f64 = 48_000.0;
 
@@ -45,10 +44,10 @@ pub(crate) fn play<F: Float>(
     frequency_in: Source,
     amplitude_in: Source,
 ) -> Vec<f64> {
-    let step = Step::new(block, Source::Silence, Source::Silence)
+    let step = InputBlock::new(block, Source::Silence, Source::Silence)
         .with_control(0, frequency_in)
         .with_control(1, amplitude_in);
-    render(
+    rendered_every_block(
         Instance::new(node),
         SHAPE,
         RenderConfig::default(),
@@ -63,7 +62,7 @@ pub(crate) fn play<F: Float>(
 /// silent, as the renderer calls a node whose control inputs have nothing wired to them.
 pub(crate) fn play_plain<F: Float>(node: impl Node<F> + 'static, frames: usize) -> Vec<f64> {
     let block = frames.min(256);
-    let step = Step::new(block, Source::Silence, Source::Silence);
+    let step = InputBlock::new(block, Source::Silence, Source::Silence);
     let script = vec![step; frames.div_ceil(block)];
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &script);
@@ -81,11 +80,11 @@ pub(crate) fn play_shaped<F: Float>(
     block: usize,
     controls: &[Source],
 ) -> Vec<f64> {
-    let mut step = Step::new(block, Source::Silence, Source::Silence);
+    let mut step = InputBlock::new(block, Source::Silence, Source::Silence);
     for (port, source) in controls.iter().enumerate() {
         step = step.with_control(port, *source);
     }
-    render(
+    rendered_every_block(
         Instance::new(node),
         shape,
         RenderConfig::default(),
@@ -104,7 +103,7 @@ pub(crate) fn play_unwired<F: Float>(
     frames: usize,
 ) -> Vec<f64> {
     let block = frames.min(256);
-    let step = Step::new(block, Source::Silence, Source::Silence);
+    let step = InputBlock::new(block, Source::Silence, Source::Silence);
     let script = vec![step; frames.div_ceil(block)];
     let rendered =
         render_honouring_idle(Instance::new(node), shape, RenderConfig::default(), &script);
@@ -172,14 +171,8 @@ pub(crate) fn source<F: Float>(
     mut tweak: impl FnMut(usize, &Param<Amplitude>) + 'static,
 ) -> (Instance<F>, Shape, usize) {
     let amplitude = Amplitude::new(amplitude).unwrap();
-    let pitched = Shape {
-        signals: 0,
-        controls: 2,
-    };
-    let single = Shape {
-        signals: 0,
-        controls: 1,
-    };
+    let pitched = Shape::new(0, 2);
+    let single = Shape::new(0, 1);
     let hz = Hz::new(1_000.0);
     macro_rules! build {
         ($node:expr, $cell:expr, $shape:expr, $at:expr) => {{
@@ -204,15 +197,7 @@ pub(crate) fn source<F: Float>(
         2 => {
             let (node, controls) =
                 WavetableOscillator::<F>::new(wavetable(), hz, amplitude, Normalized::MIN);
-            build!(
-                node,
-                controls.amplitude,
-                Shape {
-                    signals: 0,
-                    controls: 3
-                },
-                1
-            )
+            build!(node, controls.amplitude, Shape::new(0, 3), 1)
         }
         3..=5 => {
             let colour = [NoiseColour::White, NoiseColour::Pink, NoiseColour::Brown][which - 3];
@@ -226,15 +211,7 @@ pub(crate) fn source<F: Float>(
                 7 => 2,
                 _ => 4,
             };
-            build!(
-                node,
-                controls.amplitude,
-                Shape {
-                    signals: 0,
-                    controls: 1 + coefficients
-                },
-                0
-            )
+            build!(node, controls.amplitude, Shape::new(0, 1 + coefficients), 0)
         }
     }
 }

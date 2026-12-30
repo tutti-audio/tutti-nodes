@@ -9,9 +9,9 @@ use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_reverb::MaxDecay;
 use tutti_dsp_time_varying_delay::Sweep;
 use tutti_events::Timed;
+use tutti_graph_contract::{Calls, InputBlock, Instance, Shape, Source, render};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::timed;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
 use tutti_nodes_gain::Vca;
 use tutti_nodes_instrument::{EffectSettings, Instrument, MelodicPatch, SynthVoice};
@@ -45,17 +45,17 @@ fn setting(output: usize, slot: u8, parameter: u8, value: u8) -> f64 {
         .collect();
     let rules = VoiceConfig::poly(NonZeroUsize::MIN);
     let node = Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0;
-    let shape = Shape {
-        signals: 0,
-        controls: 1,
-    };
-    let script = [Step::new(BLOCK, Source::Silence, Source::Silence)];
+    let shape = Shape::new(0, 1);
+    let script = [InputBlock::new(BLOCK, Source::Silence, Source::Silence)];
     let blocks = render(
         Instance::<f64>::new(node).with_events(0, events),
         shape,
         RenderConfig::default(),
         &script,
-    );
+        Calls::EveryBlock,
+    )
+    .unwrap()
+    .blocks;
     blocks[0][(6 + output) * BLOCK + BLOCK - 1]
 }
 
@@ -63,7 +63,7 @@ fn setting(output: usize, slot: u8, parameter: u8, value: u8) -> f64 {
 fn planes(
     instance: Instance<f64>,
     shape: Shape,
-    step: Step,
+    step: InputBlock,
     blocks: usize,
     count: usize,
 ) -> Vec<Vec<f64>> {
@@ -72,7 +72,10 @@ fn planes(
         shape,
         RenderConfig::default(),
         &vec![step; blocks],
-    );
+        Calls::EveryBlock,
+    )
+    .unwrap()
+    .blocks;
     let mut planes = vec![Vec::new(); count];
     for block in rendered {
         for (plane, part) in planes.iter_mut().zip(block.chunks(step.frames)) {
@@ -91,11 +94,8 @@ fn a_reverb_time_reaches_the_low_decay_of_an_fdn() {
     let fdn = |low: Seconds, input: f64| {
         let (node, controls) = Fdn::<f64>::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
         controls.low.store(low);
-        let shape = Shape {
-            signals: 1,
-            controls: 10,
-        };
-        let step = Step::new(BLOCK, Source::Noise(0.5), Source::Silence)
+        let shape = Shape::new(1, 10);
+        let step = InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Constant(input));
         planes(Instance::new(node), shape, step, 100, 2)
     };
@@ -130,10 +130,7 @@ fn chorus(centre: Seconds, change: impl FnOnce(&SweptDelayControls)) -> Instance
 }
 
 /// The signal and the centre, depth, rate and feedback inputs of a swept delay.
-const SWEPT: Shape = Shape {
-    signals: 1,
-    controls: 4,
-};
+const SWEPT: Shape = Shape::new(1, 4);
 
 /// Section 4.5.4: at Feedback value 112 each echo is `112 * 0.763` % of the one before.
 #[test]
@@ -142,7 +139,7 @@ fn a_feedback_reaches_the_chorus() {
     let node = chorus(Seconds::new(0.01), |controls| {
         controls.depth.store(Seconds::ZERO);
     });
-    let step = Step::new(BLOCK, Source::Impulse(0), Source::Silence)
+    let step = InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)
         .with_control(3, Source::Constant(offset));
     let [left, _] = <[Vec<f64>; 2]>::try_from(planes(node, SWEPT, step, 16, 2)).expect("stereo");
     let ratio = left[2 * TEN_MS] / left[TEN_MS];
@@ -158,7 +155,7 @@ fn a_mod_depth_reaches_the_chorus() {
         controls.rate.store(Hz::ZERO);
         controls.feedback.store(tutti_units::Feedback::NEUTRAL);
     });
-    let step = Step::new(BLOCK, Source::Impulse(0), Source::Silence)
+    let step = InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)
         .with_control(1, Source::Constant(offset));
     let [_, right] = <[Vec<f64>; 2]>::try_from(planes(node, SWEPT, step, 32, 2)).expect("stereo");
     let (at, peak) = right
@@ -175,7 +172,7 @@ fn a_mod_depth_reaches_the_chorus() {
 #[test]
 fn a_mod_rate_reaches_the_chorus() {
     let offset = setting(CHORUS_RATE, 2, 1, 82);
-    let noise = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
+    let noise = InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence);
     let wired = planes(
         chorus(Seconds::new(0.01), |_| {}),
         SWEPT,
@@ -202,14 +199,11 @@ fn a_mod_rate_reaches_the_chorus() {
 /// and not at all in the initial status.
 #[test]
 fn the_send_to_reverb_reaches_the_vca_on_the_chorus() {
-    let shape = Shape {
-        signals: 1,
-        controls: 1,
-    };
+    let shape = Shape::new(1, 1);
     for (value, level) in [(None, 0.0), (Some(100), 100.0 * 0.787 / 100.0)] {
         let offset = value.map_or(0.0, |value| setting(CHORUS_TO_REVERB, 2, 4, value));
         let vca = Instance::new(Vca::<f64>::new(ChannelMap::MONO));
-        let step = Step::new(BLOCK, Source::Constant(0.5), Source::Constant(offset));
+        let step = InputBlock::new(BLOCK, Source::Constant(0.5), Source::Constant(offset));
         let out = planes(vca, shape, step, 1, 1);
         assert!(
             out[0].iter().all(|&y| (y - 0.5 * level).abs() < 1e-12),

@@ -4,9 +4,10 @@
 use crate::support::{off_the_lines_db, play, play_plain, table};
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
+use tutti_graph_contract::Source;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Source, assert_near};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::{MinBlepTable, MinBlepWave, Oscillator};
 use tutti_units::{Amplitude, Hz};
 

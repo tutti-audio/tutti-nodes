@@ -6,21 +6,19 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign, ReferenceDistance};
+use tutti_graph_contract::{
+    Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
+    writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Shape, Source, amplitude, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::amplitude;
 use tutti_nodes_spatial::{Distance, DistanceControls};
 use tutti_units::{Db, Hz, Metres, SampleRate, Samples, Tail};
 
 /// One signal input and the distance control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// The sample rate of `RenderConfig::default()`.
 const RATE: f64 = 48_000.0;
@@ -64,11 +62,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 /// Every check of the contract but the impulse's: the delay is the effect and declares no latency.
 fn every_check_but_the_impulse<F: Float>(mut make: impl FnMut() -> Instance<F>) {
     let config = RenderConfig::default();
-    writes_every_output_sample(&mut make, SHAPE, config);
-    non_finite_input_does_not_latch(&mut make, SHAPE, config);
-    silent_control_equals_cell(&mut make, SHAPE, config);
-    output_does_not_depend_on_the_cut(&mut make, SHAPE, config);
-    process_does_not_allocate(&mut make, SHAPE, config);
+    writes_every_output_sample(&mut make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(&mut make, SHAPE, config).unwrap();
+    silent_control_equals_knob(&mut make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(&mut make, SHAPE, config).unwrap();
+    process_does_not_allocate(&mut make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -103,8 +101,10 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -376,14 +376,16 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 20, "skipped {} blocks", summary.skipped);
         let summary = idle_is_honest(
             written_in_the_silence::<f64>,
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 20, "skipped {} blocks", summary.skipped);
     }
 }

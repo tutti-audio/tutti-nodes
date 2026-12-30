@@ -54,9 +54,8 @@ serde_json.workspace = true
 # The contract of a range-checked type.
 tutti-test-support.workspace = true
 # The checks every node passes.
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The examples filter a tone in a graph.
 tutti-graph.workspace = true

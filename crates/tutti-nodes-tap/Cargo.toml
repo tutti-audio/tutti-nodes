@@ -41,10 +41,9 @@ rtrb.workspace = true
 [dev-dependencies]
 # `Timed`, the event a test sends.
 tutti-events.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 # The rig that runs a node as the renderer does.
 tutti-graph-node = { workspace = true, features = ["testing"] }
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The examples record a tone played through a graph.
 tutti-graph.workspace = true

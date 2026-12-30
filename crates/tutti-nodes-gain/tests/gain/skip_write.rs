@@ -2,11 +2,11 @@
 //! called through the silence does, bit for bit.
 
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, first_call_equals_silence_before,
-    write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    first_call_equals_silence_before,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_gain::{
     Crossfade, CrossfadeControls, Fade, FadeControls, FadeLaw, Gain, GainControls, Mix, MixControls,
 };
@@ -19,8 +19,8 @@ const SILENT: usize = 202;
 /// Blocks of 4 frames, shorter than the ramps of 16 frames, so that a ramp the write starts is
 /// still going when the sound comes. The silence ends 8 frames past a point of the grid, so a write
 /// 2 blocks before the sound lands on a point.
-fn script() -> SkipWrite {
-    let mut script = SkipWrite::new(SILENT);
+fn script() -> Gap {
+    let mut script = Gap::new(SILENT);
     script.block = 4;
     script
 }
@@ -30,39 +30,41 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape { signals, controls },
+        Shape::new(signals, controls),
         RenderConfig::default(),
         script(),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it.
 fn cells<N: Node<f64> + 'static>(
     signals: usize,
     controls: usize,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape { signals, controls },
+        Shape::new(signals, controls),
         0,
         RenderConfig::default(),
         script(),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 fn level(value: f64) -> Normalized {
@@ -166,10 +168,11 @@ fn first_called_late<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             let (node, write) = make();
             Instance::<f64>::new(node).with_tweak_at(0, write)
         },
-        Shape { signals, controls },
+        Shape::new(signals, controls),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]

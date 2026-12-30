@@ -2,27 +2,24 @@
 //! same one called through the silence does.
 
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, first_call_equals_silence_before,
-    write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    first_call_equals_silence_before,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_filter::{Response, Svf, SvfControls};
 use tutti_param::{Param, ParamValue};
 use tutti_units::{Hz, Q};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// What may be left of a ring in the filter called all along, which is never cleared: -480 dB.
 const LEFT: f64 = 1e-24;
 
 /// Blocks of 4 frames, shorter than the dsp ramp of 16, and a silence of 16 008 frames that ends 8
 /// frames past a point of the grid.
-fn script() -> SkipWrite {
-    let mut script = SkipWrite::new(4_002);
+fn script() -> Gap {
+    let mut script = Gap::new(4_002);
     script.block = 4;
     script
 }
@@ -37,13 +34,13 @@ fn filter() -> (Instance<f64>, SvfControls) {
     (Instance::new(node), controls)
 }
 
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 #[test]
 fn a_cutoff_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = filter();
             (node, move || controls.cutoff.store(Hz::new(6_000.0)))
@@ -52,12 +49,13 @@ fn a_cutoff_written_while_skipped_is_heard_from_the_first_call_after_it() {
         RenderConfig::default(),
         script(),
         LEFT,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn every_cell_of_the_svf_wakes_it() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, controls) = filter();
             let SvfControls {
@@ -77,7 +75,8 @@ fn every_cell_of_the_svf_wakes_it() {
         RenderConfig::default(),
         script(),
         LEFT,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -89,6 +88,7 @@ fn a_filter_first_called_late_takes_its_cells_at_once() {
         },
         SHAPE,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }

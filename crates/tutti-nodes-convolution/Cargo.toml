@@ -63,8 +63,6 @@ loom = "0.7.3"
 [dev-dependencies]
 # The `serde` feature's tests.
 serde_json.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The crosstalk canceller's filters, the taps of a matrix response.
 tutti-dsp-spatial = { workspace = true, features = ["fft"] }
@@ -76,6 +74,7 @@ tutti-dsp-fir = { workspace = true, features = ["fft"] }
 [target.'cfg(not(loom))'.dev-dependencies]
 tutti-graph.workspace = true
 # The checks every node passes. They run nodes in a graph.
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 

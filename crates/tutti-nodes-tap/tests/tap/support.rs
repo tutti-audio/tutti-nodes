@@ -1,11 +1,11 @@
 //! The rigs the tests of the taps share.
 
-use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioInput, EventInput, Node, OutputFrame, RenderConfig, RenderMode,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_units::{Frame, SampleRate, Samples};
 
 pub(crate) const MAX_BLOCK: usize = 64;
@@ -40,7 +40,7 @@ pub(crate) fn run<F: Float>(rig: &mut NodeRig<F>, frames: usize, start: u64) {
         Alignment::new(Samples::ZERO),
         Arrival::new(Samples::ZERO),
     );
-    assert_no_alloc(|| rig.run(Samples::new(frames), output)).expect("the rig runs the block");
+    allocates_nothing(|| rig.run(Samples::new(frames), output)).expect("the rig runs the block");
     assert_eq!(rig.panic_message(), None, "the tap does not panic");
 }
 

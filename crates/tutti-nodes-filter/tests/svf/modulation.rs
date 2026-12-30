@@ -5,10 +5,12 @@ use crate::support::{RATE, SHAPE, filter, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients, SvfState};
+use tutti_graph_contract::{InputBlock, Instance, Source, idle_is_honest};
 use tutti_graph_controls::control_label;
 use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, played};
+use tutti_nodes_contract::played;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits};
 use tutti_nodes_filter::{MIN_CUTOFF, Response, Svf};
 use tutti_param::Controls;
@@ -27,7 +29,7 @@ fn modulated(
     blocks: usize,
 ) -> Vec<f64> {
     let (node, _) = filter::<f64>(Response::LowPass, cutoff, resonance);
-    let step = Step::new(480, signal, Source::Silence)
+    let step = InputBlock::new(480, signal, Source::Silence)
         .with_control(0, cutoff_in)
         .with_control(1, resonance_in);
     samples(node, &vec![step; blocks])
@@ -284,7 +286,11 @@ fn a_cell_written_inside_a_stretch_is_ramped_to_from_the_next_grid_point() {
     let instance = Instance::new(node).with_tweak_at(40, move || {
         controls.cutoff.store(Hz::new(2_000.0));
     });
-    let got = played(instance, SHAPE, &[Step::new(64, signal, Source::Silence)]);
+    let got = played(
+        instance,
+        SHAPE,
+        &[InputBlock::new(64, signal, Source::Silence)],
+    );
 
     let mut bare = Filter::new(
         ChannelCount::MONO,
@@ -328,7 +334,7 @@ fn a_step_on_an_input_acts_at_the_next_multiple_of_8() {
     for input in 0..2 {
         let stepped = |at: u64| {
             let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
-            let step = Step::new(64, Source::Noise(0.5), Source::Silence)
+            let step = InputBlock::new(64, Source::Noise(0.5), Source::Silence)
                 .with_control(input, Source::Step(at));
             samples(node, &[step])
         };
@@ -357,7 +363,7 @@ fn a_cell_written_under_a_wired_input_still_ramps() {
     let instance = Instance::new(node).with_tweak_at(640, move || {
         controls.cutoff.store(Hz::new(2_000.0));
     });
-    let step = Step::new(64, signal, Source::Silence).with_control(0, Source::Constant(1.0));
+    let step = InputBlock::new(64, signal, Source::Silence).with_control(0, Source::Constant(1.0));
     let got = played(instance, SHAPE, &vec![step; 12]);
     let want = recursion(signal, 768, |n| {
         let k = (n as f64 - 639.0).clamp(0.0, 16.0);
@@ -372,7 +378,7 @@ fn a_cell_written_under_a_wired_input_still_ramps() {
 fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
     let play = |block: usize| {
         let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(2.0))
             .with_control(1, Source::Noise(0.3));
         samples(node, &vec![step; 8_704 / block])
@@ -387,13 +393,13 @@ fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
 fn a_filter_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
     // Blocks of 61 frames, so that what is skipped is no whole number of strides of 8: a filter
     // that did not count the skipped frames would read its inputs at other frames than the graph's.
-    let wired = Step::new(61, Source::Noise(0.5), Source::Silence)
+    let wired = InputBlock::new(61, Source::Noise(0.5), Source::Silence)
         .with_control(0, Source::Noise(2.0))
         .with_control(1, Source::Noise(0.3));
     for silent in [200, 201, 202, 203] {
         let mut script = vec![wired; 3];
         script.extend(vec![
-            Step::new(61, Source::Silence, Source::Silence);
+            InputBlock::new(61, Source::Silence, Source::Silence);
             silent
         ]);
         script.extend(vec![wired; 3]);
@@ -402,7 +408,8 @@ fn a_filter_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_th
             SHAPE,
             RenderConfig::default(),
             &script,
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 100, "{} blocks skipped", summary.skipped);
     }
 }
@@ -483,7 +490,6 @@ fn the_ports_are_the_signal_then_the_cutoff_input_then_the_resonance_input() {
 
 #[test]
 fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_block() {
-    use tutti_nodes_contract::render;
     let cycles = 2_000.0 / RATE;
     let (node, controls) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
     let instance = Instance::new(node).with_tweak(move |block| {
@@ -491,7 +497,7 @@ fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_blo
             controls.cutoff.store(Hz::new(2_000.0));
         }
     });
-    let out: Vec<f64> = render(
+    let out: Vec<f64> = rendered_every_block(
         instance,
         SHAPE,
         RenderConfig::default(),
@@ -513,7 +519,7 @@ fn a_write_to_the_cutoff_cell_after_prepare_moves_the_response_from_the_next_blo
 fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     let play = |block: usize| {
         let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, BUTTERWORTH);
-        let step = Step::new(block, Source::Noise(0.5), Source::Noise(0.3));
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Noise(0.3));
         samples(node, &vec![step; 6_400 / block])
     };
     let whole = play(128);

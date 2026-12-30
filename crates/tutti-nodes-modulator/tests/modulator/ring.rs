@@ -6,22 +6,19 @@ use crate::support::{
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_modulator::{RingModulator, RingModulatorControls};
 use tutti_units::{Hz, SampleRate, Samples};
 
 /// One signal input and the frequency control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// A mono ring modulator with its carrier at `frequency`, and its cells.
 fn ring<F: Float>(frequency: f64) -> (RingModulator<F>, RingModulatorControls) {
@@ -85,7 +82,7 @@ fn every_channel_is_multiplied_by_the_same_carrier() {
 /// The output of a mono ring modulator over noise with `controls` on its control input.
 fn modulated(frequency: f64, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = ring::<f64>(frequency);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = InputBlock::new(480, Source::Noise(0.5), Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -159,8 +156,8 @@ fn a_sine_on_the_frequency_input_moves_the_carrier_frame_by_frame() {
     // 1000 * 2^sin(2 pi k / 100) Hz, and the carrier at frame n is the sine of the sum of the steps
     // of the frames before it.
     let (node, _) = ring::<f64>(1_000.0);
-    let step =
-        Step::new(64, Source::Constant(1.0), Source::Silence).with_control(0, Source::Sine(0.01));
+    let step = InputBlock::new(64, Source::Constant(1.0), Source::Silence)
+        .with_control(0, Source::Sine(0.01));
     let out = played_unwired(node, SHAPE, &vec![step; 32]);
     let mut cycles = 0.0;
     for (n, y) in out.iter().enumerate() {
@@ -199,7 +196,8 @@ fn a_ring_modulator_is_skipped_after_the_first_silent_block_and_honouring_it_giv
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -220,11 +218,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -256,10 +254,10 @@ fn the_ring_modulator_passes_the_checks_in_blocks_of_one_frame_and_at_the_larges
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -273,8 +271,10 @@ fn the_two_widths_play_the_same_ring_modulator_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
         let instance = Instance::new(node).with_tweak_at(3_001, move || {
             controls.frequency.store(Hz::new(1_500.0));
         });
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(0.5));
         played(instance, SHAPE, &vec![step; FRAMES / block])
     };
@@ -300,8 +300,9 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
-    let step =
-        |signal, control: Source| Step::new(64, signal, Source::Silence).with_control(0, control);
+    let step = |signal, control: Source| {
+        InputBlock::new(64, signal, Source::Silence).with_control(0, control)
+    };
     let mut script = Vec::new();
     for control in [Source::Noise(0.5), Source::Sine(0.01), Source::Silence] {
         script.extend(vec![step(Source::Noise(0.5), control); 3]);
@@ -316,7 +317,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -331,7 +333,8 @@ fn a_ring_modulator_first_called_mid_stream_plays_its_carrier_at_the_graphs_phas
             || Instance::new(ring::<f64>(440.0).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

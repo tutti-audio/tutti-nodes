@@ -9,16 +9,14 @@ use crate::common::{
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::{BandShape, EqBand, EqControls};
 use tutti_units::{Db, Hz, Q};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 const SHAPES: [BandShape; 3] = [BandShape::Peak, BandShape::LowShelf, BandShape::HighShelf];
 
@@ -254,7 +252,7 @@ fn a_frequency_below_the_lowest_reads_as_the_lowest() {
 
 #[test]
 fn a_band_retuned_while_it_rings_goes_idle_after_the_ring_of_the_new_tuning() {
-    use tutti_nodes_contract::{Step, render_honouring_idle};
+    use tutti_graph_contract::InputBlock;
     // A peak of 12 dB and Q 10 at 1 kHz, retuned to 40 Hz at the last loud frame. A peak of gain A
     // in amplitude squared rings with the time constant A Q / (pi f0): 2 * 10 / (pi * 40) s, 7639
     // frames, which leave 120 dB behind in ln(1e6) = 13.8 of them: 1649 blocks of 64. The figure for
@@ -265,8 +263,11 @@ fn a_band_retuned_while_it_rings_goes_idle_after_the_ring_of_the_new_tuning() {
     let instance = Instance::new(node).with_tweak_at((loud * 64) as u64, move || {
         controls.frequency.store(Hz::new(40.0));
     });
-    let mut steps = vec![Step::new(64, Source::Noise(0.5), Source::Silence); loud];
-    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 4_000]);
+    let mut steps = vec![InputBlock::new(64, Source::Noise(0.5), Source::Silence); loud];
+    steps.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        4_000
+    ]);
     let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &steps);
     let called = steps.len() - loud - rendered.skipped;
     assert!(

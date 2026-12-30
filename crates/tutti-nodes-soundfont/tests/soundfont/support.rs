@@ -6,12 +6,13 @@
 
 use std::f64::consts::PI;
 use std::sync::Arc;
+use tutti_nodes_contract::rendered_every_block;
 
 use tutti_events::Timed;
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::tutti_rt_notify::Notifiers;
 use tutti_graph_node::{BackgroundWork, Due, RenderConfig, WorkContext, WorkError};
 use tutti_nodes_contract::midi::{first_address, midi1_ump, midi2_ump, timed};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render};
 use tutti_nodes_soundfont::{SoundFontConfig, SoundFontInstrument, soundfont_instrument};
 use tutti_soundfont::{Bank, BankLoader};
 use tutti_soundfont_file_testing as testing;
@@ -44,10 +45,7 @@ pub(crate) fn serve(work: &mut dyn BackgroundWork) -> Vec<WorkError> {
 }
 
 /// The level control input and no signal.
-pub(crate) const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+pub(crate) const SHAPE: Shape = Shape::new(0, 1);
 
 pub(crate) const ATTACK_VOL: u16 = 34;
 pub(crate) const DECAY_VOL: u16 = 36;
@@ -252,9 +250,9 @@ pub(crate) fn streams(
     blocks: usize,
 ) -> [Vec<f64>; 6] {
     let instance = Instance::<f64>::new(node).with_events(0, events);
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); blocks];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); blocks];
     let mut streams: [Vec<f64>; 6] = Default::default();
-    for planes in render(instance, SHAPE, RenderConfig::default(), &script) {
+    for planes in rendered_every_block(instance, SHAPE, RenderConfig::default(), &script) {
         // Three stereo outputs and five mono ones.
         for (stream, plane) in streams.iter_mut().zip(planes.as_chunks::<BLOCK>().0) {
             stream.extend_from_slice(plane);

@@ -4,16 +4,20 @@ use crate::support::{SHAPE, filter};
 use tutti_buffers::ChannelCount;
 use tutti_buffers::{Block, Planes, PlanesMut};
 use tutti_dsp_section::{Filter, Svf as Design, SvfCoefficients};
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::Response;
 use tutti_units::{Hz, Q, SampleRate, Samples};
 
 const BLOCK: usize = 64;
 
-fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -24,9 +28,9 @@ fn the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after
     let (node, _) = filter::<f64>(Response::LowPass, 200.0, butterworth);
     // A constant 1.0 for 8 blocks lets the filter come to rest near 1, so the ring-out that follows
     // is large enough for a report that comes too soon to show.
-    let mut steps = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); loud];
+    let mut steps = vec![InputBlock::new(BLOCK, Source::Constant(1.0), Source::Silence); loud];
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered =
@@ -114,7 +118,7 @@ fn a_filter_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_filter_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = filter::<f64>(Response::LowPass, 1_000.0, 0.7);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 100];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -130,7 +134,7 @@ fn a_block_with_sound_in_the_middle_of_the_silence_restarts_the_count() {
     // with a loud block between them add up to more than that, but neither is long enough.
     let (node, _) = filter::<f64>(Response::LowPass, 200.0, std::f64::consts::FRAC_1_SQRT_2);
     let mut steps = script(1, 10, Source::Silence);
-    steps.push(Step::new(BLOCK, Source::Noise(0.5), Source::Silence));
+    steps.push(InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence));
     steps.extend(script(0, 10, Source::Silence));
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);

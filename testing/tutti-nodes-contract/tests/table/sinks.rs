@@ -3,15 +3,48 @@
 use crate::row::Width;
 use crate::table::phrase;
 use tutti_buffers::{ChannelMap, PlanesBuf};
+use tutti_graph_contract::{Combine, Instance, SinkReading};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_contract::{Combine, Instance, Sink, SinkReading};
 use tutti_nodes_feedback::feedback;
 use tutti_nodes_meter::{
     Level, LevelMeter, LoudnessMeter, Reading, ReadingValue, StereoMeter, TruePeakMeter,
 };
 use tutti_nodes_tap::{AudioTap, EventTap, Pull, TapItem};
 use tutti_units::{Frame, Samples};
+
+/// What fills a list with the readings of a call, given its frames.
+type Read = Box<dyn FnMut(usize, &mut Vec<SinkReading>)>;
+
+/// A sink's instance and what reads it, before the row says over how many frames.
+pub(crate) struct Sink<F: Width> {
+    instance: Instance<F>,
+    read: Read,
+}
+
+impl<F: Width> Sink<F> {
+    fn new(instance: Instance<F>, mut read: impl FnMut(&mut Vec<SinkReading>) + 'static) -> Self {
+        Self::by_call(instance, move |_, out| read(out))
+    }
+
+    /// As `new`, for what is told the frames of each call.
+    fn by_call(
+        instance: Instance<F>,
+        read: impl FnMut(usize, &mut Vec<SinkReading>) + 'static,
+    ) -> Self {
+        Self {
+            instance,
+            read: Box::new(read),
+        }
+    }
+
+    /// The instance with its readings, compared over `frames` frames, every cut ending a block on
+    /// every multiple of `meet`.
+    pub(crate) fn read_over(self, (frames, meet): (usize, usize)) -> Instance<F> {
+        self.instance
+            .with_readings(Samples::new(frames), Samples::new(meet), self.read)
+    }
+}
 
 const STEREO: ChannelMap = ChannelMap::STEREO;
 
@@ -20,22 +53,12 @@ const TAP_RING: usize = 1 << 16;
 
 /// The frames lost, as a reading of the `slot`.
 fn lost(slot: usize, lost: u64) -> SinkReading {
-    SinkReading {
-        slot,
-        frame: 0,
-        value: Some(lost as f64),
-        combine: Combine::Latest,
-    }
+    SinkReading::new(slot, 0, Some(lost as f64), Combine::Latest)
 }
 
 /// One item of a stream.
 fn item(slot: usize, frame: u64, value: f64) -> SinkReading {
-    SinkReading {
-        slot,
-        frame,
-        value: Some(value),
-        combine: Combine::Each,
-    }
+    SinkReading::new(slot, frame, Some(value), Combine::Each)
 }
 
 /// Every sample of the tap's stream, and the frames it lost.
@@ -109,12 +132,12 @@ pub(crate) fn feedback_send<F: Width>() -> Sink<F> {
 
 /// A reading of a meter's cell.
 fn reading<Q: ReadingValue>(slot: usize, reading: Reading<Q>) -> SinkReading {
-    SinkReading {
+    SinkReading::new(
         slot,
-        frame: reading.frame().get(),
-        value: reading.value().map(tutti_units::Quantity::get),
-        combine: Combine::Latest,
-    }
+        reading.frame().get(),
+        reading.value().map(tutti_units::Quantity::get),
+        Combine::Latest,
+    )
 }
 
 pub(crate) fn level_meter<F: Width>() -> Sink<F> {

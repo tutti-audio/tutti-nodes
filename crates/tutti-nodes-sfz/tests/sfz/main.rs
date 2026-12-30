@@ -1,10 +1,10 @@
 //! The SFZ instrument node: what its events sound, in figures worked from the file's opcodes,
-//! and the contract. Every block of a [`support::Rig`] is rendered under `assert_no_alloc`.
+//! and the contract. Every block of a [`support::Rig`] is rendered under `allocates_nothing`.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod clones;
 mod contract;

@@ -1,18 +1,17 @@
 //! What the tests of the filter share: building the node, and measuring a gain.
 
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::amplitude;
+use tutti_nodes_contract::played;
+use tutti_nodes_contract::render_honouring_idle;
 pub(crate) use tutti_nodes_contract::script;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, played, render_honouring_idle};
 use tutti_nodes_filter::{Response, Svf, SvfControls};
 use tutti_units::{Hz, Q};
 
 /// One signal input and the two control inputs.
-pub(crate) const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+pub(crate) const SHAPE: Shape = Shape::new(1, 2);
 
 pub(crate) const RATE: f64 = 48_000.0;
 
@@ -41,13 +40,13 @@ pub(crate) fn filter<F: Float>(
 }
 
 /// The output of a mono filter over `script`, as one sequence of samples.
-pub(crate) fn samples<F: Float>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples<F: Float>(node: Svf<F>, script: &[InputBlock]) -> Vec<f64> {
     played(Instance::new(node), SHAPE, script)
 }
 
 /// The output of a mono filter over `script`, called as the renderer calls a node whose control
 /// inputs are unwired: they are flagged silent, so the filter retargets once per block.
-pub(crate) fn samples_unwired<F: Float>(node: Svf<F>, script: &[Step]) -> Vec<f64> {
+pub(crate) fn samples_unwired<F: Float>(node: Svf<F>, script: &[InputBlock]) -> Vec<f64> {
     render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), script)
         .blocks
         .into_iter()

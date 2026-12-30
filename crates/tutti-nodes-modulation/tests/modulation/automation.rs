@@ -3,12 +3,13 @@
 
 use arc_lend::Publisher;
 use tutti_buffers::Float;
-use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, assert_near, f32_agrees_with_f64, output_does_not_depend_on_the_cut,
+use tutti_graph_contract::{
+    Instance, Shape, f32_agrees_with_f64, output_does_not_depend_on_the_cut,
     process_does_not_allocate, writes_every_output_sample,
 };
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_modulation::tutti_timeline::{LoopRegion, Playback, Transport};
 use tutti_nodes_modulation::{Automation, Breakpoint, BreakpointCurve, Curvature, Law};
 use tutti_tempo::{TempoMap, TempoPoint};
@@ -20,10 +21,7 @@ const BLOCK: usize = 500;
 /// The frames of a beat at 120 BPM and 48 kHz.
 const BEAT: u64 = 24_000;
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(0, 0);
 
 fn bpm(tempo: f64) -> Bpm {
     Bpm::new(tempo).unwrap()
@@ -302,13 +300,13 @@ fn instance<F: Float>() -> Instance<F> {
 #[test]
 fn the_automation_passes_the_checks() {
     let config = RenderConfig::default();
-    writes_every_output_sample(instance::<f32>, SHAPE, config);
-    writes_every_output_sample(instance::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(instance::<f32>, SHAPE, config);
-    output_does_not_depend_on_the_cut(instance::<f64>, SHAPE, config);
-    process_does_not_allocate(instance::<f32>, SHAPE, config);
-    process_does_not_allocate(instance::<f64>, SHAPE, config);
-    f32_agrees_with_f64(instance::<f32>, instance::<f64>, SHAPE, config, 1e-6);
+    writes_every_output_sample(instance::<f32>, SHAPE, config).unwrap();
+    writes_every_output_sample(instance::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(instance::<f32>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(instance::<f64>, SHAPE, config).unwrap();
+    process_does_not_allocate(instance::<f32>, SHAPE, config).unwrap();
+    process_does_not_allocate(instance::<f64>, SHAPE, config).unwrap();
+    f32_agrees_with_f64(instance::<f32>, instance::<f64>, SHAPE, config, None, 1e-6).unwrap();
 }
 
 #[test]
@@ -323,7 +321,7 @@ fn a_curve_is_pending_until_a_block_has_read_it() {
     assert!(!controls.curve.running().generation.has_reached(before));
     let mut block = |number: u64| {
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
-        assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
+        tutti_nodes_contract::allocates_nothing(|| rig.run(Samples::new(64), at)).unwrap();
     };
     block(0);
     assert!(controls.curve.running().generation.has_reached(before));

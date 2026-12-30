@@ -3,7 +3,7 @@
 
 use crate::support::{control, off, on, rules, streams};
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_instrument::{GAIN_RAMP, Instrument, LFO_RATE, MelodicPatch, SynthVoice};
 use tutti_ump::Ump;
 use tutti_units::{Hz, Normalized, Seconds};

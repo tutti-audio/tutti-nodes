@@ -8,22 +8,20 @@ use crate::support::{
 use tutti_buffers::ChannelCount;
 use tutti_buffers::{ChannelMap, Float, MAX_CHANNELS, MaxBlock};
 use tutti_dsp_reverb::{MaxDecay, SpringControls as DspControls, SpringLayout, SpringReverb};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::frames_to_rest;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::{Spring, SpringControls};
 use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, Tail};
 
 /// One signal input and the decay, tone, dispersion, pre-delay and wet control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 5,
-};
+const SHAPE: Shape = Shape::new(1, 5);
 
 /// The loop of the default layout, 40 ms, in frames at 48 kHz.
 const LOOP: usize = 1_920;
@@ -178,9 +176,9 @@ fn with_dispersion_the_energy_falls_60_db_in_no_more_than_the_decay_and_a_larger
 fn a_decay_input_adds_seconds_to_the_cell() {
     // A cell of 0.5 s and 0.5 s on the decay input make 1 s.
     let (node, _) = spring::<f64>(0.5, 0.0);
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         4 * 48_000 / BLOCK
     ]);
     for step in &mut script {
@@ -200,15 +198,8 @@ fn a_decay_input_adds_seconds_to_the_cell() {
 fn each_channel_is_its_own_spring() {
     // An impulse on the right channel only comes out of the right channel only.
     let (node, _) = Spring::<f64>::new(ChannelMap::STEREO, SpringLayout::DEFAULT);
-    let steps = vec![Step::new(BLOCK, Source::ImpulseOn(1, 0), Source::Silence); 100];
-    let out = played(
-        Instance::new(node),
-        Shape {
-            signals: 1,
-            controls: 5,
-        },
-        &steps,
-    );
+    let steps = vec![InputBlock::new(BLOCK, Source::ImpulseOn(1, 0), Source::Silence); 100];
+    let out = played(Instance::new(node), Shape::new(1, 5), &steps);
     let (left, right) = (channel(&out, BLOCK, 2, 0), channel(&out, BLOCK, 2, 1));
     assert!(left.iter().all(|&y| y == 0.0), "the left channel is silent");
     assert!(right.iter().any(|&y| y != 0.0));
@@ -285,11 +276,11 @@ fn every_check<F: Float>(map: ChannelMap) {
     // it at the first frame, is not one of them.
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -321,10 +312,10 @@ fn the_spring_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block(
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -339,15 +330,17 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 /// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+fn ring_script(loud: usize, silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -414,7 +407,7 @@ fn a_spring_never_reports_idle_while_a_control_input_has_sound() {
         let (node, _) = spring::<f64>(0.2, 1.0);
         let mut steps = ring_script(1, 0);
         steps.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence)
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
             600
         ]);
@@ -435,7 +428,7 @@ fn a_spring_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_spring_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = spring::<f64>(0.2, 1.0);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_000];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_000];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -447,8 +440,8 @@ fn a_spring_never_reports_idle_while_its_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(600));
     steps.extend(sound(3));
@@ -464,7 +457,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             config_at(SampleRate::HZ_8000),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "the spring was skipped in {} blocks",
@@ -479,13 +473,13 @@ fn a_decay_written_while_the_spring_is_skipped_is_heard_in_full_from_the_first_c
     // impulse follows: the second echo has the loop gain of the decay of 2 s, not of a ramp from
     // 0.2 s.
     let mut steps = ring_script(1, 3_500);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(64 * 3_501),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         200
     ]);
     let make = || {
@@ -507,13 +501,17 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
     // Blocks of 17 frames put the skipped stretch off the spring's chunks of 32 frames: the chunk
     // count moves on by the frames skipped, and the first sound after it lands where running the
     // silence puts it.
-    let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(17, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(17, Source::Silence, Source::Silence); n];
     let mut steps = sound(40);
     steps.extend(silence(2_000));
     // The sound returns with the control inputs moving, so that the ramps of the design run.
     steps.extend(vec![
-        Step::new(17, Source::Noise(0.5), Source::Noise(0.5));
+        InputBlock::new(
+            17,
+            Source::Noise(0.5),
+            Source::Noise(0.5)
+        );
         200
     ]);
     steps.extend(silence(2_000));
@@ -526,7 +524,8 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
         SHAPE,
         config_at(SampleRate::HZ_8000),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 700,
         "the spring was skipped in {} blocks",
@@ -599,8 +598,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
     // The reports come from the runner's exact rest, so the silent calls the node is skipped for
     // are zeros in both passes, and the pre-delay written in the middle of the silence is taken from
     // the first call after the skip.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(1_600));
     steps.extend(sound(3));
@@ -614,7 +613,7 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
     let config = config_at(SampleRate::HZ_8000);
     let before = render_honouring_idle(make(), SHAPE, config, &steps[..1_400]);
     assert!(before.skipped > 0, "not skipped before the write");
-    let summary = idle_is_honest(make, SHAPE, config, &steps);
+    let summary = idle_is_honest(make, SHAPE, config, &steps).unwrap();
     assert!(
         summary.skipped > 700,
         "the spring was skipped in {} blocks",
@@ -629,7 +628,8 @@ fn a_spring_first_called_mid_stream_counts_its_chunks_from_frame_0() {
             || Instance::new(spring::<f64>(2.0, 0.5).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

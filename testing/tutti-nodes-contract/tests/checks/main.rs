@@ -1,14 +1,12 @@
-//! The checks of the contract against nodes that break one rule each, and against a node that
-//! breaks none: a check that cannot fail checks nothing.
+//! The helpers of this crate, and the sink checks of the two taps. The checks of the contract are
+//! tested where they are, in `tutti-graph-contract`.
 
-mod catches;
-mod emit;
-mod events;
-mod gate;
-mod in_place;
 mod midi;
-mod passes;
-mod probe;
 mod rest;
-mod sinks;
 mod taps;
+mod waking;
+
+use tutti_graph_contract::Counting;
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;

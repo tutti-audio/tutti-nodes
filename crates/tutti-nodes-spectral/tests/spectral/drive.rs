@@ -1,9 +1,10 @@
 //! A node run over signals a test builds, and the figures read from what it writes.
 
 use tutti_buffers::{Float, MaxBlock};
+use tutti_graph_contract::Source;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
-use tutti_nodes_contract::{Source, assert_same_bits};
+use tutti_nodes_contract::assert_same_bits;
 use tutti_units::{Frame, SampleRate, Samples};
 
 /// The frames of a call.

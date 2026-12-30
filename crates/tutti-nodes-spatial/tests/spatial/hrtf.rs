@@ -8,19 +8,17 @@ use crate::support::{
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_same_bits, f32_agrees_with_f64, idle_is_honest,
-};
+use tutti_nodes_contract::assert_same_bits;
 use tutti_nodes_spatial::{Hrtf, HrtfControls, HrtfMeasurement, HrtfRateMismatch, HrtfSet};
 use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
 
 /// One signal input and the bearing and height control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// The measured response of the near ear at 60 degrees and of the far ear at -60 degrees.
 const NEAR: [f64; 8] = [1.0, 0.5, -0.25, 0.0, 0.125, 0.0, 0.0, -0.0625];
@@ -132,8 +130,10 @@ fn the_two_widths_play_the_same_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -282,7 +282,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 
@@ -300,7 +301,7 @@ fn moving_long(taps: usize) -> Instance<f64> {
 /// Sound and silence three times over and then sound, in blocks of `block` frames. Each silence is
 /// past the tail of `taps` taps and past every partition of 64 frames that a convolver keeps of the
 /// sound, and each has another length.
-fn gaps(taps: usize, block: usize) -> Vec<Step> {
+fn gaps(taps: usize, block: usize) -> Vec<InputBlock> {
     let mut steps = Vec::new();
     for silent in [taps + 256, taps + 357, taps + 486_usize] {
         steps.extend(script(5, block, Source::Noise(0.5), Source::Silence));
@@ -350,7 +351,8 @@ fn honouring_the_idle_reports_of_a_long_response_gives_the_same_bits_as_dropping
                 SHAPE,
                 RenderConfig::default(),
                 &gaps(taps, block),
-            );
+            )
+            .unwrap();
             assert!(summary.skipped > 0, "{taps} taps, blocks of {block}");
         }
     }

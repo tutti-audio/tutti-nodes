@@ -3,7 +3,7 @@
 #
 # A test is named as a backticked snake_case name in a `*Test` paragraph of a chapter of the
 # reference. Each name must be the name of a `fn` under `crates/` or `testing/`, or in the sources
-# of the `tutti-midi-effects` repository, `tutti-graph-controls`, `-transport` or `-idle` at the revision this
+# of the `tutti-midi-effects` repository, `tutti-graph-contract`, `-controls`, `-transport` or `-idle` at the revision this
 # repository takes; the script lists every name that is not, and fails.
 #
 # A rule's number is its anchor, `<a id="m12"></a>`: each may stand once in the reference.
@@ -19,7 +19,7 @@ if [ -z "$searched" ]; then
   searched="$root/crates $root/testing"
   # The manifest of each, in a checkout of its repository: the folder of the crate is what is searched.
   # The folder of the tutti-midi-effects checkout holds its other crates, tutti-voice-allocation among them.
-  for crate in 'tutti-midi-effects-[^"/]*/[^"/]*' tutti-graph-controls tutti-graph-transport tutti-graph-idle; do
+  for crate in 'tutti-midi-effects-[^"/]*/[^"/]*' tutti-graph-contract tutti-graph-controls tutti-graph-transport tutti-graph-idle; do
     manifest=$(printf '%s' "$metadata" | grep -o "\"manifest_path\":\"[^\"]*/$crate/Cargo.toml\"" | cut -d'"' -f4)
     [ -n "$manifest" ] || { echo "the sources of ${crate%-\[*} are not found"; exit 1; }
     searched="$searched ${manifest%/Cargo.toml}"

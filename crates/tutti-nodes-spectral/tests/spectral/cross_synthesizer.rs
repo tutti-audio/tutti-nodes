@@ -5,14 +5,16 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy}
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, Source, every_change_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
+    writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, amplitude, assert_same_bits, every_cell_wakes,
-    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{amplitude, assert_same_bits, script};
 use tutti_nodes_spectral::{
     CrossSynthesizer, CrossSynthesizerControls, CrossSynthesizerError, FftFloat, HopSize, Lifter,
     WindowLength,
@@ -20,10 +22,7 @@ use tutti_nodes_spectral::{
 use tutti_units::{Latency, Losses, SampleRate, Samples};
 
 /// The carrier and the modulator.
-const SHAPE: Shape = Shape {
-    signals: 2,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(2, 0);
 
 fn window(frames: usize) -> WindowLength {
     WindowLength::new(Samples::new(frames)).unwrap()
@@ -184,7 +183,8 @@ fn honouring_a_vocoders_idle_reports_gives_the_same_bits() {
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 200),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {}", summary.skipped);
 }
 
@@ -196,10 +196,10 @@ fn a_vocoder_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are() {
 fn every_check<F: Float + FftFloat>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || instance::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -216,8 +216,9 @@ fn a_vocoder_first_called_mid_stream_matches_one_called_through_silence() {
             || instance::<f64>(ChannelMap::MONO),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -228,8 +229,10 @@ fn the_two_widths_play_the_same_vocoder() {
         || instance::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-3,
-    );
+    )
+    .unwrap();
 }
 
 /// The frame the lifter moves at, in the middle of the sound.
@@ -317,14 +320,14 @@ fn a_lifter_refused_before_the_node_is_prepared_is_counted() {
 
 #[test]
 fn every_cell_of_the_vocoder_wakes_it() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256);
             let CrossSynthesizerControls {
                 lifter,
                 readings: _,
             } = controls;
-            let write = CellWrite::new("lifter", move || {
+            let write = Change::new("lifter", move || {
                 lifter.store(Lifter::new(4).unwrap());
             });
             (Instance::new(node), vec![write])
@@ -332,7 +335,8 @@ fn every_cell_of_the_vocoder_wakes_it() {
         SHAPE,
         1,
         RenderConfig::default(),
-        SkipWrite::new(320),
+        Gap::new(320),
         0.0,
-    );
+    )
+    .unwrap();
 }

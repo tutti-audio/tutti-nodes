@@ -1,9 +1,10 @@
 //! The control inputs: an offset in the control's own unit, read at every frame.
 
 use crate::support::{RATE, oscillator, play, play_plain};
+use tutti_graph_contract::Source;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::Source;
 use tutti_nodes_contract::assert_near;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_oscillator::{MAX_AMPLITUDE, OscillatorWave};
 
 #[test]
@@ -147,8 +148,8 @@ fn the_ports_are_the_frequency_input_then_the_amplitude_input_then_the_output() 
 #[test]
 fn a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_block() {
     use crate::support::SHAPE;
+    use tutti_graph_contract::{InputBlock, Instance};
     use tutti_graph_node::RenderConfig;
-    use tutti_nodes_contract::{Instance, Step, render};
     use tutti_units::Hz;
     let (node, controls) = oscillator::<f64>(OscillatorWave::Sine, 1_000.0, 1.0);
     let instance = Instance::new(node).with_tweak(move |block| {
@@ -156,8 +157,8 @@ fn a_write_to_the_frequency_cell_after_prepare_moves_the_pitch_from_the_next_blo
             controls.frequency.store(Hz::new(2_000.0));
         }
     });
-    let script = vec![Step::new(240, Source::Silence, Source::Silence); 2];
-    let blocks = render(instance, SHAPE, RenderConfig::default(), &script);
+    let script = vec![InputBlock::new(240, Source::Silence, Source::Silence); 2];
+    let blocks = rendered_every_block(instance, SHAPE, RenderConfig::default(), &script);
     // 1 kHz repeats every 48 frames; 2 kHz every 24.
     for n in 0..48 {
         assert_near(blocks[0][n + 48], blocks[0][n], 1e-9, "1 kHz");

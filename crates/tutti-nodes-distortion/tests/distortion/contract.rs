@@ -5,12 +5,12 @@ use crate::support::{Kind, node};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Antialiasing, Curve, SecondOrderCurve, Waveshape};
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, f32_agrees_with_f64, impulse_arrives_at_latency, impulse_is_centred_on_latency,
+use tutti_graph_contract::{
+    Instance, LatencyBy, f32_agrees_with_f64, latency_is_as_declared,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, writes_every_output_sample,
+    silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_distortion::BitCrusher;
 use tutti_units::{SampleRate, Samples};
 
@@ -59,11 +59,11 @@ fn every_check<F: Float>(map: ChannelMap) {
         for &factor in factors {
             let shape = kind.shape();
             let make = || node::<F>(kind, map, factor, true);
-            writes_every_output_sample(make, shape, config);
-            non_finite_input_does_not_latch(make, shape, config);
-            silent_control_equals_cell(make, shape, config);
-            output_does_not_depend_on_the_cut(make, shape, config);
-            process_does_not_allocate(make, shape, config);
+            writes_every_output_sample(make, shape, config).unwrap();
+            non_finite_input_does_not_latch(make, shape, config).unwrap();
+            silent_control_equals_knob(make, shape, config).unwrap();
+            output_does_not_depend_on_the_cut(make, shape, config).unwrap();
+            process_does_not_allocate(make, shape, config).unwrap();
         }
     }
 }
@@ -103,9 +103,9 @@ fn an_impulse_arrives_at_the_declared_latency_of_a_node_with_no_delay_of_its_own
             continue;
         }
         let make = || node::<f64>(kind, ChannelMap::MONO, None, false);
-        impulse_arrives_at_latency(make, kind.shape(), config);
+        latency_is_as_declared(make, kind.shape(), config, LatencyBy::Onset).unwrap();
         let make = || node::<f32>(kind, ChannelMap::STEREO, None, false);
-        impulse_arrives_at_latency(make, kind.shape(), config);
+        latency_is_as_declared(make, kind.shape(), config, LatencyBy::Onset).unwrap();
     }
 }
 
@@ -124,9 +124,9 @@ fn an_impulse_is_centred_on_the_declared_latency_of_a_waveshaper_that_delays_it(
                 continue;
             }
             let make = || node::<f64>(kind, ChannelMap::MONO, factor, false);
-            impulse_is_centred_on_latency(make, kind.shape(), config);
+            latency_is_as_declared(make, kind.shape(), config, LatencyBy::Centre).unwrap();
             let make = || node::<f32>(kind, ChannelMap::STEREO, factor, false);
-            impulse_is_centred_on_latency(make, kind.shape(), config);
+            latency_is_as_declared(make, kind.shape(), config, LatencyBy::Centre).unwrap();
         }
     }
 }
@@ -141,10 +141,10 @@ fn the_checks_hold_in_blocks_of_one_frame_and_at_the_largest_block() {
         );
         for kind in kinds() {
             let make = || node::<f32>(kind, ChannelMap::MONO, Some(OversamplingFactor::X4), true);
-            writes_every_output_sample(make, kind.shape(), config);
-            non_finite_input_does_not_latch(make, kind.shape(), config);
-            silent_control_equals_cell(make, kind.shape(), config);
-            output_does_not_depend_on_the_cut(make, kind.shape(), config);
+            writes_every_output_sample(make, kind.shape(), config).unwrap();
+            non_finite_input_does_not_latch(make, kind.shape(), config).unwrap();
+            silent_control_equals_knob(make, kind.shape(), config).unwrap();
+            output_does_not_depend_on_the_cut(make, kind.shape(), config).unwrap();
         }
     }
 }
@@ -176,8 +176,10 @@ fn the_two_widths_play_the_same_stream_for_every_node_that_is_continuous() {
                 || node::<f64>(kind, ChannelMap::STEREO, factor, true),
                 kind.shape(),
                 config,
+                None,
                 width_bound(kind),
-            );
+            )
+            .unwrap();
         }
     }
 }
@@ -202,5 +204,13 @@ fn the_two_widths_of_a_crusher_differ_by_at_most_one_step() {
             Instance::new(node)
         },
     );
-    f32_agrees_with_f64(a, b, Kind::Crusher.shape(), config, 1.0 / 128.0 + 1e-12);
+    f32_agrees_with_f64(
+        a,
+        b,
+        Kind::Crusher.shape(),
+        config,
+        None,
+        1.0 / 128.0 + 1e-12,
+    )
+    .unwrap();
 }

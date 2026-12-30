@@ -3,12 +3,12 @@
 //! node refuses when it is prepared and the checks every node passes.
 //!
 //! A producer's clock is a count of frames pushed per block, so no test reads a clock. The binary
-//! installs `AllocDisabler`, so the allocation checks abort on an allocation in `process`.
+//! installs `Counting`, so the allocation checks abort on an allocation in `process`.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod contract;
 mod controller;

@@ -2,12 +2,12 @@
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, writes_every_output_sample,
+use tutti_graph_contract::{
+    InputBlock, Instance, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_soundfont_file_testing::amount;
 use tutti_ump::Ump;
 
@@ -49,12 +49,12 @@ fn played<F: Float>() -> Instance<F> {
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
     let config = RenderConfig::default();
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    first_call_equals_silence_before(make, SHAPE, config, 1_003);
-    silent_control_equals_cell(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    first_call_equals_silence_before(make, SHAPE, config, tutti_units::Frame::new(1_003)).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -74,20 +74,22 @@ fn the_widths_of_a_soundfont_instrument_agree() {
         played::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 /// The node sleeps once its released notes have ended.
 #[test]
 fn a_soundfont_instrument_sleeps_once_its_note_has_ended() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     let make = || {
         let bank = one(vec![zone((0, 127), HALF, &[])]);
         Instance::<f64>::new(node(bank))
             .with_events(0, [on(700, 60, 127), off(750, 60)])
             .with_quiet_event_outputs()
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script).unwrap();
     assert!(summary.skipped > 20, "{summary:?}");
 }

@@ -2,14 +2,16 @@
 //! matrix shapes, the response swapped under it, idle and the checks every node passes.
 
 use tutti_buffers::{ChannelCount, ChannelMap, Planes};
+use tutti_graph_contract::{
+    Change, Gap, InputBlock, Instance, Shape, Source, every_change_wakes,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
+    sound_between_silences, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, every_cell_wakes,
-    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::assert_near;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_convolution::{
     Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, ResponseError, ResponseRefused,
     SwapSettings,
@@ -20,10 +22,7 @@ use tutti_units::{Db, SampleRate, Samples, Seconds, StereoWidth};
 use crate::support::{BLOCK, RATE, call, channel, config_at, noise_at, played};
 
 /// One signal input and the pre-delay, width, wet and dry control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 4,
-};
+const SHAPE: Shape = Shape::new(1, 4);
 
 fn cut(head: Head) -> Partitioning {
     Partitioning {
@@ -74,7 +73,7 @@ fn matrix(inputs: usize, outputs: usize, paths: &[&[f64]]) -> MatrixImpulseRespo
 
 /// The two output channels over `blocks` blocks of noise.
 fn stereo(node: impl Node<f64> + 'static, shape: Shape, blocks: usize) -> [Vec<f64>; 2] {
-    let script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); blocks];
+    let script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); blocks];
     let out = played(Instance::new(node), shape, &script);
     [0, 1].map(|c| channel(&out, BLOCK, 2, c))
 }
@@ -249,7 +248,7 @@ fn a_channel_refusal_names_both_widths_of_each_side() {
 fn a_new_response_is_faded_to_under_the_reverb() {
     let (node, controls) =
         ConvolutionReverb::new(ChannelMap::STEREO, mono_response(&[1.0]), swap(100)).unwrap();
-    let script = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); 5];
+    let script = vec![InputBlock::new(BLOCK, Source::Constant(1.0), Source::Silence); 5];
     let instance = Instance::new(node).with_tweak_at(2 * BLOCK as u64, move || {
         controls.response.set(mono_response(&[0.5])).unwrap();
     });
@@ -284,8 +283,11 @@ fn a_response_with_a_latency_is_refused() {
 fn a_reverb_is_not_idle_while_its_pre_delay_holds_sound() {
     let (node, controls) = reverb(&[1.0]);
     controls.pre_delay.store(Seconds::new(1_000.0 / RATE));
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, Source::Silence); 40]);
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
+        40
+    ]);
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &script);
     let out: Vec<f64> = rendered.blocks.into_iter().flatten().collect();
@@ -312,14 +314,15 @@ fn instance() -> Instance<f64> {
 #[test]
 fn the_convolution_reverb_passes_the_checks() {
     let config = RenderConfig::default();
-    writes_every_output_sample(instance, SHAPE, config);
-    non_finite_input_does_not_latch(instance, SHAPE, config);
-    process_does_not_allocate(instance, SHAPE, config);
-    silent_control_equals_cell(instance, SHAPE, config);
-    output_does_not_depend_on_the_cut(instance, SHAPE, config);
-    first_call_equals_silence_before(instance, SHAPE, config, 1_003);
+    writes_every_output_sample(instance, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(instance, SHAPE, config).unwrap();
+    process_does_not_allocate(instance, SHAPE, config).unwrap();
+    silent_control_equals_knob(instance, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(instance, SHAPE, config).unwrap();
+    first_call_equals_silence_before(instance, SHAPE, config, tutti_units::Frame::new(1_003))
+        .unwrap();
     let script = sound_between_silences(BLOCK, 40);
-    let summary = idle_is_honest(instance, SHAPE, config, &script);
+    let summary = idle_is_honest(instance, SHAPE, config, &script).unwrap();
     assert!(
         summary.skipped > 40,
         "skipped in {} blocks",
@@ -329,7 +332,7 @@ fn the_convolution_reverb_passes_the_checks() {
 
 #[test]
 fn every_write_to_the_convolution_reverb_wakes_it() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let h = taps(40, &[(0, 1.0), (39, 0.5)]);
             let (node, controls) =
@@ -342,11 +345,11 @@ fn every_write_to_the_convolution_reverb_wakes_it() {
                 dry,
             } = controls;
             let writes = vec![
-                CellWrite::new("pre_delay", move || pre_delay.store(Seconds::new(0.001))),
-                CellWrite::new("width", move || width.store(StereoWidth::MONO)),
-                CellWrite::new("wet", move || wet.store(Db::new(-12.0))),
-                CellWrite::new("dry", move || dry.store(Db::new(-12.0))),
-                CellWrite::new("response", move || {
+                Change::new("pre_delay", move || pre_delay.store(Seconds::new(0.001))),
+                Change::new("width", move || width.store(StereoWidth::MONO)),
+                Change::new("wet", move || wet.store(Db::new(-12.0))),
+                Change::new("dry", move || dry.store(Db::new(-12.0))),
+                Change::new("response", move || {
                     response.set(mono_response(&[0.25, 0.0, 0.25])).unwrap();
                 }),
             ];
@@ -355,7 +358,8 @@ fn every_write_to_the_convolution_reverb_wakes_it() {
         SHAPE,
         1,
         RenderConfig::default(),
-        SkipWrite::new(300),
+        Gap::new(300),
         0.0,
-    );
+    )
+    .unwrap();
 }

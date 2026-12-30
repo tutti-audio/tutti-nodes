@@ -4,8 +4,8 @@
 
 use crate::support::{BLOCK, SHAPE, assert_stream, instrument, setting_streams, sysex};
 use tutti_events::Timed;
+use tutti_graph_contract::{InputBlock, Instance, Source, idle_is_honest};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest};
 use tutti_nodes_instrument::EffectSettings;
 use tutti_ump::Ump;
 
@@ -168,7 +168,7 @@ fn the_initial_settings_are_the_large_hall_and_chorus_3() {
 /// bits a call would give; GM2 System On returns them to 0 and it sleeps there.
 #[test]
 fn an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 8];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 8];
     let make = || {
         let mut events = set(3, REVERB, 1, 100);
         events.extend(sysex(
@@ -179,7 +179,7 @@ fn an_instrument_with_an_effect_setting_sleeps_at_it_until_a_reset() {
             .with_events(0, events)
             .with_quiet_event_outputs()
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script).unwrap();
     // Block 0 gives the time and reports: blocks 1 to 3. Block 4 returns it: blocks 5 to 7.
     assert_eq!(summary.skipped, 6, "{summary:?}");
     let [time, ..] = setting_streams(make(), 8);

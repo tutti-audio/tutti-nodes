@@ -8,16 +8,13 @@ use crate::common::{
 };
 use std::f64::consts::TAU;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_filter::{DcBlocker, DcBlockerControls};
 use tutti_units::Hz;
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 fn blocker<F: Float>(map: ChannelMap, corner: f64) -> (DcBlocker<F>, DcBlockerControls) {
     DcBlocker::new(map, Hz::new(corner))
@@ -104,7 +101,7 @@ fn the_gain_at_dc_is_zero() {
 
 #[test]
 fn a_constant_input_decays_as_the_pole_to_the_frame() {
-    let script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 4];
+    let script = vec![InputBlock::new(480, Source::Constant(1.0), Source::Silence); 4];
     let out = samples(blocker::<f64>(ChannelMap::MONO, 100.0).0, SHAPE, &script);
     for n in [0, 1, 480, 1_000] {
         assert_near(

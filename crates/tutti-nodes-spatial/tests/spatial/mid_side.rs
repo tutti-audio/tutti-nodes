@@ -5,16 +5,13 @@ use crate::support::{
     assert_near, checks_at_every_block, every_check, idle_script, played, rendered, script,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{Conversion, MidSide};
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn node<F: Float>(conversion: Conversion) -> Instance<F> {
     Instance::new(MidSide::<F>::new(conversion))
@@ -47,8 +44,10 @@ fn the_two_widths_play_the_same_stream() {
             || node::<f64>(conversion),
             SHAPE,
             RenderConfig::default(),
+            None,
             1e-6,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -129,7 +128,8 @@ fn a_nan_in_the_pair_is_passed_on_and_not_kept() {
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     let config = RenderConfig::default();
     for conversion in [Conversion::Encode, Conversion::Decode] {
-        let summary = idle_is_honest(|| node::<f32>(conversion), SHAPE, config, &idle_script(64));
+        let summary =
+            idle_is_honest(|| node::<f32>(conversion), SHAPE, config, &idle_script(64)).unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
     }
 }

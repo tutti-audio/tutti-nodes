@@ -6,7 +6,6 @@ use crate::drive::{
     Built, ClipFeeder, ClipValue, StreamedClipHandle, StreamedNode, memory_clip, streamed_clip,
 };
 use arc_lend::Publisher;
-use assert_no_alloc::assert_no_alloc;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, MaxBlock};
@@ -18,6 +17,7 @@ use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{
     ClipAudio, ClipError, ClipFade, ClipInterpolation, ClipMap, StreamCapacity,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_stream::{FeedError, FillProgress};
 use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
@@ -212,7 +212,7 @@ impl Rendering {
         let follows = (self.frame() > 0).then_some(at);
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
         let setup = &mut self.setup;
-        assert_no_alloc(|| setup.run(Samples::new(frames), output)).unwrap();
+        allocates_nothing(|| setup.run(Samples::new(frames), output)).unwrap();
         let planes = self.setup.audio_output(self.port);
         for (c, out) in self
             .out
@@ -527,7 +527,7 @@ fn a_node_removed_in_mid_play_frees_its_pages_off_the_audio_thread() {
     load(&mut streamed.feeder);
     let mut render = |blocks: usize| {
         for _ in 0..blocks {
-            assert_no_alloc(|| renderer.render(Samples::new(512), |_, _, _| {}));
+            allocates_nothing(|| renderer.render(Samples::new(512), |_, _, _| {}));
         }
     };
     render(2);

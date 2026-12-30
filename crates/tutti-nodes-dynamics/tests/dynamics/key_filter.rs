@@ -2,7 +2,8 @@
 //! each what a silent key does.
 
 use tutti_buffers::ChannelMap;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
+use tutti_nodes_contract::played;
 use tutti_nodes_dynamics::{Expander, Gate, Key, KeyFilterKind, UpwardCompressor, UpwardExpander};
 use tutti_units::{CompressionRatio, Db, Hz, Seconds};
 
@@ -17,12 +18,9 @@ const SIGNAL: f64 = 0.1;
 /// The last 4800 samples of `node` over a constant signal and the 100 Hz key, with `controls`
 /// control inputs.
 fn played_keyed(node: Instance<f64>, controls: usize) -> Vec<f64> {
-    let step =
-        Step::new(480, Source::Constant(SIGNAL), Source::Silence).with_signal(1, Source::Sine(KEY));
-    let shape = Shape {
-        signals: 2,
-        controls,
-    };
+    let step = InputBlock::new(480, Source::Constant(SIGNAL), Source::Silence)
+        .with_signal(1, Source::Sine(KEY));
+    let shape = Shape::new(2, controls);
     let out = played(node, shape, &vec![step; 20]);
     out[out.len() - 4800..].to_vec()
 }
@@ -113,10 +111,7 @@ fn an_upward_expander_with_a_high_passed_key_leaves_the_signal_on_a_bass_note() 
 
 #[test]
 fn the_gate_and_the_upward_nodes_pass_the_checks_with_a_filtered_key() {
-    let shape = |controls| Shape {
-        signals: 2,
-        controls,
-    };
+    let shape = |controls| Shape::new(2, controls);
     every_check::<f32>(
         || {
             let (node, _) = Gate::<f32>::new(ChannelMap::STEREO, Key::SideChain);

@@ -2,9 +2,10 @@
 //! response of a node and the figures read off it.
 
 use tutti_buffers::{Float, MaxBlock};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig, RenderMode};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
 pub(crate) use tutti_nodes_contract::{assert_near, channel, played};
 use tutti_units::{Frame, SampleRate, Samples, Tail};
 
@@ -77,7 +78,7 @@ pub(crate) fn call(rig: &mut NodeRig<f32>, start: u64, signal: &[f32]) -> [Vec<f
 pub(crate) fn played_with_a_write_in_a_skip<F: Float>(
     make: impl Fn() -> Instance<F>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
     write: usize,
 ) -> Vec<f64> {
     let before = render_honouring_idle(make(), shape, RenderConfig::default(), &script[..write]);
@@ -104,8 +105,11 @@ pub(crate) fn assert_reports_at_the_tail(
     };
     let want = tail.get() + 2;
     let silent = want + 100;
-    let mut script = vec![Step::new(1, Source::Impulse(0), Source::Silence)];
-    script.extend(vec![Step::new(1, Source::Silence, Source::Silence); silent]);
+    let mut script = vec![InputBlock::new(1, Source::Impulse(0), Source::Silence)];
+    script.extend(vec![
+        InputBlock::new(1, Source::Silence, Source::Silence);
+        silent
+    ]);
     let rendered = render_honouring_idle(instance, shape, config_at(rate), &script);
     assert_eq!(
         silent - rendered.skipped,
@@ -122,7 +126,8 @@ pub(crate) fn impulse_response<F: Float>(
     channels: usize,
     frames: usize,
 ) -> Vec<Vec<f64>> {
-    let steps = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); frames.div_ceil(BLOCK)];
+    let steps =
+        vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); frames.div_ceil(BLOCK)];
     let out = played(Instance::new(node), shape, &steps);
     (0..channels)
         .map(|c| {
@@ -170,10 +175,9 @@ pub(crate) fn correlation(a: &[f64], b: &[f64]) -> f64 {
 /// `channels` is its output width.
 pub(crate) mod freeze {
     use super::{BLOCK, played};
+    use tutti_graph_contract::{InputBlock, Instance, Shape, Source, idle_is_honest};
     use tutti_graph_node::RenderConfig;
-    use tutti_nodes_contract::{
-        Instance, Shape, Source, Step, idle_is_honest, render_honouring_idle,
-    };
+    use tutti_nodes_contract::render_honouring_idle;
     use tutti_units::SampleRate;
 
     /// The frame the setting is written at: inside the stretch 2592 to 2608 of the grid of 16.
@@ -188,9 +192,9 @@ pub(crate) mod freeze {
         written_at: Option<u64>,
         channels: usize,
     ) -> Vec<Vec<f64>> {
-        let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 50];
+        let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 50];
         script.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence);
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence);
             3_000
         ]);
         let out = played(make(written_at), shape, &script);
@@ -279,15 +283,15 @@ pub(crate) mod freeze {
         // The stretches of silence in blocks, the same seconds at every rate.
         let at_rate = |blocks: usize| (blocks as f64 * rate.get() / 48_000.0).ceil() as usize;
         let config = super::config_at(rate);
-        let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-        let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+        let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+        let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
         let mut script = sound(3);
         script.extend(silence(at_rate(10_000)));
         script.extend(sound(3));
         script.extend(silence(60));
         // The write is well inside the silence, long after the reverb has rung out and reported.
         let at = (3 + at_rate(6_000)) as u64 * BLOCK as u64;
-        let summary = idle_is_honest(|| make(Some(at)), shape, config, &script);
+        let summary = idle_is_honest(|| make(Some(at)), shape, config, &script).unwrap();
         assert!(
             summary.skipped > at_rate(500),
             "skipped in {} blocks",
@@ -320,13 +324,14 @@ pub(crate) mod freeze {
         make: impl Fn(Option<u64>) -> Instance<f32>,
         shape: Shape,
     ) {
-        let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+        let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
         script.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence);
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence);
             600
         ]);
         let at = 2 * BLOCK as u64;
-        let summary = idle_is_honest(|| make(Some(at)), shape, RenderConfig::default(), &script);
+        let summary =
+            idle_is_honest(|| make(Some(at)), shape, RenderConfig::default(), &script).unwrap();
         assert_eq!(summary.skipped, 0, "a frozen reverb is never skipped");
         let rendered =
             render_honouring_idle(make(Some(at)), shape, RenderConfig::default(), &script);

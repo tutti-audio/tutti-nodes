@@ -2,13 +2,13 @@
 //! and pedals, and what each writer counts.
 
 use crate::support::{config, damper, note_off, note_on, play, refusal};
-use assert_no_alloc::assert_no_alloc;
 use std::cell::RefCell;
 use std::num::NonZeroUsize;
 use std::sync::mpsc::TrySendError;
+use tutti_graph_contract::{Release, removal_ends_what_it_started};
 use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
-use tutti_nodes_contract::releases_what_it_sounds;
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_inlet::{EventInlet, EventInletWriter, InletError};
 use tutti_units::{Frame, Losses, Samples};
 
@@ -282,7 +282,7 @@ fn the_final_call_has_the_ends_of_every_writer_beyond_the_rate() {
 fn an_event_inlet_releases_the_notes_and_pedals_of_every_writer() {
     // The writers outlive the nodes: a dropped one ends its notes.
     let kept = RefCell::new(Vec::new());
-    let got = releases_what_it_sounds(
+    let got = removal_ends_what_it_started(
         || {
             let (inlet, mut w) = writers(2, 16);
             push(&mut w[0], &[(10, note_on(60))]);
@@ -290,9 +290,10 @@ fn an_event_inlet_releases_the_notes_and_pedals_of_every_writer() {
             kept.borrow_mut().append(&mut w);
             Box::new(inlet)
         },
-        &[],
+        &Release::NotesOff { input: Vec::new() },
         2,
-    );
+    )
+    .unwrap();
     assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
     assert_eq!(got.others, [vec![damper(0)], vec![damper(0)]]);
 }
@@ -312,7 +313,7 @@ fn process_allocates_nothing_while_it_merges_and_ends_notes() {
             Alignment::new(Samples::ZERO),
             Arrival::new(Samples::ZERO),
         );
-        assert_no_alloc(|| rig.run(Samples::new(64), output).unwrap());
+        allocates_nothing(|| rig.run(Samples::new(64), output).unwrap());
     }
 }
 

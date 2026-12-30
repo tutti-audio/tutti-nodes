@@ -1,14 +1,15 @@
 //! What the instrument node does with its events: frames, levels, voices and system messages.
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+use tutti_nodes_contract::rendered_every_block;
 
 use crate::support::{
     BLOCK, Level, One, assert_stream, centred, control, initial, instrument, off, on, real_time,
     rules, sent, streams, sysex,
 };
 use tutti_events::Timed;
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_nodes_contract::midi::{midi2_ump, pitch_bend, timed};
-use tutti_nodes_contract::{Instance, Source, Step, render};
 use tutti_nodes_instrument::{CUT_FADE, GAIN_RAMP, Instrument, InstrumentConfig, SynthVoice};
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::system::RealTime;
@@ -471,11 +472,12 @@ fn the_level_and_its_control_input_scale_the_output() {
         .store(tutti_units::Amplitude::new(0.5).unwrap());
     let instance = Instance::<f64>::new(node).with_events(0, [on(0, 60)]);
     // 20 log10(2) dB doubles the gain.
-    let script = [Step::new(
+    let script = [InputBlock::new(
         BLOCK,
         Source::Silence,
         Source::Constant(20.0 * 2.0_f64.log10()),
     )];
-    let rendered = render(instance, crate::support::SHAPE, Default::default(), &script);
+    let rendered =
+        rendered_every_block(instance, crate::support::SHAPE, Default::default(), &script);
     assert_stream(&rendered[0][..BLOCK], |_| centred(&[60]), 1e-9, "level");
 }

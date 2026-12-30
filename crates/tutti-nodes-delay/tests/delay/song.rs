@@ -10,14 +10,14 @@ use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_time_varying_delay as dsp;
 use tutti_dsp_time_varying_delay::{Sweep, SweepRange};
-use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
-use tutti_nodes_contract::song::{Song, stopped_on};
-use tutti_nodes_contract::{
+use tutti_graph_contract::{
     Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
     output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_nodes_contract::song::{Song, stopped_on};
 use tutti_nodes_delay::tutti_timeline::{Playback, Transport};
 use tutti_nodes_delay::{Phaser, SweptDelay, SyncedSweep, Vibrato};
 use tutti_tempo::{TempoMap, TempoPoint};
@@ -29,16 +29,10 @@ use tutti_units::{
 const BLOCK: usize = 500;
 
 /// One signal input and the centre, depth and feedback control inputs.
-const SWEPT: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SWEPT: Shape = Shape::new(1, 3);
 
 /// One signal input and the depth and feedback control inputs.
-const PHASER: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const PHASER: Shape = Shape::new(1, 2);
 
 /// The frames a sweep is given to glide in after its wave is put elsewhere: the longest glide here
 /// is the phaser's, of 2400 frames.
@@ -274,10 +268,7 @@ fn a_synced_sweep_goes_one_cycle_a_division_at_the_tempo() {
             SweepRange::DEFAULT,
         );
         controls.rate.store(Hz::new(rate));
-        let free_shape = Shape {
-            signals: 1,
-            controls: 3,
-        };
+        let free_shape = Shape::new(1, 3);
         let want = played(Instance::new(free), free_shape, &steps);
         let got = channel(&got, BLOCK, 1, 0);
         for (n, (&y, &want)) in got.iter().zip(&channel(&want, BLOCK, 1, 0)).enumerate() {
@@ -324,9 +315,9 @@ fn moving_phaser<F: Float>() -> Instance<F> {
 
 fn checks<F: Float>(make: fn() -> Instance<F>, shape: Shape) {
     let config = RenderConfig::default();
-    writes_every_output_sample(make, shape, config);
-    output_does_not_depend_on_the_cut(make, shape, config);
-    process_does_not_allocate(make, shape, config);
+    writes_every_output_sample(make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(make, shape, config).unwrap();
+    process_does_not_allocate(make, shape, config).unwrap();
 }
 
 #[test]
@@ -341,15 +332,19 @@ fn a_synced_swept_delay_and_phaser_pass_the_checks() {
         moving_swept::<f64>,
         SWEPT,
         config,
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
     f32_agrees_with_f64(
         moving_phaser::<f32>,
         moving_phaser::<f64>,
         PHASER,
         config,
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -379,11 +374,11 @@ fn a_synced_swept_delay_and_phaser_are_skipped_at_rest_and_give_the_same_bits() 
     for (name, summary) in [
         (
             "swept",
-            idle_is_honest(written_swept, SWEPT, config, &steps),
+            idle_is_honest(written_swept, SWEPT, config, &steps).unwrap(),
         ),
         (
             "phaser",
-            idle_is_honest(written_phaser, PHASER, config, &steps),
+            idle_is_honest(written_phaser, PHASER, config, &steps).unwrap(),
         ),
     ] {
         assert!(summary.skipped > 100, "{name}: {summary:?}");
@@ -407,18 +402,15 @@ fn a_synced_swept_delay_and_phaser_under_a_loop_are_not_skipped_while_it_plays()
     let steps = sound_between_silences(50, 100);
     let config = RenderConfig::default();
     for summary in [
-        idle_is_honest(swept, SWEPT, config, &steps),
-        idle_is_honest(phaser, PHASER, config, &steps),
+        idle_is_honest(swept, SWEPT, config, &steps).unwrap(),
+        idle_is_honest(phaser, PHASER, config, &steps).unwrap(),
     ] {
         assert_eq!(summary.skipped, 0, "{summary:?}");
     }
 }
 
 /// One signal input and the centre and swing control inputs.
-const VIBRATO: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const VIBRATO: Shape = Shape::new(1, 2);
 
 /// The frames of the centre of the synced vibratos whose delays are read.
 const CENTRE: f64 = 480.0;
@@ -527,8 +519,10 @@ fn a_synced_vibrato_passes_the_checks() {
         moving_vibrato::<f64>,
         VIBRATO,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 /// A slower tempo published while the node is skipped is taken from the publication on, though
@@ -559,7 +553,7 @@ fn a_synced_vibrato_is_skipped_at_rest_and_woken_by_a_publication() {
             session.publish(slower);
         })
     };
-    let summary = idle_is_honest(published, VIBRATO, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(published, VIBRATO, RenderConfig::default(), &steps).unwrap();
     assert!(summary.skipped > 100, "{summary:?}");
 }
 
@@ -590,6 +584,6 @@ fn a_synced_vibrato_under_a_changing_tempo_is_not_skipped_while_it_plays() {
         let session = Publisher::new(changing());
         Instance::new(vibrato::<f64>(&session, 1.0 / 8.0).0)
     };
-    let summary = idle_is_honest(make, VIBRATO, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(make, VIBRATO, RenderConfig::default(), &steps).unwrap();
     assert_eq!(summary.skipped, 0, "{summary:?}");
 }

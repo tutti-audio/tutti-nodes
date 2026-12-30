@@ -80,6 +80,8 @@ tutti-rt-panic.workspace = true
 serde = { workspace = true, optional = true, features = ["rc"] }
 
 [dev-dependencies]
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+tutti-graph-contract.workspace = true
 # The `serde` feature's tests.
 serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
@@ -93,8 +95,6 @@ tutti-tempo.workspace = true
 tutti-music.workspace = true
 # The model of the order a processor takes pages and publications in.
 loom.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 # The cost of a block of many clips.
 criterion.workspace = true
 

@@ -3,15 +3,16 @@
 use crate::support::{BLOCK, sent};
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Source, event_while_skipped_is_heard, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{
     EVENTS_ONLY, control_change, note_number, note_off, note_on, pitch_bend, timed,
 };
-use tutti_nodes_contract::{
-    Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, render_honouring_idle, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_cv::{ControllersToCv, NoteToCv, PolyToCv, Signal};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{self, RealTime};
@@ -81,10 +82,11 @@ fn every_width<F: Float>() {
     let config = RenderConfig::default();
     for node in nodes() {
         let make = || played::<F>(node);
-        writes_every_output_sample(make, EVENTS_ONLY, config);
-        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config);
-        first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
-        process_does_not_allocate(make, EVENTS_ONLY, config);
+        writes_every_output_sample(make, EVENTS_ONLY, config).unwrap();
+        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config).unwrap();
+        first_call_equals_silence_before(make, EVENTS_ONLY, config, tutti_units::Frame::new(1_003))
+            .unwrap();
+        process_does_not_allocate(make, EVENTS_ONLY, config).unwrap();
     }
 }
 
@@ -106,8 +108,10 @@ fn the_widths_of_a_note_to_cv_agree() {
             || played::<f64>(node),
             EVENTS_ONLY,
             RenderConfig::default(),
+            None,
             1e-6,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -123,14 +127,14 @@ fn before_any_note() -> [Timed<Ump>; 4] {
 
 #[test]
 fn a_note_to_cv_sleeps_until_its_first_note_and_never_after() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     for node in nodes() {
         let make = || {
             Instance::<f64>::new(node)
                 .with_events(0, before_any_note())
                 .with_events(0, [sent(700, note_on(60, 30_000)), sent(750, note_off(60))])
         };
-        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
         // Blocks 1 to 9: the note is in block 10, and its glide is running to the last.
         assert_eq!(summary.skipped, 9, "{summary:?}");
         let rendered = render_honouring_idle(make(), EVENTS_ONLY, RenderConfig::default(), &script);
@@ -141,7 +145,7 @@ fn a_note_to_cv_sleeps_until_its_first_note_and_never_after() {
 
 #[test]
 fn a_note_wakes_a_sleeping_note_to_cv_at_its_frame() {
-    let script = SkipWrite::new(200);
+    let script = Gap::new(200);
     for node in nodes() {
         event_while_skipped_is_heard(
             || Instance::<f64>::new(node).with_events(0, before_any_note()),
@@ -154,7 +158,8 @@ fn a_note_wakes_a_sleeping_note_to_cv_at_its_frame() {
             RenderConfig::default(),
             script,
             0.0,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -162,10 +167,10 @@ fn a_note_wakes_a_sleeping_note_to_cv_at_its_frame() {
 /// with its outputs at them.
 #[test]
 fn a_note_to_cv_with_a_note_down_sleeps_with_its_gate_up() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     for node in nodes() {
         let make = || Instance::<f64>::new(node).with_events(0, [sent(700, note_on(72, 30_000))]);
-        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
         // Blocks 1 to 9 before the note, and those after block 10, which holds it.
         assert_eq!(summary.skipped, 9 + 19, "{summary:?}");
     }
@@ -175,7 +180,7 @@ fn a_note_to_cv_with_a_note_down_sleeps_with_its_gate_up() {
 /// the voices are turned off (330 ms past the last message).
 #[test]
 fn a_note_to_cv_with_a_note_down_is_called_while_active_sensing_waits() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 300];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 300];
     let sensing = || {
         let message = system::Message::RealTime(RealTime::ActiveSensing);
         timed(0, Message::System(Group::MIN, message).into())
@@ -186,7 +191,7 @@ fn a_note_to_cv_with_a_note_down_is_called_while_active_sensing_waits() {
                 .with_events(0, [sensing()])
                 .with_events(0, [sent(5, note_on(72, 30_000))])
         };
-        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
         // The time runs out on frame 15 840, in block 30: the node is called until then.
         let waiting = 15_840 / BLOCK + 1;
         assert!(
@@ -241,10 +246,16 @@ fn moved<F: Float>() -> Instance<F> {
 
 fn controllers_at<F: Float>() {
     let config = RenderConfig::default();
-    writes_every_output_sample(moved::<F>, EVENTS_ONLY, config);
-    output_does_not_depend_on_the_cut(moved::<F>, EVENTS_ONLY, config);
-    first_call_equals_silence_before(moved::<F>, EVENTS_ONLY, config, 1_003);
-    process_does_not_allocate(moved::<F>, EVENTS_ONLY, config);
+    writes_every_output_sample(moved::<F>, EVENTS_ONLY, config).unwrap();
+    output_does_not_depend_on_the_cut(moved::<F>, EVENTS_ONLY, config).unwrap();
+    first_call_equals_silence_before(
+        moved::<F>,
+        EVENTS_ONLY,
+        config,
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
+    process_does_not_allocate(moved::<F>, EVENTS_ONLY, config).unwrap();
 }
 
 #[test]
@@ -256,13 +267,15 @@ fn a_controllers_to_cv_writes_cuts_starts_and_allocates_as_the_contract_says() {
         moved::<f64>,
         EVENTS_ONLY,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     let make = || {
         Instance::<f64>::new(controllers()).with_events(
             0,
@@ -272,7 +285,7 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
             ],
         )
     };
-    let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
     // Every block but the first and those the two messages are in: the brightness between them is
     // named.
     assert_eq!(summary.skipped, 30 - 3, "{summary:?}");
@@ -283,13 +296,13 @@ fn a_controllers_to_cv_sleeps_while_every_signal_is_zero() {
     };
     // General MIDI's volume is not zero: the node sleeps with it named. Block 0 reports, and block
     // 1, which holds the message, is called.
-    let summary = idle_is_honest(kept, EVENTS_ONLY, RenderConfig::default(), &script);
+    let summary = idle_is_honest(kept, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
     assert_eq!(summary.skipped, 28, "{summary:?}");
 }
 
 #[test]
 fn a_message_wakes_a_sleeping_controllers_to_cv_at_its_frame() {
-    let script = SkipWrite::new(200);
+    let script = Gap::new(200);
     for event in [
         control_change(74, u32::MAX),
         pitch_bend(u32::MAX),
@@ -306,7 +319,8 @@ fn a_message_wakes_a_sleeping_controllers_to_cv_at_its_frame() {
             RenderConfig::default(),
             script,
             0.0,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -322,10 +336,11 @@ fn every_width_of_a_poly<F: Float>() {
     let config = RenderConfig::default();
     for node in polys() {
         let make = || Instance::<F>::new(node).with_events(0, phrase());
-        writes_every_output_sample(make, EVENTS_ONLY, config);
-        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config);
-        first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
-        process_does_not_allocate(make, EVENTS_ONLY, config);
+        writes_every_output_sample(make, EVENTS_ONLY, config).unwrap();
+        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config).unwrap();
+        first_call_equals_silence_before(make, EVENTS_ONLY, config, tutti_units::Frame::new(1_003))
+            .unwrap();
+        process_does_not_allocate(make, EVENTS_ONLY, config).unwrap();
     }
 }
 
@@ -339,21 +354,23 @@ fn a_poly_to_cv_writes_cuts_starts_and_allocates_as_the_contract_says() {
             || Instance::<f64>::new(node).with_events(0, phrase()),
             EVENTS_ONLY,
             RenderConfig::default(),
+            None,
             1e-6,
-        );
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn a_poly_to_cv_sleeps_until_its_first_note_and_never_after() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     for node in polys() {
         let make = || {
             Instance::<f64>::new(node)
                 .with_events(0, before_any_note())
                 .with_events(0, [sent(700, note_on(60, 30_000)), sent(750, note_off(60))])
         };
-        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
         assert_eq!(summary.skipped, 9, "{summary:?}");
     }
 }

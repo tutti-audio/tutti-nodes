@@ -2,7 +2,6 @@
 //! removal, and what it refuses. A frame of the ramp is a figure worked out here.
 
 use crate::clip_test_setup::*;
-use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
 use tutti_graph_controls::control_label;
@@ -12,6 +11,7 @@ use tutti_graph_node::{
     RenderMode,
 };
 use tutti_nodes_clip::{ClipAudio, ClipError, Player, PlayerHandle, PlayerValue};
+use tutti_nodes_contract::allocates_nothing;
 use tutti_param::Controls;
 use tutti_units::{Frame, PlaybackRate, SampleRate, Samples};
 
@@ -100,7 +100,7 @@ impl Playing {
         }
         let output = self.output();
         let node = &mut self.node;
-        assert_no_alloc(|| node.run(Samples::new(frames), output)).unwrap();
+        allocates_nothing(|| node.run(Samples::new(frames), output)).unwrap();
         self.keep();
     }
 
@@ -114,7 +114,7 @@ impl Playing {
     fn remove(&mut self, frames: usize) {
         let output = self.output();
         let node = &mut self.node;
-        assert_no_alloc(|| node.end(Samples::new(frames), output)).unwrap();
+        allocates_nothing(|| node.end(Samples::new(frames), output)).unwrap();
         self.keep();
     }
 

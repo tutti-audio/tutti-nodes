@@ -6,22 +6,19 @@ use crate::support::{
 };
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_modulator::{AutoPan, AutoPanControls, LfoWave};
 use tutti_units::{Bipolar, Hz, SampleRate, Samples};
 
 /// One stereo signal input and the rate and depth control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// The period of the figures below: 100 Hz at 48 kHz is 480 frames, the wave at its crest at frame
 /// 120 and at its trough at frame 360.
@@ -129,7 +126,7 @@ fn the_power_of_a_source_in_both_channels_is_one_at_every_frame() {
 /// The output of a stereo auto-pan over noise with `controls` on its control inputs.
 fn modulated(rate: f64, depth_value: f64, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = pan::<f64>(rate, depth_value);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = InputBlock::new(480, Source::Noise(0.5), Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -230,7 +227,7 @@ fn a_sine_on_the_rate_input_and_on_the_depth_input_moves_the_position_frame_by_f
     // A cell of 100 Hz and a depth of 0.5. The step of frame k is 100 * 2^sin(2 pi k / 100) Hz, and
     // the depth of frame n is `0.5 + sin(2 pi n / 20)` clamped into -1..=1.
     let (node, _) = pan::<f64>(RATE_HZ, 0.5);
-    let step = Step::new(512, Source::Constant(1.0), Source::Silence)
+    let step = InputBlock::new(512, Source::Constant(1.0), Source::Silence)
         .with_control(0, Source::Sine(0.01))
         .with_control(1, Source::Sine(0.05));
     let out = played_unwired(node, SHAPE, &[step]);
@@ -255,7 +252,7 @@ fn a_depth_written_under_a_wired_depth_input_still_ramps() {
     let instance = Instance::new(node).with_tweak_at(64, move || {
         controls.depth.store(depth(0.5));
     });
-    let step = Step::new(16, Source::Constant(1.0), Source::Silence)
+    let step = InputBlock::new(16, Source::Constant(1.0), Source::Silence)
         .with_control(1, Source::Constant(0.5));
     let out = played(instance, SHAPE, &vec![step; 8]);
     let right: Vec<f64> = out
@@ -309,7 +306,8 @@ fn an_auto_pan_is_skipped_after_the_first_silent_block_and_honouring_it_gives_th
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -330,11 +328,11 @@ fn moving<F: Float>() -> Instance<F> {
 
 fn every_check<F: Float>() {
     let config = RenderConfig::default();
-    writes_every_output_sample(moving::<F>, SHAPE, config);
-    non_finite_input_does_not_latch(moving::<F>, SHAPE, config);
-    silent_control_equals_cell(moving::<F>, SHAPE, config);
-    output_does_not_depend_on_the_cut(moving::<F>, SHAPE, config);
-    process_does_not_allocate(moving::<F>, SHAPE, config);
+    writes_every_output_sample(moving::<F>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(moving::<F>, SHAPE, config).unwrap();
+    silent_control_equals_knob(moving::<F>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(moving::<F>, SHAPE, config).unwrap();
+    process_does_not_allocate(moving::<F>, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -355,10 +353,10 @@ fn the_auto_pan_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_bloc
             MaxBlock::new(Samples::new(max)).unwrap(),
             RenderMode::Realtime,
         );
-        writes_every_output_sample(moving::<f32>, SHAPE, config);
-        non_finite_input_does_not_latch(moving::<f32>, SHAPE, config);
-        silent_control_equals_cell(moving::<f32>, SHAPE, config);
-        output_does_not_depend_on_the_cut(moving::<f32>, SHAPE, config);
+        writes_every_output_sample(moving::<f32>, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(moving::<f32>, SHAPE, config).unwrap();
+        silent_control_equals_knob(moving::<f32>, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(moving::<f32>, SHAPE, config).unwrap();
     }
 }
 
@@ -373,8 +371,10 @@ fn the_two_widths_play_the_same_auto_pan_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
         let instance = Instance::new(node).with_tweak_at(3_001, move || {
             controls.depth.store(depth(-0.75));
         });
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(1.0))
             .with_control(1, Source::Noise(0.5));
         played(instance, SHAPE, &vec![step; FRAMES / block])
@@ -425,7 +425,7 @@ fn a_modulated_output_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs() {
     let step = |signal, control: Source| {
-        Step::new(64, signal, Source::Silence)
+        InputBlock::new(64, signal, Source::Silence)
             .with_control(0, control)
             .with_control(1, control)
     };
@@ -443,7 +443,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_with_audio_rate_control_inputs
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -458,7 +459,8 @@ fn an_auto_pan_first_called_mid_stream_plays_its_wave_at_the_graphs_phase() {
             || Instance::new(pan::<f64>(RATE_HZ, 0.75).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

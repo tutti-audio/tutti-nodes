@@ -6,22 +6,21 @@ use crate::support::{BLOCK, freeze, played};
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{FdnControls as DspControls, FdnLayout, MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, channel, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, silent_control_equals_cell, tone, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{channel, tone};
 use tutti_nodes_reverb::{HopSize, PitchShift, Shimmer, ShimmerControls, WindowLength};
 use tutti_units::{Db, Latency, Mix, SampleRate, Samples, Seconds, Tail};
 
 /// One signal input and the low, mid, high, size, diffusion, depth, rate, amount, pre-delay, width
 /// and wet control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 11,
-};
+const SHAPE: Shape = Shape::new(1, 11);
 
 /// The control input of the amount, among the controls.
 const AMOUNT: usize = 7;
@@ -95,7 +94,7 @@ fn the_node_plays_the_dsps_shimmer_bit_for_bit() {
     let out = played(
         Instance::new(shimmer::<f32>(ChannelMap::MONO, 1.0, 0.7).0),
         SHAPE,
-        &vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); blocks],
+        &vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); blocks],
     );
     let mut dsp = dsp_shimmer(1.0, 0.7);
     for block in 0..blocks {
@@ -125,7 +124,7 @@ fn an_octave_up_puts_energy_at_twice_the_frequency() {
         let out = played(
             Instance::new(shimmer::<f64>(ChannelMap::MONO, 2.0, amount).0),
             SHAPE,
-            &vec![Step::new(BLOCK, Source::Sine(cycles), Source::Silence); 1_500],
+            &vec![InputBlock::new(BLOCK, Source::Sine(cycles), Source::Silence); 1_500],
         );
         let left = channel(&out, BLOCK, 2, 0);
         let from = left.len() - 9_600;
@@ -158,9 +157,9 @@ fn the_sound_has_rung_out_at_the_dsps_tail() {
         let Tail::Finite(tail) = dsp_shimmer(0.2, amount).tail(Db::new(-120.0)) else {
             panic!("the dsp states a finite tail");
         };
-        let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+        let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
         script.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence);
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence);
             tail.get().div_ceil(BLOCK) + 150
         ]);
         let out = played(
@@ -177,15 +176,15 @@ fn the_sound_has_rung_out_at_the_dsps_tail() {
 }
 
 /// Three blocks of noise, `silent` of silence and noise again.
-fn burst(silent: usize) -> Vec<Step> {
-    let noise = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
+fn burst(silent: usize) -> Vec<InputBlock> {
+    let noise = InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence);
     let mut script = vec![noise; 3];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     // A silent block that is not a whole number of the shifter's hops.
-    script.push(Step::new(37, Source::Silence, Source::Silence));
+    script.push(InputBlock::new(37, Source::Silence, Source::Silence));
     script.extend(vec![noise; 120]);
     script
 }
@@ -200,7 +199,7 @@ fn a_shimmer_reports_idle_at_rest_and_plays_on_bit_for_bit() {
         controls.depth.store(Mix::new(0.8).unwrap());
         Instance::new(node)
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &burst(2_001));
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &burst(2_001)).unwrap();
     assert!(summary.skipped > 500, "{summary:?}");
 }
 
@@ -220,7 +219,7 @@ fn a_shimmer_that_still_rings_is_not_skipped() {
 fn an_amount_input_adds_to_the_cell() {
     let play = |cell, input| {
         let steps = vec![
-            Step::new(BLOCK, Source::Noise(0.5), Source::Silence)
+            InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence)
                 .with_control(AMOUNT, Source::Constant(input));
             200
         ];
@@ -258,11 +257,11 @@ fn moving<F: Float + tutti_dsp_stft::FftFloat>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float + tutti_dsp_stft::FftFloat>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -283,9 +282,9 @@ fn the_shimmer_passes_the_checks_in_blocks_of_one_frame() {
         RenderMode::Realtime,
     );
     let make = || moving::<f32>(ChannelMap::MONO);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -295,8 +294,10 @@ fn the_two_widths_play_the_same_shimmer() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-3,
-    );
+    )
+    .unwrap();
 }
 
 /// The shimmer at an amount of 0, which alone goes round for ever when frozen.

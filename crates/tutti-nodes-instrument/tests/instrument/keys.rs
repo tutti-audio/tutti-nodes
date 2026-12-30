@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_PI_4;
 
 use crate::support::{Level, One, assert_stream, every_stream, rules, sysex};
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{midi1_ump, midi2_ump, note_on, timed};
 use tutti_nodes_instrument::{GAIN_RAMP, Instrument};
 use tutti_ump::midi1::channel_voice::Message;

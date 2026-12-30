@@ -85,6 +85,8 @@ tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b2
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
 tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a4bcee6db9f0f6cf5264942169d98944f72ed547", version = "0.1.0" }
+# The checks every node passes, which its tests call.
+tutti-graph-contract = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a4bcee6db9f0f6cf5264942169d98944f72ed547", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a4bcee6db9f0f6cf5264942169d98944f72ed547", version = "0.1.0" }
 # What a node with knobs is written with: its control inputs, the transport it follows and when it
@@ -143,10 +145,8 @@ bytemuck = { version = "1.16", features = ["derive"] }
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "20aca64a6b3d9e368f459719ade78b9c955fb116", version = "0.1.0" }
 # The benches of the per-block paths that state a cost.
 criterion = "0.8.2"
-# The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 # The models of an order across threads.
 loom = "0.7.3"
-assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.

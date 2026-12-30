@@ -1,7 +1,7 @@
 //! The static curve at an analytic point, and the attack.
 
 use crate::support::{OWN, blocks, compressor, samples, samples_unwired};
-use tutti_nodes_contract::{Source, Step};
+use tutti_graph_contract::{InputBlock, Source};
 use tutti_nodes_dynamics::Key;
 
 /// The level of a constant `x`, in dB.
@@ -20,7 +20,10 @@ fn a_steady_level_over_the_threshold_is_cut_by_the_level_over_it_times_one_less_
 {
     // A constant 0.5 is -6.02 dB, 11.98 dB over the threshold of -18 dB: at 4:1 the cut is 8.98 dB.
     let want = 0.5 * 10f64.powf(-reduction_db(level_db(0.5), -18.0, 4.0) / 20.0);
-    let script = blocks(48, Step::new(480, Source::Constant(0.5), Source::Silence));
+    let script = blocks(
+        48,
+        InputBlock::new(480, Source::Constant(0.5), Source::Silence),
+    );
     for (path, out) in [
         (
             "explicit zeros",
@@ -42,7 +45,10 @@ fn a_steady_level_over_the_threshold_is_cut_by_the_level_over_it_times_one_less_
 
 #[test]
 fn a_level_under_the_threshold_passes_unchanged() {
-    let script = blocks(8, Step::new(480, Source::Constant(0.05), Source::Silence));
+    let script = blocks(
+        8,
+        InputBlock::new(480, Source::Constant(0.05), Source::Silence),
+    );
     let out = samples_unwired(compressor::<f64>(Key::Own).0, OWN, &script);
     assert!(out.iter().all(|&x| x == 0.05), "{:?}", &out[..4]);
 }
@@ -50,7 +56,10 @@ fn a_level_under_the_threshold_passes_unchanged() {
 #[test]
 fn the_gain_reduction_arrives_over_the_attack_time_constant() {
     // After one attack constant (48 frames) the cut has covered 1 - 1/e of its way.
-    let script = blocks(1, Step::new(480, Source::Constant(0.5), Source::Silence));
+    let script = blocks(
+        1,
+        InputBlock::new(480, Source::Constant(0.5), Source::Silence),
+    );
     let out = samples_unwired(compressor::<f64>(Key::Own).0, OWN, &script);
     let full = reduction_db(level_db(0.5), -18.0, 4.0);
     let cut_at = |n: usize| -20.0 * (out[n] / 0.5).log10();

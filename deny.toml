@@ -1,7 +1,7 @@
 # cargo-deny: what the crates' dependency tree may hold. CI runs `cargo deny check`.
 
 [graph]
-# The crates' own features, and the dev-dependencies (assert_no_alloc) a build of their tests pulls in.
+# The crates' own features, and the dev-dependencies a build of their tests pulls in.
 all-features = true
 
 [advisories]

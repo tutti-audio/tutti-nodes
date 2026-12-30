@@ -9,10 +9,11 @@ use crate::support::Kind;
 use tutti_buffers::{ChannelMap, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::HysteresisMaterial;
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Source, Step, first_call_equals_silence_before, idle_is_honest, render_honouring_idle,
+use tutti_graph_contract::{
+    InputBlock, Instance, Source, first_call_equals_silence_before, idle_is_honest,
 };
+use tutti_graph_node::{RenderConfig, RenderMode};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_distortion::{
     BitCrusher, ClipperDrive, DiodeClipper, Hysteresis, HysteresisDrive, TubeDrive, TubeStage,
 };
@@ -27,8 +28,8 @@ fn block_config(frames: usize) -> RenderConfig {
 }
 
 /// Sound, `silent` frames of silence and sound, in blocks of `block` frames.
-fn sound_silence_sound(block: usize, silent: usize) -> Vec<Step> {
-    let step = |signal| Step::new(block, signal, Source::Silence);
+fn sound_silence_sound(block: usize, silent: usize) -> Vec<InputBlock> {
+    let step = |signal| InputBlock::new(block, signal, Source::Silence);
     let mut script = vec![step(Source::Noise(0.5)); 12];
     script.extend(vec![step(Source::Silence); silent.div_ceil(block)]);
     script.extend(vec![step(Source::Noise(0.5)); 12]);
@@ -89,7 +90,8 @@ fn a_skipped_circuit_ramps_on_the_chunks_of_one_called_through_the_silence() {
                     kind.shape(),
                     block_config(block),
                     &sound_silence_sound(block, SILENT),
-                );
+                )
+                .unwrap();
                 assert!(
                     summary.skipped > 0,
                     "{kind:?} at {factor:?}, blocks of {block}"
@@ -109,8 +111,9 @@ fn a_circuit_first_called_late_plays_as_one_called_from_the_start() {
                         || circuit_written_at(kind, factor, first + 100),
                         kind.shape(),
                         block_config(block),
-                        first,
-                    );
+                        tutti_units::Frame::new(first),
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -126,7 +129,8 @@ fn a_skipped_crusher_captures_on_the_frames_of_one_called_through_the_silence() 
                 Kind::Crusher.shape(),
                 block_config(block),
                 &sound_silence_sound(block, 500),
-            );
+            )
+            .unwrap();
             assert!(summary.skipped > 0, "blocks of {block}, hold {hold}");
         }
     }
@@ -140,8 +144,9 @@ fn a_crusher_first_called_late_plays_as_one_called_from_the_start() {
                 || crusher_of_hold(7.0),
                 Kind::Crusher.shape(),
                 block_config(block),
-                first,
-            );
+                tutti_units::Frame::new(first),
+            )
+            .unwrap();
         }
     }
 }
@@ -161,7 +166,7 @@ fn a_hold_written_while_skipped_counts_from_the_frame_the_node_reads_it() {
         })
     };
     let noise = Source::Noise(0.5);
-    let step = |signal| Step::new(64, signal, Source::Silence);
+    let step = |signal| InputBlock::new(64, signal, Source::Silence);
     let mut script = vec![step(noise); 2];
     script.extend(vec![step(Source::Silence); 8]);
     script.extend(vec![step(noise); 2]);

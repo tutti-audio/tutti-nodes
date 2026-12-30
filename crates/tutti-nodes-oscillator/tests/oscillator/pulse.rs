@@ -2,14 +2,12 @@
 //! frequency control inputs.
 
 use crate::support::{RATE, play_shaped, play_unwired};
-use tutti_nodes_contract::{Shape, Source, assert_near};
+use tutti_graph_contract::{Shape, Source};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::PulseOscillator;
 use tutti_units::{Amplitude, Hz, Normalized};
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(0, 3);
 
 /// 48 samples a cycle.
 const HZ: f64 = RATE / 48.0;

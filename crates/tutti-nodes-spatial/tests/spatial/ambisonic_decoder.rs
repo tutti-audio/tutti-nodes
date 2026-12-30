@@ -9,17 +9,14 @@ use tutti_buffers::{
     ChannelMap, Float,
 };
 use tutti_dsp_spatial::SpeakerLayout;
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{AmbisonicDecoder, DecoderError, Decoding};
 use tutti_units::{Azimuth, Direction, Elevation};
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn order(order: u8) -> AmbisonicOrder {
     AmbisonicOrder::new(order).unwrap()
@@ -98,8 +95,10 @@ fn the_two_widths_play_the_same_stream() {
             || node::<f64>(decoding),
             SHAPE,
             RenderConfig::default(),
+            None,
             1e-6,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -252,7 +251,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 

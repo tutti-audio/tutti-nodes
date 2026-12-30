@@ -1,23 +1,28 @@
 //! What a test of a node driven by MIDI needs beside the checks: the packets the node is given,
 //! and its outputs read as one stream each.
 //!
-//! The checks already drive event inputs ([`Instance::with_events`]), so this module adds no check.
+//! The checks already drive event inputs ([`Instance::with_events`]). What this module adds to
+//! them is that a receiver was told to run before a removal is checked for stopping it.
 
-use crate::{Instance, Shape, Source, render, script};
+use crate::measure::{rendered as play, script};
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
+use tutti_graph_contract::{Calls, Instance, Release, Shape, Source, removal_ends_what_it_started};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
+use tutti_ump::midi1::U7;
 use tutti_ump::midi1::channel_voice::{self, NoteNumber};
 use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::system::{Common, Message as System, RealTime};
 use tutti_ump::midi2::{Attribute, BendValue, ChannelVoice, ControlValue, Velocity};
-use tutti_ump::{Address, Message, Ump};
-use tutti_units::Samples;
+use tutti_ump::{Address, Form, Group, Message, Ump, sysex7};
+use tutti_units::{Frame, Samples};
+use tutti_universal_sysex::sample_dump::{self, Handshake, HandshakeFlag};
+use tutti_universal_sysex::universal::NonRealTime;
+use tutti_universal_sysex::{Addressed, Recipient, Universal};
 
 /// The audio ports of a node that reads events only.
-pub const EVENTS_ONLY: Shape = Shape {
-    signals: 0,
-    controls: 0,
-};
+pub const EVENTS_ONLY: Shape = Shape::new(0, 0);
 
 /// `event` at `frame` of the script.
 #[must_use]
@@ -107,7 +112,14 @@ pub fn outputs<F: Float>(
     blocks: usize,
 ) -> Vec<Vec<f64>> {
     let steps = script(blocks, block, Source::Silence, Source::Silence);
-    let rendered = render(instance, EVENTS_ONLY, RenderConfig::default(), &steps);
+    let rendered = play(
+        instance,
+        EVENTS_ONLY,
+        RenderConfig::default(),
+        &steps,
+        Calls::EveryBlock,
+    )
+    .blocks;
     let mut streams = vec![Vec::with_capacity(block * blocks); ports];
     for planes in rendered {
         assert_eq!(
@@ -120,4 +132,91 @@ pub fn outputs<F: Float>(
         }
     }
     streams
+}
+
+/// What the node `make` builds sends in the two blocks a removal check plays before its first edit.
+fn sent_before_a_removal(make: &impl Fn() -> Box<dyn Node<f32>>) -> Vec<Ump> {
+    let mut node = make();
+    let mut rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
+    let [output] = rig
+        .declaration()
+        .event_outputs()
+        .indices()
+        .expect("one event output");
+    let block = crate::RELEASE_BLOCK;
+    let mut sent = Vec::new();
+    for at in [0, block as u64] {
+        let place = OutputFrame::new(
+            Frame::new(at),
+            Alignment::new(Samples::ZERO),
+            Arrival::new(Samples::ZERO),
+        );
+        rig.run(Samples::new(block), place).expect("the node runs");
+        let slots = rig.event_output(output);
+        sent.extend(
+            slots
+                .events(Samples::new(block))
+                .iter()
+                .map(|event| *event.value),
+        );
+    }
+    sent
+}
+
+/// Asserts that the node `make` builds has told its receivers to play, and that a removed wire of
+/// it, and the node when removed, send them Stop after `blocks` blocks.
+///
+/// # Panics
+///
+/// When it has not, or does not.
+pub fn stops_what_it_started(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usize) {
+    let rolling = sent_before_a_removal(&make)
+        .iter()
+        .rev()
+        .find_map(|packet| match packet.decode() {
+            Ok(Message::System(_, System::RealTime(RealTime::Start | RealTime::Continue))) => {
+                Some(true)
+            }
+            Ok(Message::System(_, System::RealTime(RealTime::Stop))) => Some(false),
+            _ => None,
+        });
+    assert_eq!(rolling, Some(true), "the receivers were never told to play");
+    let stop = Message::System(Group::MIN, System::RealTime(RealTime::Stop)).into();
+    removal_ends_what_it_started(make, &Release::Last(stop), blocks)
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+/// Asserts that the node `make` builds sends time that runs, and that a removed wire of it, and
+/// the node when removed, send a NAK after `blocks` blocks.
+///
+/// # Panics
+///
+/// When it does not.
+pub fn naks_the_time_it_sent(make: impl Fn() -> Box<dyn Node<f32>>, blocks: usize) {
+    let running = sent_before_a_removal(&make).iter().any(|packet| {
+        matches!(
+            packet.decode(),
+            Ok(Message::System(_, System::Common(Common::QuarterFrame(_))))
+        )
+    });
+    assert!(running, "no time code ran");
+    removal_ends_what_it_started(make, &Release::Last(nak()), blocks)
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+/// The NAK to all devices with packet number 0.
+fn nak() -> Ump {
+    let nak = Handshake {
+        flag: HandshakeFlag::Nak,
+        packet: U7::MIN,
+    };
+    let message = Addressed {
+        device_id: Recipient::AllCall,
+        message: Universal::NonRealTime(NonRealTime::SampleDump(sample_dump::Message::Handshake(
+            nak,
+        ))),
+    };
+    let payload = message.payload();
+    let mut packets = sysex7::Packets::from_part(Group::MIN, payload.as_slice(), Form::Complete);
+    packets.next().expect("four bytes are one packet")
 }

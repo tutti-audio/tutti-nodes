@@ -14,4 +14,4 @@ mod support;
 mod voice;
 
 #[global_allocator]
-static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+static ALLOCATOR: tutti_graph_contract::Counting = tutti_graph_contract::Counting;
