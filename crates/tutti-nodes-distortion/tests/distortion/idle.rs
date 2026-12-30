@@ -64,8 +64,8 @@ fn a_memoryless_waveshaper_reports_idle_in_the_first_silent_block() {
 #[test]
 fn an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands() {
     // An impulse in the first block rings for twice the 65 frames of delay of the half-band
-    // cascade: the latency, 65 frames and one of the first order of antialiasing, and then a tail
-    // of as many. Three silent blocks cover the two, and the fourth is the first skipped.
+    // cascade and what the first order of antialiasing adds: the latency, which is those 65, and
+    // then the tail. Three silent blocks cover the two, and the fourth is the first skipped.
     let shape = Waveshape::new(Curve::Tanh).with_first_order_antialiasing();
     let kind = Kind::Shaper(shape);
     let (skipped, left_out) = skipped_and_dropped(

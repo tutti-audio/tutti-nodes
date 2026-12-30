@@ -22,11 +22,11 @@ pub(crate) struct FinishedBlock {
 /// Decides when the plugin has nothing to do.
 ///
 /// A CLAP plugin says so itself, with the status of each block. A VST 3 plugin and an Audio Unit
-/// have their tail alone: they rest when that has passed since the last input. One with no audio
-/// input may play by the transport, as a drum machine does, and nothing it says tells that from an
-/// instrument at rest: it is called for as long as the song plays. If it sends events too, it may
-/// have a note to send later, as a note delay does, and its tail is of sound alone: it is always
-/// called.
+/// have their latency and tail alone: they rest when both have passed since the last input. One
+/// with no audio input may play by the transport, as a drum machine does, and nothing it says tells
+/// that from an instrument at rest: it is called for as long as the song plays. If it sends events
+/// too, it may have a note to send later, as a note delay does, and its tail is of sound alone: it
+/// is always called.
 ///
 /// A plugin that is late holds that much sound after its input stops, while its output may be
 /// silent: its tail is counted after its latency, and a quiet output is not believed before the
