@@ -49,13 +49,13 @@ tutti-nodes-instrument = { path = "crates/tutti-nodes-instrument", version = "0.
 # `tutti-units` and `tutti-buffers` are the ones `tutti-graph` and `tutti-dsp` take.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0", default-features = false }
 # The playback state a synced node reads: the beat, the tempo and the grid at a frame.
-tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "188f26119cec144bd72d53bc36b3b0262dd83cf5", version = "0.1.0" }
+tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "c70ac49279fe971ecc9536d474c1496cdbb2240a", version = "0.1.0" }
 # The tempo and meter maps the transports of the tests are built from; a dev-dependency only.
 tutti-tempo = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 tutti-music = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 # The MIDI effects the nodes of `tutti-nodes-midi` run, and the voice allocation the instruments are played by.
-tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "5bebd9fd54e6468ef6856c1bb18c9b75f18da923", version = "0.1.0" }
-tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "5bebd9fd54e6468ef6856c1bb18c9b75f18da923", version = "0.1.0" }
+tutti-midi-effects = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "504021e8949fea7221ff516c23632f44c800b892", version = "0.1.0" }
+tutti-voice-allocation = { git = "https://github.com/tutti-audio/tutti-midi-effects", rev = "504021e8949fea7221ff516c23632f44c800b892", version = "0.1.0" }
 # `Param<U>`, the cell a control is.
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0" }
 # `Ump`, the event a tap copies out and a MIDI node reads, and the MIDI types of its settings.
@@ -85,14 +85,14 @@ rtrb = { version = "0.4.1" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "055196a02b8c1c3c0a1da794724ae2ff1c4e6636", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "08f31aa6460d1481537651e2ec5ae61d574a8def", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "055196a02b8c1c3c0a1da794724ae2ff1c4e6636", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "08f31aa6460d1481537651e2ec5ae61d574a8def", version = "0.1.0" }
 # What a node with knobs is written with: its control inputs, the transport it follows and when it
 # may rest.
-tutti-graph-controls = { git = "https://github.com/tutti-audio/tutti-graph", rev = "055196a02b8c1c3c0a1da794724ae2ff1c4e6636", version = "0.1.0" }
-tutti-graph-transport = { git = "https://github.com/tutti-audio/tutti-graph", rev = "055196a02b8c1c3c0a1da794724ae2ff1c4e6636", version = "0.1.0" }
-tutti-graph-idle = { git = "https://github.com/tutti-audio/tutti-graph", rev = "055196a02b8c1c3c0a1da794724ae2ff1c4e6636", version = "0.1.0" }
+tutti-graph-controls = { git = "https://github.com/tutti-audio/tutti-graph", rev = "08f31aa6460d1481537651e2ec5ae61d574a8def", version = "0.1.0" }
+tutti-graph-transport = { git = "https://github.com/tutti-audio/tutti-graph", rev = "08f31aa6460d1481537651e2ec5ae61d574a8def", version = "0.1.0" }
+tutti-graph-idle = { git = "https://github.com/tutti-audio/tutti-graph", rev = "08f31aa6460d1481537651e2ec5ae61d574a8def", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
@@ -153,10 +153,10 @@ assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "dd3ed8d57f4b8249bde6c7125d00805c5d26bc32", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
-tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "dd3ed8d57f4b8249bde6c7125d00805c5d26bc32", version = "0.1.0" }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "b1795ca4c83df821ad18e34f1e09acb14685838e", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "b1795ca4c83df821ad18e34f1e09acb14685838e", version = "0.1.0" }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "dd3ed8d57f4b8249bde6c7125d00805c5d26bc32", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "b1795ca4c83df821ad18e34f1e09acb14685838e", version = "0.1.0" }
 # The plugin the ARA cases load, at the revision `tutti-plugin` pins.
 tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "99e5b301f088c6fa2b1d6ed13c72d1462827e587" }
 libtest-mimic = { version = "0.8.1" }

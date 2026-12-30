@@ -379,7 +379,9 @@ async fn build_hosted<F: Float>(
     let values = loop {
         let report = poll_fn(|cx| Pin::new(&mut reports).poll_next(cx)).await;
         match report {
-            Some(Report::ValuesRead { at, values }) if at == asked => break values,
+            Some(Report::ValuesRead { at, values }) if at == asked => {
+                break values.map_err(lost)?;
+            }
             Some(Report::Ended(_)) | None => return Err(lost(gone_error("load"))),
             Some(report) => earlier.push_back(report),
         }
@@ -1059,7 +1061,10 @@ impl<F: Float> PluginWork<F> {
                     && asked == at
                 {
                     self.values_request = None;
-                    let event = self.follower.follow_values(&self.shared, &values, since);
+                    let event = match values {
+                        Ok(values) => self.follower.follow_values(&self.shared, &values, since),
+                        Err(error) => PluginEvent::Failed(error),
+                    };
                     self.push_event(event);
                 }
             }
@@ -1358,7 +1363,7 @@ impl<F: Float> PluginWork<F> {
             let values = loop {
                 let report = block_on(poll_fn(|cx| Pin::new(&mut self.reports).poll_next(cx)));
                 match report {
-                    Some(Report::ValuesRead { at, values }) if at == asked => break values,
+                    Some(Report::ValuesRead { at, values }) if at == asked => break values?,
                     Some(Report::Ended(exit)) => {
                         self.unhandled_reports.push_back(Report::Ended(exit));
                         return Err(gone_error("restore"));
