@@ -56,7 +56,9 @@ fn effect_settings(at: u64) -> Vec<Timed<Ump>> {
     let mut events = vec![control(at + 3, 93, 127)];
     // The reverb's time, and the chorus's rate, depth, feedback and send to the reverb.
     for (slot, parameter) in [(1, 1), (2, 1), (2, 2), (2, 3), (2, 4)] {
-        let bytes = [0xF0, 0x7F, 0x7F, 0x04, 0x05, 1, 1, 1, 1, slot, parameter, 100, 0xF7];
+        let bytes = [
+            0xF0, 0x7F, 0x7F, 0x04, 0x05, 1, 1, 1, 1, slot, parameter, 100, 0xF7,
+        ];
         events.extend(sysex(at + 9, &bytes));
     }
     events
