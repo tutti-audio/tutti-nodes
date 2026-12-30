@@ -14,32 +14,33 @@ use loom::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(all(test, loom)))]
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use atomic_float::AtomicF64;
+use tutti_param::ParamCell;
 
 /// The order of the processor's read of a cell. The app's writes through a
 /// [`Param`](tutti_param::Param) are releases, and so is [`move_start`]'s.
 const CELL_READ: Ordering = Ordering::Acquire;
 
-/// The order of [`move_start`]'s write of a cell.
-const CELL_WRITE: Ordering = Ordering::Release;
-
-/// A controller's cell, as the two sides here use it: an `f64` in an atomic.
+/// A controller's cell, as the two sides here use it: a [`ParamCell`], or the loom model's.
 pub(crate) trait SharedCell {
     /// Returns the value, read with [`CELL_READ`].
     fn read(&self) -> f64;
 
-    /// Writes `to` with [`CELL_WRITE`] where the cell is at `from`, and returns whether it was.
+    /// Writes `to`, as a release, where the cell is at `from`, and returns whether it did.
     fn replace(&self, from: f64, to: f64) -> bool;
 }
 
-impl SharedCell for AtomicF64 {
+impl SharedCell for ParamCell {
     fn read(&self) -> f64 {
         self.load(CELL_READ)
     }
 
+    /// The app can make a knob follow a parameter of a bank, where no store can be made only
+    /// if nobody else has: such a cell is left as it is, the app's.
     fn replace(&self, from: f64, to: f64) -> bool {
-        self.compare_exchange(from, to, CELL_WRITE, Ordering::Relaxed)
-            .is_ok()
+        // Seen before it is compared, so that a write between the two is not stored over.
+        let seen = self.seen();
+        self.load(CELL_READ).to_bits() == from.to_bits()
+            && self.store_if_unchanged(seen, to) == Ok(true)
     }
 }
 
@@ -99,8 +100,14 @@ mod model {
         }
 
         fn replace(&self, from: f64, to: f64) -> bool {
+            // The orders of `ParamCell::store_if_unchanged`.
             self.0
-                .compare_exchange(from.to_bits(), to.to_bits(), CELL_WRITE, Ordering::Relaxed)
+                .compare_exchange(
+                    from.to_bits(),
+                    to.to_bits(),
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                )
                 .is_ok()
         }
     }
@@ -126,20 +133,38 @@ mod model {
 
 #[cfg(all(test, not(loom)))]
 mod tests {
+    use tutti_param::Param;
+    use tutti_units::Normalized;
+
     use super::*;
+
+    fn cell_at(value: f64) -> ParamCell {
+        Param::new(Normalized::clamped(value)).to_cell()
+    }
 
     #[test]
     fn a_moved_cell_keeps_its_value_and_is_followed() {
-        let (cell, follows) = (AtomicF64::new(0.5), FollowsCell::new());
+        let (cell, follows) = (cell_at(0.5), FollowsCell::new());
         move_start(&cell, 0.25, 1.0, core::iter::once(&follows));
         assert_eq!(follows.read_followed(&cell), Some(0.5));
     }
 
     #[test]
     fn an_unmoved_cell_takes_the_new_start_and_is_followed_no_more() {
-        let (cell, follows) = (AtomicF64::new(0.25), FollowsCell::new());
+        let (cell, follows) = (cell_at(0.25), FollowsCell::new());
         move_start(&cell, 0.25, 1.0, core::iter::once(&follows));
         assert_eq!(cell.load(Ordering::Relaxed), 1.0);
         assert_eq!(follows.read_followed(&cell), None);
+    }
+
+    #[test]
+    fn a_cell_that_follows_a_bank_keeps_the_banks_value_and_is_followed() {
+        let (params, _writes) = tutti_param::bank([0.25]);
+        let banked = params.cell(0).expect("one cell");
+        let (cell, follows) = (cell_at(0.0), FollowsCell::new());
+        cell.share_with(&banked).expect("a free cell");
+        move_start(&cell, 0.25, 1.0, core::iter::once(&follows));
+        assert_eq!(banked.load(Ordering::Relaxed), 0.25);
+        assert_eq!(follows.read_followed(&cell), Some(0.25));
     }
 }

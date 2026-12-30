@@ -43,8 +43,6 @@ serde = [
 workspace = true
 
 [dependencies]
-# The atomic in a `Param`'s cell, which the processor and `set` use by its own orders.
-atomic_float.workspace = true
 # The lock of what the handle and the node share.
 tutti-rt-lock.workspace = true
 # `Bank`, `Selector` and `Voice`: what an SFZ instrument sounds.
