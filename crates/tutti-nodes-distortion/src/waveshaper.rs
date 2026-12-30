@@ -146,14 +146,15 @@ impl<F: Float> Node<F> for Waveshaper<F> {
         let shaper = Shaper::new(self.map.channels(), self.shape, Samples::new(1));
         let antialiasing = self.shape.antialiasing();
         let adaa = antialiasing.latency(stage.factor());
-        ports.set_latency(stage.latency_with(adaa));
+        let latency = stage.latency_with(adaa);
+        ports.set_latency(latency);
         let tail = stage.graph_rate_tail(shaper.tail());
         let drives = vec![F::ZERO; max_frames(config.max_block(), stage.times())];
         let processor = WaveshaperProcessor {
             shaper,
             stage,
             drives,
-            idle: Idle::new(tail),
+            idle: Idle::new(latency, tail),
             signal,
             drive,
             out,

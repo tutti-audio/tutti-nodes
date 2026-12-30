@@ -338,12 +338,13 @@ impl<F: Float> Node<F> for Phaser<F> {
         .with_spread(self.spread);
         let designed = [sweep.value(), depth.value(), feedback.value()];
         let phaser = Design::new(&layout, &aim(designed));
-        ports.set_latency(phaser.latency());
+        let latency = phaser.latency();
+        ports.set_latency(latency);
         let processor = PhaserProcessor {
             phaser,
             designed: DesignedValues::new(designed),
             aimed: designed,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             rate: sweep,
             depth,

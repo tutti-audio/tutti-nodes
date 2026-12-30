@@ -64,8 +64,8 @@ fn a_memoryless_waveshaper_reports_idle_in_the_first_silent_block() {
 #[test]
 fn an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands() {
     // An impulse in the first block rings for twice the 65 frames of delay of the half-band
-    // cascade; the tail is 65 frames of that ring and one of the first order of antialiasing, so
-    // two silent blocks pass before the report and the third is the first skipped.
+    // cascade: the latency, 65 frames and one of the first order of antialiasing, and then a tail
+    // of as many. Three silent blocks cover the two, and the fourth is the first skipped.
     let shape = Waveshape::new(Curve::Tanh).with_first_order_antialiasing();
     let kind = Kind::Shaper(shape);
     let (skipped, left_out) = skipped_and_dropped(
@@ -73,7 +73,7 @@ fn an_oversampled_waveshaper_reports_idle_after_the_ring_of_its_half_bands() {
         kind,
         &script(1, Source::Impulse(0), 10),
     );
-    assert_eq!(skipped, 8);
+    assert_eq!(skipped, 7);
     assert!(left_out < 1e-6, "the node left out a ring of {left_out}");
 }
 
@@ -230,4 +230,44 @@ fn a_clipper_turned_down_while_it_rings_goes_idle_after_the_ring_of_its_capacito
         (30..=66).contains(&called),
         "{called} silent blocks before the node was skipped"
     );
+}
+
+/// A node to be made afresh.
+type Make<'a> = &'a dyn Fn() -> Instance<f64>;
+
+/// An oversampled node is late by its half-bands and rings as long again. Whatever the block, the
+/// calls it skips hold nothing of the last sound. A full-scale impulse ends the first block, so
+/// all of its ring is still to come.
+#[test]
+fn an_oversampled_node_keeps_the_end_of_its_sound_at_every_block_length() {
+    let shape = Waveshape::new(Curve::Tanh);
+    for factor in [OversamplingFactor::X2, OversamplingFactor::X8] {
+        let clipper = move || {
+            let (node, controls) = DiodeClipper::<f64>::new(ChannelMap::MONO, Some(factor));
+            controls.cutoff.store(Hz::new(20_000.0));
+            Instance::new(node)
+        };
+        for block in [1, 8, 64] {
+            let last = Source::Impulse(block as u64 - 1);
+            let mut steps = vec![Step::new(block, last, Source::Silence)];
+            steps.extend(vec![
+                Step::new(block, Source::Silence, Source::Silence);
+                2_000 / block
+            ]);
+            let nodes: [(&str, Kind, Make); 2] = [
+                (
+                    "waveshaper",
+                    Kind::Shaper(shape),
+                    &waveshaper(shape, Some(factor)),
+                ),
+                ("clipper", Kind::Clipper, &clipper),
+            ];
+            for (name, kind, make) in nodes {
+                let (skipped, left_out) = skipped_and_dropped(make, kind, &steps);
+                let case = format!("{name} x{} in blocks of {block}", factor.get());
+                assert!(skipped > 0, "{case} never rests");
+                assert!(left_out < 1e-5, "{case} left out {left_out}");
+            }
+        }
+    }
 }

@@ -5,7 +5,7 @@ use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_controls::run_range;
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_units::Tail;
+use tutti_units::{Latency, Tail};
 
 /// A memoryless dsp over a block.
 pub(crate) trait Apply<F: Float>: Send {
@@ -26,7 +26,7 @@ impl<A> Through<A> {
     pub(crate) fn new(apply: A, signal: AudioInput, out: AudioOutput) -> Self {
         Self {
             apply,
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
             signal,
             out,
         }

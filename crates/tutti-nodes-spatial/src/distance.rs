@@ -146,9 +146,10 @@ impl<F: Float> Node<F> for Distance<F> {
         let out = ports.audio_output(self.map);
         dsp.retarget(Metres::clamped(distance.value()));
         dsp.jump_to_target();
-        ports.set_latency(dsp.latency());
+        let latency = dsp.latency();
+        ports.set_latency(latency);
         let steer = DistanceSteer { dsp, distance };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, latency, signal, out)))
     }
 }
 

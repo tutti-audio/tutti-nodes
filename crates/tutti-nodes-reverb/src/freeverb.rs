@@ -9,7 +9,7 @@ use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Db, Mix, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Latency, Mix, Samples, Seconds, StereoWidth, Tail};
 
 /// The knobs of a [`Freeverb`].
 ///
@@ -219,7 +219,7 @@ impl<F: Float> Node<F> for Freeverb<F> {
             damp,
             frozen,
         };
-        Ok(ports.finish(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, Latency::ZERO, signal)))
     }
 }
 

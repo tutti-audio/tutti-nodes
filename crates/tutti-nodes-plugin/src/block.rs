@@ -134,6 +134,7 @@ impl PlayingPlugin {
                 *format,
                 has_audio_input,
                 has_event_output,
+                activation.latency(),
                 activation.tail(),
             ),
             counters,

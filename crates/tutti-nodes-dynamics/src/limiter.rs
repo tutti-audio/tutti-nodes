@@ -208,11 +208,12 @@ impl<F: Float> Node<F> for Limiter<F> {
                 .map_err(PrepareError::failed)?,
         };
         limiter.retarget_clamped(&aim(designed));
-        ports.set_latency(limiter.latency());
+        let latency = limiter.latency();
+        ports.set_latency(latency);
         let processor = LimiterProcessor {
             limiter,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             threshold,
             ceiling,

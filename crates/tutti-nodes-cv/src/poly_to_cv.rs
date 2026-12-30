@@ -10,7 +10,7 @@ use tutti_graph_node::{
 use tutti_ump::Group;
 use tutti_ump::midi1::MidiChannel;
 use tutti_ump::midi1::channel_voice::NoteNumber;
-use tutti_units::{RoundFrom, Tail, Velocity};
+use tutti_units::{Latency, RoundFrom, Tail, Velocity};
 use tutti_voice_allocation::{DeviceId, NoteControl, Order, Steal};
 
 use crate::controllers_to_cv::fraction;
@@ -210,7 +210,7 @@ impl<F: Float> Node<F> for PolyToCv {
             voice: Voice::polyphonic(self.voices, self.steal, self.filter, config.sample_rate()),
             reference: f64::from(self.reference.get()),
             sample_rate: config.sample_rate().get(),
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
         };
         Ok(ports.finish(processor))
     }

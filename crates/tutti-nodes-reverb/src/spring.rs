@@ -9,7 +9,7 @@ use tutti_graph_controls::{Control, DesignedValues, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Db, Hz, Mix, Samples, Seconds, Tail};
+use tutti_units::{Db, Hz, Latency, Mix, Samples, Seconds, Tail};
 
 /// The lowest tone, 20 Hz.
 const TONE_MIN: Hz = Hz::new(20.0);
@@ -207,7 +207,7 @@ impl<F: Float> Node<F> for Spring<F> {
             tone,
             dispersion,
         };
-        Ok(ports.finish(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, Latency::ZERO, signal)))
     }
 }
 

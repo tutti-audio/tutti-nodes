@@ -149,11 +149,12 @@ impl Cells {
         let mut gate = Runner::new(self.map.channels(), rate, GAIN_RAMP.to_samples_ceil(rate));
         gate.retarget_clamped(&aim(designed, ratio.is_some(), filter.as_ref()));
         gate.jump_to_target();
-        ports.set_latency(gate.latency());
+        let latency = gate.latency();
+        ports.set_latency(latency);
         let processor = GateProcessor {
             gate,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             key,
             threshold,

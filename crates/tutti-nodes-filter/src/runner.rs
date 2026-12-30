@@ -210,11 +210,13 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Runner<F, A, N> {
     ) -> Self {
         let values = aim.values();
         let design = aim.design(values, rate);
+        let engine = aim.engine(&design, width);
+        let idle = Idle::new(engine.latency(), Tail::Unknown);
         Self {
-            engine: aim.engine(&design, width),
+            engine,
             design,
             designed: DesignedValues::new(values),
-            idle: Idle::new(Tail::Unknown),
+            idle,
             aim,
             rate,
             signal,

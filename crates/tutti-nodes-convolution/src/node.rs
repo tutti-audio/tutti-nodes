@@ -224,10 +224,11 @@ fn prepare<R: Response>(
     let mut ports = Ports::new();
     let signal = ports.audio_input(input);
     let out = ports.audio_output(output);
-    ports.set_latency(slot.latency());
+    let latency = slot.latency();
+    ports.set_latency(latency);
     Ok(ports.finish(Convolving {
         runner,
-        idle: Idle::new(Tail::Unknown),
+        idle: Idle::new(latency, Tail::Unknown),
         signal,
         out,
     }))

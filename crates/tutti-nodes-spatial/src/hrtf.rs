@@ -10,7 +10,7 @@ use tutti_dsp_spatial::{HrtfBinaural, HrtfSet};
 use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Azimuth, Direction, Elevation, Samples, Tail};
+use tutti_units::{Azimuth, Direction, Elevation, Latency, Samples, Tail};
 
 /// The knobs of an [`Hrtf`]: the direction of the source.
 ///
@@ -146,7 +146,7 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
             azimuth,
             elevation,
         };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
     }
 }
 

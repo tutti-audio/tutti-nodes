@@ -290,12 +290,13 @@ impl<F: Float> Node<F> for Tremolo<F> {
             &aim(designed),
             Samples::new(GRID),
         );
-        ports.set_latency(tremolo.latency());
+        let latency = tremolo.latency();
+        ports.set_latency(latency);
         let processor = TremoloProcessor {
             tremolo,
             designed: DesignedValues::new(designed),
             depth_now: designed[1],
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(latency, Tail::None),
             signal,
             rate,
             depth,

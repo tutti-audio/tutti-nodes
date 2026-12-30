@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
+use tutti_units::{Ballistics, Latency, SampleRate, Seconds, Tail};
 
 use crate::design::GRID;
 
@@ -152,7 +152,7 @@ impl<F: Float> Node<F> for Slew<F> {
             resting: None,
             designed: DesignedValues::new(designed),
             aimed: designed,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(Latency::ZERO, Tail::Unknown),
             rate,
             signal,
             rise,

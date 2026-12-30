@@ -159,11 +159,12 @@ impl Cells {
         let controls = aim::<C>(designed, filter.as_ref());
         dynamics.retarget_clamped(&controls);
         dynamics.jump_to_target();
-        ports.set_latency(dynamics.latency());
+        let latency = dynamics.latency();
+        ports.set_latency(latency);
         let processor = UpwardProcessor {
             dynamics,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             key,
             threshold,

@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Ballistics, SampleRate, Seconds, Tail};
+use tutti_units::{Ballistics, Latency, SampleRate, Seconds, Tail};
 
 /// The knobs of an [`EnvelopeFollower`]: how fast it rises and falls.
 ///
@@ -159,7 +159,7 @@ impl<F: Float> Node<F> for EnvelopeFollower<F> {
             designed: DesignedValues::new(designed),
             aimed: designed,
             resting: None,
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
             signal,
             attack,
             release,

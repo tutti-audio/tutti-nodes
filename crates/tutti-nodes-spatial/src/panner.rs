@@ -9,7 +9,7 @@ use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Pan, Samples};
+use tutti_units::{Latency, Pan, Samples};
 
 /// The knob of a [`Panner`]. Clones are the same knob.
 #[derive(Clone, Debug, Controls)]
@@ -132,7 +132,7 @@ impl<F: Float> Node<F> for Panner<F> {
             fan: Fan::new(&gains),
             pan,
         };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
     }
 }
 

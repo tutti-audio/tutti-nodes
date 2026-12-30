@@ -12,7 +12,7 @@ use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Hz, SampleRate, Samples, Tail};
+use tutti_units::{Hz, Latency, SampleRate, Samples, Tail};
 
 /// How much higher than the split before it a split reads at least: 1 percent.
 const SPACING: f64 = 1.01;
@@ -208,7 +208,7 @@ impl<F: Float> Node<F> for Crossover<F> {
             scratch: PlanesBuf::zero(channels, Samples::new(config.max_block().get())),
             crossover,
             aim,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(Latency::ZERO, Tail::Unknown),
             signal,
             width: width.count(),
         };

@@ -11,7 +11,7 @@ use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
 use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Azimuth, Direction, Elevation, Samples};
+use tutti_units::{Azimuth, Direction, Elevation, Latency, Samples};
 
 /// The knobs of a [`Vbap`]: the direction of the source and its width.
 ///
@@ -187,7 +187,7 @@ impl<F: Float> Node<F> for Vbap<F> {
             elevation,
             spread,
         };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
     }
 }
 

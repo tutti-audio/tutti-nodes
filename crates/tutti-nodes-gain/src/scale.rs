@@ -8,7 +8,7 @@ use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
 use tutti_param::ParamValue;
-use tutti_units::{Quantity, Samples, Tail};
+use tutti_units::{Latency, Quantity, Samples, Tail};
 
 /// A signal times a gain that moves in a straight line to the amplitude `amplitude` gives for the
 /// control, in `steps` frames, from every frame that is a multiple of [`GRID`].
@@ -36,7 +36,7 @@ impl<U: ParamValue + Quantity> Scale<U> {
         Self {
             ramp: Ramp::new(amplitude(value)),
             designed: DesignedValues::new([value]),
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
             control,
             amplitude,
             steps,

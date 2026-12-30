@@ -2,7 +2,7 @@
 
 use tutti_graph_idle::RingOut;
 use tutti_plugin::{Format, ProcessStatus};
-use tutti_units::{Samples, Tail};
+use tutti_units::{Latency, Samples, Tail};
 
 /// What a block was, as far as resting goes.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +28,10 @@ pub(crate) struct FinishedBlock {
 /// have a note to send later, as a note delay does, and its tail is of sound alone: it is always
 /// called.
 ///
+/// A plugin that is late holds that much sound after its input stops, while its output may be
+/// silent: its tail is counted after its latency, and a quiet output is not believed before the
+/// latency has passed. Only a plugin that says it sleeps is taken at its word at once.
+///
 /// Whatever the plugin says, it is called while there is a sound in its output, since the output of
 /// a node at rest is silence.
 #[derive(Debug)]
@@ -36,6 +40,8 @@ pub(crate) struct Rest {
     has_audio_input: bool,
     has_event_output: bool,
     ring: RingOut,
+    /// The latency alone: what a quiet output waits for.
+    past_latency: RingOut,
 }
 
 impl Rest {
@@ -43,13 +49,15 @@ impl Rest {
         format: Format,
         has_audio_input: bool,
         has_event_output: bool,
+        latency: Latency,
         tail: Tail,
     ) -> Self {
         Self {
             format,
             has_audio_input,
             has_event_output,
-            ring: RingOut::new(tail),
+            ring: RingOut::new(latency, tail),
+            past_latency: RingOut::new(latency, Tail::None),
         }
     }
 
@@ -59,11 +67,12 @@ impl Rest {
 
     /// Whether the plugin need not be called until something comes in.
     pub(crate) fn count_block(&mut self, block: FinishedBlock) -> bool {
-        let rung_out = self
-            .ring
-            .count_block(block.input_silent && !block.has_notes, block.frames);
+        let is_quiet_in = block.input_silent && !block.has_notes;
+        let rung_out = self.ring.count_block(is_quiet_in, block.frames);
+        let is_past_latency = self.past_latency.count_block(is_quiet_in, block.frames);
         let done = match (block.status, self.format) {
-            (Some(ProcessStatus::Sleep | ProcessStatus::ContinueIfNotQuiet), _) => true,
+            (Some(ProcessStatus::Sleep), _) => true,
+            (Some(ProcessStatus::ContinueIfNotQuiet), _) => is_past_latency,
             (Some(ProcessStatus::Tail), _) => rung_out,
             (Some(ProcessStatus::Continue), Format::Vst3 | Format::Au) => {
                 rung_out && (self.has_audio_input || !block.playing && !self.has_event_output)
@@ -94,7 +103,7 @@ mod tests {
     /// How many blocks run before it rests, 100 at most, with a tail of four.
     fn blocks(format: Format, has_audio_input: bool, block: FinishedBlock) -> Option<usize> {
         let tail = Tail::Finite(Samples::new(256));
-        let mut rest = Rest::new(format, has_audio_input, false, tail);
+        let mut rest = Rest::new(format, has_audio_input, false, Latency::ZERO, tail);
         (0..100).find(|_| rest.count_block(block))
     }
 
@@ -132,7 +141,7 @@ mod tests {
     fn a_plugin_that_has_only_a_tail_and_makes_events_from_events_does_not_rest() {
         let tail = Tail::Finite(Samples::ZERO);
         let rests = |format, has_audio_input| {
-            let mut rest = Rest::new(format, has_audio_input, true, tail);
+            let mut rest = Rest::new(format, has_audio_input, true, Latency::ZERO, tail);
             (0..100).any(|_| rest.count_block(silence(ProcessStatus::Continue)))
         };
         for format in [Format::Vst3, Format::Au] {
@@ -159,6 +168,46 @@ mod tests {
             },
         ] {
             assert_eq!(blocks(Format::Clap, true, block), None, "{block:?}");
+        }
+    }
+
+    /// A plugin that is 512 frames late and has no tail, as a lookahead does: one burst goes in,
+    /// and comes out four blocks of 128 later. Its output is silent until then.
+    #[test]
+    fn a_plugin_does_not_rest_while_its_sound_is_still_inside() {
+        const BLOCKS: usize = 4;
+        let block = |input_silent, output_silent, status| FinishedBlock {
+            status: Some(status),
+            frames: Samples::new(128),
+            input_silent,
+            output_silent,
+            has_notes: false,
+            playing: false,
+        };
+        let cases = [
+            (Format::Clap, ProcessStatus::Tail),
+            (Format::Clap, ProcessStatus::ContinueIfNotQuiet),
+            (Format::Vst3, ProcessStatus::Continue),
+            (Format::Au, ProcessStatus::Continue),
+        ];
+        for (format, status) in cases {
+            let latency = Latency::new(Samples::new(BLOCKS * 128)).expect("short");
+            let mut rest = Rest::new(format, true, false, latency, Tail::None);
+            assert!(!rest.count_block(block(false, true, status)), "the burst");
+            for at in 1..BLOCKS {
+                assert!(
+                    !rest.count_block(block(true, true, status)),
+                    "{format:?} {status:?} rests {at} blocks after the burst, which is still inside"
+                );
+            }
+            assert!(
+                !rest.count_block(block(true, false, status)),
+                "it comes out"
+            );
+            assert!(
+                rest.count_block(block(true, true, status)),
+                "{format:?} {status:?}"
+            );
         }
     }
 }

@@ -266,7 +266,8 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
         let layout = layout(rate, self.lines, self.max_decay);
         let mut shimmer =
             Dsp::new(&layout, rate, self.interval, geometry).map_err(PrepareError::failed)?;
-        ports.set_latency(shimmer.latency());
+        let latency = shimmer.latency();
+        ports.set_latency(latency);
         let values = network.values::<F>(None);
         let share = amount.value();
         shimmer.retarget_clamped(&aim(values));
@@ -280,7 +281,7 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
             share: DesignedValues::new([share]),
             amount,
         };
-        Ok(ports.finish(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, latency, signal)))
     }
 }
 

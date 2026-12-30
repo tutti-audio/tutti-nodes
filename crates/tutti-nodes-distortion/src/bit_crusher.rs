@@ -140,11 +140,12 @@ impl<F: Float> Node<F> for BitCrusher<F> {
         let out = ports.audio_output(self.map);
         let designed = [bits.value(), hold.value()];
         let crusher = Crusher::new(self.map.channels(), aim(designed));
-        ports.set_latency(crusher.latency());
+        let latency = crusher.latency();
+        ports.set_latency(latency);
         let processor = BitCrusherProcessor {
             crusher,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             bits,
             hold,
