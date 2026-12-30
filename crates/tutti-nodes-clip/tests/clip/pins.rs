@@ -6,9 +6,9 @@ use crate::not_loaded::*;
 use crate::streamed::*;
 use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{ClipError, StreamCapacity};
-use tutti_nodes_stream::FillProgress;
+use tutti_stream::FillProgress;
 use tutti_timeline::{At, Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Frame, Seconds};
 

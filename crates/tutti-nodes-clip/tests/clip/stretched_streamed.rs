@@ -11,7 +11,7 @@ use arc_lend::Publisher;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity, VocoderSettings};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, Samples, Seconds};

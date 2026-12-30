@@ -11,7 +11,7 @@ use tutti_buffers::{
     AudioBuf, ChannelCount, ChannelMap, InterleavedMut, MaxBlock, Planes, SignalSpec,
 };
 use tutti_graph::{Graph, NodeKey, Port, Wire};
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{Clip, ClipConfig, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Transport};
@@ -26,19 +26,19 @@ const MEASURED_SECONDS: usize = 10;
 /// A source whose every read fails.
 struct FailingSource(MemorySource<f32>);
 
-impl ClipSource<f32> for FailingSource {
+impl AudioSource<f32> for FailingSource {
     type Error = io::Error;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.0)
+        AudioSource::<f32>::spec(&self.0)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.0)
+        AudioSource::<f32>::frames(&self.0)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.0)
+        AudioSource::<f32>::position(&self.0)
     }
 
     fn seek(&mut self, _: Frame) -> io::Result<()> {

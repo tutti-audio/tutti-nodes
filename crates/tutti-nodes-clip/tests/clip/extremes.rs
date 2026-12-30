@@ -12,7 +12,7 @@ use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, RenderMode
 use tutti_nodes_clip::{
     Clip, ClipConfig, ClipFade, ClipMap, ClipPitch, ClipSound, StreamCapacity, TransportPublisher,
 };
-use tutti_nodes_stream::MemorySource;
+use tutti_stream::MemorySource;
 use tutti_timeline::{SecondsPerBeat, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, SampleRate, Samples, Seconds};
 

@@ -7,9 +7,8 @@ use std::sync::Arc;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_rt_lock::Mutex;
+use tutti_stream::{VoiceFeeder, VoiceFillProgress, VoiceSource};
 use tutti_units::Seconds;
-
-use super::{VoiceFeeder, VoiceFillProgress, VoiceSource};
 
 /// What a node's handle keeps of its [`VoiceReadingWork`]: it asks for failed files again and reads how
 /// much the pages take.
@@ -70,8 +69,8 @@ impl VoiceReadingHandle {
 ///
 /// The other work, `W`, is what decides which files there are, such as the replacer of an
 /// instrument: each step runs it before a page is read. The node gives its
-/// [`VoicePages`](crate::VoicePages) to its processor, which wakes this work where
-/// [`take_wake_request`](crate::VoicePages::take_wake_request) says so.
+/// [`VoicePages`](tutti_stream::VoicePages) to its processor, which wakes this work where
+/// [`take_wake_request`](tutti_stream::VoicePages::take_wake_request) says so.
 ///
 /// It is due at once while there are pages to read, reports a file that fails once, as a
 /// [`WorkError`] with the file's name, and is done once the processor has dropped the pages. It then
@@ -88,9 +87,10 @@ impl VoiceReadingHandle {
 /// use tutti_buffers::SampleFormat;
 /// use tutti_graph_node::tutti_rt_notify::Notifiers;
 /// use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
-/// use tutti_nodes_stream::tutti_dsp_paging::{PagedSample, SampleId, WindowFilling};
 /// use tutti_nodes_stream::tutti_graph_node;
-/// use tutti_nodes_stream::{VoiceFeeder, VoiceSource, VoiceReadingWork, VoiceReadingHandle};
+/// use tutti_nodes_stream::tutti_stream::tutti_audio_paging::{PagedSample, SampleId, WindowFilling};
+/// use tutti_nodes_stream::tutti_stream::{VoiceFeeder, VoiceSource};
+/// use tutti_nodes_stream::{VoiceReadingHandle, VoiceReadingWork};
 /// use tutti_units::{Amplitude, Frame, Samples, Seconds};
 ///
 /// // A source with no file, and no other work to run.
@@ -216,7 +216,7 @@ where
         let is_reading = matches!(
             self.last_fill_progress,
             Some(VoiceFillProgress::PageSent { .. })
-        ) || feeder.has_unread_messages()
+        ) || feeder.has_messages()
             || self.handle.0.retry_request_count.load(Ordering::Acquire)
                 != self.retry_requests_seen;
         let (wait, time_left) = match first_due {
@@ -270,8 +270,24 @@ where
         self.last_fill_progress = Some(filled);
         let bytes = feeder.page_bytes();
         self.handle.0.page_bytes.store(bytes, Ordering::Relaxed);
-        feeder.take_unreported_fault().map_or(Ok(()), Err)
+        take_unreported_error(feeder).map_or(Ok(()), Err)
     }
+}
+
+/// Returns the error of a file that has failed and that was not returned before, as the
+/// [`WorkError`] a node reports, with the file's name, or `None` if there is none.
+///
+/// A [`VoiceReadingWork`] calls it at each step. Call it yourself where you call
+/// [`fill`](VoiceFeeder::fill) yourself, as a node that renders offline does.
+///
+/// See [`VoiceReadingWork`] for a source and its feeder.
+pub fn take_unreported_error<S>(feeder: &mut VoiceFeeder<S>) -> Option<WorkError>
+where
+    S: VoiceSource,
+    S::Error: Send + Sync,
+{
+    let (name, fault) = feeder.take_unreported_fault()?;
+    Some(WorkError::from_shared(fault).with_name(&*S::name_to_text(&name)))
 }
 
 /// The longest wait of a work with nothing to read, as a node's replacer has it.

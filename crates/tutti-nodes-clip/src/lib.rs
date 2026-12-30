@@ -93,7 +93,7 @@
 //!
 //! The audio must be at your program's sample rate. A streamed source at another rate is
 //! converted as it is read. Convert loaded audio first with the `Conversion` of
-//! [`tutti_nodes_stream`].
+//! [`tutti_stream`].
 //!
 //! # No clicks
 //!
@@ -220,8 +220,6 @@ pub use tutti_graph_node;
 /// Plays, stops and moves through the song the synced nodes follow.
 pub use tutti_graph_transport::TransportPublisher;
 pub use tutti_graph_transport::{HostTransportWriter, TransportSource};
-/// The sources a streamed sound is read from.
-pub use tutti_nodes_stream;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The counters the audio thread writes and your program reads, re-exported.
@@ -232,6 +230,8 @@ pub use tutti_rt_notify;
 pub use tutti_rt_seqlock;
 /// Which [`set`](ClipControls::set) a clip plays.
 pub use tutti_rt_seqlock::Generation;
+/// The sources a streamed sound is read from.
+pub use tutti_stream;
 /// The playback state a clip follows, and its time maps.
 pub use tutti_timeline;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

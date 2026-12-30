@@ -14,11 +14,11 @@ use core::ops::Range;
 use std::sync::Arc;
 use tutti_buffers::{Float, PlanesMut};
 use tutti_dsp_sample::{Interpolation, PlaybackPosition, SamplePoint, SampleReader};
-use tutti_nodes_stream::Pages;
-use tutti_nodes_stream::tutti_dsp_paging::Slots;
-use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
 use tutti_rt_notify::Notifier;
+use tutti_stream::Pages;
+use tutti_stream::tutti_audio_paging::Slots;
+use tutti_stream::tutti_dsp_sample::FrameAccess;
 use tutti_timeline::Transport;
 use tutti_units::{Frame, ReadPosition, Samples};
 

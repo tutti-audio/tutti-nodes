@@ -1,6 +1,6 @@
-//! The voice feeder over a source of its own: the order the voices are read in, the pages that
-//! arrive, the bound on open files and what one failed file leaves of the rest. The frame `i` of
-//! every file is `i as i16`.
+//! The work that runs a voice feeder for a node, over a source of its own: when it is due, what it
+//! runs first, and how a file that fails is reported. The frame `i` of every file is `i as i16`.
+//! The feeder itself is tested in `tutti-stream`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -13,15 +13,12 @@ use bytemuck::{Pod, Zeroable};
 use tutti_buffers::{ChannelCount, SampleFormat};
 use tutti_graph_node::tutti_rt_notify::{Notifier, Notifiers};
 use tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
-use tutti_nodes_stream::Window;
-use tutti_nodes_stream::tutti_dsp_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
-use tutti_nodes_stream::tutti_dsp_sample::FrameAccess;
 use tutti_nodes_stream::tutti_graph_node;
-use tutti_nodes_stream::{
-    Fault, FeedError, SourcePanicked, VoiceFeeder, VoiceFillProgress, VoicePages,
-    VoiceReadingHandle, VoiceReadingWork, VoiceSource,
-};
+use tutti_nodes_stream::{VoiceReadingHandle, VoiceReadingWork, take_unreported_error};
 use tutti_rt_lock::Mutex;
+use tutti_stream::Window;
+use tutti_stream::tutti_audio_paging::{AnyPage, PagedSample, SampleId, WindowFilling};
+use tutti_stream::{Fault, VoiceFeeder, VoiceFillProgress, VoicePages, VoiceSource};
 use tutti_units::{Amplitude, Frame, Samples, Seconds};
 
 /// The length of every file.
@@ -30,9 +27,6 @@ const LENGTH: usize = 1 << 20;
 const RESIDENT: usize = 50_000;
 /// The frames a voice reads in one lead.
 const LEAD: usize = 40_000;
-/// The frames of a page of mono `i16`.
-const PAGE: usize = 32_768;
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Voice {
@@ -181,25 +175,6 @@ impl VoiceSource for Source {
     }
 }
 
-/// A sample none of which is in memory: what a window's view reads is its pages'.
-struct Nothing;
-
-impl FrameAccess for Nothing {
-    type Sample = i16;
-
-    fn frames(&self) -> Samples {
-        Samples::new(LENGTH)
-    }
-
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::MONO
-    }
-
-    fn get(&self, _: usize, _: usize) -> Option<i16> {
-        None
-    }
-}
-
 struct Rig {
     feeder: VoiceFeeder<Source>,
     pages: VoicePages<Voice>,
@@ -236,106 +211,6 @@ impl Rig {
             }
         }
         panic!("the feeder did not run out of pages to read");
-    }
-
-    /// One step, with no install: the sample it read, if it read.
-    fn read(&mut self) -> Option<u32> {
-        let before = lock(&self.files).reads.len();
-        self.feeder.fill().expect("pages that live");
-        lock(&self.files)
-            .reads
-            .get(before)
-            .map(|&(sample, _)| sample)
-    }
-
-    /// Whether the window of the voice at `at` has every frame of `frames` of `sample`.
-    fn has(&self, at: usize, sample: u32, frames: Range<usize>) -> bool {
-        let view = self.pages.window(at).view(id(sample), &Nothing);
-        frames.into_iter().all(|f| view.get(0, f) == Some(f as i16))
-    }
-}
-
-/// The voices run out at different times: within a quarter of a lead, within one, within two.
-/// Each is read once the ones before it read nothing.
-#[test]
-fn the_voice_that_goes_short_first_is_read_first() {
-    let mut rig = Rig::new(3);
-    rig.pages.state(0, Some(voice(0, 0)));
-    rig.pages.state(1, Some(voice(1, 30_000)));
-    rig.pages.state(2, Some(voice(2, 45_000)));
-    assert_eq!(rig.read(), Some(2));
-    rig.pages.state(2, None);
-    assert_eq!(rig.read(), Some(1));
-    rig.pages.state(1, None);
-    assert_eq!(rig.read(), Some(0));
-}
-
-#[test]
-fn of_two_as_urgent_the_louder_is_read_first() {
-    let mut rig = Rig::new(2);
-    let mut quiet = voice(0, 45_000);
-    quiet.level = 0.25;
-    rig.pages.state(0, Some(quiet));
-    rig.pages.state(1, Some(voice(1, 45_000)));
-    assert_eq!(rig.read(), Some(1));
-}
-
-/// What a voice reads in two leads from where it is arrives in its window, and `Ready` says so.
-/// When it reads elsewhere, those frames arrive too; when it reads nothing, its pages come back
-/// and are freed.
-#[test]
-fn a_voice_has_two_leads_of_frames_and_gives_its_pages_back() {
-    let mut rig = Rig::new(1);
-    let at = 45_000;
-    rig.pages.state(0, Some(voice(0, at)));
-    rig.run_dry();
-    assert!(rig.has(0, 0, RESIDENT..at + 2 * LEAD));
-    let wanted = (at + 2 * LEAD).div_ceil(PAGE) - RESIDENT / PAGE;
-    assert_eq!(rig.feeder.page_bytes(), wanted * AnyPage::BYTES);
-
-    rig.pages.state(0, Some(voice(0, 600_000)));
-    rig.run_dry();
-    assert!(rig.has(0, 0, 600_000..600_000 + 2 * LEAD));
-
-    rig.pages.state(0, None);
-    for _ in 0..8 {
-        rig.run_dry();
-    }
-    assert!(!rig.has(0, 0, 600_000..600_001));
-    assert_eq!(rig.feeder.page_bytes(), 0);
-}
-
-/// A page on its way when its voice ends is taken back once the node has answered for it.
-#[test]
-fn a_page_that_arrives_after_its_voice_ended_is_taken_back() {
-    let mut rig = Rig::new(1);
-    rig.pages.state(0, Some(voice(0, 45_000)));
-    assert_eq!(rig.read(), Some(0));
-    rig.pages.state(0, None);
-    rig.feeder.fill().expect("pages that live");
-    for _ in 0..4 {
-        rig.pages.install();
-        rig.feeder.fill().expect("pages that live");
-    }
-    assert_eq!(rig.feeder.page_bytes(), 0);
-}
-
-#[test]
-fn no_more_files_are_open_than_asked_and_every_voice_is_read() {
-    let mut rig = Rig::with(5, 2);
-    for v in 0..5 {
-        rig.pages.state(v, Some(voice(v as u32, 45_000)));
-    }
-    for _ in 0..64 {
-        let filled = rig.feeder.fill().expect("pages that live");
-        rig.pages.install();
-        assert!(rig.feeder.open_count() <= 2);
-        if matches!(filled, VoiceFillProgress::Complete { .. }) {
-            break;
-        }
-    }
-    for v in 0..5 {
-        assert!(rig.has(v, v as u32, RESIDENT..45_000 + 2 * LEAD), "{v}");
     }
 }
 
@@ -453,7 +328,8 @@ fn a_failed_file_is_reported_once_by_its_name() {
     assert_eq!(failed, ["file 0", "file 1"]);
 }
 
-/// A caller that reads for itself takes each failure once, with the name of its file.
+/// A node that fills for itself, as an offline render does, takes each failure once, as the error
+/// it reports, with the name of its file.
 #[test]
 fn a_fault_is_taken_once_with_the_name_of_its_file() {
     let mut rig = Rig::new(2);
@@ -462,13 +338,14 @@ fn a_fault_is_taken_once_with_the_name_of_its_file() {
         rig.pages.state(v, Some(voice(v as u32, 45_000)));
     }
     rig.run_dry();
-    let errors = std::iter::from_fn(|| rig.feeder.take_unreported_fault());
+    // Bounded, so that a fault given again and again fails the test rather than hanging it.
+    let errors = std::iter::from_fn(|| take_unreported_error(&mut rig.feeder)).take(8);
     let mut names: Vec<_> = errors
         .map(|error| error.name().expect("a name").to_owned())
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["file 0", "file 1"]);
-    assert!(rig.feeder.take_unreported_fault().is_none());
+    assert!(take_unreported_error(&mut rig.feeder).is_none());
     assert_eq!(rig.feeder.faults().count(), 2);
 }
 
@@ -554,108 +431,4 @@ fn a_processor_gone_during_a_step_has_the_work_before_stepped_again() {
     run.step().expect("nothing fails");
     assert_eq!(*run.steps.lock(), 2);
     assert_eq!(run.due(), Due::Done);
-}
-
-/// A file that does not open is named once and left, and the others arrive. `retry` opens it
-/// again.
-#[test]
-fn a_file_that_does_not_open_faults_alone() {
-    let mut rig = Rig::new(3);
-    lock(&rig.files).broken.push(1);
-    for v in 0..3 {
-        rig.pages.state(v, Some(voice(v as u32, 45_000)));
-    }
-    rig.run_dry();
-    rig.run_dry();
-    let faults: Vec<_> = rig.feeder.faults().collect();
-    assert!(
-        matches!(faults[..], [(&1, Fault::Source(Broken(1)))]),
-        "{faults:?}"
-    );
-    assert_eq!(
-        lock(&rig.files).opens.iter().filter(|&&s| s == 1).count(),
-        1
-    );
-    for v in [0, 2] {
-        assert!(rig.has(v, v as u32, RESIDENT..45_000 + 2 * LEAD), "{v}");
-    }
-    assert!(!rig.has(1, 1, RESIDENT..RESIDENT + 1));
-
-    lock(&rig.files).broken.clear();
-    assert_eq!(rig.feeder.retry(), Ok(()));
-    rig.run_dry();
-    assert_eq!(rig.feeder.faults().count(), 0);
-    assert!(rig.has(1, 1, RESIDENT..45_000 + 2 * LEAD));
-}
-
-/// The frames a short file has are sent, and the fault says where it ended.
-#[test]
-fn a_file_that_ends_early_gives_what_it_has() {
-    let mut rig = Rig::new(1);
-    let end = 60_000;
-    lock(&rig.files).ends.insert(0, end);
-    rig.pages.state(0, Some(voice(0, 45_000)));
-    rig.run_dry();
-    assert!(rig.has(0, 0, RESIDENT..end));
-    let past = rig.pages.window(0).view(id(0), &Nothing).get(0, end);
-    assert_eq!(past, None);
-    let faults: Vec<_> = rig.feeder.faults().collect();
-    assert!(
-        matches!(faults[..], [(&0, Fault::EndedEarly { frame })] if *frame == Frame::new(end as u64)),
-        "{faults:?}"
-    );
-}
-
-#[test]
-fn a_file_that_panics_is_not_opened_again() {
-    let mut rig = Rig::new(2);
-    lock(&rig.files).panicking.push(0);
-    rig.pages.state(0, Some(voice(0, 45_000)));
-    rig.pages.state(1, Some(voice(1, 45_000)));
-    rig.run_dry();
-    assert_eq!(rig.feeder.retry(), Err(SourcePanicked));
-    rig.run_dry();
-    let faults: Vec<_> = rig.feeder.faults().collect();
-    assert!(
-        matches!(faults[..], [(&0, Fault::Panicked(message))] if &**message == "sample 0 panics"),
-        "{faults:?}"
-    );
-    assert_eq!(
-        lock(&rig.files).opens.iter().filter(|&&s| s == 0).count(),
-        1
-    );
-    assert!(rig.has(1, 1, RESIDENT..45_000 + 2 * LEAD));
-}
-
-/// A sample that is gone leaves no open file and no fault.
-#[test]
-fn a_sample_that_is_gone_is_closed() {
-    let mut rig = Rig::new(2);
-    lock(&rig.files).broken.push(1);
-    rig.pages.state(0, Some(voice(0, 45_000)));
-    rig.pages.state(1, Some(voice(1, 45_000)));
-    rig.run_dry();
-    assert_eq!(
-        (rig.feeder.open_count(), rig.feeder.faults().count()),
-        (1, 1)
-    );
-    {
-        let mut files = lock(&rig.files);
-        files.gone = vec![0, 1];
-        files.changed = true;
-    }
-    rig.run_dry();
-    assert_eq!(
-        (rig.feeder.open_count(), rig.feeder.faults().count()),
-        (0, 0)
-    );
-}
-
-#[test]
-fn a_feeder_whose_pages_were_dropped_says_so() {
-    let Rig {
-        mut feeder, pages, ..
-    } = Rig::new(1);
-    drop(pages);
-    assert_eq!(feeder.fill(), Err(FeedError::ReaderDropped));
 }

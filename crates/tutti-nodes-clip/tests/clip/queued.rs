@@ -7,7 +7,7 @@ use crate::not_loaded::whole;
 use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_nodes_clip::ClipAudio;
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, LoopRegion, Machine, StopMode};
 use tutti_units::{Beat, Bpm, Frame};

@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use tutti_buffers::{Float, InterleavedMut, SignalSpec};
 use tutti_graph_node::WorkError;
-use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
+use tutti_stream::AudioSource;
 use tutti_units::{Frame, Samples};
 
 use crate::ClipSourceError;
 
-pub(crate) type BoxSource<F> = Box<dyn ClipSource<F, Error = WorkError> + Send>;
+pub(crate) type BoxSource<F> = Box<dyn AudioSource<F, Error = WorkError> + Send>;
 
 type OpenSource<F> = Box<dyn Fn() -> Result<BoxSource<F>, WorkError> + Send + Sync>;
 
@@ -30,7 +30,7 @@ impl<F: Float> StreamedSound<F> {
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     ) -> Result<Self, E>
     where
-        S: ClipSource<F> + Send + 'static,
+        S: AudioSource<F> + Send + 'static,
         S::Error: Send + Sync,
         E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
     {
@@ -60,9 +60,9 @@ impl<F: Float> StreamedSound<F> {
 
 struct AnySource<S>(S);
 
-impl<F: Float, S> ClipSource<F> for AnySource<S>
+impl<F: Float, S> AudioSource<F> for AnySource<S>
 where
-    S: ClipSource<F>,
+    S: AudioSource<F>,
     S::Error: Send + Sync,
 {
     type Error = WorkError;
@@ -149,7 +149,7 @@ impl<F: Float> ReopeningSource<F> {
     }
 }
 
-impl<F: Float> ClipSource<F> for ReopeningSource<F> {
+impl<F: Float> AudioSource<F> for ReopeningSource<F> {
     type Error = WorkError;
 
     fn spec(&self) -> SignalSpec {

@@ -228,9 +228,6 @@ pub use tutti_graph_transport;
 pub use tutti_graph_transport::TransportSource;
 /// The zones and layouts of MIDI Polyphonic Expression, re-exported.
 pub use tutti_mpe;
-/// How reading a recording fails, re-exported.
-pub use tutti_nodes_stream;
-pub use tutti_nodes_stream::Fault;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The counters the audio thread writes and your program reads, re-exported.
@@ -242,6 +239,9 @@ pub use tutti_sfz;
 pub use tutti_sfz::{Lead, LeadError, OpenSampleError, SampleFileError, StreamSettings};
 /// The parsed text of an SFZ instrument, re-exported.
 pub use tutti_sfz_file;
+/// How reading a recording fails, re-exported.
+pub use tutti_stream;
+pub use tutti_stream::Fault;
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

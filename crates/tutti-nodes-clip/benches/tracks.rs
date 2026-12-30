@@ -27,7 +27,7 @@ use tutti_buffers::{
 };
 use tutti_graph::{Graph, NodeKey, Port, Renderer, Wire};
 use tutti_graph_node::AudioInput;
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{Clip, ClipConfig, ClipSound};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, Transport};
@@ -51,23 +51,23 @@ struct Reads {
 
 struct Counted(MemorySource, Arc<Reads>);
 
-impl ClipSource<f32> for Counted {
+impl AudioSource<f32> for Counted {
     type Error = BufferError;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.0)
+        AudioSource::<f32>::spec(&self.0)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.0)
+        AudioSource::<f32>::frames(&self.0)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.0)
+        AudioSource::<f32>::position(&self.0)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), BufferError> {
-        ClipSource::<f32>::seek(&mut self.0, frame)
+        AudioSource::<f32>::seek(&mut self.0, frame)
     }
 
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, BufferError> {

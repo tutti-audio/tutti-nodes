@@ -68,17 +68,16 @@ tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736
 tutti-rt-slot = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
 # The SoundFont bank and the voice that sounds one of its regions, the parser of the file, and the files the tests build.
 # The audio formats a clip is streamed from. One revision: `tutti-soundfont` pins it for `tutti-vorbis`.
-tutti-aiff = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "3482511a36b5d84f5338125bae1f660d352d6258", version = "0.1.0" }
 tutti-flac = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "3482511a36b5d84f5338125bae1f660d352d6258", version = "0.1.0" }
-tutti-mp3 = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "3482511a36b5d84f5338125bae1f660d352d6258", version = "0.1.0" }
 tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "3482511a36b5d84f5338125bae1f660d352d6258", version = "0.1.0" }
-tutti-wav = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "3482511a36b5d84f5338125bae1f660d352d6258", version = "0.1.0" }
-tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "b7e6289709cc9de7eb5620f50689813ed58476fc", version = "0.1.0" }
-tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "b7e6289709cc9de7eb5620f50689813ed58476fc", version = "0.1.0" }
-tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "b7e6289709cc9de7eb5620f50689813ed58476fc", version = "0.0.0" }
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "feb972ff927a71495947c1a8f55156e5ec689fa5", version = "0.1.0" }
+tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "feb972ff927a71495947c1a8f55156e5ec689fa5", version = "0.1.0" }
+tutti-soundfont-file-testing = { git = "https://github.com/tutti-audio/tutti-soundfont", rev = "feb972ff927a71495947c1a8f55156e5ec689fa5", version = "0.0.0" }
 # The SFZ bank, the selection over it and the voice that sounds one of its regions, and the parser of the text.
-tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "b36d83ece96cb57636e143a41cd4908d4c1ae171", version = "0.1.0" }
-tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "b36d83ece96cb57636e143a41cd4908d4c1ae171", version = "0.1.0" }
+# Recorded audio read a page at a time, and its conversion.
+tutti-stream = { git = "https://github.com/tutti-audio/tutti-stream", rev = "b80caa0700b3b7e8d0f438b76d36df704e079871", version = "0.1.0" }
+tutti-sfz = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "a9df81560a23ee1a2468a4673f003fd0d9f4e22f", version = "0.1.0" }
+tutti-sfz-file = { git = "https://github.com/tutti-audio/tutti-sfz", rev = "a9df81560a23ee1a2468a4673f003fd0d9f4e22f", version = "0.1.0" }
 # The single-producer single-consumer ring between a tap and its app.
 rtrb = { version = "0.4.1" }
 # `Timed`, the event of a block (a tap's tests send them).
@@ -103,8 +102,6 @@ tutti-dsp-reverb = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fa
 tutti-dsp-time-varying-delay = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 # The reader of a clip's audio, the joining of the two sides of a jump, and the window of the sinc kernel.
-# The pages, slots and load plan of a paged source.
-tutti-dsp-paging = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-splice = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-window = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
@@ -176,8 +173,7 @@ atomic_float = { version = "1.1", default-features = false, features = ["atomic_
 thiserror = "2"
 
 # The resamplers, with every feature off here; a crate turns on what it uses. `tutti-nodes-inlet` takes `Async::new_sinc`, which
-# needs none; `tutti-nodes-stream` takes `Fft`, behind `fft_resampler`. The `log` feature stays off: nothing logs on the audio
-# thread.
+# needs none. The `log` feature stays off: nothing logs on the audio thread.
 rubato = { version = "5.2.0", default-features = false }
 # The range contract every range-checked type is tested against.
 tutti-test-support = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.0.0" }

@@ -45,8 +45,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
       - run: cargo nextest run --workspace --no-default-features --locked --no-tests=pass
       - run: cargo test --workspace --no-default-features --doc --locked
-      # Each adapter of `tutti-nodes-stream` builds with its own format's feature alone.
-      - run: for f in aiff flac mp3 vorbis wav; do cargo clippy -p tutti-nodes-stream --no-default-features --features $f --locked || exit 1; done
       # Each crate with a `serde` feature builds with its own alone, so that a feature it does not
       # forward is not hidden by another crate's.
       - run: |

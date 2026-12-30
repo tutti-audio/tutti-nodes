@@ -14,11 +14,11 @@ use tutti_dsp_sample::{Direction, Loop, LoopMode, ReadRate, SampleLayout};
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, OutputFrame, PrepareError, RenderConfig};
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{
     ClipAudio, ClipError, ClipFade, ClipInterpolation, ClipMap, StreamCapacity,
 };
-use tutti_nodes_stream::{FeedError, FillProgress};
+use tutti_stream::{FeedError, FillProgress};
 use tutti_timeline::{Command, Machine, SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Gain, SampleRate, Samples, Seconds};
 
@@ -158,7 +158,7 @@ pub(crate) fn streaming_with<S>(
     at: Transport,
 ) -> Streaming
 where
-    S: ClipSource<f32> + Send + 'static,
+    S: AudioSource<f32> + Send + 'static,
     S::Error: Send + Sync,
 {
     let machine = Machine::new(at.clone());

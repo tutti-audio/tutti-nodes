@@ -8,11 +8,12 @@ use std::sync::Arc;
 use tutti_graph_controls::{PlaceReader, PlaceSource, PlaceTable, Replacer};
 use tutti_graph_node::{BackgroundWork, PrepareContext, PrepareError, RenderMode, Running};
 use tutti_nodes_instrument::{InstrumentControls, PatchReader, VoiceFeed};
-use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
+use tutti_nodes_stream::{VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_seqlock::Generation;
 use tutti_soundfont::Bank;
+use tutti_stream::VoiceFeeder;
 use tutti_units::{Amplitude, Frame, Losses, Samples};
 use tutti_voice_allocation::{Patch, Strike, VoiceSpec};
 

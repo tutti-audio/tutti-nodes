@@ -1642,6 +1642,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-audio-paging"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-stream?rev=b80caa0700b3b7e8d0f438b76d36df704e079871#b80caa0700b3b7e8d0f438b76d36df704e079871"
+dependencies = [
+ "serde",
+ "thiserror",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-buffers"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=765206c9556367797281fd84a41c139a659fa195#765206c9556367797281fd84a41c139a659fa195"
@@ -1851,18 +1863,6 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=fab542eff742985a8953c2ebc37490fa46b9a261#fab542eff742985a8953c2ebc37490fa46b9a261"
 dependencies = [
  "serde",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-dsp-paging"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-dsp?rev=fab542eff742985a8953c2ebc37490fa46b9a261#fab542eff742985a8953c2ebc37490fa46b9a261"
-dependencies = [
- "serde",
- "thiserror",
- "tutti-buffers",
- "tutti-dsp-sample",
  "tutti-units",
 ]
 
@@ -2518,7 +2518,6 @@ dependencies = [
  "tutti-music",
  "tutti-nodes-inlet",
  "tutti-nodes-spectral",
- "tutti-nodes-stream",
  "tutti-nodes-tap",
  "tutti-param",
  "tutti-rt-lock",
@@ -2527,6 +2526,7 @@ dependencies = [
  "tutti-rt-panic",
  "tutti-rt-seqlock",
  "tutti-rt-slot",
+ "tutti-stream",
  "tutti-tempo",
  "tutti-timeline",
  "tutti-units",
@@ -3118,6 +3118,7 @@ dependencies = [
  "tutti-rt-slot",
  "tutti-sfz",
  "tutti-sfz-file",
+ "tutti-stream",
  "tutti-tempo",
  "tutti-timeline",
  "tutti-ump",
@@ -3154,6 +3155,7 @@ dependencies = [
  "tutti-soundfont",
  "tutti-soundfont-file",
  "tutti-soundfont-file-testing",
+ "tutti-stream",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
@@ -3210,26 +3212,13 @@ dependencies = [
 name = "tutti-nodes-stream"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "bytemuck",
- "rtrb",
- "rubato",
- "serde",
- "serde_json",
  "thiserror",
- "tutti-aiff",
  "tutti-buffers",
- "tutti-dsp-paging",
- "tutti-dsp-sample",
- "tutti-flac",
  "tutti-graph-node",
- "tutti-mp3",
  "tutti-rt-lock",
- "tutti-rt-panic",
- "tutti-rt-seqlock",
+ "tutti-stream",
  "tutti-units",
- "tutti-vorbis",
- "tutti-wav",
 ]
 
 [[package]]
@@ -3610,18 +3599,18 @@ dependencies = [
 [[package]]
 name = "tutti-sfz"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=b36d83ece96cb57636e143a41cd4908d4c1ae171#b36d83ece96cb57636e143a41cd4908d4c1ae171"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=a9df81560a23ee1a2468a4673f003fd0d9f4e22f#a9df81560a23ee1a2468a4673f003fd0d9f4e22f"
 dependencies = [
  "serde",
  "thiserror",
  "tutti-aiff",
  "tutti-audio-file",
+ "tutti-audio-paging",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-noise",
  "tutti-dsp-nonlinear",
  "tutti-dsp-oscillator",
- "tutti-dsp-paging",
  "tutti-dsp-quantization",
  "tutti-dsp-sample",
  "tutti-dsp-section",
@@ -3641,7 +3630,7 @@ dependencies = [
 [[package]]
 name = "tutti-sfz-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-sfz?rev=b36d83ece96cb57636e143a41cd4908d4c1ae171#b36d83ece96cb57636e143a41cd4908d4c1ae171"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=a9df81560a23ee1a2468a4673f003fd0d9f4e22f#a9df81560a23ee1a2468a4673f003fd0d9f4e22f"
 dependencies = [
  "serde",
  "thiserror",
@@ -3673,14 +3662,14 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=b7e6289709cc9de7eb5620f50689813ed58476fc#b7e6289709cc9de7eb5620f50689813ed58476fc"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=feb972ff927a71495947c1a8f55156e5ec689fa5#feb972ff927a71495947c1a8f55156e5ec689fa5"
 dependencies = [
  "serde",
  "thiserror",
+ "tutti-audio-paging",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-oscillator",
- "tutti-dsp-paging",
  "tutti-dsp-sample",
  "tutti-dsp-section",
  "tutti-dsp-spatial",
@@ -3696,7 +3685,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=b7e6289709cc9de7eb5620f50689813ed58476fc#b7e6289709cc9de7eb5620f50689813ed58476fc"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=feb972ff927a71495947c1a8f55156e5ec689fa5#feb972ff927a71495947c1a8f55156e5ec689fa5"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -3707,7 +3696,7 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file-testing"
 version = "0.0.0"
-source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=b7e6289709cc9de7eb5620f50689813ed58476fc#b7e6289709cc9de7eb5620f50689813ed58476fc"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=feb972ff927a71495947c1a8f55156e5ec689fa5#feb972ff927a71495947c1a8f55156e5ec689fa5"
 
 [[package]]
 name = "tutti-spectrum"
@@ -3720,6 +3709,26 @@ dependencies = [
  "serde",
  "thiserror",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-stream"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-stream?rev=b80caa0700b3b7e8d0f438b76d36df704e079871#b80caa0700b3b7e8d0f438b76d36df704e079871"
+dependencies = [
+ "bytemuck",
+ "rtrb",
+ "rubato",
+ "thiserror",
+ "tutti-audio-paging",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-flac",
+ "tutti-mp3",
+ "tutti-rt-panic",
+ "tutti-rt-seqlock",
+ "tutti-units",
+ "tutti-vorbis",
 ]
 
 [[package]]

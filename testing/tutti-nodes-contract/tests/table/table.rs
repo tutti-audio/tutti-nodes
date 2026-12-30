@@ -30,7 +30,7 @@ use tutti_events::Timed;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, WorkContext,
 };
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{Clip, ClipAudio, ClipConfig, ClipSound, Player, PlayerValue};
 #[cfg(feature = "fft")]
 use tutti_nodes_clip::{ClipPitch, VocoderSettings};

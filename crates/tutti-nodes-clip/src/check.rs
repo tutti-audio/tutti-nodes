@@ -8,7 +8,7 @@ use tutti_dsp_sample::{
     BandLimit, Direction, Interpolation, LoopMode, ReadRate, SampleLayout, SampleReader,
 };
 use tutti_dsp_window::CosineWindow;
-use tutti_nodes_stream::{ClipSource, ResampledSource};
+use tutti_stream::{AudioSource, ResampledSource};
 use tutti_timeline::tutti_tempo::{TempoMap, TempoView, Transition};
 use tutti_timeline::{TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
@@ -169,7 +169,7 @@ pub(crate) fn frames_at_rate(frames: Samples, from: SampleRate, to: SampleRate) 
 /// A source with the form of a sound and no audio, to ask [`ResampledSource`] whether it converts.
 struct EmptySource(SignalSpec, Samples);
 
-impl ClipSource<f32> for EmptySource {
+impl AudioSource<f32> for EmptySource {
     type Error = std::convert::Infallible;
 
     fn spec(&self) -> SignalSpec {

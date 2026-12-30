@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, MaxBlock, SignalSpec};
 use tutti_graph::{Graph, NodeKey, Renderer};
 use tutti_graph_node::Node;
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{Clip, ClipConfig, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Transport};
@@ -36,23 +36,23 @@ struct FailableFile {
     is_disk_gone: Arc<AtomicBool>,
 }
 
-impl ClipSource<f32> for FailableFile {
+impl AudioSource<f32> for FailableFile {
     type Error = io::Error;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.audio)
+        AudioSource::<f32>::spec(&self.audio)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.audio)
+        AudioSource::<f32>::frames(&self.audio)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.audio)
+        AudioSource::<f32>::position(&self.audio)
     }
 
     fn seek(&mut self, frame: Frame) -> io::Result<()> {
-        ClipSource::<f32>::seek(&mut self.audio, frame).map_err(io::Error::other)
+        AudioSource::<f32>::seek(&mut self.audio, frame).map_err(io::Error::other)
     }
 
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> io::Result<Samples> {

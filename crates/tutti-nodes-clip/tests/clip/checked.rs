@@ -5,7 +5,7 @@ use crate::drive::{Built, ClipValue, Streamed, StreamedClipHandle, streamed_clip
 use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::{ReadRate, SampleLayout};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{ClipAudio, ClipError, StreamCapacity};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap};
 use tutti_units::{Beat, Samples, Seconds};

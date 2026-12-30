@@ -7,7 +7,7 @@ use arc_lend::Collector;
 use std::sync::Arc;
 #[cfg(feature = "fft")]
 use tutti_graph_node::NodeKey;
-use tutti_nodes_stream::{FeedError, FillProgress};
+use tutti_stream::{FeedError, FillProgress};
 
 use tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::SampleLayout;
@@ -15,7 +15,7 @@ use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, Readiness,
     Running, WorkContext, WorkError,
 };
-use tutti_nodes_clip::tutti_nodes_stream::ClipSource;
+use tutti_nodes_clip::tutti_stream::AudioSource;
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipFade, ClipInterpolation, ClipMap,
     ClipPitch, ClipSound, Generation, StreamCapacity, TransportSource,
@@ -312,7 +312,7 @@ impl<S> Kept<S> {
     }
 }
 
-impl<S: ClipSource<f32>> ClipSource<f32> for Kept<S> {
+impl<S: AudioSource<f32>> AudioSource<f32> for Kept<S> {
     type Error = S::Error;
 
     fn spec(&self) -> SignalSpec {
@@ -420,7 +420,7 @@ pub(crate) fn streamed_clip<S>(
     built: Built,
 ) -> Result<(StreamedNode, StreamedClipHandle, ClipFeeder), ClipError>
 where
-    S: ClipSource<f32> + Send + 'static,
+    S: AudioSource<f32> + Send + 'static,
     S::Error: Send + Sync,
 {
     let kept = Arc::new(Mutex::new(source));

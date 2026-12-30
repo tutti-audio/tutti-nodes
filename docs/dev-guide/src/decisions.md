@@ -472,23 +472,9 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ## Recorded audio
 
-`tutti-nodes-stream` adapts the decoders of tutti-audio-formats, pinned at one revision for the whole workspace.
-
-### Sources and conversion
-
-- A source at another rate is converted before it plays, as a value the app runs. The sink states the rate (a
-  `ClipSink` has a `SignalSpec`; an `AudioBuf` is the sink in memory), and its channels are the source's or the
-  conversion is refused.
-- A `step` reads at most a chunk; the app reads progress between steps and drops the conversion to stop. There is no
-  callback and no flag.
-- A source that fails is converted up to the failure, so the sink does not depend on the chunk.
-- The FFT block is at least 4096 frames at the lower rate: the conversion is offline, so the delay costs nothing. A
-  ratio needing more than 2^22 frames, or a rate with a part of a hertz, is refused.
-- A WAV or AIFF source takes its float as a type parameter, so a float file of the other width is refused at open.
-  FLAC reads as either float, MP3 and Vorbis as `f32` only. The converted copy on disk is a float WAV (RF64 past
-  4 GiB).
-- Opening has one refusal type, `OpenError<E>`: the decoder's error, no stated length, or samples the source does not
-  read. A read gives the decoder's own error.
+Recorded audio is read, paged and converted by [tutti-stream](https://github.com/tutti-audio/tutti-stream), which needs no
+graph and keeps the decisions about its sources and conversion; `tutti-nodes-stream` runs its voice
+feeder as a node's background work.
 
 ### Clips
 

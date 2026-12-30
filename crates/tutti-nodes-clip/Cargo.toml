@@ -32,7 +32,7 @@ serde = [
     "tutti-timeline/serde",
     "tutti-buffers/serde",
     "tutti-dsp-window/serde",
-    "tutti-nodes-stream/serde",
+    "tutti-stream/serde",
     "tutti-param/serde",
 ]
 
@@ -52,8 +52,8 @@ tutti-graph-node.workspace = true
 tutti-graph-controls.workspace = true
 # The transport a synced node is given and reads.
 tutti-graph-transport.workspace = true
-# `ClipSource`, and the feeder and pages of a streamed clip; in the public API.
-tutti-nodes-stream = { path = "../tutti-nodes-stream", version = "0.1.0" }
+# `AudioSource`, and the feeder and pages of a streamed clip; in the public API.
+tutti-stream.workspace = true
 # The slot a streamed clip's pages go to its processor through.
 tutti-rt-slot.workspace = true
 tutti-param.workspace = true

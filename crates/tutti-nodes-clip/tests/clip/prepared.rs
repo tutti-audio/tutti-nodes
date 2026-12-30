@@ -8,7 +8,7 @@ use crate::streamed::*;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_nodes_clip::StreamCapacity;
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_timeline::{At, Command, LocateId, Machine};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 

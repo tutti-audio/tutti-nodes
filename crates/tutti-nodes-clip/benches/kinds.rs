@@ -16,7 +16,7 @@ use tutti_buffers::{AudioBuf, ChannelCount, Planes};
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{Clip, ClipConfig, ClipPitch, ClipSound, VocoderSettings};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{Playback, SecondsPerSecond, Segment, TimeMap, Transport};
