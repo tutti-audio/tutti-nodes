@@ -10,8 +10,8 @@ use tutti_graph_node::{
     Readiness, RenderMode,
 };
 use tutti_graph_transport::{SyncedTransport, TransportSource};
-use tutti_nodes_stream::{Feeder, ResampledSource};
 use tutti_rt_metrics::gauge;
+use tutti_stream::{Feeder, ResampledSource};
 
 use crate::check::LoadedAudio;
 use crate::config::{ClipConfig, ClipFloat, ClipPitch, ClipSound, SoundKind};

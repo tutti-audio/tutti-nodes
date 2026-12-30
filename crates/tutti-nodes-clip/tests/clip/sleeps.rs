@@ -9,7 +9,7 @@ use crate::streamed::{Rendering, capacity, load, streaming_with};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{ClipAudio, ClipMap};
 use tutti_timeline::{SecondsPerSecond, Segment, TimeMap, Transport};
 use tutti_units::{Beat, BeatDuration, Frame, Samples, Seconds};

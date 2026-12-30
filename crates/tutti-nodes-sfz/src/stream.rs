@@ -5,8 +5,9 @@ use bytemuck::{Pod, Zeroable};
 use tutti_buffers::Float;
 use tutti_graph_node::ErrorReporter;
 use tutti_graph_node::tutti_rt_notify::Notifier;
-use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
+use tutti_nodes_stream::take_unreported_error;
 use tutti_sfz::{Bank, Playhead, ReaderState, Window};
+use tutti_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
 use tutti_units::{Amplitude, SampleRate};
 
 use crate::source::SfzSource;
@@ -111,7 +112,7 @@ impl<F: Float> Paging<F> {
                     break;
                 }
             }
-            while let Some(error) = feeder.take_unreported_fault() {
+            while let Some(error) = take_unreported_error(feeder) {
                 errors.report(error);
             }
         }

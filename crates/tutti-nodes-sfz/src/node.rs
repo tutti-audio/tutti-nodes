@@ -18,12 +18,13 @@ use tutti_graph_node::{
 use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_midi1::receiver::PedalsAndModes;
 use tutti_mpe::Zones;
-use tutti_nodes_stream::{VoiceFeeder, VoiceReadingHandle, VoiceReadingWork};
+use tutti_nodes_stream::{VoiceReadingHandle, VoiceReadingWork};
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_rt_metrics::{Gauge, SharedCounter, SharedCounterWriter, gauge, shared_counter};
 use tutti_rt_seqlock::Generation;
 use tutti_sfz_file::SourceNumber;
+use tutti_stream::VoiceFeeder;
 use tutti_ump::Group;
 use tutti_units::{Amplitude, Losses, Samples};
 use tutti_universal_sysex::DeviceId;

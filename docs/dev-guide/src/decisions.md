@@ -472,23 +472,9 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ## Recorded audio
 
-`tutti-nodes-stream` adapts the decoders of tutti-audio-formats, pinned at one revision for the whole workspace.
-
-### Sources and conversion
-
-- A source at another rate is converted before it plays, as a value the app runs. The sink states the rate (a
-  `ClipSink` has a `SignalSpec`; an `AudioBuf` is the sink in memory), and its channels are the source's or the
-  conversion is refused.
-- A `step` reads at most a chunk; the app reads progress between steps and drops the conversion to stop. There is no
-  callback and no flag.
-- A source that fails is converted up to the failure, so the sink does not depend on the chunk.
-- The FFT block is at least 4096 frames at the lower rate: the conversion is offline, so the delay costs nothing. A
-  ratio needing more than 2^22 frames, or a rate with a part of a hertz, is refused.
-- A WAV or AIFF source takes its float as a type parameter, so a float file of the other width is refused at open.
-  FLAC reads as either float, MP3 and Vorbis as `f32` only. The converted copy on disk is a float WAV (RF64 past
-  4 GiB).
-- Opening has one refusal type, `OpenError<E>`: the decoder's error, no stated length, or samples the source does not
-  read. A read gives the decoder's own error.
+Recorded audio is read, paged and converted by [tutti-stream](https://github.com/tutti-audio/tutti-stream), which needs no
+graph and has the decisions about its feeder, sources and conversion in its CONTRIBUTING.md; `tutti-nodes-stream`
+runs its voice feeder as a node's background work.
 
 ### Clips
 
@@ -523,18 +509,14 @@ allocator crate's, and serves the CV nodes and the instrument.
 
 ### Paged sources and streamed clips
 
-- The feeder knows no transport: `Feeder::fill` is given spans of stored frames in order of need. Two `rtrb` rings of
-  one place a slot carry the slots, and a slot has one swap unanswered, so neither ring is full and no buffer is freed
-  on the audio side. There is no loom model of them, because the only shared state is the rings and `rtrb` is not built
-  on loom's atomics.
 - One processor plays memory and pages, generic over where its frames come from, so the two cannot drift.
 - The order "drain, then borrow" is one function, modelled in loom over a ring with release and acquire.
 - The feeder plans from what the node reads (the transport, the value, one gauge of the output frame), so a seek, a
-  `set` or a loop needs no message of its own. It plans the clip's own place function, plus 64 frames past each cut for
-  the old side of the splice; stopped, as though the transport played. A plan is bounded at 8 192 pieces, a lookahead
-  that is not finite or is below 0 is refused (a long one keeps at most the source's pages), and `VoiceFillProgress`'s `within` says
-  how far a plan got. The plan is kept while nothing changes, since under a transport loop of a few hundred frames a
-  plan costs more than the read of a page.
+  `set` or a loop needs no message of its own. It plans the clip's own place function, plus 64 frames past each cut
+  for the old side of the splice; stopped, as though the transport played. A plan is bounded at 8 192 pieces, and a
+  lookahead that is not finite or is below 0 is refused (a long one keeps at most the source's pages). The plan is
+  kept while nothing changes, since under a transport loop of a few hundred frames a plan costs more than the read of
+  a page.
 - A frame is there only with the 64 after it, so a gap is seen while the old side can still be read, and it is a jump
   to silence for the splice. `missing` counts silent frames as they are emitted. A frame composed ahead without its
   pages is composed again when they arrive.

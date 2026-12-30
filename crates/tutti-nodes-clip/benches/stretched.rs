@@ -25,7 +25,7 @@ use std::time::Instant;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, MaxBlock, Planes};
 use tutti_dsp_sample::ReadRate;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{Clip, ClipConfig, ClipPitch, ClipSound, StreamCapacity, VocoderSettings};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{

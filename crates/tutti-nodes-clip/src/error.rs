@@ -2,7 +2,7 @@
 
 use tutti_buffers::{ChannelCount, SignalSpec};
 use tutti_dsp_sample::{BandLimitError, LayoutError, ReadRate};
-use tutti_nodes_stream::tutti_dsp_paging::ShapeError;
+use tutti_stream::tutti_audio_paging::ShapeError;
 use tutti_units::{BeatDuration, Frame, SampleRate, SampleSpan, Samples, Seconds};
 
 /// Why a clip was refused, by [`Clip::new`](crate::Clip::new), by

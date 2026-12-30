@@ -33,7 +33,7 @@ use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelMap, MaxBlock};
 use tutti_graph::{Generation, Graph, NodeKey, Renderer};
 use tutti_graph_node::RenderMode;
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{CLIP_FADE, Clip, ClipConfig, ClipControls, ClipSound, TransportPublisher};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, LoopRegion, StopMode, Transport};

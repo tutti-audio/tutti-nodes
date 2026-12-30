@@ -14,7 +14,7 @@ use tutti_units::{Beat, SampleRate, Samples, Seconds};
 ///
 /// It makes a [`ClipSound`](crate::ClipSound) by `From`. The audio is at your program's sample
 /// rate, which [`Clip::new`](crate::Clip::new) checks: convert audio at another rate once, before
-/// (`tutti-nodes-stream`).
+/// (`tutti-stream`'s `Conversion`).
 ///
 /// Float audio is of the graph's float `F`. Audio of the other float width cannot be given.
 pub enum ClipAudio<F: Float> {

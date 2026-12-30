@@ -9,7 +9,7 @@ use tutti_dsp_sample::{Crossfade, Direction, Loop, LoopMode, LoopType, ReadRate,
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, RenderMode};
 use tutti_nodes_clip::FadeLaw;
-use tutti_nodes_clip::tutti_nodes_stream::{Conversion, MemorySource};
+use tutti_nodes_clip::tutti_stream::{Conversion, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipConfig, ClipMap, ClipPitch, ClipSound, StreamCapacity, TransportPublisher,
 };

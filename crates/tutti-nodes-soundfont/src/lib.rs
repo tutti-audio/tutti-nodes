@@ -276,9 +276,6 @@ pub use tutti_graph_controls;
 pub use tutti_graph_node;
 /// The instrument a SoundFont patch plays in, and the traits it implements, re-exported.
 pub use tutti_nodes_instrument;
-/// How the reading of a streamed file fails, re-exported.
-pub use tutti_nodes_stream;
-pub use tutti_nodes_stream::Fault;
 /// The parameter values behind the knobs of a node, re-exported.
 pub use tutti_param;
 /// The `Generation` that tells whether a change has reached the audio thread, re-exported.
@@ -288,6 +285,9 @@ pub use tutti_soundfont;
 pub use tutti_soundfont::{Lead, LeadError, OpenSampleError, StreamSettings};
 /// The names read from a SoundFont file, re-exported.
 pub use tutti_soundfont_file;
+/// How the reading of a streamed file fails, re-exported.
+pub use tutti_stream;
+pub use tutti_stream::Fault;
 /// Universal MIDI Packets and the channel and note numbers in them, re-exported.
 pub use tutti_ump;
 /// The units, such as hertz or samples, of the values this crate takes and gives, re-exported.

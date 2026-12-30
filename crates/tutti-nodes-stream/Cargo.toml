@@ -3,85 +3,46 @@ name = "tutti-nodes-stream"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Recorded audio for an audio graph: long files read a page at a time, and sample-rate conversion"
+description = "The background work that loads what a graph node's voices play"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "clip", "streaming", "resampling", "sample-rate"]
+keywords = ["audio", "audio-graph", "streaming", "sampler"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
 [package.metadata.tutti]
-# `rubato` needs std.
+# `tutti-stream` needs std.
 std-only = true
 
 [lints]
 workspace = true
 
 [dependencies]
-# `Frame`, `Samples` and `SampleRate`: a position in a source, a count of frames and a rate.
-tutti-units.workspace = true
-# `SignalSpec`, `AudioBuf` and the interleaved views; with `audioadapter`, the views are the resampler's buffers.
-tutti-buffers = { workspace = true, features = ["audioadapter"] }
-# `Fft`, the synchronous resampler of the conversion.
-rubato = { workspace = true, features = ["fft_resampler"] }
-# `BackgroundWork`, which the work of a node's voices is, and the notifier that wakes it.
+# `VoiceFeeder`, which the work runs, and `VoiceSource`, what it reads.
+tutti-stream.workspace = true
+# `BackgroundWork`, which the work is, and the notifier that wakes it.
 tutti-graph-node.workspace = true
-# The `Error` derive of the error types.
-thiserror.workspace = true
-# The pages, the slots and the plan of what to load of the feeder.
-tutti-dsp-paging.workspace = true
-# `FrameAccess`, which the slots of a paged source are read through.
-tutti-dsp-sample.workspace = true
-# The two rings a swap and its answer cross threads on.
-rtrb.workspace = true
-# `Fuse`, which a source is read under.
-tutti-rt-panic.workspace = true
-# The latest-per-voice cells a voice states what it reads through.
-tutti-rt-seqlock.workspace = true
 # The lock a node's work and handle share.
 tutti-rt-lock.workspace = true
-# `Zeroable`, the state of a voice that reads nothing.
-bytemuck.workspace = true
-
-# The decoders the adapters wrap, each behind the feature of its format.
-tutti-aiff = { workspace = true, optional = true }
-tutti-flac = { workspace = true, optional = true }
-tutti-mp3 = { workspace = true, optional = true }
-tutti-vorbis = { workspace = true, optional = true }
-tutti-wav = { workspace = true, optional = true }
+# `Seconds`, how long the voices' pages last.
+tutti-units.workspace = true
 
 [features]
-# One adapter each; none by default.
-aiff = ["dep:tutti-aiff"]
-flac = ["dep:tutti-flac"]
-mp3 = ["dep:tutti-mp3"]
-vorbis = ["dep:tutti-vorbis"]
-wav = ["dep:tutti-wav"]
-# `Serialize` and `Deserialize` of the settings of the crates below that this one takes.
-# It turns on that of each crate re-exported here.
-serde = [
-    "tutti-dsp-sample/serde",
-    "tutti-buffers/serde",
-    "tutti-dsp-paging/serde",
-    "tutti-flac?/serde",
-    "tutti-mp3?/serde",
-    "tutti-units/serde",
-    "tutti-vorbis?/serde",
-]
+# `Serialize` and `Deserialize` of the settings of the crates below that this one re-exports.
+serde = ["tutti-stream/serde", "tutti-units/serde"]
 
 [dev-dependencies]
-# The `serde` feature's tests.
-serde.workspace = true
-serde_json.workspace = true
-# The `Error` derive of the errors the tests' source and sink give.
+# The test's voice type.
+bytemuck = { workspace = true, features = ["derive"] }
+# The channel count and sample format of the test's files.
+tutti-buffers.workspace = true
+# The `Error` derive of the test source's error.
 thiserror.workspace = true
-# The allocation gate of the reading side: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 
 [[test]]
-name = "stream"
-path = "tests/stream/main.rs"
+name = "voice"
+path = "tests/voice.rs"
 
 [package.metadata.docs.rs]
 all-features = true

@@ -7,8 +7,9 @@ use bytemuck::{Pod, Zeroable};
 use tutti_graph_node::ErrorReporter;
 use tutti_graph_node::tutti_rt_notify::Notifier;
 use tutti_nodes_instrument::{InstrumentVoice, VoiceFeed};
-use tutti_nodes_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
+use tutti_nodes_stream::take_unreported_error;
 use tutti_soundfont::{Playhead, ReaderState, Window};
+use tutti_stream::{VoiceFeeder, VoiceFillProgress, VoicePages};
 use tutti_units::{Amplitude, SampleRate};
 
 use crate::source::BankSource;
@@ -156,7 +157,7 @@ impl VoiceFeed<SoundFontVoice> for Paging {
                 break;
             }
         }
-        while let Some(error) = feeder.take_unreported_fault() {
+        while let Some(error) = take_unreported_error(feeder) {
             errors.report(error);
         }
     }

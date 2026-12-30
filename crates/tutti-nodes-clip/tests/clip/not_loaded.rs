@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
 use tutti_dsp_sample::{Direction, SampleLayout};
 use tutti_nodes_clip::StreamCapacity;
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
-use tutti_nodes_stream::{FeedError, FillProgress};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
+use tutti_stream::{FeedError, FillProgress};
 use tutti_timeline::{At, Command, Machine, Transport};
 use tutti_units::{Beat, Frame, Samples, Seconds};
 
@@ -304,19 +304,19 @@ impl Flaky {
     }
 }
 
-impl ClipSource<f32> for Flaky {
+impl AudioSource<f32> for Flaky {
     type Error = Gone;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.ramp)
+        AudioSource::<f32>::spec(&self.ramp)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.ramp)
+        AudioSource::<f32>::frames(&self.ramp)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.ramp)
+        AudioSource::<f32>::position(&self.ramp)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), Gone> {

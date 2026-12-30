@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tutti_nodes_clip::tutti_buffers::AudioBuf;
 use tutti_nodes_clip::tutti_dsp_interpolation::Law;
 use tutti_nodes_clip::tutti_dsp_sample::{Loop, LoopMode, ReadRate, SampleLayout};
-use tutti_nodes_clip::tutti_nodes_stream::MemorySource;
+use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{
     Clip, ClipConfig, ClipError, ClipFade, ClipInterpolation, ClipMap, ClipPitch, ClipSound,
     StreamCapacity, TransportPublisher,

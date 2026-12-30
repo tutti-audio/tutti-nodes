@@ -16,7 +16,8 @@ the runner's latency. Nothing a runner computes, such as a coefficient, a tail o
 followed and how a node goes to sleep are in tutti-graph (`tutti-graph-controls`, `-transport`, `-idle`), since a
 writer of a node outside this repository needs them too.
 
-- `tutti-nodes-stream` is recorded audio read by position, which the players share.
+- `tutti-nodes-stream` is the background work that loads what the sample players' voices play, with
+  [tutti-stream](https://github.com/tutti-audio/tutti-stream).
 
 **What needs no graph** is in [tutti-midi-effects](https://github.com/tutti-audio/tutti-midi-effects), a repository
 of its own, which is to the MIDI nodes what tutti-dsp is to the audio nodes: the effects, and

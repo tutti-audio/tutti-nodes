@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, BackgroundWork, Continuity, Declaration, Due, Io, Node, PrepareContext,
     PrepareError, Processor, Readiness, RenderMode, WorkContext, WorkError,
 };
-use tutti_nodes_clip::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{
     Clip, ClipAudio, ClipConfig, ClipControls, ClipError, ClipSound, ClipSourceError,
     HostTransportWriter, SetError, StreamCapacity, TransportPublisher,
@@ -83,23 +83,23 @@ impl std::fmt::Display for Broken {
 
 impl std::error::Error for Broken {}
 
-impl ClipSource<f32> for Switched {
+impl AudioSource<f32> for Switched {
     type Error = Broken;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.memory)
+        AudioSource::<f32>::spec(&self.memory)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.memory)
+        AudioSource::<f32>::frames(&self.memory)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.memory)
+        AudioSource::<f32>::position(&self.memory)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), Broken> {
-        ClipSource::<f32>::seek(&mut self.memory, frame).map_err(|_| Broken)
+        AudioSource::<f32>::seek(&mut self.memory, frame).map_err(|_| Broken)
     }
 
     fn read(&mut self, mut out: InterleavedMut<'_, f32>) -> Result<Samples, Broken> {
@@ -123,7 +123,7 @@ impl ClipSource<f32> for Switched {
             return Ok(read);
         }
         if let Some(frames_held) = self.frames_held {
-            let at = ClipSource::<f32>::position(&self.memory).get();
+            let at = AudioSource::<f32>::position(&self.memory).get();
             if at + out.frames().get() as u64 > frames_held {
                 return Ok(Samples::new(0));
             }
@@ -1089,23 +1089,23 @@ struct FailsBrittly {
     has_panicked: Arc<AtomicBool>,
 }
 
-impl ClipSource<f32> for FailsBrittly {
+impl AudioSource<f32> for FailsBrittly {
     type Error = Brittle;
 
     fn spec(&self) -> SignalSpec {
-        ClipSource::<f32>::spec(&self.memory)
+        AudioSource::<f32>::spec(&self.memory)
     }
 
     fn frames(&self) -> Samples {
-        ClipSource::<f32>::frames(&self.memory)
+        AudioSource::<f32>::frames(&self.memory)
     }
 
     fn position(&self) -> Frame {
-        ClipSource::<f32>::position(&self.memory)
+        AudioSource::<f32>::position(&self.memory)
     }
 
     fn seek(&mut self, frame: Frame) -> Result<(), Brittle> {
-        ClipSource::<f32>::seek(&mut self.memory, frame).expect("a frame of the sound");
+        AudioSource::<f32>::seek(&mut self.memory, frame).expect("a frame of the sound");
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tutti_buffers::{AudioBuf, ChannelMap, Float, I24};
 use tutti_dsp_sample::{Crossfade, Loop, LoopMode, SampleLayout, SamplePoint};
-use tutti_nodes_stream::ClipSource;
+use tutti_stream::AudioSource;
 use tutti_units::{Beat, BeatDuration, Gain, SampleRate, Samples};
 
 use crate::gain_envelope::ClipFade;
@@ -16,22 +16,22 @@ use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
 /// The sample types a clip plays in: `f32` and `f64`.
 #[cfg(feature = "fft")]
 pub trait ClipFloat:
-    Float + SamplePoint<Self> + tutti_nodes_stream::rubato::Sample + tutti_dsp_stft::FftFloat
+    Float + SamplePoint<Self> + tutti_stream::rubato::Sample + tutti_dsp_stft::FftFloat
 {
 }
 
 #[cfg(feature = "fft")]
 impl<F> ClipFloat for F where
-    F: Float + SamplePoint<F> + tutti_nodes_stream::rubato::Sample + tutti_dsp_stft::FftFloat
+    F: Float + SamplePoint<F> + tutti_stream::rubato::Sample + tutti_dsp_stft::FftFloat
 {
 }
 
 /// The sample types a clip plays in: `f32` and `f64`.
 #[cfg(not(feature = "fft"))]
-pub trait ClipFloat: Float + SamplePoint<Self> + tutti_nodes_stream::rubato::Sample {}
+pub trait ClipFloat: Float + SamplePoint<Self> + tutti_stream::rubato::Sample {}
 
 #[cfg(not(feature = "fft"))]
-impl<F> ClipFloat for F where F: Float + SamplePoint<F> + tutti_nodes_stream::rubato::Sample {}
+impl<F> ClipFloat for F where F: Float + SamplePoint<F> + tutti_stream::rubato::Sample {}
 
 /// The audio of a clip: loaded in memory, or read from a source while the clip plays.
 ///
@@ -46,7 +46,7 @@ impl<F> ClipFloat for F where F: Float + SamplePoint<F> + tutti_nodes_stream::ru
 ///
 /// ```
 /// use tutti_nodes_clip::ClipSound;
-/// use tutti_nodes_stream::MemorySource;
+/// use tutti_stream::MemorySource;
 /// use tutti_buffers::AudioBuf;
 /// use tutti_units::SampleRate;
 /// use std::sync::Arc;
@@ -84,7 +84,7 @@ impl<F: ClipFloat> ClipSound<F> {
     /// runs the graph's work.
     ///
     /// The source may have another sample rate than the graph: the clip reads it through
-    /// [`ResampledSource`](tutti_nodes_stream::ResampledSource).
+    /// [`ResampledSource`](tutti_stream::ResampledSource).
     ///
     /// # Errors
     ///
@@ -95,7 +95,7 @@ impl<F: ClipFloat> ClipSound<F> {
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     ) -> Result<Self, E>
     where
-        S: ClipSource<F> + Send + 'static,
+        S: AudioSource<F> + Send + 'static,
         S::Error: Send + Sync,
         E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
     {

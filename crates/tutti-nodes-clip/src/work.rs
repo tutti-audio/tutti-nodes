@@ -11,9 +11,9 @@ use arc_lend::Publisher;
 use tutti_graph_controls::PublishedValueReader;
 use tutti_graph_node::{BackgroundWork, Due, ErrorReporter, WorkContext, WorkError};
 use tutti_graph_transport::TransportSource;
-use tutti_nodes_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_rt_metrics::{Counter, Gauge};
 use tutti_rt_panic::catch;
+use tutti_stream::{Fault, FeedError, Feeder, FillProgress, LoadRequest, ResampledSource};
 use tutti_timeline::{Playback, Transport};
 use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
