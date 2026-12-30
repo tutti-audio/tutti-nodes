@@ -19,6 +19,7 @@ mod placement;
 mod player;
 mod prepared;
 mod queued;
+mod ready;
 mod record;
 mod refusals;
 mod series;

@@ -194,17 +194,23 @@ fn rolling_it_is_prepared_while_the_frames_ahead_have_their_pages() {
 /// it, though both machines have had as many changes.
 #[test]
 fn a_clip_is_not_ready_for_another_machines_song() {
-    let mut setup = ClipTestSetup::mono(playing(0, 0.0), ramp_clip(0.0));
-    let first = Machine::new(playing(0, 0.0));
-    setup.transport.publish(first.transport().clone());
-    setup.block(64);
-    assert!(setup.handle.controls.is_ready());
+    let (mut streamed, first) = at_the_head(short_sighted());
+    let mut out = Rendering::over(&mut streamed.node);
+    load(&mut streamed.feeder);
+    out.block(64);
+    assert!(streamed.handle.controls.is_ready());
 
     let other = Machine::new(stopped(2.0));
-    setup.transport.publish(other.transport().clone());
-    assert!(!setup.handle.controls.is_ready());
-    setup.block(64);
-    assert!(setup.handle.controls.is_ready());
+    assert_eq!(
+        first.transport().change_count(),
+        other.transport().change_count()
+    );
+    streamed.transport.publish(other.transport().clone());
+    assert!(!streamed.handle.controls.is_ready());
+    out.block(64);
+    load(&mut streamed.feeder);
+    out.block(64);
+    assert!(streamed.handle.controls.is_ready());
 }
 
 /// Pages that come late in a song that plays are counted as lost, and take nothing of the
@@ -232,11 +238,11 @@ fn late_pages_do_not_take_readiness_back_while_the_song_plays() {
     assert!(streamed.handle.controls.is_ready());
 }
 
-/// A stop that waits for its frame is no new song, so the clip stays ready until then. Where the
-/// stop goes back to what is no longer loaded, it is not ready from that frame until the pages are
-/// in, and a play from there then has every frame.
+/// A stop that waits for its frame is heard of when it is given, so its coming due changes no
+/// answer. Where it went back to what is no longer loaded, the play given after it asks anew, and
+/// has every frame once the clip says ready.
 #[test]
-fn a_queued_stop_is_waited_for_once_it_comes_due() {
+fn a_queued_stop_that_comes_due_changes_no_answer() {
     let (mut streamed, mut machine) = at_the_head(short_sighted());
     let mut out = Rendering::over(&mut streamed.node);
     load(&mut streamed.feeder);
@@ -261,11 +267,8 @@ fn a_queued_stop_is_waited_for_once_it_comes_due() {
     run(&mut out, &mut streamed, due - 512, true);
     assert!(streamed.handle.controls.is_ready(), "the stop still waits");
     run(&mut out, &mut streamed, due + 1_024, false);
-    assert!(!streamed.handle.controls.is_ready(), "it came due");
+    assert!(streamed.handle.controls.is_ready(), "it came due");
 
-    load(&mut streamed.feeder);
-    out.block(512);
-    assert!(streamed.handle.controls.is_ready());
     let missing = streamed.handle.readings.missing.get().lost;
     let unprepared = streamed.handle.readings.unprepared_starts.get().lost;
     let now = out.frame();
@@ -275,6 +278,12 @@ fn a_queued_stop_is_waited_for_once_it_comes_due() {
         now,
         Command::Play { at: At::NextBlock },
     );
+    assert!(
+        !streamed.handle.controls.is_ready(),
+        "a play is a new request"
+    );
+    load(&mut streamed.feeder);
+    let now = out.frame();
     run(&mut out, &mut streamed, now + 4_096, true);
     assert_eq!(streamed.handle.readings.missing.get().lost, missing);
     assert_eq!(

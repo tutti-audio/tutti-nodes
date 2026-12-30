@@ -1,6 +1,7 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
 use crate::check::{PreparedConfig, PublishedConfig};
+use crate::controls::ReadinessRequest;
 use crate::frame_source::{DrainArrivals, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
@@ -11,6 +12,7 @@ use tutti_graph_controls::PublishedValueReader;
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_graph_transport::SyncedTransport;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
+use tutti_rt_seqlock::SeqLockWriter;
 use tutti_timeline::{LocateId, Transport};
 use tutti_units::{Frame, Samples};
 
@@ -727,54 +729,53 @@ pub(crate) fn transport_to_prepare_for(transport: &Transport, frame: Frame) -> &
         .unwrap_or_else(|| transport.at(end))
 }
 
-/// What a processor tells its controls of readiness.
+/// What a processor reports to its controls of readiness: the request it is ready for.
 ///
-/// The controls say ready when waiting longer changes nothing, so once it is told for a transport
-/// of a song that rolls, it is told until something else than rendering happens: another transport,
-/// another config, a retry, or the song stopping. A loop's wrap, a fill after it and pages that
-/// come late are not such things; what they cost is counted in the losses.
-pub(crate) struct ReadyStamp {
-    revision: GaugeWriter<u64>,
-    /// What `revision` was last set to.
-    told: u64,
-    /// Whether it was ready under a rolling song, with nothing but rendering since.
-    holds: bool,
+/// The answer stays until the request changes. A loop's wrap, a queued change that comes due and
+/// a page that comes late change none of it: what they cost is counted in the losses.
+pub(crate) struct ReadinessReport {
+    /// The request the clip is ready for, or [`ReadinessRequest::NONE`].
+    ready_request: SeqLockWriter<[u64; 3]>,
+    /// Closed when the processor is dropped, by which the controls see that the node is gone.
+    _processor_alive: GaugeWriter<u64>,
 }
 
-impl ReadyStamp {
-    pub(crate) fn new(revision: GaugeWriter<u64>) -> Self {
+impl ReadinessReport {
+    pub(crate) fn new(
+        ready_request: SeqLockWriter<[u64; 3]>,
+        processor_alive: GaugeWriter<u64>,
+    ) -> Self {
         Self {
-            revision,
-            told: 0,
-            holds: false,
+            ready_request,
+            _processor_alive: processor_alive,
         }
     }
 
-    /// Says after a block under `transport` whether the clip is ready. `prepared` is whether all it
-    /// needs from here is made, and `changed` whether the transport or the config is new, or a
-    /// retry runs. Whether it has newly become ready.
-    fn tell(
-        &mut self,
-        transport: &Transport,
-        prepared: bool,
-        changed: bool,
-        stopped: bool,
-    ) -> bool {
-        let ready = prepared || self.holds && !changed && !stopped;
-        self.holds = ready && !stopped;
-        let revision = match transport.revision() {
-            Some(revision) if ready => revision.get(),
-            _ => 0,
-        };
-        let told = std::mem::replace(&mut self.told, revision);
-        self.revision.set(revision);
-        revision != 0 && told != revision
+    /// Takes in, after a block, what the clip is asked to be ready for and whether it has what that
+    /// takes. Returns whether it has become ready for it.
+    fn update(&mut self, request: Option<ReadinessRequest>, has_what_it_needs: bool) -> bool {
+        let request = request.map(ReadinessRequest::to_words);
+        if request.is_some() && self.ready_request.last() == request {
+            return false;
+        }
+        match request.filter(|_| has_what_it_needs) {
+            Some(request) => {
+                self.ready_request.write(request);
+                true
+            }
+            None => {
+                // A request can come back, as a host's restored song does: it is asked anew.
+                self.clear();
+                false
+            }
+        }
     }
 
     fn clear(&mut self) {
-        self.holds = false;
-        self.told = 0;
-        self.revision.set(0);
+        let none = ReadinessRequest::NONE;
+        if self.ready_request.last().is_some_and(|last| last != none) {
+            self.ready_request.write(none);
+        }
     }
 }
 
@@ -799,7 +800,9 @@ pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M
     pub(crate) out_of_range: CounterWriter<Samples>,
     pub(crate) other_rate: CounterWriter<Samples>,
     /// What the controls are told of readiness.
-    pub(crate) readiness: ReadyStamp,
+    pub(crate) readiness: ReadinessReport,
+    /// The retries asked for, as of the last block: another one wakes a node that sleeps.
+    pub(crate) seen_retry_count: u64,
     /// What the last report of idle wakes for.
     pub(crate) sleep: WakeCondition,
 }
@@ -873,7 +876,8 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         if silenced.not_loaded > 0 {
             self.frame_source.count_not_loaded(silenced.not_loaded);
         }
-        // The count goes out before the generation that a reader of readiness looks at first.
+        // Read before the block looks at what it has: a retry asked for later is another request.
+        self.seen_retry_count = self.frame_source.retry_count();
         let waits_for_pages = self.spliced_output.waits_for_pages();
         let primed = self.clip_renderer.prepare_ahead(
             &mut self.frame_source,
@@ -888,22 +892,23 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         );
         // Whether all that the clip needs from here has been made: what decides whether it goes on
         // priming and looking for pages, or may sleep.
-        let prepared = primed
+        let has_what_it_needs = primed
+            && !self.frame_source.is_retrying()
             && (clip.is_none()
                 || self.frame_source.is_prepared_for(
                     transport,
                     value.config_version,
                     stopped,
+                    transport.at(next).next_change().is_some(),
                     waits_for_pages,
                 ));
-        let newly_ready = self.readiness.tell(
-            transport,
-            prepared,
-            published || self.frame_source.is_retrying(),
-            stopped,
-        );
-        if newly_ready {
-            self.frame_source.tell_ready();
+        let request = transport.revision().map(|revision| ReadinessRequest {
+            revision: revision.get(),
+            config_version: value.config_version,
+            retry_count: self.seen_retry_count,
+        });
+        if self.readiness.update(request, has_what_it_needs) {
+            self.frame_source.notify_ready();
         }
         self.frame_source.note_block_end(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
@@ -917,7 +922,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             self.spliced_output.clear();
             io.report_idle();
-        } else if prepared && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
+        } else if has_what_it_needs && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
             let lead = self.frame_source.wake_lead_frames();
             let sleep = WakeCondition::after_silent_block(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
@@ -973,5 +978,6 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
             || self.published_configs.has_new_value()
             || self.playback.frame_source.has_arrivals()
             || self.playback.frame_source.has_retry_to_read()
+            || self.playback.frame_source.retry_count() != self.playback.seen_retry_count
     }
 }

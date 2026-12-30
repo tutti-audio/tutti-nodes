@@ -7,7 +7,7 @@ use crate::check::{LoadedAudio, PreparedConfig};
 use crate::config::ClipFloat;
 use crate::place::{FrameState, read_rate_of_step};
 use crate::processor::COMPOSE_AHEAD_FRAMES;
-use crate::streamed::{StoppedNeeds, StreamState};
+use crate::streamed::{ReadinessSpans, StreamState};
 use crate::work::ClipWork;
 use arc_lend::Reader;
 use core::ops::Range;
@@ -72,23 +72,30 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
     /// Says that `frames` frames of a block were silent because pages were not loaded.
     fn count_not_loaded(&mut self, _frames: usize) {}
 
-    /// Says that the node has newly become ready, to whoever waits for that.
-    fn tell_ready(&self) {}
+    /// Wakes whoever waits for the node to be ready.
+    fn notify_ready(&self) {}
 
-    /// Whether a retry runs, so that what was ready before it may not be.
+    /// The retries asked for since the node was made.
+    fn retry_count(&self) -> u64 {
+        0
+    }
+
+    /// Whether a retry was asked for that the work has not taken.
     fn is_retrying(&self) -> bool {
         false
     }
 
     /// Whether, under `transport` and the value of generation `value`, the node has what it is
-    /// prepared with: stopped, what a play from there reads first; rolling, the frames composed
-    /// ahead, which `waits_for_pages` says are not all there.
+    /// prepared with. Rolling, the frames composed ahead, which `waits_for_pages` says are not all
+    /// there. Stopped, what a play from there reads first. And with a change that waits, what the
+    /// place it moves to reads first.
     fn is_prepared_for(
         &mut self,
         _transport: &Transport,
         _value: u64,
-        _stopped: bool,
-        _starved: bool,
+        _is_stopped: bool,
+        _has_waiting_change: bool,
+        _waits_for_pages: bool,
     ) -> bool {
         true
     }
@@ -130,7 +137,10 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
 }
 
 /// The audio a value holds.
-pub(crate) struct AudioInMemory;
+pub(crate) struct AudioInMemory {
+    /// Who to notify that the node has become ready: the work of a node that has to be primed.
+    pub(crate) ready_notifier: Option<Notifier>,
+}
 
 impl DrainArrivals for AudioInMemory {
     fn drain(&mut self) {}
@@ -141,6 +151,12 @@ impl<F: Float + SamplePoint<F>> FrameSource<F> for AudioInMemory {
 
     fn has_arrivals(&mut self) -> bool {
         false
+    }
+
+    fn notify_ready(&self) {
+        if let Some(notifier) = &self.ready_notifier {
+            notifier.notify();
+        }
     }
 
     fn read_along(
@@ -168,9 +184,9 @@ pub(crate) struct AudioInPages<F: ClipFloat> {
     pub(crate) node_position: GaugeWriter<u64>,
     /// The frames of a page.
     pub(crate) page_frames: usize,
-    /// The output frames the work plans ahead of [`node_position`](Self::node_position): a node that sleeps is
-    /// called again this long before its clip may sound, so that its pages are asked for in
-    /// time.
+    /// The output frames the work plans ahead of [`node_position`](Self::node_position): a node
+    /// that sleeps is called again this long before its clip may sound, so that its pages are asked
+    /// for in time.
     pub(crate) lookahead_frames: u64,
     pub(crate) not_loaded_counter: CounterWriter<Samples>,
     /// Who to tell of missing frames: the node's work.
@@ -178,8 +194,8 @@ pub(crate) struct AudioInPages<F: ClipFloat> {
     pub(crate) stream_state: Arc<StreamState>,
     /// The work itself, for a node that reads for itself.
     pub(crate) own_work: Option<Box<ClipWork<F>>>,
-    /// What the work says a stopped transport needs loaded.
-    pub(crate) stopped_needs: Reader<Option<StoppedNeeds>>,
+    /// What the work says has to be loaded for the node to be ready.
+    pub(crate) readiness_spans: Reader<Option<ReadinessSpans>>,
 }
 
 impl<F: ClipFloat> AudioInPages<F> {
@@ -291,19 +307,20 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         &mut self,
         transport: &Transport,
         value: u64,
-        stopped: bool,
+        is_stopped: bool,
+        has_waiting_change: bool,
         waits_for_pages: bool,
     ) -> bool {
-        if !stopped {
+        if !is_stopped && (waits_for_pages || !has_waiting_change) {
             return !waits_for_pages;
         }
         let (page, pages) = (self.page_frames, &self.pages);
-        let needed = self.stopped_needs.lend();
+        let needed = self.readiness_spans.lend();
         needed
             .as_ref()
             // The list of this transport and this value, not of ones before them.
             .filter(|needed| {
-                needed.value == value
+                needed.config_version == value
                     && (std::ptr::eq(&*needed.transport, transport)
                         || *needed.transport == *transport)
             })
@@ -327,8 +344,12 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         self.wake_work();
     }
 
-    fn tell_ready(&self) {
+    fn notify_ready(&self) {
         self.wake_work();
+    }
+
+    fn retry_count(&self) -> u64 {
+        self.stream_state.retry_count()
     }
 
     fn is_retrying(&self) -> bool {

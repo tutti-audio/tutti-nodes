@@ -4,7 +4,7 @@ use core::ops::Range;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use tutti_dsp_sample::ReadRate;
 use tutti_graph_node::WorkError;
@@ -23,13 +23,13 @@ pub(crate) const READ_MARGIN_FRAMES: u64 = 3 * COMPOSE_AHEAD_FRAMES as u64;
 /// The places a streamed clip keeps loaded besides the cues.
 pub(crate) const LOOP_AND_SEEK_TARGETS: usize = 2;
 
-/// What a node needs in its slots to be prepared for a stopped transport.
+/// What a node needs in its slots to be ready, under one transport and config: what a play from a
+/// stopped transport's place reads first, and what the place a waiting change moves to does.
 #[derive(Debug)]
-pub(crate) struct StoppedNeeds {
+pub(crate) struct ReadinessSpans {
     pub(crate) transport: Arc<Transport>,
-    /// The number of the value.
-    pub(crate) value: u64,
-    /// The source frames a play from the stopped beat reads first.
+    pub(crate) config_version: u64,
+    /// The source frames that have to be loaded.
     pub(crate) spans: Box<[Range<Samples>]>,
 }
 
@@ -39,6 +39,8 @@ pub(crate) struct StreamState {
     /// The source failed, and no [`retry`](crate::ClipControls::retry) has asked for another try.
     failed: AtomicBool,
     retrying: AtomicBool,
+    /// The retries asked for: each one is a new request to be ready for.
+    retry_count: AtomicU64,
     fault: Mutex<Option<WorkError>>,
     /// What the errors call the sound: the name of the one set last.
     sound_name: Mutex<Option<Arc<str>>>,
@@ -69,6 +71,10 @@ impl StreamState {
         self.retrying.load(Ordering::Acquire)
     }
 
+    pub(crate) fn retry_count(&self) -> u64 {
+        self.retry_count.load(Ordering::Acquire)
+    }
+
     pub(crate) fn sound_name(&self) -> Option<Arc<str>> {
         self.sound_name.lock().clone()
     }
@@ -91,6 +97,8 @@ impl StreamState {
             return;
         }
         self.retrying.store(true, Ordering::Release);
+        // After the flag, so that who sees the count sees the retry as asked for or as taken.
+        self.retry_count.fetch_add(1, Ordering::Release);
         if let Some(notifier) = self.notifier.lock().as_ref() {
             notifier.notify();
         }
@@ -146,11 +154,12 @@ impl StreamState {
 ///
 /// # Memory
 ///
-/// With the default, once the clip is ready and a block
-/// has rendered, a clip of a stereo source in `f32` has at most 15 page buffers of 64 KiB (0.9 MiB)
-/// for what is about to sound, and none while it is further off than the lookahead. Where its loop
-/// wraps within what is read ahead it has up to 17, and where that loop is blended at its wrap,
-/// which reads two places of the sound at once, up to 29 (1.8 MiB).
+/// With the default, once the clip is ready and a block has rendered, a clip of a stereo source in
+/// `f32` has at most 15 page buffers of 64 KiB (0.9 MiB) for what is about to sound, and none while
+/// it is further off than the lookahead. A clip that keeps its pitch also keeps the pages its
+/// priming reads where it next sounds, however far off that is. Where its loop wraps within what is
+/// read ahead it has up to 17, and where that loop is blended at its wrap, which reads two places
+/// of the sound at once, up to 29 (1.8 MiB).
 ///
 /// Each place playback can jump to where it sounds adds at most 8 (512 KiB): the loop's start while
 /// a loop is on, a queued jump, and each cue. While seeks come faster than pages load, the pages of

@@ -23,7 +23,7 @@ use tutti_timeline::{
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Latency, SampleRate, Samples, Seconds};
 
-const BLOCK: usize = 512;
+pub(crate) const BLOCK: usize = 512;
 /// The frames of a beat at 120 BPM.
 const BEAT: usize = 24_000;
 /// The frames of the sound.
@@ -34,15 +34,15 @@ fn ramp(n: usize) -> f32 {
     (n % 65_521 + 1) as f32 / 65_536.0
 }
 
-fn audio() -> Arc<AudioBuf<f32>> {
+pub(crate) fn audio() -> Arc<AudioBuf<f32>> {
     let samples: Vec<f32> = (0..LONG).map(ramp).collect();
     Arc::new(AudioBuf::from_mono(SampleRate::HZ_48000, &samples))
 }
 
 /// What is done to and seen of the sources of one sound.
 #[derive(Default)]
-struct Switch {
-    broken: AtomicBool,
+pub(crate) struct Switch {
+    pub(crate) broken: AtomicBool,
     /// Whether a read gives half of what is asked for, though the sound goes on.
     short: AtomicBool,
     /// Whether a read panics.
@@ -133,7 +133,7 @@ impl AudioSource<f32> for Switched {
 }
 
 /// A streamed sound of the ramp, and its switch.
-fn streamed() -> (ClipSound, Arc<Switch>) {
+pub(crate) fn streamed() -> (ClipSound, Arc<Switch>) {
     streamed_from(audio())
 }
 
@@ -168,7 +168,7 @@ fn streamed_with(audio: Arc<AudioBuf<f32>>, switch: &Arc<Switch>) -> ClipSound {
     .with_name("take.wav")
 }
 
-fn transport() -> Transport {
+pub(crate) fn transport() -> Transport {
     Transport::new(
         TempoMap::constant(Bpm::new(120.0).unwrap()),
         Default::default(),
@@ -178,8 +178,8 @@ fn transport() -> Transport {
 }
 
 /// A graph, the queue of its works and what it has put out.
-struct App {
-    graph: Graph<f32>,
+pub(crate) struct App {
+    pub(crate) graph: Graph<f32>,
     renderer: Renderer<f32>,
     work: WorkQueue,
     speaker: Port<AudioInput>,
@@ -192,7 +192,7 @@ struct App {
 }
 
 impl App {
-    fn new(mode: RenderMode) -> Self {
+    pub(crate) fn new(mode: RenderMode) -> Self {
         let parts = Graph::<f32>::builder()
             .max_block(MaxBlock::new(Samples::new(BLOCK)).unwrap())
             .mode(mode)
@@ -215,7 +215,7 @@ impl App {
         }
     }
 
-    fn add(&mut self, node: impl Node<f32> + 'static) -> NodeKey {
+    pub(crate) fn add(&mut self, node: impl Node<f32> + 'static) -> NodeKey {
         self.keys += 1;
         let key = NodeKey::new(self.keys);
         let declaration = self
@@ -235,7 +235,7 @@ impl App {
 
     /// Runs the works until none is due for a while. The queue puts off a work that was notified
     /// right after a step, so a short wait is waited.
-    fn serve(&mut self) {
+    pub(crate) fn serve(&mut self) {
         let (reports, reported) = (&mut self.reports, &mut self.reported);
         for _ in 0..4 {
             let wait = self.work.run_for(Duration::from_secs(1), |failure| {
@@ -251,7 +251,12 @@ impl App {
         }
     }
 
-    fn block(&mut self) {
+    /// Runs one step of one work: a clip reads a page at a step.
+    pub(crate) fn step(&mut self) {
+        self.work.run_for(Duration::ZERO, |_| {});
+    }
+
+    pub(crate) fn block(&mut self) {
         let out = &mut self.out;
         self.renderer.render(Samples::new(BLOCK), |_, _, planes| {
             out.extend_from_slice(planes.plane(0));
@@ -259,36 +264,40 @@ impl App {
     }
 
     /// Serves and renders `blocks` blocks.
-    fn run(&mut self, blocks: usize) {
+    pub(crate) fn run(&mut self, blocks: usize) {
         for _ in 0..blocks {
             self.serve();
             self.block();
         }
     }
 
-    fn now(&self) -> Frame {
+    pub(crate) fn now(&self) -> Frame {
         Frame::new(self.out.len() as u64)
     }
 
     /// Sends `command` for the next block.
-    fn send(&mut self, transport: &mut TransportPublisher, command: Command) {
+    pub(crate) fn send(&mut self, transport: &mut TransportPublisher, command: Command) {
         transport.command(command, self.now()).unwrap();
+    }
+
+    pub(crate) fn last_block_is_silent(&self) -> bool {
+        self.out[self.out.len() - BLOCK..].iter().all(|x| *x == 0.0)
     }
 
     /// The last block, against the sound's frames from `source` on.
     #[track_caller]
-    fn last_block_is(&self, source: usize) {
+    pub(crate) fn last_block_is(&self, source: usize) {
         let block = &self.out[self.out.len() - BLOCK..];
         let expected: Vec<f32> = (source..source + BLOCK).map(ramp).collect();
         assert_eq!(block, expected, "from source frame {source}");
     }
 }
 
-fn play() -> Command {
+pub(crate) fn play() -> Command {
     Command::Play { at: At::NextBlock }
 }
 
-fn seek(beat: f64, at: At) -> Command {
+pub(crate) fn seek(beat: f64, at: At) -> Command {
     Command::Seek {
         to: Beat::new(beat),
         at,
@@ -296,7 +305,7 @@ fn seek(beat: f64, at: At) -> Command {
 }
 
 /// A streamed clip of the ramp from beat 0, in an app, with the transport stopped.
-fn app() -> (App, TransportPublisher, ClipControls, Arc<Switch>) {
+pub(crate) fn app() -> (App, TransportPublisher, ClipControls, Arc<Switch>) {
     let mut app = App::new(RenderMode::Realtime);
     let transport = TransportPublisher::new(transport());
     let (sound, switch) = streamed();
