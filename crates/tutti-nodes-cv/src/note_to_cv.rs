@@ -21,7 +21,7 @@ use crate::voice::{Filter, Heard, Ramp, Voice, events_at};
 /// read, one value for each frame.
 ///
 /// One note plays at a time. Which one plays follows
-/// [`tutti_voice_allocation`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-voice-allocation),
+/// [`tutti_voice_allocation`](https://github.com/tutti-audio/tutti-midi-effects/tree/main/crates/tutti-voice-allocation),
 /// so pedals, legato, pitch bend and per-note pitch act as they do on an instrument. A MIDI 1.0
 /// message is read as its MIDI 2.0 form.
 ///

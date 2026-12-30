@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `tutti-voice-allocation` is taken from tutti-midi-effects, where it now lives; a crate that names it beside this one takes it from there too, at the same revision.
+
 - The `serde` feature saves `EffectSettings`.
 - **Breaking:** an instrument is made with an `InstrumentConfig` (`voices`, `group`, `channel`, `tuning`), or a `VoiceConfig` as before. `Instrument::with_group`, `with_channel` and `with_tuning` are gone.
 - **Breaking:** what an instrument has lost is read by `InstrumentControls::losses`, an `InstrumentLosses`; `InstrumentReadings` is gone. `missing` is in `Samples`.

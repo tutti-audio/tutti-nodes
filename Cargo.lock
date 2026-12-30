@@ -2342,7 +2342,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-effects"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=bcbeb7c0ee46fd420175733d1a6d4b7fad57d088#bcbeb7c0ee46fd420175733d1a6d4b7fad57d088"
+source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=5bebd9fd54e6468ef6856c1bb18c9b75f18da923#5bebd9fd54e6468ef6856c1bb18c9b75f18da923"
 dependencies = [
  "serde",
  "tutti-general-midi",
@@ -3816,17 +3816,14 @@ dependencies = [
 [[package]]
 name = "tutti-voice-allocation"
 version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-effects?rev=5bebd9fd54e6468ef6856c1bb18c9b75f18da923#5bebd9fd54e6468ef6856c1bb18c9b75f18da923"
 dependencies = [
- "assert_no_alloc",
  "serde",
- "serde_json",
  "tutti-general-midi",
- "tutti-midi-ci-profiles",
  "tutti-midi-receiver",
  "tutti-midi-set",
  "tutti-midi1",
  "tutti-mpe",
- "tutti-rt-lock",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
