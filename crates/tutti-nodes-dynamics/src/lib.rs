@@ -128,6 +128,10 @@
 //! A new value does not always glide. Each page says which knobs do. A node added while the graph
 //! is playing starts at its knobs' values, with no glide.
 //!
+//! An added node never starts louder than its input. A gate and a dynamic equalizer start where
+//! silence would have left them, except for a lift. An upward compressor or expander starts at
+//! 0 dB, and lifts from there.
+//!
 //! # Latency and resting
 //!
 //! Only [`Limiter`] has *latency* (a delay between input and output).

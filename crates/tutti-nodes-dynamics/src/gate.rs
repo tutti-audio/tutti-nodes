@@ -253,6 +253,12 @@ fn aim(values: [f64; 8], expands: bool, filter: Option<&KeyFilterPorts>) -> Runn
 /// It does not rest while the range is still gliding.
 ///
 /// With a key filter, the rest time assumes a key within full scale.
+///
+/// # Added while it plays
+///
+/// A gate or expander added while the graph plays starts where silence would have left it: closed,
+/// or open if its threshold lets silence open it. One that is there from the first frame starts
+/// closed.
 #[derive(Debug)]
 pub struct Gate<F> {
     cells: Cells,

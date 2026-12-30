@@ -634,14 +634,24 @@ fn a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped() {
     );
 }
 
+/// The first block of a gate that silence opens, first called at frame `at`, after silence from
+/// frame `first`.
+fn block_of_a_gate_that_silence_opens(first: u64, at: u64) -> Vec<f32> {
+    let (mut node, controls) = gate::<f32>(Key::Own);
+    controls.threshold.store(Db::FLOOR);
+    block_after_silence::<6>(&mut node, first, at, &[0.001; BLOCK])
+}
+
+#[test]
+fn a_gate_there_from_frame_0_starts_closed() {
+    let block = block_of_a_gate_that_silence_opens(0, 0);
+    assert!(block[0] < 0.0001, "open from the first frame: {}", block[0]);
+}
+
 #[test]
 fn a_gate_that_silence_opens_added_late_is_open() {
-    let quiet = [0.001; BLOCK];
-    let [added, silent] = [48_000, 0].map(|first| {
-        let (mut node, controls) = gate::<f32>(Key::Own);
-        controls.threshold.store(Db::FLOOR);
-        block_after_silence::<6>(&mut node, first, &quiet)
-    });
-    assert_alike(&silent, &quiet);
+    let added = block_of_a_gate_that_silence_opens(48_000, 48_000);
+    let silent = block_of_a_gate_that_silence_opens(0, 48_000);
+    assert_alike(&silent, &[0.001; BLOCK]);
     assert_alike(&added, &silent);
 }

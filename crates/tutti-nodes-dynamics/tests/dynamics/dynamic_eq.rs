@@ -2,7 +2,7 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, assert_alike, assert_near, assert_widths_agree, block_after_silence, blocks,
+    BLOCK, amplitude, assert_near, assert_widths_agree, block_after_silence, blocks,
     driven_between_silences, driven_is_the_same_at_every_cut, every_check, first_frame_acted_on,
     honest_idle_skips, idle_of, idle_script, played_unwired, skipping_equals_running,
     sound_between_silences, zero_and_nan_inputs_move_nothing,
@@ -642,14 +642,30 @@ fn a_driven_band_skipped_over_the_silences_gives_the_bits_of_the_band_run_throug
     assert!(skipped > 100, "{skipped} blocks skipped");
 }
 
-#[test]
-fn an_upward_band_added_late_starts_at_its_lift() {
+/// The loudest sample of the first block of an upward band, first called at frame `at`, after
+/// silence from frame `first`, over that of its input, a tone in the band.
+fn gain_of_an_upward_band(first: u64, at: u64) -> f32 {
     let tone: Vec<f32> = (0..BLOCK)
         .map(|n| 0.001 * (std::f32::consts::TAU * n as f32 / 48.0).sin())
         .collect();
-    let [added, silent] = [48_000, 0].map(|first| {
-        let (mut node, _controls) = band::<f32>(Key::Own, DynamicMode::Upward);
-        block_after_silence::<8>(&mut node, first, &tone)
-    });
-    assert_alike(&added, &silent);
+    let (mut node, controls) = band::<f32>(Key::Own, DynamicMode::Upward);
+    // Slow enough that a band starting at 0 dB has hardly moved within its first block.
+    controls.attack.store(Seconds::new(1.0));
+    let block = block_after_silence::<8>(&mut node, first, at, &tone);
+    let peak = |x: &[f32]| x.iter().fold(0.0f32, |p, y| p.max(y.abs()));
+    peak(&block) / peak(&tone)
+}
+
+#[test]
+fn an_upward_band_there_from_frame_0_is_not_lifted_at_once() {
+    let gain = gain_of_an_upward_band(0, 0);
+    assert!(gain < 1.5, "lifted from the first frame: {gain}");
+}
+
+#[test]
+fn an_upward_band_added_late_is_not_lifted_at_once() {
+    let added = gain_of_an_upward_band(48_000, 48_000);
+    assert!(added < 1.5, "added with its lift: {added}");
+    let silent = gain_of_an_upward_band(0, 48_000);
+    assert!(silent > 2.0, "no lift after silence: {silent}");
 }

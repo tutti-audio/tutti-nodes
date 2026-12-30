@@ -2,11 +2,11 @@
 //! and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_alike, assert_near,
-    assert_widths_agree, block_after_silence, blocks, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
-    idle_script, input_is_the_moved_cell, played_unwired, skipping_equals_running,
-    sound_between_silences, zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_near, assert_widths_agree,
+    block_after_silence, blocks, driven_between_silences, driven_is_the_same_at_every_cut,
+    every_check, first_frame_acted_on, honest_idle_skips, idle_of, idle_script,
+    input_is_the_moved_cell, played_unwired, skipping_equals_running, sound_between_silences,
+    zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
@@ -455,9 +455,11 @@ fn an_expander_makeup_written_as_the_tail_runs_out_is_ramped_before_it_is_skippe
 }
 
 #[test]
-fn an_upward_compressor_added_late_starts_at_its_lift() {
+fn an_upward_compressor_added_late_is_not_lifted_at_once() {
     let quiet = [0.001; BLOCK];
-    let [added, silent] = [48_000, 0]
-        .map(|first| block_after_silence::<7>(&mut compressor::<f32>(Key::Own).0, first, &quiet));
-    assert_alike(&added, &silent);
+    let [added, silent] = [48_000, 0].map(|first| {
+        block_after_silence::<7>(&mut compressor::<f32>(Key::Own).0, first, 48_000, &quiet)
+    });
+    assert!(added[0] < 0.0011, "added with its lift: {}", added[0]);
+    assert!(silent[0] > 0.002, "no lift after silence: {}", silent[0]);
 }

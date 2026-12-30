@@ -375,10 +375,11 @@ pub(crate) fn written_as_the_tail_runs_out<W: FnOnce() + 'static>(
 }
 
 /// The block of `signal` that a node with `PORTS` audio inputs, the signal first, makes at frame
-/// 48 000, after silence from `first`.
+/// `at`, after silence from frame `first`. With `first` at `at`, the block is the node's first.
 pub(crate) fn block_after_silence<const PORTS: usize>(
     node: &mut impl Node<f32>,
     mut first: u64,
+    at: u64,
     signal: &[f32],
 ) -> Vec<f32> {
     let mut rig = NodeRig::prepare(node, RenderConfig::default()).unwrap();
@@ -392,11 +393,11 @@ pub(crate) fn block_after_silence<const PORTS: usize>(
         rig.audio_output(output).plane(0)[..signal.len()].to_vec()
     };
     let silence = vec![0.0; signal.len()];
-    while first < 48_000 {
+    while first < at {
         run(&silence, first);
         first += signal.len() as u64;
     }
-    run(signal, 48_000)
+    run(signal, at)
 }
 
 /// Every sample of `added`, a node added late, is that of `silent`, one that heard the silence.
