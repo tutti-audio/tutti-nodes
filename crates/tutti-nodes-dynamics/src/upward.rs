@@ -448,7 +448,8 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
                         self.idle.end_report();
                     }
                     if at_once {
-                        self.dynamics.jump_to_target();
+                        // Added as the sound plays: where silence leaves it, for these knobs.
+                        self.dynamics.reset();
                     }
                 }
                 let range = cell.range;

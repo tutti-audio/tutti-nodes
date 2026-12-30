@@ -2,10 +2,10 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, amplitude, assert_near, assert_widths_agree, blocks, driven_between_silences,
-    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
-    idle_script, played_unwired, skipping_equals_running, sound_between_silences,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, amplitude, assert_alike, assert_near, assert_widths_agree, block_after_silence, blocks,
+    driven_between_silences, driven_is_the_same_at_every_cut, every_check, first_frame_acted_on,
+    honest_idle_skips, idle_of, idle_script, played_unwired, skipping_equals_running,
+    sound_between_silences, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
@@ -640,4 +640,16 @@ fn a_driven_band_skipped_over_the_silences_gives_the_bits_of_the_band_run_throug
     let script = driven_between_silences(OWN, 700);
     let skipped = skipping_equals_running(|| working::<f64>(24.0), OWN, &script);
     assert!(skipped > 100, "{skipped} blocks skipped");
+}
+
+#[test]
+fn an_upward_band_added_late_starts_at_its_lift() {
+    let tone: Vec<f32> = (0..BLOCK)
+        .map(|n| 0.001 * (std::f32::consts::TAU * n as f32 / 48.0).sin())
+        .collect();
+    let [added, silent] = [48_000, 0].map(|first| {
+        let (mut node, _controls) = band::<f32>(Key::Own, DynamicMode::Upward);
+        block_after_silence::<8>(&mut node, first, &tone)
+    });
+    assert_alike(&added, &silent);
 }

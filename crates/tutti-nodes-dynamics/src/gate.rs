@@ -478,7 +478,8 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
                         self.idle.end_report();
                     }
                     if at_once {
-                        self.gate.jump_to_target();
+                        // Added as the sound plays: where silence leaves it, for these knobs.
+                        self.gate.reset();
                     }
                 }
                 let range = cell.range;

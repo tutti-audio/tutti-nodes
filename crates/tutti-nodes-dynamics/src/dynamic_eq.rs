@@ -321,7 +321,8 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                         self.idle.end_report();
                     }
                     if at_once {
-                        self.eq.jump_to_target();
+                        // Added as the sound plays: where silence leaves it, for these knobs.
+                        self.eq.reset();
                     }
                 }
                 let range = cell.range;

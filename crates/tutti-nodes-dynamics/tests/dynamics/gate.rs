@@ -2,11 +2,11 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_near, assert_widths_agree,
-    bits, blocks, driven_between_silences, driven_is_the_same_at_every_cut, every_check,
-    first_frame_acted_on, honest_idle_skips, idle_of, idle_script, input_is_the_moved_cell, played,
-    played_unwired, skipping_equals_running, sound_between_silences, to_decibels,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_alike, assert_near,
+    assert_widths_agree, bits, block_after_silence, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, input_is_the_moved_cell, played, played_unwired, skipping_equals_running,
+    sound_between_silences, to_decibels, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
@@ -632,4 +632,16 @@ fn a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped() {
         },
         OWN,
     );
+}
+
+#[test]
+fn a_gate_that_silence_opens_added_late_is_open() {
+    let quiet = [0.001; BLOCK];
+    let [added, silent] = [48_000, 0].map(|first| {
+        let (mut node, controls) = gate::<f32>(Key::Own);
+        controls.threshold.store(Db::FLOOR);
+        block_after_silence::<6>(&mut node, first, &quiet)
+    });
+    assert_alike(&silent, &quiet);
+    assert_alike(&added, &silent);
 }
