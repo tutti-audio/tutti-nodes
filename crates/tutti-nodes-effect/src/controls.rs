@@ -18,6 +18,7 @@ use crate::runner::ControlPort;
 /// |---|---|
 /// | `Param<U>` with `#[control(..)]` | a number with a modulation input |
 /// | `Vec<Param<U>>` with `#[control(..)]` | one such number for each |
+/// | `Option<Param<U>>` with `#[control(..)]` | one such number, or none |
 /// | `Param<S>` with no attribute | a choice or switch, `S` being [`Stepped`]: no input |
 /// | another struct of controls, or a `Vec` or `Option` of one | its controls, as a group |
 /// | a field with `#[controls(skip)]` | nothing, as for [`Controls`] |
@@ -27,7 +28,6 @@ use crate::runner::ControlPort;
 /// arrives. The range may use `rate`, the [`SampleRate`] the node is prepared for. `HOW` is one of
 /// these, and has no default:
 ///
-/// - `glides`: the node moves there over 10 ms, in steps of 16 frames. An angle goes the short way.
 /// - `ramped`: the state ramps it itself. It then says so in
 ///   [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
 /// - `steps`: it arrives at once.
@@ -53,7 +53,7 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, Controls, EffectControls)]
 /// struct BandControls {
-///     #[control(Octaves, Hz::new(20.0)..=Hz::new(rate.get() / 2.0), glides)]
+///     #[control(Octaves, Hz::new(20.0)..=Hz::new(rate.get() / 2.0), ramped)]
 ///     cutoff: Param<Hz>,
 ///     #[control(Linear, Db::new(-24.0)..=Db::new(24.0), per_frame, steps)]
 ///     gain: Param<Db>,
@@ -94,7 +94,7 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, EffectControls)]
 /// struct VolumeControls {
-///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), glides)]
+///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), ramped)]
 ///     volume: Param<Db>,
 /// }
 /// ```
@@ -132,14 +132,6 @@ pub trait EffectControls: Controls {
 }
 
 /// How a new value of a control reaches the effect. Written by the derive.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Change {
-    Glides,
-    Ramped,
-    Steps,
-}
-
 /// The values in the order of the ports, taken one by one. Used by the derive.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -178,7 +170,6 @@ pub trait PortList {
         law: Offset,
         range: RangeInclusive<U>,
         is_per_frame: bool,
-        change: Change,
     ) where
         U: ParamValue + Quantity + Send + Sync + 'static;
 
@@ -189,7 +180,7 @@ pub trait PortList {
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is a number: say its law, its range and how a change arrives",
-    label = "needs `#[control(Linear, LOW..=HIGH, glides)]` above this field"
+    label = "needs `#[control(Linear, LOW..=HIGH, ramped)]` above this field"
 )]
 pub trait ChoiceValue: Stepped + Send + Sync + 'static {}
 

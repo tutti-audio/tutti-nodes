@@ -1,4 +1,4 @@
-//! The runner of effect nodes, through its public API: gliding, modulation, a node added late,
+//! The runner of effect nodes, through its public API: modulation, a node added late,
 //! rest and waking, and the checks of a node.
 
 mod toys;
@@ -76,36 +76,6 @@ impl Run {
 const SIGNAL: (usize, f32) = (0, 1.0);
 
 #[test]
-fn a_gliding_control_arrives_in_ten_milliseconds() {
-    let (mut node, controls) = Probe::new();
-    let mut run = Run::new::<3>(&mut node, 0);
-    assert_eq!(run.block(64, &[SIGNAL])[0][63], -12.0);
-    controls.level.store(Db::new(0.0));
-    // 480 frames at 48 kHz, in steps of 16: the old value first, half way at 240.
-    let glide = run.block(512, &[SIGNAL]).remove(0);
-    assert_eq!(glide[0], -12.0);
-    assert!((glide[240] - -6.0).abs() < 1e-5, "{}", glide[240]);
-    assert!(glide[479] < 0.0);
-    assert_eq!(glide[480], 0.0);
-    assert!(glide.windows(2).all(|pair| pair[0] <= pair[1]));
-}
-
-#[test]
-fn an_angle_glides_the_short_way() {
-    let (mut node, controls) = Probe::new();
-    controls.angle.store(Azimuth::new(170.0));
-    let mut run = Run::new::<3>(&mut node, 0);
-    run.block(64, &[SIGNAL]);
-    controls.angle.store(Azimuth::new(-170.0));
-    let angle = run.block(512, &[SIGNAL]).remove(1);
-    assert!(
-        angle.iter().all(|angle| angle.abs() >= 170.0 - 1e-4),
-        "it went through the front: {angle:?}"
-    );
-    assert_eq!(angle[511], -170.0);
-}
-
-#[test]
 fn modulation_the_node_applies_moves_the_value() {
     let (mut node, _controls) = Probe::new();
     let mut run = Run::new::<3>(&mut node, 0);
@@ -177,21 +147,6 @@ fn groups_lists_and_side_chains() {
     );
     controls.bands[1].muted.store(true);
     assert_eq!(run.block(64, &constants)[0][0], 10.0 + 2.0);
-}
-
-// The check is a debug assertion.
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "it must say `ramped`")]
-fn a_state_that_ramps_a_gliding_control_is_told() {
-    let (mut node, controls) = toys::Swell::new();
-    let mut run = Run::new::<2>(&mut node, 0);
-    controls.level.store(Db::new(-12.0));
-    run.block(64, &[SIGNAL]);
-    // The rig keeps a node's panic.
-    if let Some(message) = run.rig.panic_message() {
-        panic!("{message}");
-    }
 }
 
 fn probe() -> Instance<f32> {

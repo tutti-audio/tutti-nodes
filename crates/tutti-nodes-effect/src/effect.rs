@@ -30,7 +30,7 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, Controls, EffectControls)]
 /// struct VolumeControls {
-///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), glides)]
+///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), steps)]
 ///     volume: Param<Db>,
 /// }
 ///
@@ -47,7 +47,7 @@ pub trait AudioEffect<F: Float>: Send + 'static {
     /// skipped frames.
     type State: StatefulProcessor + 'static;
 
-    /// Takes new values of the controls, in their units, gliding and modulation applied.
+    /// Takes new values of the controls, in their units, modulation applied.
     ///
     /// Called once before the first block, after which the state jumps to where it was sent, and
     /// then only when a value differs from the one of the call before.

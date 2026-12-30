@@ -19,9 +19,9 @@ pub(crate) enum Mode {
 
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub(crate) struct ProbeControls {
-    #[control(Linear, Db::new(-60.0)..=Db::new(12.0), glides)]
+    #[control(Linear, Db::new(-60.0)..=Db::new(12.0), steps)]
     pub(crate) level: Param<Db>,
-    #[control(Linear, Azimuth::new(-180.0)..=Azimuth::new(180.0), glides)]
+    #[control(Linear, Azimuth::new(-180.0)..=Azimuth::new(180.0), steps)]
     pub(crate) angle: Param<Azimuth>,
     pub(crate) mode: Param<Mode>,
 }
@@ -215,87 +215,6 @@ impl<F: Float> AudioEffectNode<F> for Echo {
             counts: Arc::clone(&self.counts),
         };
         Ok((Echoing, line))
-    }
-}
-
-#[derive(Clone, Debug, Controls, EffectControls)]
-pub(crate) struct SwellControls {
-    // Wrong on purpose: the state ramps it.
-    #[control(Linear, Db::new(-60.0)..=Db::new(0.0), glides)]
-    pub(crate) level: Param<Db>,
-}
-
-/// An effect whose state ramps a control that says `glides`.
-#[derive(Debug, AudioEffectNode)]
-pub(crate) struct Swell {
-    controls: SwellControls,
-}
-
-impl Swell {
-    pub(crate) fn new() -> (Self, SwellControls) {
-        let controls = SwellControls {
-            level: Param::new(Db::new(-6.0)),
-        };
-        let node = Self {
-            controls: controls.clone(),
-        };
-        (node, controls)
-    }
-}
-
-/// Ramping from a new value until it is told to jump.
-#[derive(Default)]
-pub(crate) struct Ramping(bool);
-
-impl StatefulProcessor for Ramping {
-    fn latency(&self) -> Latency {
-        Latency::ZERO
-    }
-    fn tail(&self, _: Db) -> Tail {
-        Tail::None
-    }
-    fn is_ramping(&self) -> bool {
-        self.0
-    }
-    fn jump_to_target(&mut self) {
-        self.0 = false;
-    }
-    fn is_at_rest(&self) -> bool {
-        !self.0
-    }
-    fn advance(&mut self, _: Samples) {}
-    fn reset(&mut self) {}
-}
-
-pub(crate) struct Swelling;
-
-impl<F: Float> AudioEffect<F> for Swelling {
-    type Controls = SwellControls;
-    type State = Ramping;
-
-    fn set_controls(&mut self, ramp: &mut Ramping, _: &SwellControlsValues) {
-        ramp.0 = true;
-    }
-
-    fn process(&mut self, _: &mut Ramping, now: Stretch<'_, '_, '_, F, SwellControls>) {
-        now.run(|_, _| Ok(()));
-    }
-}
-
-impl<F: Float> AudioEffectNode<F> for Swell {
-    type Effect = Swelling;
-
-    fn controls(&self) -> SwellControls {
-        self.controls.clone()
-    }
-    fn input_channels(&self) -> ChannelMap {
-        ChannelMap::MONO
-    }
-    fn output_channels(&self) -> ChannelMap {
-        ChannelMap::MONO
-    }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Swelling, Ramping), PrepareError> {
-        Ok((Swelling, Ramping::default()))
     }
 }
 

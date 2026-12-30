@@ -15,13 +15,12 @@ struct Control {
     law: Ident,
     range: Expr,
     is_per_frame: bool,
-    change: Ident,
 }
 
-const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH, glides)]";
-const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH, glides)]";
-const NEEDS_CHANGE: &str = "say how a change arrives: `glides`, `ramped` or `steps`";
-const UNKNOWN_WORD: &str = "expected `per_frame`, `glides`, `ramped` or `steps`";
+const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH, ramped)]";
+const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH, ramped)]";
+const NEEDS_CHANGE: &str = "say how a change arrives: `ramped` or `steps`";
+const UNKNOWN_WORD: &str = "expected `per_frame`, `ramped` or `steps`";
 const ONE_CHANGE: &str = "say how a change arrives once";
 const SKIP_IS_CONTROLS: &str =
     "`skip` goes in `#[controls(skip)]`, which `Controls` and `EffectControls` both read";
@@ -42,35 +41,28 @@ fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
     let mut rest = Punctuated::<Expr, Token![,]>::parse_terminated(input)?.into_iter();
     let range = rest.next().ok_or_else(|| input.error(NEEDS_RANGE))?;
     // Any expression of a range does, so a word in its place is the one slip to name.
-    let words = ["per_frame", "glides", "ramped", "steps"];
+    let words = ["per_frame", "ramped", "steps"];
     if matches!(&range, Expr::Path(path) if words.iter().any(|word| path.path.is_ident(word))) {
         return Err(syn::Error::new(range.span(), NEEDS_RANGE));
     }
-    let (mut is_per_frame, mut change) = (false, None);
+    let (mut is_per_frame, mut has_change) = (false, false);
     for word in rest {
         let is = |name: &str| matches!(&word, Expr::Path(path) if path.path.is_ident(name));
-        let said = if is("per_frame") {
+        if is("per_frame") {
             is_per_frame = true;
-            continue;
-        } else if is("glides") {
-            "Glides"
-        } else if is("ramped") {
-            "Ramped"
-        } else if is("steps") {
-            "Steps"
-        } else {
+        } else if !is("ramped") && !is("steps") {
             return Err(syn::Error::new(word.span(), UNKNOWN_WORD));
-        };
-        if change.replace(Ident::new(said, word.span())).is_some() {
+        } else if core::mem::replace(&mut has_change, true) {
             return Err(syn::Error::new(word.span(), ONE_CHANGE));
         }
     }
-    let change = change.ok_or_else(|| input.error(NEEDS_CHANGE))?;
+    if !has_change {
+        return Err(input.error(NEEDS_CHANGE));
+    }
     Ok(Control {
         law,
         range,
         is_per_frame,
-        change,
     })
 }
 
@@ -158,8 +150,10 @@ impl GeneratedFields {
         });
         let element = type_argument(ty, "Vec").and_then(|ty| type_argument(&ty, "Param"));
         let single = type_argument(ty, "Param");
+        let optional = type_argument(ty, "Option").and_then(|ty| type_argument(&ty, "Param"));
         let is_list = element.is_some();
-        let Some(value) = element.or(single) else {
+        let is_optional = optional.is_some();
+        let Some(value) = element.or(single).or(optional) else {
             if control.is_some() {
                 return Err(syn::Error::new(ty.span(), NOT_A_NUMBER));
             }
@@ -188,14 +182,12 @@ impl GeneratedFields {
                 law,
                 range,
                 is_per_frame,
-                change,
             }) => quote_spanned!(range.span()=> #effect::PortList::number(
                 list,
                 #cell,
                 #effect::Offset::#law,
                 #range,
                 #is_per_frame,
-                #effect::Change::#change,
             );),
             // No attribute: a choice, which has no input. A number without one does not compile.
             None => quote_spanned!(value.span()=> #effect::PortList::choice(
@@ -226,6 +218,28 @@ impl GeneratedFields {
                     .push(quote!(#visibility #name: #effect::ModulationList<'s, F>));
                 self.modulations
                     .push(quote!(#name: #effect::ModulationList::new(&places.#name, source)));
+            }
+        } else if is_optional {
+            let port = port(quote!(cell));
+            self.list
+                .push(quote!(if let ::core::option::Option::Some(cell) = &self.#name { #port }));
+            self.value_fields
+                .push(quote!(#visibility #name: ::core::option::Option<#value>));
+            self.values
+                .push(quote!(#name: self.#name.as_ref().map(|cell| cell.load())));
+            self.read.push(
+                quote!(if let ::core::option::Option::Some(value) = &mut values.#name { *value = #read; }),
+            );
+            self.place_fields
+                .push(quote!(#visibility #name: ::core::option::Option<usize>));
+            self.places
+                .push(quote!(#name: self.#name.as_ref().map(|_| #next)));
+            if is_per_frame {
+                self.modulation_fields.push(
+                    quote!(#visibility #name: ::core::option::Option<#effect::Modulation<'s, F>>),
+                );
+                self.modulations
+                    .push(quote!(#name: places.#name.map(|place| source.at_place(place))));
             }
         } else {
             self.list.push(port(quote!(&self.#name)));

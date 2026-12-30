@@ -24,7 +24,7 @@ fn a_law_without_a_range() {
 fn a_word_where_the_range_goes() {
     let input = quote!(
         struct C {
-            #[control(Linear, glides)]
+            #[control(Linear, ramped)]
             gain: Param<Db>,
         }
     );
@@ -57,7 +57,7 @@ fn an_unknown_word() {
 fn two_ways_for_a_change_to_arrive() {
     let input = quote!(
         struct C {
-            #[control(Linear, LOW..=HIGH, glides, steps)]
+            #[control(Linear, LOW..=HIGH, ramped, steps)]
             gain: Param<Db>,
         }
     );
@@ -68,7 +68,7 @@ fn two_ways_for_a_change_to_arrive() {
 fn a_law_in_the_attribute_of_controls() {
     let input = quote!(
         struct C {
-            #[controls(Linear, LOW..=HIGH, glides)]
+            #[controls(Linear, LOW..=HIGH, ramped)]
             gain: Param<Db>,
         }
     );
@@ -93,7 +93,7 @@ fn a_skipped_field_with_a_law() {
     let input = quote!(
         struct C {
             #[controls(skip)]
-            #[control(Linear, LOW..=HIGH, glides)]
+            #[control(Linear, LOW..=HIGH, ramped)]
             gain: Param<Db>,
         }
     );
@@ -104,7 +104,7 @@ fn a_skipped_field_with_a_law() {
 fn a_law_on_a_field_that_is_no_parameter() {
     let input = quote!(
         struct C {
-            #[control(Linear, LOW..=HIGH, glides)]
+            #[control(Linear, LOW..=HIGH, ramped)]
             band: Band,
         }
     );

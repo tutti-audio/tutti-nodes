@@ -10,9 +10,8 @@
 //! - a type implementing [`AudioEffect`]: the sound, on the audio thread;
 //! - a type implementing [`AudioEffectNode`]: what the app has and puts in the graph.
 //!
-//! The node then has its ports, takes modulation, reads the controls every 16 frames, moves a
-//! gliding control to a new value over 10 ms, is skipped while there is nothing to hear and is
-//! woken by a change. None of that is written by you.
+//! The node then has its ports, takes modulation, reads the controls every 16 frames, is skipped
+//! while there is nothing to hear and is woken by a change. None of that is written by you.
 //!
 //! # Examples
 //!
@@ -31,8 +30,8 @@
 //! /// The controls. The app keeps a clone and writes to it.
 //! #[derive(Clone, Controls, EffectControls)]
 //! pub struct ClipperControls {
-//!     // Modulation is added in decibels; a new value is reached over 10 ms.
-//!     #[control(Linear, Db::new(0.0)..=Db::new(36.0), glides)]
+//!     // Modulation is added in decibels; a new value arrives at once.
+//!     #[control(Linear, Db::new(0.0)..=Db::new(36.0), steps)]
 //!     pub drive: Param<Db>,
 //! }
 //!
@@ -134,8 +133,8 @@ mod effect;
 mod runner;
 
 pub use controls::{
-    Change, ChoiceValue, EffectControls, GroupModulations, ModulationList, ModulationSource,
-    PortList, ValuesInOrder, choice_cell,
+    ChoiceValue, EffectControls, GroupModulations, ModulationList, ModulationSource, PortList,
+    ValuesInOrder, choice_cell,
 };
 pub use effect::{AudioEffect, AudioEffectNode, NoState, Stretch};
 pub use runner::prepare_effect;
