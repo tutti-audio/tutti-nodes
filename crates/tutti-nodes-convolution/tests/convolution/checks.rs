@@ -3,18 +3,15 @@
 use crate::support::{cut, matrix, response, swap};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
+use tutti_graph_contract::{
     Instance, Shape, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     sound_between_silences, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_convolution::{Convolver, ConvolverControls, Head};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 /// A decaying response of 100 frames, its first tap not zero.
 fn taps() -> Vec<f64> {
@@ -58,9 +55,9 @@ fn swapping(period: usize) -> Instance<f64> {
 
 fn checks(mut make: impl FnMut() -> Instance<f64>) {
     let config = RenderConfig::default();
-    writes_every_output_sample(&mut make, SHAPE, config);
-    non_finite_input_does_not_latch(&mut make, SHAPE, config);
-    process_does_not_allocate(&mut make, SHAPE, config);
+    writes_every_output_sample(&mut make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(&mut make, SHAPE, config).unwrap();
+    process_does_not_allocate(&mut make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -85,11 +82,23 @@ fn a_node_taking_new_responses_allocates_and_frees_nothing() {
 fn the_output_does_not_depend_on_the_cut_or_on_when_the_node_is_added() {
     let config = RenderConfig::default();
     for head in [Head::Direct, Head::Latent] {
-        output_does_not_depend_on_the_cut(|| convolver::<f64>(head), SHAPE, config);
-        output_does_not_depend_on_the_cut(|| true_stereo(head), SHAPE, config);
+        output_does_not_depend_on_the_cut(|| convolver::<f64>(head), SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(|| true_stereo(head), SHAPE, config).unwrap();
         for first in [3, 1_003] {
-            first_call_equals_silence_before(|| convolver::<f64>(head), SHAPE, config, first);
-            first_call_equals_silence_before(|| true_stereo(head), SHAPE, config, first);
+            first_call_equals_silence_before(
+                || convolver::<f64>(head),
+                SHAPE,
+                config,
+                tutti_units::Frame::new(first),
+            )
+            .unwrap();
+            first_call_equals_silence_before(
+                || true_stereo(head),
+                SHAPE,
+                config,
+                tutti_units::Frame::new(first),
+            )
+            .unwrap();
         }
     }
 }
@@ -99,7 +108,8 @@ fn honouring_the_idle_reports_gives_the_bits_of_dropping_them() {
     let script = sound_between_silences(64, 40);
     for head in [Head::Direct, Head::Latent] {
         for make in [convolver::<f64> as fn(Head) -> _, true_stereo] {
-            let summary = idle_is_honest(|| make(head), SHAPE, RenderConfig::default(), &script);
+            let summary =
+                idle_is_honest(|| make(head), SHAPE, RenderConfig::default(), &script).unwrap();
             assert!(
                 summary.skipped > 40,
                 "skipped in {} blocks",
@@ -116,8 +126,10 @@ fn the_two_widths_play_the_same() {
         || convolver::<f64>(Head::Latent),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-5,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -135,9 +147,9 @@ fn a_fade_does_not_depend_on_the_cut_and_honouring_the_reports_across_one_change
             handle.set(new).unwrap();
         })
     };
-    output_does_not_depend_on_the_cut(|| swapped_at(200), SHAPE, config);
+    output_does_not_depend_on_the_cut(|| swapped_at(200), SHAPE, config).unwrap();
     let script = sound_between_silences(64, 40);
-    let summary = idle_is_honest(|| swapping(7), SHAPE, config, &script);
+    let summary = idle_is_honest(|| swapping(7), SHAPE, config, &script).unwrap();
     assert!(
         summary.skipped > 20,
         "skipped in {} blocks",

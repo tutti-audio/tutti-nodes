@@ -2,10 +2,10 @@
 //! called through the silence does, bit for bit.
 
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_dynamics::{
     BandControls, Brickwall, BrickwallControls, Compressor, CompressorControls, Detection,
     DynamicEq, DynamicEqControls, DynamicMode, EnvelopeFilter, EnvelopeFilterControls, Expander,
@@ -22,22 +22,20 @@ const SILENT: usize = 1_500;
 
 fn heard_over<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     controls: usize,
-    script: SkipWrite,
+    script: Gap,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
         script,
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it: `controls` cells with a
@@ -45,30 +43,28 @@ fn heard_over<N: Node<f64> + 'static, W: FnOnce() + 'static>(
 fn cells<N: Node<f64> + 'static>(
     controls: usize,
     settings: usize,
-    script: SkipWrite,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    script: Gap,
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         settings,
         RenderConfig::default(),
         script,
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     controls: usize,
     make: impl FnMut() -> (N, W),
 ) {
-    heard_over(controls, SkipWrite::new(SILENT), make);
+    heard_over(controls, Gap::new(SILENT), make);
 }
 
 /// Times of 2 ms, so that a node rings out in the silence.
@@ -147,10 +143,7 @@ fn a_brickwall_ceiling_written_while_skipped_is_heard_from_the_first_call_after_
 #[test]
 fn a_leveller_target_written_while_skipped_is_heard_from_the_first_call_after_it() {
     // The gain moves once a reading of the loudness is in, 400 ms after the sound comes back.
-    let script = SkipWrite {
-        after: 600,
-        ..SkipWrite::new(4_000)
-    };
+    let script = Gap::new(4_000).with_after(600);
     heard_over(6, script, || {
         let (node, controls) = Leveller::new(ChannelMap::MONO);
         controls.attack.store(quick_time());
@@ -212,8 +205,8 @@ fn a_multiband_split_written_while_skipped_is_heard_from_the_first_call_after_it
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 fn ratio(value: f64) -> CompressionRatio {
@@ -222,7 +215,7 @@ fn ratio(value: f64) -> CompressionRatio {
 
 #[test]
 fn every_cell_of_the_compressor_wakes_it() {
-    cells(5, 0, SkipWrite::new(SILENT), || {
+    cells(5, 0, Gap::new(SILENT), || {
         let (node, controls) = Compressor::new(ChannelMap::MONO, Key::Own);
         controls.attack.store(quick_time());
         controls.release.store(quick_time());
@@ -245,7 +238,7 @@ fn every_cell_of_the_compressor_wakes_it() {
 }
 
 /// The writes of every cell of an upward node whose times are quick.
-fn upward_writes(controls: UpwardControls) -> Vec<CellWrite> {
+fn upward_writes(controls: UpwardControls) -> Vec<Change> {
     controls.attack.store(quick_time());
     controls.release.store(quick_time());
     let UpwardControls {
@@ -268,7 +261,7 @@ fn upward_writes(controls: UpwardControls) -> Vec<CellWrite> {
 
 #[test]
 fn every_cell_of_the_upward_compressor_wakes_it() {
-    cells(6, 0, SkipWrite::new(SILENT), || {
+    cells(6, 0, Gap::new(SILENT), || {
         let (node, controls) = UpwardCompressor::new(ChannelMap::MONO, Key::Own);
         // No range: the silence is left alone, and the node is skipped once its tail has run.
         controls.range.store(Db::new(0.0));
@@ -278,7 +271,7 @@ fn every_cell_of_the_upward_compressor_wakes_it() {
 
 #[test]
 fn every_cell_of_the_upward_expander_wakes_it() {
-    cells(6, 0, SkipWrite::new(SILENT), || {
+    cells(6, 0, Gap::new(SILENT), || {
         let (node, controls) = UpwardExpander::new(ChannelMap::MONO, Key::Own);
         (node, upward_writes(controls))
     });
@@ -286,7 +279,7 @@ fn every_cell_of_the_upward_expander_wakes_it() {
 
 #[test]
 fn every_cell_of_the_gate_wakes_it() {
-    cells(5, 0, SkipWrite::new(SILENT), || {
+    cells(5, 0, Gap::new(SILENT), || {
         let (node, controls) = Gate::new(ChannelMap::MONO, Key::Own);
         controls.release.store(quick_time());
         let GateControls {
@@ -309,7 +302,7 @@ fn every_cell_of_the_gate_wakes_it() {
 
 #[test]
 fn every_cell_of_the_expander_wakes_it() {
-    cells(6, 0, SkipWrite::new(SILENT), || {
+    cells(6, 0, Gap::new(SILENT), || {
         let (node, controls) = Expander::new(ChannelMap::MONO, Key::Own);
         controls.release.store(quick_time());
         let ExpanderControls {
@@ -334,7 +327,7 @@ fn every_cell_of_the_expander_wakes_it() {
 
 #[test]
 fn every_cell_of_the_limiter_wakes_it() {
-    cells(3, 0, SkipWrite::new(SILENT), || {
+    cells(3, 0, Gap::new(SILENT), || {
         let (node, controls) =
             Limiter::new(ChannelMap::MONO, Lookahead::DEFAULT, Detection::default());
         controls.release.store(quick_time());
@@ -354,7 +347,7 @@ fn every_cell_of_the_limiter_wakes_it() {
 
 #[test]
 fn every_cell_of_the_brickwall_wakes_it() {
-    cells(1, 0, SkipWrite::new(SILENT), || {
+    cells(1, 0, Gap::new(SILENT), || {
         let (node, controls) = Brickwall::new(ChannelMap::MONO);
         let BrickwallControls { ceiling } = controls;
         (node, vec![cell_write("ceiling", ceiling, Db::new(-18.0))])
@@ -363,10 +356,7 @@ fn every_cell_of_the_brickwall_wakes_it() {
 
 #[test]
 fn every_cell_of_the_leveller_wakes_it() {
-    let script = SkipWrite {
-        after: 600,
-        ..SkipWrite::new(4_000)
-    };
+    let script = Gap::new(4_000).with_after(600);
     cells(6, 0, script, || {
         let (node, controls) = Leveller::new(ChannelMap::MONO);
         controls.attack.store(quick_time());
@@ -393,7 +383,7 @@ fn every_cell_of_the_leveller_wakes_it() {
 
 #[test]
 fn every_cell_of_the_transient_shaper_wakes_it() {
-    cells(2, 0, SkipWrite::new(SILENT), || {
+    cells(2, 0, Gap::new(SILENT), || {
         let (node, controls) = TransientShaper::new(ChannelMap::MONO, TransientTimes::default());
         let TransientControls { attack, sustain } = controls;
         let writes = vec![
@@ -405,7 +395,7 @@ fn every_cell_of_the_transient_shaper_wakes_it() {
 }
 
 fn every_cell_of_a_dynamic_eq_wakes(mode: DynamicMode, silent: usize) {
-    cells(7, 0, SkipWrite::new(silent), || {
+    cells(7, 0, Gap::new(silent), || {
         let (node, controls) = DynamicEq::new(ChannelMap::MONO, Key::Own, mode);
         controls.attack.store(quick_time());
         controls.release.store(quick_time());
@@ -445,7 +435,7 @@ fn every_cell_of_an_upward_dynamic_eq_wakes_it() {
 
 #[test]
 fn every_cell_of_the_envelope_filter_wakes_it() {
-    cells(5, 0, SkipWrite::new(SILENT), || {
+    cells(5, 0, Gap::new(SILENT), || {
         let (node, controls) = EnvelopeFilter::new(ChannelMap::MONO, FilterResponse::LowPass);
         controls.attack.store(quick_time());
         controls.release.store(quick_time());
@@ -469,10 +459,10 @@ fn every_cell_of_the_envelope_filter_wakes_it() {
 
 #[test]
 fn every_cell_of_the_multiband_wakes_it() {
-    cells(1 + 2 * 5, 4, SkipWrite::new(SILENT), || {
+    cells(1 + 2 * 5, 4, Gap::new(SILENT), || {
         let (node, controls) = Multiband::new(ChannelMap::MONO, &[Hz::new(500.0)]);
         let MultibandControls { splits, bands } = controls;
-        let mut writes: Vec<CellWrite> = splits
+        let mut writes: Vec<Change> = splits
             .into_iter()
             .map(|split| cell_write("split", split, Hz::new(5_000.0)))
             .collect();

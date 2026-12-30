@@ -2,11 +2,10 @@
 //! analytic gain of the new response, and is heard from the first call after a skip.
 
 use crate::support::{RATE, RESPONSES, SHAPE, filter, script};
+use tutti_graph_contract::{InputBlock, Instance, Source, idle_is_honest};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Source, Step, amplitude, assert_near, idle_is_honest, played, played_unwired,
-    render_honouring_idle,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{amplitude, assert_near, played, played_unwired};
 use tutti_nodes_filter::Response;
 
 const CUTOFF: f64 = 1_000.0;
@@ -71,8 +70,8 @@ fn a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_a
     // cutoff that follows is stopped (to the notch's start-up from rest, under 5%), where the
     // low-pass would have given it a gain of Q.
     let cycles = CUTOFF / RATE;
-    let sound = |n| vec![Step::new(64, Source::Sine(cycles), Source::Silence); n];
-    let silence = |n| vec![Step::new(64, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(64, Source::Sine(cycles), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(64, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(80));
     steps.extend(sound(3));
@@ -86,7 +85,7 @@ fn a_response_written_while_the_filter_is_skipped_is_heard_from_the_first_call_a
             }
         }
     };
-    let summary = idle_is_honest(make(true), SHAPE, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(make(true), SHAPE, RenderConfig::default(), &steps).unwrap();
     assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
     // Read off renders that skip the node, which it is before the write in block 43.
     let before = render_honouring_idle(make(true)(), SHAPE, RenderConfig::default(), &steps[..43]);

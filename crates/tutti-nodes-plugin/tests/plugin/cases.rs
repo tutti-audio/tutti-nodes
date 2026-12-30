@@ -2,6 +2,7 @@
 
 use arc_lend::Publisher;
 use std::time::Duration;
+use tutti_graph_contract::{Release, removal_ends_what_it_started};
 
 use libtest_mimic::Trial;
 use tutti_buffers::{ChannelMap, Float};
@@ -17,7 +18,6 @@ use tutti_midi1::system;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi2_ump, note_off, note_on, timed,
 };
-use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_contract::song::Song;
 use tutti_nodes_plugin::tutti_plugin::param::ParamId;
 use tutti_nodes_plugin::tutti_plugin::{
@@ -562,7 +562,8 @@ fn a_note_a_clap_plugin_writes_as_midi_ends(app: &App, hosting: Hosting) {
 fn what_the_plugin_sounds_is_released(app: &App, hosting: Hosting) {
     let case = case(hosting, word::EMIT);
     let make = || Box::new(app.make::<f32>(&case).node) as Box<dyn Node<f32>>;
-    let released = releases_what_it_sounds(make, &[], 4);
+    let released =
+        removal_ends_what_it_started(make, &Release::NotesOff { input: Vec::new() }, 4).unwrap();
     // Each block starts key 60 and never ends it.
     assert_eq!(released.over_the_wire, 5);
 }

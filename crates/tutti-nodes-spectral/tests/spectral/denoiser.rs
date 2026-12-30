@@ -5,15 +5,16 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy,
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
-use tutti_graph_node::RenderConfig;
-use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, assert_same_bits, every_cell_wakes,
-    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, render_honouring_idle, script, sound_between_silences,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, Source, every_change_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
+use tutti_graph_node::testing::prepare_alone;
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{assert_same_bits, played, script};
 use tutti_nodes_spectral::{
     Bin, ColumnCount, Denoiser, DenoiserControls, DenoiserError, FftFloat, HopSize,
     LogSpectralAmplitude, NoiseProfile, OverSubtraction, ProfileCell, SearchWindow,
@@ -23,10 +24,7 @@ use tutti_nodes_spectral::{
 use tutti_param::Controls;
 use tutti_units::{Latency, SampleRate, Samples, Seconds, Tail};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// 64 cycles in 4096 frames: 750 Hz at 48 kHz, bin 16 of a window of 1024.
 const PITCH: f64 = 64.0 / 4_096.0;
@@ -313,21 +311,23 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 200),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {}", summary.skipped);
 }
 
 fn every_check<F: Float + FftFloat>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
     output_does_not_depend_on_the_cut(
         || Instance::new(subtraction::<F>(map, 256, 1.0).0),
         SHAPE,
         config,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -344,8 +344,9 @@ fn a_denoiser_first_called_mid_stream_matches_one_called_through_silence() {
             || Instance::new(subtraction::<f64>(ChannelMap::MONO, 256, 1.0).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -356,8 +357,10 @@ fn the_two_widths_play_the_same_denoiser_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -584,15 +587,8 @@ fn each_setting_of_a_log_spectral_rule_moves_a_running_denoiser_as_the_dsps_sett
 
 #[test]
 fn every_cell_of_the_denoiser_wakes_it() {
-    let shape_wakes = |make: &mut dyn FnMut() -> (Instance<f64>, Vec<CellWrite>)| {
-        every_cell_wakes(
-            make,
-            SHAPE,
-            0,
-            RenderConfig::default(),
-            SkipWrite::new(320),
-            0.0,
-        );
+    let shape_wakes = |make: &mut dyn FnMut() -> (Instance<f64>, Vec<Change>)| {
+        every_change_wakes(make, SHAPE, 0, RenderConfig::default(), Gap::new(320), 0.0).unwrap();
     };
     shape_wakes(&mut || {
         let (node, controls) = denoiser::<f64, _>(
@@ -606,10 +602,10 @@ fn every_cell_of_the_denoiser_wakes_it() {
             floor,
         } = controls.rule;
         let writes = vec![
-            CellWrite::new("over-subtraction", move || {
+            Change::new("over-subtraction", move || {
                 over_subtraction.store(OverSubtraction::new(5.0).unwrap());
             }),
-            CellWrite::new("floor", move || {
+            Change::new("floor", move || {
                 floor.store(SpectralFloor::new(0.5).unwrap())
             }),
         ];
@@ -619,10 +615,10 @@ fn every_cell_of_the_denoiser_wakes_it() {
         let (node, controls) = denoiser::<f64, _>(ChannelMap::MONO, 256, wiener_rule(), level());
         let SmoothedControls { smoothing, floor } = controls.rule;
         let writes = vec![
-            CellWrite::new("smoothing", move || {
+            Change::new("smoothing", move || {
                 smoothing.store(Smoothing::new(0.9).unwrap())
             }),
-            CellWrite::new("floor", move || {
+            Change::new("floor", move || {
                 floor.store(SpectralFloor::new(0.5).unwrap())
             }),
         ];

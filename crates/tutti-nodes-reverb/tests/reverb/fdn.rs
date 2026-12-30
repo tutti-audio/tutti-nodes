@@ -8,24 +8,22 @@ use crate::support::{
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{FdnControls as DspControls, FdnLayout, FdnReverb, MaxDecay};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::frames_to_rest;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::{Fdn, FdnControls};
 use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// One signal input and the low, mid, high, size, diffusion, depth, rate, pre-delay, width and wet
 /// control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 10,
-};
+const SHAPE: Shape = Shape::new(1, 10);
 
 /// A mono network of eight lines at the decays `low`, `mid` and `high` in seconds, and its cells.
 fn network<F: Float>(low: f64, mid: f64, high: f64) -> (Fdn<F>, FdnControls) {
@@ -175,9 +173,9 @@ fn a_decay_above_the_longest_reads_as_the_longest() {
 fn a_decay_input_adds_seconds_to_the_three_bands() {
     // Cells of 0.5 s and 1.5 s on each decay input make 2 s.
     let (node, _) = network::<f64>(0.5, 0.5, 0.5);
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         3 * 48_000 / BLOCK
     ]);
     for step in &mut script {
@@ -247,11 +245,11 @@ fn every_check<F: Float>(map: ChannelMap) {
     // which needs it at the first frame, is not one of them.
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -283,10 +281,10 @@ fn the_network_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -301,15 +299,17 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 /// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+fn ring_script(loud: usize, silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -382,7 +382,7 @@ fn a_network_never_reports_idle_while_a_control_input_has_sound() {
         let (node, _) = network::<f64>(0.5, 0.5, 0.5);
         let mut steps = ring_script(1, 0);
         steps.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence)
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
             600
         ]);
@@ -403,7 +403,7 @@ fn a_network_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_network_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = network::<f64>(0.5, 0.5, 0.5);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_000];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_000];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -417,8 +417,8 @@ fn a_network_never_reports_idle_while_its_input_has_sound() {
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lines_are_modulated() {
     // A skipped call moves the modulation's phase on by the frames it skipped, so the call after a
     // skip and the call after the same silence rendered start at the same phase.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(600));
     steps.extend(sound(3));
@@ -442,7 +442,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lin
             SHAPE,
             config_at(SampleRate::new(12_000.0).unwrap()),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "depth {depth}: the network was skipped in {} blocks",
@@ -459,13 +460,13 @@ fn a_size_written_while_the_network_is_skipped_glides_from_the_block_that_wakes_
     // 6464 + 1242 frames since the write, and not at the 1683 of a size of 1.
     let impulse = 64 * 3_501;
     let mut steps = ring_script(1, 3_500);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(impulse as u64),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         100
     ]);
     let (node, controls) = network::<f64>(0.4, 0.4, 0.4);
@@ -484,13 +485,13 @@ fn a_decay_written_while_the_network_is_skipped_is_heard_in_full_from_the_first_
     // The decay is 0.4 s while the network rings out and is skipped, 4 s after block 3 400, and an
     // impulse follows: the response falls 60 dB in 4 s from its first frame, not in a ramp from 0.4 s.
     let mut steps = ring_script(1, 3_500);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(64 * 3_501),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         4_000
     ]);
     let make = || {
@@ -559,7 +560,7 @@ fn a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves() {
         played(
             instance,
             SHAPE,
-            &vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
+            &vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
         )
     };
     let (past, equal) = (play(0.7), play(0.5));
@@ -574,7 +575,7 @@ fn a_high_longer_than_the_mid_is_read_as_the_mid_and_the_network_still_moves() {
         played(
             Instance::new(node),
             SHAPE,
-            &vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
+            &vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 64],
         )
     };
     assert!(
@@ -692,8 +693,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_line
     // The reports come from the lines' exact rest with the modulation on, so the phase is moved on
     // by the frames skipped, and a size written in the middle of the silence is taken from the first
     // call after the skip.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(4_500));
     steps.extend(sound(3));
@@ -709,7 +710,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_line
         SHAPE,
         config_at(low_rate()),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 100,
         "the network was skipped in {} blocks",
@@ -733,8 +735,9 @@ fn a_network_first_called_mid_stream_modulates_at_the_graphs_phase() {
             },
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 

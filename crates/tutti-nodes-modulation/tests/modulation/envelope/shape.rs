@@ -4,9 +4,9 @@ use super::support::{
     ATTACK, DECAY, DELAY, HOLD, RELEASE, SHAPE, SUSTAIN, assert_stretch, blocks, envelope, frames,
     gate, level, levels, note,
 };
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Source, Step};
 use tutti_nodes_modulation::EnvelopeCurve;
 use tutti_units::Db;
 
@@ -111,7 +111,7 @@ fn a_sustain_written_between_grid_points_glides_from_the_next_one() {
 #[test]
 fn a_gate_that_is_not_a_number_keeps_the_state_of_the_frame_before() {
     let (node, _) = envelope::<f64>(48, 0, 1.0, 48);
-    let script: Vec<Step> = [1.0, f64::NAN, f64::NAN, 0.0, f64::NAN]
+    let script: Vec<InputBlock> = [1.0, f64::NAN, f64::NAN, 0.0, f64::NAN]
         .into_iter()
         .map(|g| gate(64, Source::Constant(g)))
         .collect();

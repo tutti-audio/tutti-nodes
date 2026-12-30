@@ -5,19 +5,16 @@ use crate::support::{
     assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{
+    InputBlock, Instance, Rendered, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Rendered, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-};
 use tutti_nodes_gain::{Fade, FadeControls};
 use tutti_units::{Normalized, Samples};
 
 /// One signal input and the level control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 fn level(x: f64) -> Normalized {
     Normalized::new(x).unwrap()
@@ -77,8 +74,10 @@ fn the_two_widths_play_the_same_fade() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -257,19 +256,25 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
         let summary = idle_is_honest(
             || moved_every::<f64>(ChannelMap::MONO, 5),
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
     }
 }
 
-fn rendered_fade(node: Fade<f64>, tweak: impl FnMut(usize) + 'static, steps: &[Step]) -> Rendered {
+fn rendered_fade(
+    node: Fade<f64>,
+    tweak: impl FnMut(usize) + 'static,
+    steps: &[InputBlock],
+) -> Rendered {
     rendered(Instance::new(node).with_tweak(tweak), SHAPE, steps)
 }
 
@@ -320,8 +325,8 @@ fn a_fade_reports_idle_at_once_when_it_is_at_rest_and_never_while_it_has_sound()
 #[test]
 fn a_level_written_while_the_node_is_skipped_starts_its_fade_in_the_writes_block() {
     let (node, controls) = fade::<f64>(100, 1.0);
-    let loud = Step::new(64, Source::Constant(1.0), Source::Silence);
-    let quiet = Step::new(64, Source::Silence, Source::Silence);
+    let loud = InputBlock::new(64, Source::Constant(1.0), Source::Silence);
+    let quiet = InputBlock::new(64, Source::Silence, Source::Silence);
     let mut steps = vec![loud; 2];
     steps.extend(vec![quiet; 4]);
     steps.push(loud);

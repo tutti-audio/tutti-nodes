@@ -4,16 +4,14 @@
 use crate::support::{CYCLE, off_the_lines_db, play_shaped, play_unwired, waveform, wavetable};
 use std::sync::Arc;
 use tutti_buffers::ChannelMap;
+use tutti_graph_contract::{Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Shape, Source, assert_near};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::{Wavetable, WavetableOscillator};
 use tutti_units::{Amplitude, Hz, Normalized};
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(0, 3);
 
 /// 750 Hz at 48 kHz moves the phase `1 / CYCLE` a frame, a step of one table sample, which is the
 /// table's first level alone (its crossfade weight is `log2(1) = 0`).

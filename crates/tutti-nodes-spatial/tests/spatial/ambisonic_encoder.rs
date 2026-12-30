@@ -8,17 +8,14 @@ use crate::support::{
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelMap, Float,
 };
+use tutti_graph_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest};
 use tutti_nodes_spatial::{AmbisonicEncoder, AmbisonicEncoderControls};
 use tutti_units::{Azimuth, Direction, Elevation};
 
 /// One signal input and the bearing and height control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 fn order(order: u8) -> AmbisonicOrder {
     AmbisonicOrder::new(order).unwrap()
@@ -71,8 +68,10 @@ fn the_two_widths_play_the_same_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -359,7 +358,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
         SHAPE,
         RenderConfig::default(),
         &idle_script(64),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
 }
 

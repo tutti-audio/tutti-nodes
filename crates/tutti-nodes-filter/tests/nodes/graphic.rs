@@ -5,19 +5,16 @@ use crate::common::{
     idle_reports_are_honest_at,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{GraphicBands, GraphicControls, GraphicEq};
 use tutti_units::{Db, SampleRate, Samples};
 
 const BANKS: [GraphicBands; 2] = [GraphicBands::Octave, GraphicBands::ThirdOctave];
 
 fn shape(bands: GraphicBands) -> Shape {
-    Shape {
-        signals: 1,
-        controls: bands.count(),
-    }
+    Shape::new(1, bands.count())
 }
 
 fn amplitude_of(db: f64) -> f64 {

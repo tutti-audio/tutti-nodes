@@ -2,29 +2,28 @@
 //! mean that noise shaping keeps, the seed, the count of clipped samples and idle.
 
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, channel, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, render_honouring_idle, writes_every_output_sample,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{channel, played};
 use tutti_nodes_distortion::{DitherShape, NoiseShaping, Quantizer};
 
 /// The step of `i16`.
 const STEP: f64 = 1.0 / 32_768.0;
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn mono(dither: Option<DitherShape>, seed: u64) -> Instance<f64> {
     Instance::new(Quantizer::<f64>::new(ChannelMap::MONO, dither, seed).0)
 }
 
 /// `blocks` blocks of 480 frames of the constant `value`.
-fn constant(blocks: usize, value: f64) -> Vec<Step> {
-    vec![Step::new(480, Source::Constant(value), Source::Silence); blocks]
+fn constant(blocks: usize, value: f64) -> Vec<InputBlock> {
+    vec![InputBlock::new(480, Source::Constant(value), Source::Silence); blocks]
 }
 
 #[test]
@@ -124,8 +123,11 @@ fn a_sample_over_the_range_comes_out_at_the_top_step_and_is_counted() {
 
 #[test]
 fn a_quantizer_of_no_noise_reports_idle_at_once_and_one_with_noise_never() {
-    let mut script = vec![Step::new(64, Source::Noise(0.5), Source::Silence); 2];
-    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 20]);
+    let mut script = vec![InputBlock::new(64, Source::Noise(0.5), Source::Silence); 2];
+    script.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        20
+    ]);
     let skipped =
         |instance| render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script).skipped;
     assert_eq!(skipped(mono(None, 0)), 19);
@@ -138,15 +140,22 @@ fn a_quantizer_of_no_noise_reports_idle_at_once_and_one_with_noise_never() {
 
 #[test]
 fn honouring_the_idle_reports_of_a_quantizer_of_no_noise_gives_the_same_bits() {
-    let mut script = vec![Step::new(64, Source::Noise(0.5), Source::Silence); 2];
-    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 20]);
-    script.extend(vec![Step::new(64, Source::Noise(0.5), Source::Silence); 2]);
+    let mut script = vec![InputBlock::new(64, Source::Noise(0.5), Source::Silence); 2];
+    script.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        20
+    ]);
+    script.extend(vec![
+        InputBlock::new(64, Source::Noise(0.5), Source::Silence);
+        2
+    ]);
     let summary = idle_is_honest(
         || Instance::new(Quantizer::<f32>::new(ChannelMap::STEREO, None, 0).0),
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 10, "{} blocks skipped", summary.skipped);
 }
 
@@ -156,10 +165,10 @@ fn every_check<F: Float>(map: ChannelMap) {
         let (node, _) = Quantizer::<F>::new(map, Some(DitherShape::Triangular), 9);
         Instance::new(node.with_noise_shaping(NoiseShaping::from_taps(&[-1.0]).unwrap()))
     };
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -177,15 +186,17 @@ fn the_two_widths_of_a_quantizer_agree_to_a_step() {
         || Instance::new(Quantizer::<f64>::new(ChannelMap::MONO, Some(shape), seed).0),
         SHAPE,
         RenderConfig::default(),
+        None,
         STEP,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn each_channel_is_quantized_from_its_own_input() {
     let (node, _) = Quantizer::<f64>::new(ChannelMap::STEREO, None, 0);
     let levels = Source::Levels([100.25 * STEP, -3.75 * STEP, 0.0, 0.0]);
-    let step = Step::new(480, levels, Source::Silence);
+    let step = InputBlock::new(480, levels, Source::Silence);
     let out = played(Instance::new(node), SHAPE, &[step]);
     assert!(channel(&out, 480, 2, 0).iter().all(|&y| y == 100.0 * STEP));
     assert!(channel(&out, 480, 2, 1).iter().all(|&y| y == -4.0 * STEP));

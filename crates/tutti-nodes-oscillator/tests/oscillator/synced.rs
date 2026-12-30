@@ -2,14 +2,12 @@
 //! master, and the two frequency control inputs.
 
 use crate::support::{RATE, play_shaped, play_unwired, table};
-use tutti_nodes_contract::{Shape, Source, assert_near};
+use tutti_graph_contract::{Shape, Source};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_oscillator::{MinBlepWave, OscillatorWave, SyncedOscillator};
 use tutti_units::{Amplitude, Hz};
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(0, 3);
 
 /// The master's period and the slave's, in frames: the slave runs two and a half cycles in each
 /// period of the master.

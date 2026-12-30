@@ -1,7 +1,8 @@
 //! Each control input adds to its cell, in the units of its node.
 
 use crate::support::{additive, driven, fed_back, fm, fof, grains, play, quiet, vosim};
-use tutti_nodes_contract::{Instance, Source, assert_near};
+use tutti_graph_contract::{Instance, Source};
+use tutti_nodes_contract::assert_near;
 use tutti_nodes_synthesis::Fm;
 use tutti_units::{Amplitude, Cents, Hz, ModulationIndex, Normalized, Seconds};
 

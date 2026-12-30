@@ -6,13 +6,13 @@ use crate::support::{
 };
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Source, event_while_skipped_is_heard, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_cell,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
     writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_instrument::{
     Instrument, InstrumentConfig, LadderFilter, MelodicPatch, SubtractiveVoice, SvfFilter,
     SynthVoice, Unison, Wave,
@@ -135,12 +135,12 @@ fn every_width<F: Float>() {
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
     let config = RenderConfig::default();
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    first_call_equals_silence_before(make, SHAPE, config, 1_003);
-    silent_control_equals_cell(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    first_call_equals_silence_before(make, SHAPE, config, tutti_units::Frame::new(1_003)).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -160,43 +160,53 @@ fn the_widths_of_an_instrument_agree() {
         played::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
     f32_agrees_with_f64(
         played_synth::<f32>,
         played_synth::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
     f32_agrees_with_f64(
         played_subtractive::<f32>,
         played_subtractive::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
     f32_agrees_with_f64(
         played_ladder::<f32>,
         played_ladder::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
     f32_agrees_with_f64(
         played_unison::<f32>,
         played_unison::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 /// The node sleeps while no voice sounds, a sleeping node is woken by its next note, and
 /// honouring its reports gives the same bits.
 #[test]
 fn an_instrument_sleeps_exactly_while_no_voice_sounds() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 30];
     let make = || {
         Instance::<f64>::new(instrument(4))
             .with_events(
@@ -211,7 +221,7 @@ fn an_instrument_sleeps_exactly_while_no_voice_sounds() {
             )
             .with_quiet_event_outputs()
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script).unwrap();
     // Blocks 1 to 9 (the control change is in block 0). The first note starts in block 10 and
     // ends in block 11, which has sound, so block 12 reports: blocks 13 to 19. The second ends
     // in block 21, so block 22 reports: blocks 23 to 29.
@@ -222,14 +232,14 @@ fn an_instrument_sleeps_exactly_while_no_voice_sounds() {
 /// node awake, and is heard when its sound starts.
 #[test]
 fn an_instrument_with_a_voice_not_yet_heard_stays_awake() {
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 8];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 8];
     let make = || {
         let node = Instrument::new(rules(4), One, Level::delayed(200)).0;
         Instance::<f64>::new(node)
             .with_events(0, [on(3, 60)])
             .with_quiet_event_outputs()
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script).unwrap();
     assert_eq!(summary.skipped, 0, "{summary:?}");
     let [left, _] = streams::<f64>(make(), 8);
     assert!(left[202] == 0.0 && left[203] > 0.0, "{:?}", &left[202..204]);
@@ -237,7 +247,7 @@ fn an_instrument_with_a_voice_not_yet_heard_stays_awake() {
 
 #[test]
 fn an_event_wakes_a_sleeping_instrument() {
-    let script = SkipWrite::new(110);
+    let script = Gap::new(110);
     event_while_skipped_is_heard(
         || Instance::<f64>::new(instrument(4)).with_quiet_event_outputs(),
         0,
@@ -246,5 +256,6 @@ fn an_event_wakes_a_sleeping_instrument() {
         RenderConfig::default(),
         script,
         0.0,
-    );
+    )
+    .unwrap();
 }

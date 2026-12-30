@@ -3,24 +3,22 @@
 use arc_lend::Publisher;
 use std::f64::consts::TAU;
 use tutti_buffers::{Float, MaxBlock};
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Shape, Source, change_while_skipped_is_heard, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_contract::song::stopped_on;
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_after, assert_same_bits,
-    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, render_honouring_idle, script, silent_control_equals_cell,
-    write_while_skipped_is_heard, writes_every_output_sample,
-};
+use tutti_nodes_contract::{assert_near, assert_same_after, assert_same_bits, played, script};
 use tutti_nodes_modulation::{Lfo, LfoControls, LfoWave};
 use tutti_units::{BeatDuration, Hz, SampleRate, Samples};
 
 /// The rate control input and no signal.
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(0, 1);
 
 /// 100 Hz at 48 kHz is a period of 480 frames.
 const RATE_HZ: f64 = 100.0;
@@ -107,8 +105,9 @@ fn an_lfo_first_called_mid_stream_plays_its_wave_at_the_graphs_phase() {
             || Instance::new(lfo::<f64>(LfoWave::Sine, RATE_HZ).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -133,7 +132,7 @@ fn an_lfo_at_a_rate_of_zero_is_skipped_where_its_wave_stands() {
         Instance::new(node).with_tweak_at(120, move || controls.rate.store(Hz::ZERO))
     };
     let steps = script(20, 120, Source::Silence, Source::Silence);
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps).unwrap();
     assert_eq!(summary.skipped, 18, "{summary:?}");
     let out = played(make(), SHAPE, &steps);
     // The rate is read at frame 128, the first point of the grid past the write.
@@ -142,7 +141,7 @@ fn an_lfo_at_a_rate_of_zero_is_skipped_where_its_wave_stands() {
 
 #[test]
 fn a_rate_written_while_an_lfo_is_skipped_moves_it_on_from_where_it_stood() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = lfo::<f64>(LfoWave::Sine, 0.0);
             let rate = controls.rate;
@@ -150,9 +149,10 @@ fn a_rate_written_while_an_lfo_is_skipped_moves_it_on_from_where_it_stood() {
         },
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-12,
-    );
+    )
+    .unwrap();
 }
 
 /// A stopped transport's place stands: a synced LFO is skipped with its output there until the
@@ -164,11 +164,8 @@ fn a_synced_lfo_under_a_stopped_transport_is_skipped_at_its_place() {
         Instance::new(Lfo::<f64>::synced(LfoWave::Sine, &session, BeatDuration::new(1.0)).0)
     };
     let steps = script(20, 64, Source::Silence, Source::Silence);
-    let shape = Shape {
-        signals: 0,
-        controls: 0,
-    };
-    let summary = idle_is_honest(make, shape, RenderConfig::default(), &steps);
+    let shape = Shape::new(0, 0);
+    let summary = idle_is_honest(make, shape, RenderConfig::default(), &steps).unwrap();
     assert_eq!(summary.skipped, 19, "{summary:?}");
     let published = || {
         let session = Publisher::new(stopped_on(2.25));
@@ -178,13 +175,14 @@ fn a_synced_lfo_under_a_stopped_transport_is_skipped_at_its_place() {
             publisher.publish(stopped_on(2.75));
         })
     };
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         published,
         shape,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-12,
-    );
+    )
+    .unwrap();
     let written = || {
         let session = Publisher::new(stopped_on(2.25));
         let (node, controls) = Lfo::<f64>::synced(LfoWave::Sine, &session, BeatDuration::new(1.0));
@@ -193,13 +191,14 @@ fn a_synced_lfo_under_a_stopped_transport_is_skipped_at_its_place() {
             division.store(BeatDuration::new(2.0));
         })
     };
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         written,
         shape,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-12,
-    );
+    )
+    .unwrap();
 }
 
 /// An LFO whose rate moves before every block.
@@ -213,11 +212,11 @@ fn moving<F: Float>() -> Instance<F> {
 }
 
 fn every_check<F: Float>(config: RenderConfig) {
-    writes_every_output_sample(moving::<F>, SHAPE, config);
-    non_finite_input_does_not_latch(moving::<F>, SHAPE, config);
-    silent_control_equals_cell(moving::<F>, SHAPE, config);
-    output_does_not_depend_on_the_cut(moving::<F>, SHAPE, config);
-    process_does_not_allocate(moving::<F>, SHAPE, config);
+    writes_every_output_sample(moving::<F>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(moving::<F>, SHAPE, config).unwrap();
+    silent_control_equals_knob(moving::<F>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(moving::<F>, SHAPE, config).unwrap();
+    process_does_not_allocate(moving::<F>, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -244,15 +243,17 @@ fn the_two_widths_play_the_same_lfo_stream() {
         moving::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn a_noise_driven_lfo_is_the_same_bits_whatever_the_blocks_are_cut_at() {
     const FRAMES: usize = 8_704;
     let play = |block: usize| {
-        let step = Step::new(block, Source::Silence, Source::Noise(1.0));
+        let step = InputBlock::new(block, Source::Silence, Source::Noise(1.0));
         played(moving_free(), SHAPE, &vec![step; FRAMES / block])
     };
     let whole = play(64);
@@ -286,7 +287,8 @@ fn an_lfo_first_called_mid_stream_takes_the_rate_written_before_that_call() {
             },
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

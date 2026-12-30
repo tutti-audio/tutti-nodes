@@ -3,22 +3,19 @@
 use tutti_buffers::Float;
 use tutti_dsp_sample::SamplePoint;
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, event_while_skipped_is_heard, f32_agrees_with_f64,
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Shape, Source, event_while_skipped_is_heard, f32_agrees_with_f64,
     first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
     output_does_not_depend_on_the_cut, process_does_not_allocate, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_sfz::{Outputs, SfzConfig, SfzNode};
 use tutti_ump::Ump;
 
 use crate::support::*;
 
 /// No signal input, and the level control input.
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(0, 1);
 
 /// Notes, pedals and cuts every 700 frames, past the frames any check reads.
 fn phrase() -> Vec<Timed<Ump>> {
@@ -52,11 +49,12 @@ fn played<F: Float + SamplePoint<F>>() -> Instance<F> {
 
 fn checks<F: Float + SamplePoint<F>>() {
     let config = RenderConfig::default();
-    writes_every_output_sample(played::<F>, SHAPE, config);
-    non_finite_input_does_not_latch(played::<F>, SHAPE, config);
-    output_does_not_depend_on_the_cut(played::<F>, SHAPE, config);
-    first_call_equals_silence_before(played::<F>, SHAPE, config, 1_003);
-    process_does_not_allocate(played::<F>, SHAPE, config);
+    writes_every_output_sample(played::<F>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(played::<F>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(played::<F>, SHAPE, config).unwrap();
+    first_call_equals_silence_before(played::<F>, SHAPE, config, tutti_units::Frame::new(1_003))
+        .unwrap();
+    process_does_not_allocate(played::<F>, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -76,8 +74,10 @@ fn the_widths_of_the_node_agree() {
         played::<f64>,
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-5,
-    );
+    )
+    .unwrap();
 }
 
 /// One note of the constant sample, with the default release of 48 frames.
@@ -88,7 +88,7 @@ fn one_voice() -> Instance<f64> {
 
 #[test]
 fn the_node_sleeps_exactly_while_no_voice_sounds() {
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 30];
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 30];
     let make = || {
         one_voice().with_events(
             0,
@@ -101,7 +101,7 @@ fn the_node_sleeps_exactly_while_no_voice_sounds() {
             ],
         )
     };
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &script).unwrap();
     // Blocks 1 to 9 are skipped (the control change is in block 0). The first note starts in
     // block 10 and its release ends in block 12, which reports: blocks 13 to 19. The second
     // ends in block 22: blocks 23 to 29.
@@ -116,7 +116,8 @@ fn an_event_wakes_a_sleeping_node() {
         on(0, 60).value,
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(110),
+        Gap::new(110),
         0.0,
-    );
+    )
+    .unwrap();
 }

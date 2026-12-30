@@ -64,9 +64,8 @@ arc-lend.workspace = true
 # The `serde` feature's tests.
 serde_json.workspace = true
 # The checks every node passes.
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo maps the transports of the tests are built from, and the note values of a synced delay.
 tutti-tempo.workspace = true

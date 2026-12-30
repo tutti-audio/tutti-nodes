@@ -4,21 +4,19 @@
 use crate::support::{BLOCK, channel, correlation, first_nonzero, played};
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{VelvetDensity, VelvetLength};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::Decorrelator;
 use tutti_units::{Hz, SampleRate, Samples, Seconds};
 
 /// One signal input and no control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 0,
-};
+const SHAPE: Shape = Shape::new(1, 0);
 
 fn decorrelator<F: Float>(map: ChannelMap, seed: u64) -> Decorrelator<F> {
     Decorrelator::new(map, VelvetDensity::DEFAULT, VelvetLength::DEFAULT, seed)
@@ -26,7 +24,8 @@ fn decorrelator<F: Float>(map: ChannelMap, seed: u64) -> Decorrelator<F> {
 
 /// The impulse response of each channel of `map` to an impulse on every channel at frame 0.
 fn responses(map: ChannelMap, seed: u64, frames: usize) -> Vec<Vec<f64>> {
-    let steps = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); frames.div_ceil(BLOCK)];
+    let steps =
+        vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); frames.div_ceil(BLOCK)];
     let out = played(Instance::new(decorrelator::<f64>(map, seed)), SHAPE, &steps);
     let channels = map.channels().count();
     (0..channels)
@@ -111,10 +110,10 @@ fn every_check<F: Float>(map: ChannelMap) {
     // latency check nor the check of a silent control input is one of them.
     let config = RenderConfig::default();
     let make = || Instance::new(decorrelator::<F>(map, 3));
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -146,9 +145,9 @@ fn the_decorrelator_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_
             RenderMode::Realtime,
         );
         let make = || Instance::new(decorrelator::<f32>(ChannelMap::MONO, 3));
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -159,15 +158,17 @@ fn the_two_widths_play_the_same_stream() {
         || Instance::new(decorrelator::<f64>(ChannelMap::STEREO, 3)),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-5,
-    );
+    )
+    .unwrap();
 }
 
 /// An impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+fn ring_script(silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -195,7 +196,7 @@ fn the_output_is_the_filters_until_the_ring_out_is_over_and_exact_zero_after_it(
 
 #[test]
 fn a_decorrelator_never_reports_idle_while_its_input_has_sound() {
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 200];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 200];
     let rendered = render_honouring_idle(
         Instance::new(decorrelator::<f64>(ChannelMap::MONO, 5)),
         SHAPE,
@@ -207,8 +208,8 @@ fn a_decorrelator_never_reports_idle_while_its_input_has_sound() {
 
 #[test]
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(80));
     steps.extend(sound(3));
@@ -219,7 +220,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             RenderConfig::default(),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 50,
             "skipped in {} blocks",

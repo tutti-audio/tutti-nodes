@@ -7,16 +7,13 @@ use crate::common::{
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_filter::{Tilt, TiltControls};
 use tutti_units::{Db, Hz};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 fn amplitude_of(db: f64) -> f64 {
     Db::new(db).to_amplitude().get()
@@ -133,7 +130,7 @@ fn a_gain_control_input_adds_its_decibels_to_the_cell() {
         tilt::<f64>(ChannelMap::MONO, 6.0).0,
         SHAPE,
         &vec![
-            Step::new(480, Source::Constant(1.0), Source::Silence)
+            InputBlock::new(480, Source::Constant(1.0), Source::Silence)
                 .with_control(1, Source::Constant(6.0));
             48
         ],

@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
 use arc_lend::Collector;
-use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{Float, MaxBlock};
 use tutti_events::Timed;
 use tutti_graph_node::testing::NodeRig;
@@ -19,6 +18,7 @@ use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, BackgroundWork, Due, ErrorReceiver, EventInput,
     Node, OutputFrame, PrepareContext, RenderConfig, RenderMode, WorkContext, WorkError,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_soundfont::{
     Fault, OpenSampleError, SoundFontControls, SoundFontInstrument, StreamSettings,
     soundfont_instrument,
@@ -224,7 +224,7 @@ impl<F: Float + Into<f64>> Played<F> {
     }
 
     /// The left and right of the notes over the next `length` frames, one block, given those of
-    /// `events` that fall in it. A live node renders under `assert_no_alloc`.
+    /// `events` that fall in it. A live node renders under `allocates_nothing`.
     fn block(&mut self, length: usize, events: &[Timed<Ump>]) -> Planes {
         let slots = self.rig.event_input_mut(self.events);
         slots.clear();
@@ -252,7 +252,7 @@ impl<F: Float + Into<f64>> Played<F> {
         if self.offline {
             run();
         } else {
-            assert_no_alloc(run);
+            allocates_nothing(run);
         }
         if let Some(errors) = &self.errors {
             self.failures.extend(errors.take_errors());

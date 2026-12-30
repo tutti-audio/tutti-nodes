@@ -1,24 +1,25 @@
 //! Scripts over one signal input and the measurements of what comes out.
 
-use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
+use tutti_nodes_contract::played;
 
 pub(crate) const RATE: f64 = 48_000.0;
 
 /// `frames` frames with `signal` on the signal input and silent control inputs, in blocks of 64.
-pub(crate) fn blocks(frames: usize, signal: Source) -> Vec<Step> {
+pub(crate) fn blocks(frames: usize, signal: Source) -> Vec<InputBlock> {
     (0..frames)
         .step_by(64)
-        .map(|at| Step::new((frames - at).min(64), signal, Source::Silence))
+        .map(|at| InputBlock::new((frames - at).min(64), signal, Source::Silence))
         .collect()
 }
 
 /// An impulse at frame `at` of `frames` frames.
-pub(crate) fn impulse(frames: usize, at: u64) -> Vec<Step> {
+pub(crate) fn impulse(frames: usize, at: u64) -> Vec<InputBlock> {
     blocks(frames, Source::Impulse(at))
 }
 
 /// `script` with the control input `index` at `source` throughout.
-pub(crate) fn driven(mut script: Vec<Step>, index: usize, source: Source) -> Vec<Step> {
+pub(crate) fn driven(mut script: Vec<InputBlock>, index: usize, source: Source) -> Vec<InputBlock> {
     for step in &mut script {
         *step = step.with_control(index, source);
     }
@@ -26,15 +27,8 @@ pub(crate) fn driven(mut script: Vec<Step>, index: usize, source: Source) -> Vec
 }
 
 /// The mono output of a node of one signal and `controls` control inputs.
-pub(crate) fn ring(instance: Instance<f64>, controls: usize, script: &[Step]) -> Vec<f64> {
-    played(
-        instance,
-        Shape {
-            signals: 1,
-            controls,
-        },
-        script,
-    )
+pub(crate) fn ring(instance: Instance<f64>, controls: usize, script: &[InputBlock]) -> Vec<f64> {
+    played(instance, Shape::new(1, controls), script)
 }
 
 /// Panics unless `got` and `want` differ by at most `bound` at every frame.

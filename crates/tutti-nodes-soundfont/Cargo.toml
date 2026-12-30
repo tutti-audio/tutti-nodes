@@ -78,6 +78,7 @@ serde = { workspace = true, optional = true }
 [dev-dependencies]
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # Builds the bytes of a bank.
 tutti-soundfont-file-testing.workspace = true
@@ -86,8 +87,6 @@ tutti-events.workspace = true
 tutti-universal-sysex.workspace = true
 # Keeps what a test prepares a node with by hand.
 arc-lend.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 # Saves the settings and reads them back.
 serde_json.workspace = true
 # The examples play a note through a graph.

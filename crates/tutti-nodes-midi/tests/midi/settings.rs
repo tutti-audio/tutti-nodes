@@ -1,9 +1,9 @@
 //! The setting of each node: pending until a block has used it.
 
-use assert_no_alloc::assert_no_alloc;
 use tutti_graph_node::{
     Alignment, Arrival, Node, OutputFrame, RenderConfig, Running, testing::NodeRig,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_midi::tutti_rt_seqlock::Generation;
 use tutti_nodes_midi::{
     Arpeggiator, ChannelMap, MidiClip, MidiClipConfig, MidiFilter, Pass, Pattern, Routes, Setting,
@@ -37,7 +37,7 @@ fn applied_by_the_next_block(
     let mut block = |number: u64| {
         let frames = Samples::new(64);
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
-        assert_no_alloc(|| rig.run(frames, at)).unwrap();
+        allocates_nothing(|| rig.run(frames, at)).unwrap();
     };
     block(0);
     assert!(running().generation.has_reached(before), "the first block");

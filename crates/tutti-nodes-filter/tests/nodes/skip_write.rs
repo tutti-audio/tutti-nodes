@@ -3,11 +3,11 @@
 
 use std::num::NonZeroUsize;
 use tutti_buffers::ChannelMap;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, first_call_equals_silence_before,
-    write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
+    first_call_equals_silence_before,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_filter::{
     AnalogControls, BandShape, Bell, Comb, CombControls, CombForm, Crossover, CrossoverControls,
     Cut, CutControls, DcBlocker, DcBlockerControls, DiodeLadder, DiodeSaturation, EqBand,
@@ -34,8 +34,8 @@ const LEFT: f64 = 1e-24;
 /// Blocks of 4 frames, shorter than the dsp ramps of 16, so that a ramp the write starts is still
 /// going when the sound comes. The silence ends 8 frames past a point of the grid (`silent` is 2
 /// more than a multiple of 4): a write 2 blocks before the sound lands on a point.
-fn script(silent: usize) -> SkipWrite {
-    let mut script = SkipWrite::new(silent);
+fn script(silent: usize) -> Gap {
+    let mut script = Gap::new(silent);
     script.block = 4;
     script
 }
@@ -45,49 +45,45 @@ fn heard<N: Node<f64> + 'static, W: FnOnce() + 'static>(
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
         script(silent),
         LEFT,
-    );
+    )
+    .unwrap();
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it.
 fn cells<N: Node<f64> + 'static>(
     silent: usize,
     controls: usize,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         0,
         RenderConfig::default(),
         script(silent),
         LEFT,
-    );
+    )
+    .unwrap();
 }
 
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 /// The writes of the three cells of an analog filter.
-fn analog_writes(controls: AnalogControls) -> Vec<CellWrite> {
+fn analog_writes(controls: AnalogControls) -> Vec<Change> {
     let AnalogControls {
         cutoff,
         resonance,
@@ -101,7 +97,7 @@ fn analog_writes(controls: AnalogControls) -> Vec<CellWrite> {
 }
 
 /// The writes of the three cells of an equalizer band.
-fn eq_writes(controls: EqControls) -> Vec<CellWrite> {
+fn eq_writes(controls: EqControls) -> Vec<Change> {
     let EqControls { frequency, q, gain } = controls;
     vec![
         cell_write("frequency", frequency, Hz::new(4_000.0)),
@@ -422,13 +418,11 @@ fn first_called_late<N: Node<f64> + 'static, W: FnOnce() + 'static>(
             let (node, write) = make();
             Instance::<f64>::new(node).with_tweak_at(0, write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]

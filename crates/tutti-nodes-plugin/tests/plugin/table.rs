@@ -5,14 +5,15 @@
 
 use libtest_mimic::Trial;
 use tutti_buffers::Float;
-use tutti_graph_node::{AudioSink, RenderConfig};
-use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on, timed};
-use tutti_nodes_contract::{
-    Instance, Shape, declaration_of, events_stay_within_the_declared_rate, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, impulse_arrives_at_latency,
+use tutti_graph_contract::{
+    Instance, LatencyBy, Shape, events_stay_within_the_declared_rate, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     sound_between_silences, writes_every_output_sample,
 };
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{AudioSink, Declaration, Node, RenderConfig};
+use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on, timed};
 
 use tutti_nodes_plugin::tutti_plugin::Format;
 
@@ -96,8 +97,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         trials.push(trial(app, hosting, "emit_rate", |app, hosting| {
             let make = || instance_with_events(app, hosting);
             let (config, shape) = (RenderConfig::default(), shape(app, hosting, word::EMIT));
-            events_stay_within_the_declared_rate(make, shape, config);
-            process_does_not_allocate(make, shape, config);
+            events_stay_within_the_declared_rate(make, shape, config).unwrap();
+            process_does_not_allocate(make, shape, config).unwrap();
         }));
     }
     trials
@@ -132,16 +133,19 @@ fn instance<F: Float>(app: &App, hosting: Hosting, word: u32) -> Instance<F> {
 
 fn shape(app: &App, hosting: Hosting, word: u32) -> Shape {
     let signals = app.make::<f32>(&case(hosting, word)).audio_inputs;
-    Shape {
-        signals,
-        controls: 0,
-    }
+    Shape::new(signals, 0)
+}
+
+/// What `node` declares, prepared for `config`.
+fn declared<F: Float>(mut node: Box<dyn Node<F>>, config: RenderConfig) -> Declaration {
+    let rig = NodeRig::<F>::prepare(&mut node, config).expect("the node prepares");
+    rig.declaration().clone()
 }
 
 fn checks<F: Float>(app: &App, hosting: Hosting, word: u32, latency: usize) {
     let (config, shape) = (RenderConfig::default(), shape(app, hosting, word));
     let make = || instance::<F>(app, hosting, word);
-    let declared = declaration_of(make(), config);
+    let declared = declared(Box::new(app.make::<F>(&case(hosting, word)).node), config);
     assert_eq!(
         declared.latency().get().get(),
         latency,
@@ -163,18 +167,18 @@ fn checks<F: Float>(app: &App, hosting: Hosting, word: u32, latency: usize) {
     let made = app.make::<F>(&with_knob);
     let knob = made.control_inputs[0];
     assert!(app.find(made.plugin, gain).is_some());
-    let declared = declaration_of(Instance::new(made.node), config);
+    let declared = self::declared(Box::new(made.node), config);
     assert!(declared.is_control_input(knob));
     assert_ne!(declared.main_audio_input(), Some(AudioSink::Input(knob)));
-    impulse_arrives_at_latency(make, shape, config);
-    writes_every_output_sample(make, shape, config);
-    non_finite_input_does_not_latch(make, shape, config);
-    output_does_not_depend_on_the_cut(make, shape, config);
-    first_call_equals_silence_before(make, shape, config, 1000);
-    process_does_not_allocate(make, shape, config);
+    latency_is_as_declared(make, shape, config, LatencyBy::Onset).unwrap();
+    writes_every_output_sample(make, shape, config).unwrap();
+    non_finite_input_does_not_latch(make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(make, shape, config).unwrap();
+    first_call_equals_silence_before(make, shape, config, tutti_units::Frame::new(1000)).unwrap();
+    process_does_not_allocate(make, shape, config).unwrap();
     // The silences are longer than the tail the test plugin reports, 8191 frames.
     let script = sound_between_silences(config.max_block().get(), 20);
-    let idle = idle_is_honest(make, shape, config, &script);
+    let idle = idle_is_honest(make, shape, config, &script).unwrap();
     // The test plugin says nothing in CLAP of when it is done.
     assert_eq!(idle.skipped > 0, hosting.format != Format::Clap, "{idle:?}");
 }
@@ -186,7 +190,9 @@ fn widths(app: &App, hosting: Hosting, word: u32) {
         || instance::<f64>(app, hosting, word),
         shape,
         RenderConfig::default(),
+        None,
         // The noise, below 0.5, is rounded to `f32`; a half and a delay are exact.
         f64::from(f32::EPSILON) / 4.0,
-    );
+    )
+    .unwrap();
 }

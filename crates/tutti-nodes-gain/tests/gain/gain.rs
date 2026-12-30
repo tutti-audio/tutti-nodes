@@ -5,19 +5,16 @@ use crate::support::{
     assert_near, bits, checks_at_every_block, every_check, idle_script, rendered, samples, script,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{
+    InputBlock, Instance, Rendered, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Rendered, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest,
-};
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_units::Db;
 
 /// One signal input and the gain control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// A mono gain at `db` and its cell.
 fn gain<F: Float>(db: f64) -> (Gain<F>, GainControls) {
@@ -79,8 +76,10 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -150,7 +149,7 @@ fn a_gain_of_minus_6_db_is_the_amplitude_0_501_and_plus_6_db_is_1_995() {
 #[test]
 fn a_gain_scales_each_channel_of_a_stereo_signal_alike() {
     let (node, _) = Gain::<f64>::new(ChannelMap::STEREO, Db::new(-20.0));
-    let step = Step::new(64, Source::Noise(0.5), Source::Silence);
+    let step = InputBlock::new(64, Source::Noise(0.5), Source::Silence);
     let heard = samples(Instance::new(node), SHAPE, &vec![step; 4]);
     for (block, planes) in heard.chunks(128).enumerate() {
         for (channel, plane) in planes.chunks(64).enumerate() {
@@ -259,8 +258,8 @@ fn a_control_input_is_read_at_the_frames_that_are_multiples_of_16() {
     // +1 dB: the gain stays 1 until frame 32, then ramps to 10^(1/20) in 16 frames. Blocks of 17
     // cross the grid points.
     let (node, _) = gain::<f64>(0.0);
-    let step =
-        Step::new(17, Source::Constant(1.0), Source::Silence).with_control(0, Source::Step(20));
+    let step = InputBlock::new(17, Source::Constant(1.0), Source::Silence)
+        .with_control(0, Source::Step(20));
     let heard = samples(Instance::new(node), SHAPE, &vec![step; 4]);
     let high = 10f64.powf(1.0 / 20.0);
     assert!(
@@ -309,19 +308,25 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
         let summary = idle_is_honest(
             || moved_every::<f64>(ChannelMap::MONO, 5),
             SHAPE,
             config,
             &idle_script(block),
-        );
+        )
+        .unwrap();
         assert!(summary.skipped > 100, "skipped {} blocks", summary.skipped);
     }
 }
 
-fn rendered_gain(node: Gain<f64>, tweak: impl FnMut(usize) + 'static, steps: &[Step]) -> Rendered {
+fn rendered_gain(
+    node: Gain<f64>,
+    tweak: impl FnMut(usize) + 'static,
+    steps: &[InputBlock],
+) -> Rendered {
     rendered(Instance::new(node).with_tweak(tweak), SHAPE, steps)
 }
 
@@ -414,7 +419,7 @@ fn a_cell_written_between_blocks_off_the_grid_is_taken_at_the_next_point_at_any_
                 controls.gain.store(Db::new(-20.0));
             }
         });
-        let step = |frames| Step::new(frames, Source::Constant(1.0), Source::Silence);
+        let step = |frames| InputBlock::new(frames, Source::Constant(1.0), Source::Silence);
         let mut script = vec![step(40)];
         script.extend(vec![step(length); 200 / length]);
         // As the renderer calls it: a silent control input is marked, so the block is read once.
@@ -438,7 +443,7 @@ fn a_moving_control_input_is_read_at_every_point_at_any_block_length() {
     let offsets = Source::Noise(6.0);
     for length in [40, 200] {
         let (node, _) = gain::<f64>(-20.0);
-        let step = Step::new(length, Source::Constant(1.0), offsets);
+        let step = InputBlock::new(length, Source::Constant(1.0), offsets);
         let heard = samples(Instance::new(node), SHAPE, &vec![step; 800 / length]);
         // The last frame of each ramp has the amplitude of the offset at the ramp's first.
         for point in 1..800 / 16 {

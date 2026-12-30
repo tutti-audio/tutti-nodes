@@ -2,10 +2,10 @@
 //! as the same source called all along does, bit for bit.
 
 use crate::support::table;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
 };
+use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_oscillator::{
     Chaos, ChaosCoefficients, ChaosControls, ChaosSystem, LogisticRate, MinBlepWave, Noise,
     NoiseColour, NoiseControls, Oscillator, OscillatorControls, OscillatorWave, PulseControls,
@@ -20,12 +20,12 @@ const SILENT: usize = 300;
 
 /// The script: a source's phase or stream stands while its amplitude input is marked silent, so the
 /// node compared with has it marked too.
-const fn script() -> SkipWrite {
-    SkipWrite::new(SILENT).with_marked_reference()
+const fn script() -> Gap {
+    Gap::new(SILENT).with_marked_reference()
 }
 
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 fn full_amplitude() -> Amplitude {
@@ -38,16 +38,13 @@ fn wakes<N: Node<f64> + 'static, C>(
     controls: usize,
     mut make: impl FnMut() -> (N, C),
     write: fn(C),
-    writes: fn(C) -> Vec<CellWrite>,
+    writes: fn(C) -> Vec<Change>,
 ) where
     C: 'static,
 {
-    let shape = Shape {
-        signals: 0,
-        controls,
-    };
+    let shape = Shape::new(0, controls);
     let config = RenderConfig::default();
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, cells) = make();
             (Instance::new(node), move || write(cells))
@@ -56,8 +53,9 @@ fn wakes<N: Node<f64> + 'static, C>(
         config,
         script(),
         0.0,
-    );
-    every_cell_wakes(
+    )
+    .unwrap();
+    every_change_wakes(
         || {
             let (node, cells) = make();
             (Instance::new(node), writes(cells))
@@ -67,10 +65,11 @@ fn wakes<N: Node<f64> + 'static, C>(
         config,
         script(),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
-fn oscillator_writes(controls: OscillatorControls) -> Vec<CellWrite> {
+fn oscillator_writes(controls: OscillatorControls) -> Vec<Change> {
     let OscillatorControls {
         frequency,
         amplitude,
@@ -126,7 +125,7 @@ fn a_wavetable_oscillator_wakes_for_each_of_its_cells() {
         controls.position.store(Normalized::clamped(1.0));
         controls.amplitude.store(full_amplitude());
     }
-    fn writes(controls: WavetableControls) -> Vec<CellWrite> {
+    fn writes(controls: WavetableControls) -> Vec<Change> {
         let WavetableControls {
             frequency,
             amplitude,
@@ -229,7 +228,7 @@ fn start_synced(controls: SyncedControls) {
     controls.amplitude.store(full_amplitude());
 }
 
-fn synced_writes(controls: SyncedControls) -> Vec<CellWrite> {
+fn synced_writes(controls: SyncedControls) -> Vec<Change> {
     let SyncedControls {
         master,
         slave,

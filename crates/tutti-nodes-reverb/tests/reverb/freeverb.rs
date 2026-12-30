@@ -7,23 +7,20 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_reverb::{Freeverb as DspFreeverb, FreeverbControls as DspControls};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, render_honouring_idle, silent_control_equals_cell,
-    writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::{Freeverb, FreeverbControls};
 use tutti_units::{Db, Mix, SampleRate, Samples, Seconds, StereoWidth};
 
 /// One signal input and the room, damping, pre-delay, width and wet control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 5,
-};
+const SHAPE: Shape = Shape::new(1, 5);
 
 /// A mono Freeverb at a room and a damping, and its cells.
 fn reverb<F: Float>(room: f64, damp: f64) -> (Freeverb<F>, FreeverbControls) {
@@ -120,7 +117,7 @@ fn a_pre_delay_above_the_longest_reads_as_the_longest() {
 /// frame of the 201st, with control input `input` reading `value` throughout.
 fn response_with_input(node: Freeverb<f64>, input: usize, value: f64) -> Vec<f64> {
     let steps = |signal| {
-        Step::new(BLOCK, signal, Source::Silence).with_control(input, Source::Constant(value))
+        InputBlock::new(BLOCK, signal, Source::Silence).with_control(input, Source::Constant(value))
     };
     let mut script = vec![steps(Source::Silence); 200];
     script.push(steps(Source::Impulse(64 * 200)));
@@ -148,8 +145,9 @@ fn a_wet_input_adds_decibels_to_the_cell() {
 fn a_width_input_adds_to_the_cell() {
     // A width of 1 and an input of -1 is a width of 0: the two channels are one signal.
     let (node, _) = reverb::<f64>(0.5, 0.5);
-    let steps =
-        |signal| Step::new(BLOCK, signal, Source::Silence).with_control(3, Source::Constant(-1.0));
+    let steps = |signal| {
+        InputBlock::new(BLOCK, signal, Source::Silence).with_control(3, Source::Constant(-1.0))
+    };
     let mut script = vec![steps(Source::Silence); 10];
     script.push(steps(Source::Impulse(640)));
     script.extend(vec![steps(Source::Silence); 300]);
@@ -164,8 +162,9 @@ fn a_room_input_adds_to_the_cell_and_stops_at_the_largest() {
     // A room of 0 and an input of 5 is a room of 1: the energy of the response falls tens of decibels,
     // not 120, in 3 s.
     let (node, _) = reverb::<f64>(0.0, 0.0);
-    let steps =
-        |signal| Step::new(BLOCK, signal, Source::Silence).with_control(0, Source::Constant(5.0));
+    let steps = |signal| {
+        InputBlock::new(BLOCK, signal, Source::Silence).with_control(0, Source::Constant(5.0))
+    };
     let mut script = vec![steps(Source::Impulse(0))];
     script.extend(vec![steps(Source::Silence); 3 * 48_000 / BLOCK]);
     let out = played(Instance::new(node), SHAPE, &script);
@@ -180,14 +179,14 @@ fn a_nan_in_the_signal_is_cleared_from_the_pre_delay_and_never_comes_out() {
     // line is cleared after it, so that the NaN never leaves it.
     let (node, controls) = reverb::<f64>(0.5, 0.5);
     controls.pre_delay.store(Seconds::new(0.1));
-    let mut steps = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence)];
-    steps.push(Step::new(
+    let mut steps = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence)];
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Constant(f64::NAN),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         400
     ]);
     let out = played(Instance::new(node), SHAPE, &steps);
@@ -278,7 +277,8 @@ fn a_room_written_after_prepare_is_heard_from_the_next_block() {
             controls.room.store(Mix::WET);
         }
     });
-    let steps = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); 3 * 48_000 / BLOCK];
+    let steps =
+        vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); 3 * 48_000 / BLOCK];
     let out = played(instance, SHAPE, &steps);
     let left = channel(&out, BLOCK, 2, 0);
     let energy = |from: usize, to: usize| left[from..to].iter().map(|y| y * y).sum::<f64>();
@@ -312,11 +312,11 @@ fn every_check<F: Float>(map: ChannelMap) {
     // not one of them.
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -348,10 +348,10 @@ fn freeverb_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block() 
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -366,15 +366,17 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 /// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+fn ring_script(loud: usize, silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -441,7 +443,7 @@ fn a_freeverb_never_reports_idle_while_a_control_input_has_sound() {
         let (node, _) = reverb::<f64>(0.0, 0.0);
         let mut steps = ring_script(1, 0);
         steps.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence)
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
             600
         ]);
@@ -462,7 +464,7 @@ fn a_freeverb_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_freeverb_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = reverb::<f64>(0.0, 0.0);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_500];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3_500];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -476,8 +478,8 @@ fn a_freeverb_never_reports_idle_while_its_input_has_sound() {
 fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
     // At 8 kHz the dsp's tail of this reverb to 120 dB is 35293 frames, 552 calls: the silences
     // are longer than it.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(1_000));
     steps.extend(sound(3));
@@ -494,7 +496,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             SHAPE,
             config_at(SampleRate::HZ_8000),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "the reverb was skipped in {} blocks",
@@ -512,13 +515,13 @@ fn a_pre_delay_written_while_the_reverb_is_skipped_glides_from_the_block_that_wa
     // A pre-delay taken at once would give 960 + 1215.
     let impulse = 64 * 3_501;
     let mut steps = ring_script(1, 3_500);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(impulse as u64),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         100
     ]);
     let (node, controls) = reverb::<f64>(0.0, 0.0);
@@ -539,7 +542,7 @@ fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after
     // follows: the response is the room 1's from its first frame, not a ramp from 0.
     let steps = |impulse: bool| {
         let mut script = ring_script(1, 3_500);
-        script.push(Step::new(
+        script.push(InputBlock::new(
             BLOCK,
             if impulse {
                 Source::Impulse(64 * 3_501)
@@ -549,7 +552,7 @@ fn a_room_written_while_the_reverb_is_skipped_is_heard_from_the_first_call_after
             Source::Silence,
         ));
         script.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence);
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence);
             200
         ]);
         script
@@ -625,9 +628,9 @@ fn silence_counted_while_frozen_does_not_cut_the_ring_after_a_thaw() {
             move || controls.frozen.store(true)
         })
         .with_tweak_at(thaw_at, move || controls.frozen.store(false));
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 3];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         1_100
     ]);
     let rendered = render_honouring_idle(instance, SHAPE, config_at(SampleRate::HZ_8000), &script);
@@ -647,8 +650,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_room
     // The room and the damping written in the middle of the silence, after the node has reported:
     // the call after the skip takes them at once, and the chunk count and the ramps are where the
     // frames of silence would have left them (`Freeverb::advance`).
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(1_000));
     steps.extend(sound(3));
@@ -666,7 +669,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_room
         SHAPE,
         config_at(SampleRate::HZ_8000),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 300,
         "the reverb was skipped in {} blocks",
@@ -685,12 +689,16 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
     // count moves on by the frames skipped (`Freeverb::advance`), and the first sound after it lands
     // where running the silence puts it. The sound returns with the control inputs moving, so that
     // the ramps of the design run.
-    let sound = |n| vec![Step::new(17, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(17, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(17, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(17, Source::Silence, Source::Silence); n];
     let mut steps = sound(40);
     steps.extend(silence(3_000));
     steps.extend(vec![
-        Step::new(17, Source::Noise(0.5), Source::Noise(0.5));
+        InputBlock::new(
+            17,
+            Source::Noise(0.5),
+            Source::Noise(0.5)
+        );
         200
     ]);
     steps.extend(silence(3_000));
@@ -704,7 +712,8 @@ fn a_skip_that_is_not_a_whole_number_of_chunks_gives_the_bits_of_running_the_sil
         SHAPE,
         config_at(SampleRate::HZ_8000),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 700,
         "the reverb was skipped in {} blocks",
@@ -719,8 +728,9 @@ fn a_freeverb_first_called_mid_stream_counts_its_chunks_from_frame_0() {
             || Instance::new(reverb::<f64>(0.5, 0.5).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -731,19 +741,19 @@ fn a_pre_delay_that_glided_away_while_skipped_adds_nothing_to_the_next_tail() {
     let impulse = 64 * 5_001;
     let mut steps = ring_script(1, 5_000);
     let before = steps.len() + 1;
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(impulse as u64),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         3_000
     ]);
     // The blocks the reverb is called for from the impulse on, with a pre-delay of `frames` frames
     // until block 3 400, long after it has rung out, and none after it.
     let called = |frames: f64| {
-        let skipped = |steps: &[Step]| {
+        let skipped = |steps: &[InputBlock]| {
             let (node, controls) = reverb::<f64>(0.0, 0.0);
             controls.pre_delay.store(Seconds::new(frames / RATE));
             let instance = Instance::new(node).with_tweak(move |block| {

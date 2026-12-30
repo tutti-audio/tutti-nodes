@@ -2,22 +2,25 @@
 //! click voice triggered on the frames the transport gives each beat, and the checks every node
 //! passes.
 //!
-//! The binary installs `AllocDisabler`, so the allocation check aborts on an allocation in `process`.
+//! The binary installs `Counting`, so the allocation check aborts on an allocation in `process`.
 
 use arc_lend::Publisher;
-use assert_no_alloc::AllocDisabler;
 use core::num::NonZeroU32;
 use tutti_buffers::Float;
 use tutti_dsp_synthesis::{Click, ClickKind};
+use tutti_graph_contract::Counting;
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, silent_control_equals_knob,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render as play_blocks,
-    render_honouring_idle, script, silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block as play_blocks;
+use tutti_nodes_contract::script;
 use tutti_nodes_metronome::tutti_timeline::{At, Command, LoopRegion, Playback, Transport};
 use tutti_nodes_metronome::{
     ClickControls, CountIn, Metronome, MetronomeControls, TransportPublisher,
@@ -28,7 +31,7 @@ use tutti_units::{Beat, Bpm, Db, Frame, SampleRate, Samples};
 mod transport_rate;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 /// The frames of a block of the renders here.
 const BLOCK: usize = 500;
@@ -37,10 +40,7 @@ const BLOCK: usize = 500;
 const BEAT: u64 = 24_000;
 
 /// The level control input alone.
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(0, 1);
 
 fn bpm(tempo: f64) -> Bpm {
     Bpm::new(tempo).unwrap()
@@ -293,13 +293,13 @@ fn fast<F: Float>() -> Instance<F> {
 #[test]
 fn the_metronome_passes_the_checks() {
     let config = RenderConfig::default();
-    writes_every_output_sample(fast::<f64>, SHAPE, config);
-    non_finite_input_does_not_latch(fast::<f64>, SHAPE, config);
-    silent_control_equals_cell(fast::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(fast::<f64>, SHAPE, config);
-    output_does_not_depend_on_the_cut(fast::<f32>, SHAPE, config);
-    f32_agrees_with_f64(fast::<f32>, fast::<f64>, SHAPE, config, 1e-6);
-    process_does_not_allocate(fast::<f64>, SHAPE, config);
+    writes_every_output_sample(fast::<f64>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(fast::<f64>, SHAPE, config).unwrap();
+    silent_control_equals_knob(fast::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(fast::<f64>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(fast::<f32>, SHAPE, config).unwrap();
+    f32_agrees_with_f64(fast::<f32>, fast::<f64>, SHAPE, config, None, 1e-6).unwrap();
+    process_does_not_allocate(fast::<f64>, SHAPE, config).unwrap();
     let (declaration, _) = prepare_alone(&mut metronome(stopped_at(0.0)), &config).unwrap();
     assert_eq!(declaration.audio_outputs().len(), 1);
 }
@@ -316,7 +316,7 @@ fn a_stopped_metronome_is_skipped_and_a_publication_wakes_it() {
                 start.publish(play(constant(MeterMap::default()), 30_000, 0.0));
             })
     };
-    let steps: Vec<Step> = script(700, 50, Source::Silence, Source::Silence);
+    let steps: Vec<InputBlock> = script(700, 50, Source::Silence, Source::Silence);
     let config = RenderConfig::default();
     let honoured = render_honouring_idle(make(), SHAPE, config, &steps);
     let called = play_blocks(make(), SHAPE, config, &steps);
@@ -465,7 +465,7 @@ fn a_skipped_metronome_wakes_for_a_count_in() {
             }));
         })
     };
-    let steps: Vec<Step> = script(2_500, 50, Source::Silence, Source::Silence);
+    let steps: Vec<InputBlock> = script(2_500, 50, Source::Silence, Source::Silence);
     let config = RenderConfig::default();
     let honoured = render_honouring_idle(make(), SHAPE, config, &steps);
     let called = play_blocks(make(), SHAPE, config, &steps);
@@ -494,7 +494,7 @@ fn a_count_in_is_pending_until_a_block() {
     let mut block = |number: u64| {
         rig.silence_audio_input(level);
         let at = OutputFrame::new(Frame::new(64 * number), Alignment::ZERO, Arrival::ZERO);
-        assert_no_alloc::assert_no_alloc(|| rig.run(Samples::new(64), at)).unwrap();
+        tutti_nodes_contract::allocates_nothing(|| rig.run(Samples::new(64), at)).unwrap();
     };
     block(0);
     assert!(controls.count_in.running().generation.has_reached(before));

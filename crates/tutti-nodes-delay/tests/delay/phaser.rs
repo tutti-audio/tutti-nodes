@@ -11,22 +11,21 @@ use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, Pl
 use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::frames_to_rest;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_delay::{Phaser, PhaserControls};
 use tutti_units::{Db, Feedback, Hz, Normalized, Phase, SampleRate, Samples, Tail};
 
 /// One signal input and the rate, depth and feedback control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 fn stages(count: usize) -> NonZeroUsize {
     NonZeroUsize::new(count).unwrap()
@@ -226,7 +225,7 @@ fn a_range_above_the_ceiling_of_the_rate_is_kept_at_90_percent_of_nyquist() {
 /// `rate`, `depth` and `feedback`.
 fn modulated(rate: f64, depth: f64, feedback: f64, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, rate, depth, feedback);
-    let mut step = Step::new(480, Source::Noise(0.5), Source::Silence);
+    let mut step = InputBlock::new(480, Source::Noise(0.5), Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -308,7 +307,7 @@ fn the_phaser_is_aimed_at_the_frames_that_are_multiples_of_16_at_the_value_of_th
     // The rate input steps from 0 to +1 octave at frame 40, inside the stretch 32..48 whose first
     // frame still reads 0: the phaser moves to 10 Hz at frame 48.
     let signal = Source::Noise(0.5);
-    let step = Step::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
+    let step = InputBlock::new(128, signal, Source::Silence).with_control(0, Source::Step(40));
     let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 5.0, 0.5, 0.5);
     let got = played_unwired(node, SHAPE, &[step]);
 
@@ -390,11 +389,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -426,10 +425,10 @@ fn the_phaser_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block(
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -445,8 +444,10 @@ fn the_two_widths_play_the_same_phaser_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -470,7 +471,8 @@ fn a_phaser_is_skipped_once_its_chains_have_rung_out_and_honouring_it_gives_the_
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 400,
         "skipped in {} blocks",
@@ -514,9 +516,9 @@ fn a_phaser_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     );
     let (node, _) = phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5);
     let silent = tail.get().div_ceil(64) + 200;
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
-        Step::new(64, Source::Silence, Source::Silence);
+        InputBlock::new(64, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered =
@@ -537,7 +539,8 @@ fn a_phaser_first_called_mid_stream_sweeps_at_the_graphs_phase() {
             || Instance::new(phaser::<f64>(4, SweepRange::DEFAULT, 1.0, 0.8, 0.5).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

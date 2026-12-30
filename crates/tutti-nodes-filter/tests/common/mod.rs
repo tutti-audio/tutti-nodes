@@ -1,12 +1,13 @@
 //! What the test binaries of the filters share: measuring a gain through a node.
 
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, silent_control_equals_cell, writes_every_output_sample,
+use tutti_graph_contract::{
+    InputBlock, Instance, LatencyBy, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    latency_is_as_declared, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::rendered_every_block;
 
 pub(crate) const RATE: f64 = 48_000.0;
 
@@ -17,9 +18,9 @@ pub(crate) use tutti_nodes_contract::{amplitude, assert_near};
 pub(crate) fn samples<F: Float>(
     node: impl Node<F> + 'static,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> Vec<f64> {
-    render(Instance::new(node), shape, RenderConfig::default(), script)
+    rendered_every_block(Instance::new(node), shape, RenderConfig::default(), script)
         .into_iter()
         .flatten()
         .collect()
@@ -35,7 +36,7 @@ pub(crate) fn gain_at(
 ) -> f64 {
     let cycles = hz / RATE;
     let step = wires.iter().fold(
-        Step::new(480, Source::Sine(cycles), Source::Silence),
+        InputBlock::new(480, Source::Sine(cycles), Source::Silence),
         |step, &(index, source)| step.with_control(index, source),
     );
     amplitude(&samples(node, shape, &vec![step; 200]), cycles, 4_800)
@@ -44,7 +45,7 @@ pub(crate) fn gain_at(
 /// The last sample of the mono `node` after 200 blocks of 480 frames of a constant 1.0, the gain at
 /// DC of a filter that has come to rest.
 pub(crate) fn at_rest(node: impl Node<f64> + 'static, shape: Shape) -> f64 {
-    let script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 200];
+    let script = vec![InputBlock::new(480, Source::Constant(1.0), Source::Silence); 200];
     *samples(node, shape, &script).last().unwrap()
 }
 
@@ -67,14 +68,14 @@ pub(crate) fn every_check<F: Float>(
     checks: Checks,
 ) {
     let config = RenderConfig::default();
-    writes_every_output_sample(&mut make, shape, config);
-    non_finite_input_does_not_latch(&mut make, shape, config);
+    writes_every_output_sample(&mut make, shape, config).unwrap();
+    non_finite_input_does_not_latch(&mut make, shape, config).unwrap();
     if checks.impulse {
-        impulse_arrives_at_latency(&mut make, shape, config);
+        latency_is_as_declared(&mut make, shape, config, LatencyBy::Onset).unwrap();
     }
-    silent_control_equals_cell(&mut make, shape, config);
-    output_does_not_depend_on_the_cut(&mut make, shape, config);
-    process_does_not_allocate(&mut make, shape, config);
+    silent_control_equals_knob(&mut make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(&mut make, shape, config).unwrap();
+    process_does_not_allocate(&mut make, shape, config).unwrap();
 }
 
 /// Every check at f32 and f64, mono and stereo, of the node `make` builds over a map and a width.
@@ -92,8 +93,8 @@ pub(crate) fn every_check_at_both_widths(
 
 /// A script of sound, `silent` blocks of silence on every input (the cells move during it), sound
 /// again, a burst on the control inputs over a silent signal, silence, then sound on both.
-pub(crate) fn idle_script(block: usize, silent: usize) -> Vec<Step> {
-    let step = |signal, control| Step::new(block, signal, control);
+pub(crate) fn idle_script(block: usize, silent: usize) -> Vec<InputBlock> {
+    let step = |signal, control| InputBlock::new(block, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
     script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
@@ -133,7 +134,7 @@ pub(crate) fn idle_reports_are_honest_at<F: Float>(
     block: usize,
     silent: usize,
 ) {
-    let summary = idle_is_honest(&mut make, shape, config, &idle_script(block, silent));
+    let summary = idle_is_honest(&mut make, shape, config, &idle_script(block, silent)).unwrap();
     assert!(
         summary.skipped > 100,
         "skipped in {} blocks",
@@ -148,5 +149,5 @@ pub(crate) fn assert_widths_agree(
     shape: Shape,
     bound: f64,
 ) {
-    f32_agrees_with_f64(make32, make64, shape, RenderConfig::default(), bound);
+    f32_agrees_with_f64(make32, make64, shape, RenderConfig::default(), None, bound).unwrap();
 }

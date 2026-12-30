@@ -68,6 +68,7 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 # The tempo and meter maps the transports of the tests are built from.
 tutti-tempo.workspace = true
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The graph the tests of a node between others build and render, and the ends of it: the events of a
 # test played in and copied out.
@@ -76,8 +77,6 @@ tutti-nodes-inlet = { path = "../tutti-nodes-inlet" }
 tutti-nodes-tap = { path = "../tutti-nodes-tap" }
 # The MIDI 1.0 messages a test is written from.
 tutti-midi1.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 
 [[test]]
 name = "midi"

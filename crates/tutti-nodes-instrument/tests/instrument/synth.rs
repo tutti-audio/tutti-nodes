@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 
 use crate::support::{SHAPE, frequency, off, on, rules, sent, streams};
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{note_number, pitch_bend};
 use tutti_nodes_instrument::{
     DAMP_TIME, Instrument, InstrumentVoice, MelodicPatch, Modulation, SynthControls, SynthVoice,
@@ -287,8 +287,8 @@ fn a_melodic_patch_plays_no_note_of_a_rhythm_channel() {
 /// bits it would give awake.
 #[test]
 fn an_instrument_of_synth_voices_sleeps_after_the_release() {
-    use tutti_nodes_contract::{Source, Step, idle_is_honest};
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 60];
+    use tutti_graph_contract::{InputBlock, Source, idle_is_honest};
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 60];
     let make = || {
         let (voice, controls) = SynthVoice::new();
         controls.release.store(Seconds::new(0.01));
@@ -297,7 +297,7 @@ fn an_instrument_of_synth_voices_sleeps_after_the_release() {
             .with_events(0, [on(3, 69), sent(200, pitch_bend(0)), off(640, 69)])
             .with_quiet_event_outputs()
     };
-    let summary = idle_is_honest(make, SHAPE, Default::default(), &script);
+    let summary = idle_is_honest(make, SHAPE, Default::default(), &script).unwrap();
     // At the Note Off the decay has reached 0.917, so the release takes 441 frames, into block
     // 16: block 17 is the first silent one and reports, and blocks 18 to 59 are skipped.
     assert_eq!(summary.skipped, 42, "{summary:?}");

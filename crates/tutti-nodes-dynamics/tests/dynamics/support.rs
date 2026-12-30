@@ -2,12 +2,14 @@
 //! over a script.
 
 use tutti_buffers::Float;
-use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render, render_honouring_idle, silent_control_equals_cell, writes_every_output_sample,
+use tutti_graph_contract::{
+    InputBlock, Instance, LatencyBy, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    latency_is_as_declared, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::{Node, RenderConfig};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
 pub(crate) use tutti_nodes_contract::{assert_near, bits};
 
 /// The frames of the blocks of the idle scripts.
@@ -16,12 +18,12 @@ pub(crate) const BLOCK: usize = 64;
 /// Every check of the contract on the node `make` builds.
 pub(crate) fn every_check<F: Float>(mut make: impl FnMut() -> Instance<F>, shape: Shape) {
     let config = RenderConfig::default();
-    writes_every_output_sample(&mut make, shape, config);
-    non_finite_input_does_not_latch(&mut make, shape, config);
-    impulse_arrives_at_latency(&mut make, shape, config);
-    silent_control_equals_cell(&mut make, shape, config);
-    output_does_not_depend_on_the_cut(&mut make, shape, config);
-    process_does_not_allocate(&mut make, shape, config);
+    writes_every_output_sample(&mut make, shape, config).unwrap();
+    non_finite_input_does_not_latch(&mut make, shape, config).unwrap();
+    latency_is_as_declared(&mut make, shape, config, LatencyBy::Onset).unwrap();
+    silent_control_equals_knob(&mut make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(&mut make, shape, config).unwrap();
+    process_does_not_allocate(&mut make, shape, config).unwrap();
 }
 
 /// The f32 and the f64 node play the same stream within `bound`.
@@ -31,14 +33,14 @@ pub(crate) fn assert_widths_agree(
     shape: Shape,
     bound: f64,
 ) {
-    f32_agrees_with_f64(make32, make64, shape, RenderConfig::default(), bound);
+    f32_agrees_with_f64(make32, make64, shape, RenderConfig::default(), None, bound).unwrap();
 }
 
 /// Noise of amplitude `level` on every signal input, `silent` blocks of silence on every input,
 /// sound again, a burst on the control inputs over silent signals, silence, sound on both.
-pub(crate) fn idle_script(signals: usize, silent: usize, level: f64) -> Vec<Step> {
+pub(crate) fn idle_script(signals: usize, silent: usize, level: f64) -> Vec<InputBlock> {
     let step = |signal, control| {
-        let mut step = Step::new(BLOCK, signal, control);
+        let mut step = InputBlock::new(BLOCK, signal, control);
         for index in 0..signals {
             step = step.with_signal(index, signal);
         }
@@ -64,9 +66,9 @@ pub(crate) fn sound_between_silences(
     loud: usize,
     silent: usize,
     level: f64,
-) -> Vec<Step> {
+) -> Vec<InputBlock> {
     let step = |signal| {
-        let mut step = Step::new(block, signal, Source::Silence);
+        let mut step = InputBlock::new(block, signal, Source::Silence);
         for index in 0..signals {
             step = step.with_signal(index, signal);
         }
@@ -82,7 +84,7 @@ pub(crate) fn sound_between_silences(
 }
 
 /// `blocks` blocks of `step`.
-pub(crate) fn blocks(blocks: usize, step: Step) -> Vec<Step> {
+pub(crate) fn blocks(blocks: usize, step: InputBlock) -> Vec<InputBlock> {
     vec![step; blocks]
 }
 
@@ -90,7 +92,7 @@ pub(crate) fn blocks(blocks: usize, step: Step) -> Vec<Step> {
 pub(crate) fn idle_of<F: Float>(
     node: impl Node<F> + 'static,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> (usize, usize) {
     let seen = render_honouring_idle(Instance::new(node), shape, RenderConfig::default(), script);
     (seen.skipped, seen.reported)
@@ -100,9 +102,11 @@ pub(crate) fn idle_of<F: Float>(
 pub(crate) fn honest_idle_skips<F: Float>(
     make: impl FnMut() -> Instance<F>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> usize {
-    idle_is_honest(make, shape, RenderConfig::default(), script).skipped
+    idle_is_honest(make, shape, RenderConfig::default(), script)
+        .unwrap()
+        .skipped
 }
 
 /// The level of a constant `x`, in dB.
@@ -119,7 +123,7 @@ pub(crate) fn amplitude(level: f64) -> f64 {
 pub(crate) fn played<F: Float>(
     node: impl Node<F> + 'static,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> Vec<f64> {
     tutti_nodes_contract::played(Instance::new(node), shape, script)
 }
@@ -129,7 +133,7 @@ pub(crate) fn played<F: Float>(
 pub(crate) fn played_unwired<F: Float>(
     node: impl Node<F> + 'static,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> Vec<f64> {
     tutti_nodes_contract::played_unwired(Instance::new(node), shape, script)
 }
@@ -143,7 +147,7 @@ pub(crate) fn played_unwired<F: Float>(
 pub(crate) fn skipping_equals_running<F: Float>(
     make: impl FnMut() -> Instance<F>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> usize {
     let (honoured, ran, skipped) = skipped_and_running(make, shape, script);
     for (at, (a, b)) in honoured.iter().zip(&ran).enumerate() {
@@ -161,7 +165,7 @@ pub(crate) fn skipping_equals_running<F: Float>(
 pub(crate) fn skipped_and_running<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
 ) -> (Vec<f64>, Vec<f64>, usize) {
     let skipped = render_honouring_idle(make(), shape, RenderConfig::default(), script);
     let ran = tutti_nodes_contract::played(make(), shape, script);
@@ -171,7 +175,7 @@ pub(crate) fn skipped_and_running<F: Float>(
 }
 
 /// `script` with `source` on control input `control` in every block.
-pub(crate) fn with_input(script: &[Step], control: usize, source: Source) -> Vec<Step> {
+pub(crate) fn with_input(script: &[InputBlock], control: usize, source: Source) -> Vec<InputBlock> {
     script
         .iter()
         .map(|step| step.with_control(control, source))
@@ -183,7 +187,7 @@ pub(crate) fn with_input(script: &[Step], control: usize, source: Source) -> Vec
 pub(crate) fn first_frame_acted_on<F: Float>(
     mut make: impl FnMut() -> Instance<F>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
     control: usize,
     source: Source,
 ) -> Option<usize> {
@@ -201,11 +205,11 @@ pub(crate) fn input_is_the_moved_cell(
     mut plain: impl FnMut() -> Instance<f64>,
     moved: Instance<f64>,
     shape: Shape,
-    script: &[Step],
+    script: &[InputBlock],
     (control, offset): (usize, f64),
 ) {
     let script = &in_blocks(script)[..];
-    let last = |instance, script: &[Step]| {
+    let last = |instance, script: &[InputBlock]| {
         *tutti_nodes_contract::played(instance, shape, script)
             .last()
             .unwrap()
@@ -235,7 +239,7 @@ pub(crate) fn zero_and_nan_inputs_move_nothing<F: Float>(
     signal: Source,
 ) {
     let mut play = |source| {
-        let step = Step::new(512, signal, source);
+        let step = InputBlock::new(512, signal, source);
         bits(&tutti_nodes_contract::played(
             make(),
             shape,
@@ -262,7 +266,7 @@ pub(crate) fn driven_is_the_same_at_every_cut<F: Float>(
     // 17 times 512 frames.
     const FRAMES: usize = 8_704;
     let mut play = |block| {
-        let mut step = Step::new(block, Source::Noise(0.5), Source::Noise(0.3));
+        let mut step = InputBlock::new(block, Source::Noise(0.5), Source::Noise(0.3));
         for index in 0..shape.signals {
             step = step.with_signal(index, Source::Noise(0.5));
         }
@@ -279,13 +283,15 @@ pub(crate) fn driven_is_the_same_at_every_cut<F: Float>(
 }
 
 /// `script` with no block longer than 512 frames, the longest the default configuration takes.
-pub(crate) fn in_blocks(script: &[Step]) -> Vec<Step> {
+pub(crate) fn in_blocks(script: &[InputBlock]) -> Vec<InputBlock> {
     let mut cut = Vec::new();
     for &step in script {
         let mut left = step.frames;
         while left > 0 {
             let frames = left.min(512);
-            cut.push(Step { frames, ..step });
+            let mut block = step;
+            block.frames = frames;
+            cut.push(block);
             left -= frames;
         }
     }
@@ -294,15 +300,19 @@ pub(crate) fn in_blocks(script: &[Step]) -> Vec<Step> {
 
 /// Calls with noise on every control input, then `silent` blocks of silence on every input, twice,
 /// then driven sound again.
-pub(crate) fn driven_between_silences(shape: Shape, silent: usize) -> Vec<Step> {
+pub(crate) fn driven_between_silences(shape: Shape, silent: usize) -> Vec<InputBlock> {
     driven_between_silences_in(BLOCK, shape, silent)
 }
 
 /// [`driven_between_silences`] in blocks of `block` frames, with the same frames of sound and of
 /// silence, each rounded up to whole blocks.
-pub(crate) fn driven_between_silences_in(block: usize, shape: Shape, silent: usize) -> Vec<Step> {
+pub(crate) fn driven_between_silences_in(
+    block: usize,
+    shape: Shape,
+    silent: usize,
+) -> Vec<InputBlock> {
     let step = |signal, control| {
-        let mut step = Step::new(block, signal, control);
+        let mut step = InputBlock::new(block, signal, control);
         for index in 0..shape.signals {
             step = step.with_signal(index, signal);
         }
@@ -339,8 +349,8 @@ pub(crate) fn written_as_the_tail_runs_out<W: FnOnce() + 'static>(
     shape: Shape,
 ) -> (Vec<f64>, Vec<f64>) {
     let config = RenderConfig::default();
-    let sound = Step::new(BLOCK, Source::Noise(0.5), Source::Silence);
-    let quiet = Step::new(BLOCK, Source::Silence, Source::Silence);
+    let sound = InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence);
+    let quiet = InputBlock::new(BLOCK, Source::Silence, Source::Silence);
     let (loud, silent) = (8, 2_000);
     let mut script = vec![sound; loud];
     script.extend(blocks(silent, quiet));
@@ -356,7 +366,7 @@ pub(crate) fn written_as_the_tail_runs_out<W: FnOnce() + 'static>(
         let (node, write) = make();
         node.with_tweak_at((reports * BLOCK) as u64, write)
     };
-    let called = render(written(), shape, config, &script);
+    let called = rendered_every_block(written(), shape, config, &script);
     let skipped = render_honouring_idle(written(), shape, config, &script);
     assert!(skipped.reported > 0, "the node never reports");
     (skipped.blocks.concat(), called.concat())

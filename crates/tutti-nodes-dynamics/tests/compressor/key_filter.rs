@@ -4,24 +4,21 @@
 use crate::support::blocks;
 use std::f64::consts::PI;
 use tutti_buffers::ChannelMap;
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Shape, Source, change_while_skipped_is_heard, f32_agrees_with_f64,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, f32_agrees_with_f64, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, played,
-    process_does_not_allocate, silent_control_equals_cell, write_while_skipped_is_heard,
-    writes_every_output_sample,
-};
+use tutti_nodes_contract::played;
 use tutti_nodes_dynamics::{Compressor, CompressorControls, Key, KeyFilterControls, KeyFilterKind};
 use tutti_units::{CompressionRatio, Db, Hz, Q, Seconds};
 
 const RATE: f64 = 48_000.0;
 
 /// The signal, the key, and the five control inputs and the filter's two.
-const FILTERED: Shape = Shape {
-    signals: 2,
-    controls: 7,
-};
+const FILTERED: Shape = Shape::new(2, 7);
 
 /// A mono side-chain compressor at -18 dB and 4:1 with instant times, so that its gain is the curve
 /// of the level its detector reads at that very frame, with a key filter of `kind` at `cutoff` and
@@ -51,7 +48,7 @@ fn deepest_cut(
     cutoff_input: f64,
     quality_input: f64,
 ) -> f64 {
-    let step = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_signal(1, Source::Sine(frequency / RATE))
         .with_control(5, Source::Constant(cutoff_input))
         .with_control(6, Source::Constant(quality_input));
@@ -150,12 +147,9 @@ fn a_band_pass_on_its_own_signal_turns_down_the_centre_and_leaves_a_low_tone_alo
         filter.quality.store(Q::clamped(2.0));
         Instance::new(node)
     };
-    let shape = Shape {
-        signals: 1,
-        controls: 7,
-    };
+    let shape = Shape::new(1, 7);
     let peak = |frequency: f64| {
-        let step = Step::new(480, Source::Sine(frequency / RATE), Source::Silence);
+        let step = InputBlock::new(480, Source::Sine(frequency / RATE), Source::Silence);
         let out = played(de_esser(), shape, &blocks(100, step));
         out[out.len() - 4800..]
             .iter()
@@ -187,18 +181,20 @@ fn the_compressor_passes_the_checks_with_a_filtered_key() {
     for kind in [KeyFilterKind::HighPass, KeyFilterKind::BandPass] {
         let make = || moving_filtered::<f32>(kind);
         let shape = FILTERED;
-        writes_every_output_sample(make, shape, config);
-        non_finite_input_does_not_latch(make, shape, config);
-        silent_control_equals_cell(make, shape, config);
-        output_does_not_depend_on_the_cut(make, shape, config);
-        process_does_not_allocate(make, shape, config);
+        writes_every_output_sample(make, shape, config).unwrap();
+        non_finite_input_does_not_latch(make, shape, config).unwrap();
+        silent_control_equals_knob(make, shape, config).unwrap();
+        output_does_not_depend_on_the_cut(make, shape, config).unwrap();
+        process_does_not_allocate(make, shape, config).unwrap();
         f32_agrees_with_f64(
             || moving_filtered::<f32>(kind),
             || moving_filtered::<f64>(kind),
             shape,
             config,
+            None,
             1e-5,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -217,7 +213,7 @@ fn moving_filtered<F: tutti_buffers::Float>(kind: KeyFilterKind) -> Instance<F> 
 
 #[test]
 fn honouring_the_idle_reports_of_a_filtered_compressor_gives_the_same_bits() {
-    let step = |signal| Step::new(64, signal, Source::Silence).with_signal(1, signal);
+    let step = |signal| InputBlock::new(64, signal, Source::Silence).with_signal(1, signal);
     let mut script = vec![step(Source::Noise(0.5)); 3];
     script.extend(vec![step(Source::Silence); 200]);
     script.extend(vec![step(Source::Noise(0.5)); 3]);
@@ -230,13 +226,14 @@ fn honouring_the_idle_reports_of_a_filtered_compressor_gives_the_same_bits() {
         FILTERED,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
 }
 
 #[test]
 fn a_cutoff_written_while_a_filtered_compressor_is_skipped_is_heard() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls, filter) = filtered(KeyFilterKind::HighPass, 20.0, 0.7);
             controls.release.store(Seconds::new(0.002));
@@ -245,7 +242,8 @@ fn a_cutoff_written_while_a_filtered_compressor_is_skipped_is_heard() {
         },
         FILTERED,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-6,
-    );
+    )
+    .unwrap();
 }

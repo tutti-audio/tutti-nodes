@@ -12,22 +12,21 @@ use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep,
 };
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
+    writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::frames_to_rest;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_delay::{SweptDelay, SweptDelayControls};
 use tutti_units::{Db, Feedback, Hz, Phase, SampleRate, Samples, Seconds, Tail};
 
 /// One signal input and the centre, depth, rate and feedback control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 4,
-};
+const SHAPE: Shape = Shape::new(1, 4);
 
 /// The dsp delay over one block with no control input moving it.
 fn process_still(delay: &mut ModulatedDelay<f64>, block: &mut Block<'_, f64>) {
@@ -177,7 +176,7 @@ fn modulated(base: Sweep, controls: &[(usize, Source)]) -> Vec<f64> {
 /// As [`modulated`], over `signal`.
 fn modulated_over(base: Sweep, signal: Source, controls: &[(usize, Source)]) -> Vec<f64> {
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
-    let mut step = Step::new(480, signal, Source::Silence);
+    let mut step = InputBlock::new(480, signal, Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -268,7 +267,11 @@ fn a_cell_written_inside_a_stretch_is_aimed_at_the_next_grid_point() {
     let instance = Instance::new(node).with_tweak_at(40, move || {
         controls.depth.store(Seconds::new(0.01));
     });
-    let got = played(instance, SHAPE, &[Step::new(128, signal, Source::Silence)]);
+    let got = played(
+        instance,
+        SHAPE,
+        &[InputBlock::new(128, signal, Source::Silence)],
+    );
 
     let mut bare = bare_swept(&base);
     let input: Vec<f64> = (0..128).map(|n| signal.sample_at(0, 0, n)).collect();
@@ -365,8 +368,8 @@ fn a_feedback_input_is_taken_at_the_frame_it_moves() {
     // at frame 200 and one that steps at frame 101 gives none.
     let echo = |from: u64| {
         let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 0.0, 1.0, 0.0), 0.0);
-        let step =
-            Step::new(256, Source::Impulse(0), Source::Silence).with_control(3, Source::Step(from));
+        let step = InputBlock::new(256, Source::Impulse(0), Source::Silence)
+            .with_control(3, Source::Step(from));
         played_unwired(node, SHAPE, &[step])
     };
     // A step is 1, which the feedback takes as its greatest, 0.99.
@@ -388,7 +391,7 @@ fn a_cell_written_under_a_wired_input_still_glides() {
     let instance = Instance::new(node).with_tweak_at(640, move || {
         controls.centre.store(seconds(200.0));
     });
-    let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
+    let step = InputBlock::new(64, Source::Sine(SLOW), Source::Silence)
         .with_control(0, Source::Constant(20.0 / RATE));
     let out = played(instance, SHAPE, &vec![step; 32]);
     assert_reads_delayed(&out, 200, |n| {
@@ -400,7 +403,7 @@ fn a_cell_written_under_a_wired_input_still_glides() {
 fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
     let play = |block: usize| {
         let (node, _) = swept::<f64>(ChannelMap::MONO, sweep(100.0, 30.0, 5.0, 0.4), 0.0);
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(20.0 / RATE))
             .with_control(1, Source::Noise(20.0 / RATE))
             .with_control(2, Source::Noise(1.0))
@@ -416,19 +419,23 @@ fn audio_rate_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
 #[test]
 fn a_swept_delay_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
     let wired = |signal| {
-        Step::new(64, signal, Source::Silence)
+        InputBlock::new(64, signal, Source::Silence)
             .with_control(0, Source::Noise(20.0 / RATE))
             .with_control(2, Source::Noise(1.0))
     };
     let mut script = vec![wired(Source::Noise(0.5)); 5];
-    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 401]);
+    script.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        401
+    ]);
     script.extend(vec![wired(Source::Noise(0.5)); 5]);
     let summary = idle_is_honest(
         || Instance::new(swept::<f32>(ChannelMap::STEREO, sweep(20.0, 8.0, 1.0, 0.5), 0.25).0),
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 300, "{} blocks skipped", summary.skipped);
 }
 
@@ -489,10 +496,11 @@ fn a_feedback_that_an_input_drove_past_0_8_reports_idle_only_once_the_line_is_at
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
     let silent = rest.div_ceil(64) + 100;
     let mut steps = vec![
-        Step::new(64, Source::Impulse(0), Source::Silence).with_control(3, Source::Constant(0.7)),
+        InputBlock::new(64, Source::Impulse(0), Source::Silence)
+            .with_control(3, Source::Constant(0.7)),
     ];
     steps.extend(vec![
-        Step::new(64, Source::Silence, Source::Silence);
+        InputBlock::new(64, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered =
@@ -554,11 +562,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -590,10 +598,10 @@ fn the_swept_delay_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_b
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -608,8 +616,10 @@ fn the_two_widths_play_the_same_swept_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -631,7 +641,8 @@ fn a_swept_delay_is_skipped_once_it_has_rung_out_and_honouring_it_gives_the_same
             SHAPE,
             RenderConfig::default(),
             &sound_between_silences(64, 400),
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 600,
             "{map:?}: skipped in {} blocks",
@@ -658,9 +669,9 @@ fn a_swept_delay_reports_idle_when_the_dsps_tail_to_the_floor_has_run() {
     };
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
     let silent = tail.get().div_ceil(64) + 200;
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
-        Step::new(64, Source::Silence, Source::Silence);
+        InputBlock::new(64, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered =
@@ -738,9 +749,9 @@ fn a_flanger_at_a_feedback_of_0_95_reports_idle_at_its_lines_rest_before_its_tai
     );
     let (node, _) = swept::<f64>(ChannelMap::MONO, base, 0.0);
     let silent = rest.div_ceil(64) + 100;
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
-        Step::new(64, Source::Silence, Source::Silence);
+        InputBlock::new(64, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered =
@@ -770,7 +781,8 @@ fn a_flanger_at_a_feedback_of_0_95_is_skipped_through_its_silence_and_honouring_
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 1200),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 1000,
         "skipped in {} blocks",
@@ -785,13 +797,15 @@ fn a_chorus_and_a_flanger_first_called_mid_stream_sweep_at_the_graphs_phase() {
             || Instance::new(SweptDelay::<f64>::chorus(ChannelMap::STEREO).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
         first_call_equals_silence_before(
             || Instance::new(SweptDelay::<f32>::flanger(ChannelMap::MONO).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

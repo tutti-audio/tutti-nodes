@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float, PlanesBuf};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
+use tutti_nodes_contract::played;
 use tutti_nodes_synthesis::{
     Additive, AdditiveControls, Algorithm, Fm, FmControls, FmPatch, Fof, FofControls,
     GrainControls, GrainSource, Grains, MaxGrains, Operator, OperatorCount, OperatorFrequency,
@@ -14,22 +15,19 @@ pub(crate) const RATE: f64 = 48_000.0;
 
 /// Each node is its control inputs alone.
 pub(crate) const fn shape(controls: usize) -> Shape {
-    Shape {
-        signals: 0,
-        controls,
-    }
+    Shape::new(0, controls)
 }
 
 /// `frames` frames with silent control inputs, in blocks of 64.
-pub(crate) fn quiet(frames: usize) -> Vec<Step> {
+pub(crate) fn quiet(frames: usize) -> Vec<InputBlock> {
     (0..frames)
         .step_by(64)
-        .map(|at| Step::new((frames - at).min(64), Source::Silence, Source::Silence))
+        .map(|at| InputBlock::new((frames - at).min(64), Source::Silence, Source::Silence))
         .collect()
 }
 
 /// `script` with the control input `index` at `source` throughout.
-pub(crate) fn driven(mut script: Vec<Step>, index: usize, source: Source) -> Vec<Step> {
+pub(crate) fn driven(mut script: Vec<InputBlock>, index: usize, source: Source) -> Vec<InputBlock> {
     for step in &mut script {
         *step = step.with_control(index, source);
     }
@@ -37,7 +35,7 @@ pub(crate) fn driven(mut script: Vec<Step>, index: usize, source: Source) -> Vec
 }
 
 /// The mono output of a node of `controls` control inputs.
-pub(crate) fn play(instance: Instance<f64>, controls: usize, script: &[Step]) -> Vec<f64> {
+pub(crate) fn play(instance: Instance<f64>, controls: usize, script: &[InputBlock]) -> Vec<f64> {
     played(instance, shape(controls), script)
 }
 

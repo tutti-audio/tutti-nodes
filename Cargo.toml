@@ -84,14 +84,16 @@ rtrb = { version = "0.4.1" }
 tutti-events = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0", default-features = false }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "765206c9556367797281fd84a41c139a659fa195", version = "0.1.0", default-features = false }
 # The node interface: `Node`, `Processor`, `Declaration`, `Io`, and with `testing` the `NodeRig`.
-tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "0299cc4e0aceccb53bf397e60b1adddeecf2c3db", version = "0.1.0" }
+tutti-graph-node = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
+# The checks every node passes, which its tests call.
+tutti-graph-contract = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
 # The graph the tests of a node that needs one build and render (a dev-dependency).
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "0299cc4e0aceccb53bf397e60b1adddeecf2c3db", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
 # What a node with knobs is written with: its control inputs, the transport it follows and when it
 # may rest.
-tutti-graph-controls = { git = "https://github.com/tutti-audio/tutti-graph", rev = "0299cc4e0aceccb53bf397e60b1adddeecf2c3db", version = "0.1.0" }
-tutti-graph-transport = { git = "https://github.com/tutti-audio/tutti-graph", rev = "0299cc4e0aceccb53bf397e60b1adddeecf2c3db", version = "0.1.0" }
-tutti-graph-idle = { git = "https://github.com/tutti-audio/tutti-graph", rev = "0299cc4e0aceccb53bf397e60b1adddeecf2c3db", version = "0.1.0" }
+tutti-graph-controls = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
+tutti-graph-transport = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
+tutti-graph-idle = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc", version = "0.1.0" }
 # The algorithms the nodes adapt.
 tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-analog-filter = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
@@ -143,7 +145,6 @@ bytemuck = { version = "1.16", features = ["derive"] }
 flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev = "20aca64a6b3d9e368f459719ade78b9c955fb116", version = "0.1.0" }
 # The benches of the per-block paths that state a cost.
 criterion = "0.8.2"
-# The allocation gate of the per-block paths: a test binary installs `AllocDisabler`.
 # The models of an order across threads.
 loom = "0.7.3"
 assert_no_alloc = { version = "1.1.2", default-features = false }

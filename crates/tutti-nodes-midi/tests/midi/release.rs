@@ -3,10 +3,10 @@
 use arc_lend::Publisher;
 use tutti_buffers::MaxBlock;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
+use tutti_graph_contract::{Release, Released, removal_ends_what_it_started};
 use tutti_graph_node::Node;
-use tutti_nodes_contract::{
-    RELEASE_BLOCK, Released, naks_the_time_it_sent, releases_what_it_sounds, stops_what_it_started,
-};
+use tutti_nodes_contract::RELEASE_BLOCK;
+use tutti_nodes_contract::midi::{naks_the_time_it_sent, stops_what_it_started};
 use tutti_nodes_inlet::EventInlet;
 use tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_nodes_midi::tutti_timeline::{Playback, Transport};
@@ -36,28 +36,32 @@ fn keys() -> Vec<(u64, tutti_ump::Ump)> {
 
 /// What `make` releases, fed [`keys`].
 fn released(make: impl Fn() -> Box<dyn Node<f32>>) -> Released {
-    releases_what_it_sounds(make, &keys(), 2)
+    removal_ends_what_it_started(
+        make,
+        &Release::NotesOff {
+            input: keys().to_vec(),
+        },
+        2,
+    )
+    .unwrap()
 }
 
 /// Two notes over the wire and two at the end, and nothing else.
-fn two_notes() -> Released {
-    Released {
-        over_the_wire: 2,
-        at_the_end: 2,
-        others: [Vec::new(), Vec::new()],
-    }
+fn assert_two_notes(got: &Released) {
+    assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
+    assert_eq!(got.others, [Vec::new(), Vec::new()]);
 }
 
 #[test]
 fn a_transpose_releases_the_notes_it_shifted() {
     let got = released(|| Box::new(Transpose::new(Semitones::new(7.0)).0));
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
 fn a_filter_releases_the_notes_it_kept() {
     let got = released(|| Box::new(MidiFilter::new(Pass::default()).0));
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
@@ -66,7 +70,7 @@ fn a_channel_map_releases_the_notes_where_it_sent_them() {
         let routes = Routes::identity().with(channel(0), channel(5));
         Box::new(ChannelMap::new(routes).0)
     });
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
@@ -88,7 +92,7 @@ fn a_note_repeat_releases_the_step_of_every_key() {
         controls.gate.store(Normalized::new(1.0).unwrap());
         Box::new(node)
     });
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
@@ -103,21 +107,28 @@ fn a_midi_delay_releases_the_notes_passed_through_and_their_echoes() {
 #[test]
 fn a_velocity_curve_releases_the_notes_it_passed_on() {
     let got = released(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0));
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
 fn a_translation_to_midi1_releases_in_midi1_what_came_in_midi2() {
     let input = [(10, on2(60, 40_000)), (20, on2(64, 40_000))];
-    let got = releases_what_it_sounds(|| Box::new(ToMidi1::new(Translation::Default).0), &input, 2);
+    let got = removal_ends_what_it_started(
+        || Box::new(ToMidi1::new(Translation::Default).0),
+        &Release::NotesOff {
+            input: input.to_vec(),
+        },
+        2,
+    )
+    .unwrap();
     // The contract holds each Note Off to the protocol of its Note On on the wire.
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 #[test]
 fn a_translation_to_midi2_releases_in_midi2_what_came_in_midi1() {
     let got = released(|| Box::new(ToMidi2::new(Seconds::new(0.004)).0));
-    assert_eq!(got, two_notes());
+    assert_two_notes(&got);
 }
 
 /// The wire into a node that passes notes on is removed: its source releases over it, and the
@@ -180,7 +191,7 @@ fn playing() -> Publisher<Transport> {
 
 #[test]
 fn a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
-    let got = releases_what_it_sounds(
+    let got = removal_ends_what_it_started(
         || {
             let mut timeline = Timeline::default();
             // Two notes longer than the test, the damper down and the volume moved.
@@ -191,9 +202,10 @@ fn a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed() {
             let clip = ClipTimeline::try_from(&timeline).unwrap();
             Box::new(MidiClip::new(playing(), clip, placed()).expect("a clip").0)
         },
-        &[],
+        &Release::NotesOff { input: Vec::new() },
         2,
-    );
+    )
+    .unwrap();
     assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
     // The pedal is lifted; the volume keeps no note sounding and stays.
     assert_eq!(got.others, [vec![cc(64, 0)], vec![cc(64, 0)]]);
@@ -245,7 +257,14 @@ fn pedal_on(channel: u8, controller: u8, value: u8) -> tutti_ump::Ump {
 /// The node `make` builds, with room for one note, is fed [`pedals`]: each removal gives the
 /// Note Off and lifts the six pedals, which its final call has room for.
 fn lifts_the_pedals_it_passed_on(make: impl Fn() -> Box<dyn Node<f32>>) {
-    let got = releases_what_it_sounds(make, &pedals(), 2);
+    let got = removal_ends_what_it_started(
+        make,
+        &Release::NotesOff {
+            input: pedals().to_vec(),
+        },
+        2,
+    )
+    .unwrap();
     let lifts: Vec<_> = [0, 1]
         .into_iter()
         .flat_map(|channel| [64, 66, 69].map(|pedal| pedal_on(channel, pedal, 0)))
@@ -275,14 +294,17 @@ fn a_velocity_curve_lifts_the_pedals_it_passed_on() {
 #[test]
 fn a_channel_map_lifts_the_pedals_on_the_channels_it_sent_them() {
     let input = [(5, on(60, 100)), (10, pedal_on(0, 64, 127))];
-    let got = releases_what_it_sounds(
+    let got = removal_ends_what_it_started(
         || {
             let routes = Routes::identity().with(channel(0), channel(5));
             Box::new(ChannelMap::new(routes).0)
         },
-        &input,
+        &Release::NotesOff {
+            input: input.to_vec(),
+        },
         2,
-    );
+    )
+    .unwrap();
     let lift = vec![pedal_on(5, 64, 0)];
     assert_eq!(got.others, [lift.clone(), lift]);
 }

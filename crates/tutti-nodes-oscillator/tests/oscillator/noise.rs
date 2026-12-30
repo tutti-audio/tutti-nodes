@@ -3,16 +3,14 @@
 use crate::support::{play_shaped, play_unwired};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_fixtures::{moments, welch};
+use tutti_graph_contract::{Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Shape, Source, bits};
+use tutti_nodes_contract::bits;
 use tutti_nodes_oscillator::{Noise, NoiseColour};
 use tutti_units::Amplitude;
 
-const SHAPE: Shape = Shape {
-    signals: 0,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(0, 1);
 
 /// The frames the spectra are estimated over: 2^20, a little under 22 seconds at 48 kHz.
 const FRAMES: usize = 1 << 20;

@@ -4,7 +4,7 @@
 use crate::support::{Kind, amplitude, samples, script};
 use tutti_buffers::ChannelMap;
 use tutti_dsp_nonlinear::{Curve, Waveshape, WaveshaperControls};
-use tutti_nodes_contract::{Instance, Source, Step};
+use tutti_graph_contract::{InputBlock, Instance, Source};
 use tutti_nodes_distortion::Waveshaper;
 use tutti_units::Drive;
 
@@ -155,7 +155,7 @@ fn a_control_input_moves_the_drive_in_octaves() {
 fn the_drive_is_read_at_every_frame() {
     // A control input at 0 octaves before frame 20 and +1 from it: the drive 1, then 2.
     let (instance, kind) = waveshaper_with_kind(Curve::Tanh, 1.0);
-    let step = Step::new(64, Source::Constant(0.5), Source::Step(20));
+    let step = InputBlock::new(64, Source::Constant(0.5), Source::Step(20));
     let out = samples(instance, kind, &[step]);
     assert!((out[19] - 0.5f64.tanh()).abs() < 1e-15);
     assert!((out[20] - 1.0f64.tanh()).abs() < 1e-15);

@@ -59,9 +59,8 @@ serde = [
 # The `serde` feature's tests.
 serde_json.workspace = true
 # The checks every node passes.
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The examples play a tone through a graph.
 tutti-graph.workspace = true

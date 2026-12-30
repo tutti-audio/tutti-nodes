@@ -13,22 +13,20 @@ use std::f64::consts::PI;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, first_call_equals_silence_before, idle_is_honest,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, first_call_equals_silence_before, idle_is_honest, played,
-    render_honouring_idle,
-};
+use tutti_nodes_contract::played;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::{Crossover, CrossoverControls};
 use tutti_units::{Db, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 480;
 
 fn shape(splits: usize) -> Shape {
-    Shape {
-        signals: 1,
-        controls: splits,
-    }
+    Shape::new(1, splits)
 }
 
 fn hertz(frequencies: &[f64]) -> Vec<Hz> {
@@ -65,7 +63,7 @@ fn bands(
     blocks: usize,
 ) -> Vec<Vec<f64>> {
     let step = wires.iter().fold(
-        Step::new(BLOCK, signal, Source::Silence),
+        InputBlock::new(BLOCK, signal, Source::Silence),
         |step, &(index, source)| step.with_control(index, source),
     );
     let out = crate::common::samples(node, shape(splits), &vec![step; blocks]);
@@ -309,15 +307,14 @@ fn splits_past_the_top_read_just_under_it() {
 fn the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_after_it() {
     use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
     use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign};
-    use tutti_nodes_contract::render_honouring_idle;
     use tutti_units::{SampleRate, Samples};
 
     const BLOCK: usize = 64;
     let (loud, silent) = (8, 400);
     let (node, _) = crossover::<f64>(ChannelMap::MONO, &[200.0]);
-    let mut steps = vec![Step::new(BLOCK, Source::Constant(1.0), Source::Silence); loud];
+    let mut steps = vec![InputBlock::new(BLOCK, Source::Constant(1.0), Source::Silence); loud];
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     let rendered = render_honouring_idle(
@@ -384,8 +381,11 @@ fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
     let instance = Instance::new(node).with_tweak_at(1_000, move || {
         controls.splits[0].store(Hz::new(5_000.0));
     });
-    let mut script = vec![Step::new(4, Source::Noise(0.5), Source::Silence)];
-    script.extend(vec![Step::new(4, Source::Silence, Source::Silence); 500]);
+    let mut script = vec![InputBlock::new(4, Source::Noise(0.5), Source::Silence)];
+    script.extend(vec![
+        InputBlock::new(4, Source::Silence, Source::Silence);
+        500
+    ]);
     let rendered = render_honouring_idle(instance, shape(1), RenderConfig::default(), &script);
     let design = CrossoverDesign::clamped(Hz::new(5_000.0), &[], SampleRate::HZ_48000);
     let dsp = Dsp::<f64>::new(
@@ -444,7 +444,7 @@ fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_
     let node = Instance::new(node).with_tweak_at(1_024, move || {
         controls.splits[0].store(Hz::new(4_000.0));
     });
-    let script = [Step::new(512, Source::Noise(0.5), Source::Silence); 4];
+    let script = [InputBlock::new(512, Source::Noise(0.5), Source::Silence); 4];
     let written = played(node, shape(1), &script);
     let rate = SampleRate::HZ_48000;
     let design = |split| CrossoverDesign::clamped(Hz::new(split), &[], rate);
@@ -492,7 +492,7 @@ fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_crossover_retargeted_there_
 #[test]
 fn zeros_and_non_finite_values_on_the_split_inputs_give_the_bits_of_the_cells() {
     let play = |control| {
-        let steps = [Step::new(512, Source::Noise(0.5), control); 8];
+        let steps = [InputBlock::new(512, Source::Noise(0.5), control); 8];
         played(
             moving::<f32>(ChannelMap::MONO, LAYOUTS[1]),
             shape(2),
@@ -517,7 +517,8 @@ fn zeros_and_non_finite_values_on_the_split_inputs_give_the_bits_of_the_cells() 
 fn driven_splits_give_the_same_bits_at_every_cut() {
     // 17 times 512 frames: each band of each cut, in the order of the frames.
     let play = |block: usize| {
-        let steps = vec![Step::new(block, Source::Noise(0.5), Source::Noise(0.3)); 8_704 / block];
+        let steps =
+            vec![InputBlock::new(block, Source::Noise(0.5), Source::Noise(0.3)); 8_704 / block];
         let out = played(one_split_crossover::<f32>(), shape(1), &steps);
         (0..2)
             .flat_map(|band| {
@@ -534,10 +535,17 @@ fn driven_splits_give_the_same_bits_at_every_cut() {
 
 #[test]
 fn a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames() {
-    let mut script = vec![Step::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
-    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 1_200]);
+    let mut script = vec![InputBlock::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
     script.extend(vec![
-        Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
+        InputBlock::new(17, Source::Silence, Source::Silence);
+        1_200
+    ]);
+    script.extend(vec![
+        InputBlock::new(
+            17,
+            Source::Noise(0.5),
+            Source::Noise(0.3)
+        );
         40
     ]);
     let summary = idle_is_honest(
@@ -545,7 +553,8 @@ fn a_driven_crossover_skipped_over_the_silences_is_honest_in_blocks_of_17_frames
         shape(1),
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "{} blocks skipped", summary.skipped);
 }
 
@@ -556,15 +565,16 @@ fn a_crossover_first_called_late_plays_as_one_called_from_the_start() {
             one_split_crossover::<f32>,
             shape(1),
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn a_crossover_that_has_heard_only_silence_is_at_rest_and_skipped_after_one_call() {
     let (node, _) = crossover::<f64>(ChannelMap::MONO, &[20.0]);
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 20];
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 20];
     let rendered = render_honouring_idle(
         Instance::new(node),
         shape(1),

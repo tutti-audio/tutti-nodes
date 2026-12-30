@@ -27,6 +27,7 @@ use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
+use tutti_graph_contract::Source;
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, WorkContext,
 };
@@ -34,7 +35,6 @@ use tutti_nodes_clip::tutti_stream::MemorySource;
 use tutti_nodes_clip::{Clip, ClipAudio, ClipConfig, ClipSound, Player, PlayerValue};
 #[cfg(feature = "fft")]
 use tutti_nodes_clip::{ClipPitch, VocoderSettings};
-use tutti_nodes_contract::Source;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on,
     pitch_bend, timed,
@@ -749,6 +749,8 @@ fn modulation() {
         node: Envelope<F>,
         spec: no_impulse("envelope", 1, 0, "its input is a gate, and its output rises over the attack"),
         make: Envelope::new(Seconds::new(0.005), Seconds::new(0.005), unit(0.5), Seconds::new(0.005)).0,
+        // Noise of half scale opens no gate.
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Constant(1.0)),
     }
     row! {
         node: Metronome<F>,
@@ -796,6 +798,13 @@ fn modulation() {
             let value = PlayerValue::new(ClipAudio::Float(take), layout);
             handle.set(value).expect("a player");
             node
+        },
+        // One trigger pulse starts it; noise on its release would end it at once.
+        with: |instance: tutti_graph_contract::Instance<_>| {
+            instance
+                .with_sound(0, Source::Impulse(0))
+                .with_sound(1, Source::Silence)
+                .with_sound(2, Source::Silence)
         },
     }
 }
@@ -1062,7 +1071,8 @@ fn inlets_and_the_feedback_return() {
     }
     row! {
         node: FeedbackReturn<F>,
-        spec: no_impulse("feedback return", 0, 0, "it has no input"),
+        spec: no_impulse("feedback return", 0, 0, "it has no input")
+            .silent_alone("it gives what a send in the same graph wrote: tutti-nodes-feedback's graph tests drive the pair"),
         make: feedback(STEREO, Samples::new(8_192)).expect("a delay").1,
     }
 }
@@ -1079,7 +1089,7 @@ fn taps_and_the_feedback_send() {
         node: EventTap<F>,
         spec: no_impulse("event tap", 0, 0, "a sink").within(0.0).read_over(2_400, 768),
         make: EventTap::new(64).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         sink: event_tap,
     }
     // The loop's delay is the point of the pair, not a latency.
@@ -1134,13 +1144,13 @@ fn midi_to_cv() {
         node: NoteToCv,
         spec: no_impulse("note to cv", 0, 0, "events in"),
         make: NoteToCv::legato(note_number(69)),
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
     }
     row! {
         node: PolyToCv,
         spec: no_impulse("poly to cv", 0, 0, "events in"),
         make: PolyToCv::new(NonZeroUsize::new(2).expect("2"), note_number(69)).expect("at most 16"),
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
     }
     row! {
         node: ControllersToCv,
@@ -1155,7 +1165,7 @@ fn midi_to_cv() {
             ])
             .expect("signals")
         },
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
     }
 }
 
@@ -1168,7 +1178,7 @@ fn instruments() {
             let rules = VoiceConfig::poly(NonZeroUsize::new(8).expect("8"));
             Instrument::new(rules, MelodicPatch, SynthVoice::new().0).0
         },
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),
     }
     row! {
@@ -1184,14 +1194,14 @@ fn instruments() {
                     soundfont(),
                 ).0
         },
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
         release: Release::Nothing("its event output carries replies and no note"),
     }
     row! {
         node: SfzNode<F>,
         spec: no_impulse("SFZ instrument", 0, 0, "events in"),
         make: SfzNode::new(sine_sfz(), SfzConfig::default()).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, instrument_phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, instrument_phrase()),
     }
 }
 
@@ -1301,7 +1311,7 @@ fn midi_effects() {
         node: Arpeggiator,
         spec: no_impulse("arpeggiator", 0, 0, "events in"),
         make: Arpeggiator::free(Hz::new(200.0), 7).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| {
             let (node, controls) = Arpeggiator::free(Hz::new(200.0), 7);
             controls.gate.store(unit(1.0));
@@ -1312,28 +1322,28 @@ fn midi_effects() {
         node: tutti_nodes_midi::ChannelMap,
         spec: no_impulse("channel map", 0, 0, "events in"),
         make: tutti_nodes_midi::ChannelMap::new(Routes::identity()).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(tutti_nodes_midi::ChannelMap::new(Routes::identity()).0), keys),
     }
     row! {
         node: MidiDelay,
         spec: no_impulse("midi delay", 0, 0, "events in"),
         make: MidiDelay::free(Seconds::new(0.002)).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(MidiDelay::free(Seconds::new(0.002)).0), keys),
     }
     row! {
         node: MidiFilter,
         spec: no_impulse("midi filter", 0, 0, "events in"),
         make: MidiFilter::new(Pass::default()).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(MidiFilter::new(Pass::default()).0), keys),
     }
     row! {
         node: NoteRepeat,
         spec: no_impulse("note repeat", 0, 0, "events in"),
         make: NoteRepeat::free(Hz::new(200.0)).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| {
             let (node, controls) = NoteRepeat::free(Hz::new(200.0));
             controls.gate.store(unit(1.0));
@@ -1344,28 +1354,28 @@ fn midi_effects() {
         node: ToMidi1,
         spec: no_impulse("to midi 1", 0, 0, "events in"),
         make: ToMidi1::new(Translation::Default).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(ToMidi1::new(Translation::Default).0), keys),
     }
     row! {
         node: ToMidi2,
         spec: no_impulse("to midi 2", 0, 0, "events in"),
         make: ToMidi2::new(Seconds::new(0.004)).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(ToMidi2::new(Seconds::new(0.004)).0), keys),
     }
     row! {
         node: Transpose,
         spec: no_impulse("transpose", 0, 0, "events in"),
         make: Transpose::new(Semis::new(3.0)).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(Transpose::new(Semis::new(3.0)).0), keys),
     }
     row! {
         node: VelocityCurve,
         spec: no_impulse("velocity curve", 0, 0, "events in"),
         make: VelocityCurve::new(VelocityLaw::default()).0,
-        with: |i: tutti_nodes_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
         release: Release::Notes(|| Box::new(VelocityCurve::new(VelocityLaw::default()).0), keys),
     }
     row! {

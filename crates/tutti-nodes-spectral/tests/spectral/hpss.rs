@@ -5,24 +5,23 @@ use crate::drive::{assert_rests_into_a_new_stream, drive, drive_writing, energy,
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_spectral_mask as dsp;
 use tutti_dsp_stft::{ColaGeometry, StftGeometry};
+use tutti_graph_contract::{
+    Change, Gap, InputBlock, Instance, Shape, Source, every_change_wakes, f32_agrees_with_f64,
+    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
+    writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, Step, assert_near, assert_same_bits,
-    every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    render_honouring_idle, script, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{assert_near, assert_same_bits, script};
 use tutti_nodes_spectral::{
     FftFloat, HopSize, Hpss, HpssConfig, HpssControls, KernelLength, Margin, MaskKind, MaskRule,
     Power, WindowLength,
 };
 use tutti_units::{SampleRate, Samples};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// 64 cycles in 4096 frames: 750 Hz at 48 kHz.
 const PITCH: f64 = 64.0 / 4_096.0;
@@ -282,7 +281,7 @@ fn each_control_input_of_a_separation_adds_to_its_cell_on_the_grid() {
 
 #[test]
 fn every_cell_of_the_separation_wakes_it() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, binary());
             let HpssControls {
@@ -293,22 +292,23 @@ fn every_cell_of_the_separation_wakes_it() {
                 time,
             } = controls;
             let writes = vec![
-                CellWrite::new("margin", move || margin.store(Margin::new(3.0).unwrap())),
-                CellWrite::new("power", move || power.store(Power::new(8.0).unwrap())),
-                CellWrite::new("mask", move || mask.store(MaskKind::Soft)),
-                CellWrite::new("frequency", move || {
+                Change::new("margin", move || margin.store(Margin::new(3.0).unwrap())),
+                Change::new("power", move || power.store(Power::new(8.0).unwrap())),
+                Change::new("mask", move || mask.store(MaskKind::Soft)),
+                Change::new("frequency", move || {
                     frequency.store(KernelLength::ONE);
                 }),
-                CellWrite::new("time", move || time.store(KernelLength::ONE)),
+                Change::new("time", move || time.store(KernelLength::ONE)),
             ];
             (Instance::new(node), writes)
         },
         SHAPE,
         3,
         RenderConfig::default(),
-        SkipWrite::new(320),
+        Gap::new(320),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -332,7 +332,8 @@ fn honouring_a_separations_idle_reports_gives_the_same_bits() {
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 200),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {}", summary.skipped);
 }
 
@@ -346,9 +347,9 @@ fn a_separation_skipped_after_its_control_input_ends_takes_its_cells() {
         MaskRule::Binary(Margin::NONE),
     );
     let driven = |frames, signal| {
-        Step::new(frames, signal, Source::Silence).with_control(0, Source::Constant(9.0))
+        InputBlock::new(frames, signal, Source::Silence).with_control(0, Source::Constant(9.0))
     };
-    let silent = |frames| Step::new(frames, Source::Silence, Source::Silence);
+    let silent = |frames| InputBlock::new(frames, Source::Silence, Source::Silence);
     // The margin input stays on while the signal ends, and ends in a call of 3 frames, which holds
     // no grid point: the call reports idle with no grid point to read the cell at.
     let mut steps = vec![driven(64, Source::Noise(0.5)); 4];
@@ -357,14 +358,15 @@ fn a_separation_skipped_after_its_control_input_ends_takes_its_cells() {
     steps.push(silent(3));
     // The sound comes back 4 frames into a cell of the grid.
     steps.push(silent(64));
-    steps.push(Step::new(64, Source::Noise(0.5), Source::Silence));
+    steps.push(InputBlock::new(64, Source::Noise(0.5), Source::Silence));
     steps.extend(vec![silent(64); 8]);
     let summary = idle_is_honest(
         || Instance::new(separation::<f64>(ChannelMap::MONO, 16, config)),
         SHAPE,
         RenderConfig::default(),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 0, "never skipped");
 }
 
@@ -379,10 +381,10 @@ fn a_separation_that_rested_starts_again_as_a_new_one_whatever_the_blocks_are() 
 fn every_check<F: Float + FftFloat>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || instance::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -399,8 +401,9 @@ fn a_separation_first_called_mid_stream_matches_one_called_through_silence() {
             || instance::<f64>(ChannelMap::MONO),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -411,6 +414,8 @@ fn the_two_widths_play_the_same_separation() {
         || instance::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }

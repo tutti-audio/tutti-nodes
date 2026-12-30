@@ -3,23 +3,21 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_stft as dsp;
+use tutti_graph_contract::{
+    Change, Gap, InputBlock, Instance, LatencyBy, Shape, Source, every_change_wakes,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    silent_control_equals_knob, sound_between_silences, writes_every_output_sample,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, Source, Step, amplitude, assert_near, assert_same_bits,
-    every_cell_wakes, f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
-    impulse_is_centred_on_latency, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, played, process_does_not_allocate, render_honouring_idle,
-    script, silent_control_equals_cell, sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits, played, script};
 use tutti_nodes_spectral::{HopSize, PitchShifter, PitchShifterControls, WindowLength};
 use tutti_units::{Latency, Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 
 /// The signal and the semitones and mix control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 const WINDOW: usize = 1_024;
 const HOP: usize = 256;
@@ -72,7 +70,8 @@ fn dsp_shifter(cents: f64) -> dsp::PitchShifter<f64> {
 
 /// The last 4096 frames of 24 blocks of 512 of a sine at [`PITCH`].
 fn shifted(instance: Instance<f64>, control: Source) -> Vec<f64> {
-    let steps = [Step::new(512, Source::Sine(PITCH), Source::Silence).with_control(0, control); 24];
+    let steps =
+        [InputBlock::new(512, Source::Sine(PITCH), Source::Silence).with_control(0, control); 24];
     let out = played(instance, SHAPE, &steps);
     out[out.len() - 4_096..].to_vec()
 }
@@ -138,7 +137,7 @@ fn a_mix_of_a_half_gives_half_of_the_input_and_half_of_the_shifted_sine() {
 #[test]
 fn each_control_input_gives_the_output_of_the_cell_at_the_moved_value() {
     let play = |semitones: f64, mix: f64, inputs: [f64; 2]| {
-        let step = Step::new(512, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(512, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Constant(inputs[0]))
             .with_control(1, Source::Constant(inputs[1]));
         played(mono(semitones, mix), SHAPE, &[step; 10])
@@ -231,10 +230,10 @@ fn the_output_ends_within_the_latency_and_the_tail() {
 }
 
 /// The blocks of `block` frames or less that cover `frames` frames of `signal`.
-fn stretch(frames: usize, block: usize, signal: Source) -> Vec<Step> {
+fn stretch(frames: usize, block: usize, signal: Source) -> Vec<InputBlock> {
     let mut steps = script(frames / block, block, signal, Source::Silence);
     if !frames.is_multiple_of(block) {
-        steps.push(Step::new(frames % block, signal, Source::Silence));
+        steps.push(InputBlock::new(frames % block, signal, Source::Silence));
     }
     steps
 }
@@ -278,34 +277,33 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 200),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 100, "skipped {}", summary.skipped);
 }
 
 #[test]
 fn every_cell_wakes_a_skipped_shifter() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, controls) = shifter::<f64>(ChannelMap::MONO, 0.0, 0.5);
             let PitchShifterControls { semitones, mix } = controls;
             let writes = vec![
-                CellWrite::new("semitones", move || semitones.store(Semitones::new(7.0))),
-                CellWrite::new("mix", move || mix.store(Mix::WET)),
+                Change::new("semitones", move || semitones.store(Semitones::new(7.0))),
+                Change::new("mix", move || mix.store(Mix::WET)),
             ];
             (Instance::new(node), writes)
         },
         SHAPE,
         0,
         RenderConfig::default(),
-        SkipWrite {
-            signal: Source::Noise(0.5),
-            block: 64,
-            silent: 300,
-            after: 40,
-            marked_reference: false,
-        },
+        Gap::new(300)
+            .with_signal(Source::Noise(0.5))
+            .with_block(64)
+            .with_after(40),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// A shifter whose cells move before every block.
@@ -323,11 +321,11 @@ fn moving<F: Float + tutti_nodes_spectral::FftFloat>(map: ChannelMap) -> Instanc
 
 fn every_check<F: Float + tutti_nodes_spectral::FftFloat>(map: ChannelMap, config: RenderConfig) {
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -358,8 +356,20 @@ fn the_shifter_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block
 
 #[test]
 fn an_impulse_through_a_shift_of_zero_is_centred_on_the_latency() {
-    impulse_is_centred_on_latency(|| mono(0.0, 1.0), SHAPE, RenderConfig::default());
-    impulse_is_centred_on_latency(|| mono(0.0, 0.5), SHAPE, RenderConfig::default());
+    latency_is_as_declared(
+        || mono(0.0, 1.0),
+        SHAPE,
+        RenderConfig::default(),
+        LatencyBy::Centre,
+    )
+    .unwrap();
+    latency_is_as_declared(
+        || mono(0.0, 0.5),
+        SHAPE,
+        RenderConfig::default(),
+        LatencyBy::Centre,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -375,8 +385,9 @@ fn a_shifter_first_called_mid_stream_matches_one_called_through_silence() {
             },
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -387,8 +398,10 @@ fn the_two_widths_play_the_same_shifter_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         1e-4,
-    );
+    )
+    .unwrap();
 }
 
 #[test]

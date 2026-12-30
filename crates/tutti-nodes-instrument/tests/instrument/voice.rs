@@ -9,9 +9,9 @@ use crate::support::{
 };
 use tutti_buffers::Float;
 use tutti_events::Timed;
+use tutti_graph_contract::{Instance, process_does_not_allocate};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{note_number, pitch_bend};
-use tutti_nodes_contract::{Instance, process_does_not_allocate};
 use tutti_nodes_instrument::{
     CUT_FADE, GAIN_RAMP, Instrument, InstrumentVoice, MelodicPatch, SynthVoice, VoiceChannel,
     VoiceOutputs,
@@ -425,8 +425,8 @@ fn a_voice_that_reads_its_channel_allocates_nothing() {
             .with_quiet_event_outputs()
     }
     let config = RenderConfig::default();
-    process_does_not_allocate(make::<f32>, SHAPE, config);
-    process_does_not_allocate(make::<f64>, SHAPE, config);
+    process_does_not_allocate(make::<f32>, SHAPE, config).unwrap();
+    process_does_not_allocate(make::<f64>, SHAPE, config).unwrap();
 }
 
 /// Control Change 88 is a part of the Note On that follows it (CA-031) and a controller all the

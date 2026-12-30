@@ -10,22 +10,15 @@ use crate::support::{
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_dynamics::{DynamicEq as Dsp, DynamicEqControls as DspControls, DynamicEqSignals};
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source, first_call_equals_silence_before};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, first_call_equals_silence_before, render_honouring_idle,
-};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_dynamics::{DynamicEq, DynamicEqControls, DynamicMode, Key};
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds};
 
-const OWN: Shape = Shape {
-    signals: 1,
-    controls: 7,
-};
-const SIDE_CHAIN: Shape = Shape {
-    signals: 2,
-    controls: 7,
-};
+const OWN: Shape = Shape::new(1, 7);
+const SIDE_CHAIN: Shape = Shape::new(2, 7);
 
 /// A sine of amplitude 1 at 1 kHz at the rate of the tests: a level of 0 dB in the band at 1 kHz.
 const CENTRE: Source = Source::Sine(1_000.0 / 48_000.0);
@@ -94,7 +87,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 40 blocks of 480 frames of `step`.
-fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: InputBlock) -> f64 {
     let out = played_unwired(node, shape, &blocks(40, step));
     out[out.len() - 480..]
         .iter()
@@ -109,7 +102,7 @@ fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_o
     let peak = steady_peak(
         band::<f64>(Key::Own, DynamicMode::Downward).0,
         OWN,
-        Step::new(480, CENTRE, Source::Silence),
+        InputBlock::new(480, CENTRE, Source::Silence),
     );
     assert_near(
         peak,
@@ -123,7 +116,7 @@ fn a_band_level_over_the_threshold_cuts_the_centre_by_the_height_over_it_times_o
 fn the_cut_stops_at_the_range() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.range.store(Db::new(9.0));
-    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, InputBlock::new(480, CENTRE, Source::Silence));
     assert_near(
         peak,
         amplitude(-9.0),
@@ -136,7 +129,7 @@ fn the_cut_stops_at_the_range() {
 fn a_band_level_under_the_threshold_is_not_cut() {
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.threshold.store(Db::new(6.0));
-    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, InputBlock::new(480, CENTRE, Source::Silence));
     assert_near(peak, 1.0, 0.01, "no cut under the threshold");
 }
 
@@ -147,7 +140,7 @@ fn an_upward_band_under_the_threshold_is_lifted_by_the_depth_under_it_times_one_
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Upward);
     controls.threshold.store(Db::new(10.0));
     controls.ratio.store(CompressionRatio::new(2.0).unwrap());
-    let peak = steady_peak(node, OWN, Step::new(480, CENTRE, Source::Silence));
+    let peak = steady_peak(node, OWN, InputBlock::new(480, CENTRE, Source::Silence));
     assert_near(
         peak,
         amplitude(5.0),
@@ -163,7 +156,7 @@ fn a_level_far_from_the_band_does_not_move_it() {
     let peak = steady_peak(
         band::<f64>(Key::Own, DynamicMode::Downward).0,
         OWN,
-        Step::new(480, FAR, Source::Silence),
+        InputBlock::new(480, FAR, Source::Silence),
     );
     assert_near(peak, 1.0, 0.01, "a sine far from the band");
 }
@@ -172,7 +165,7 @@ fn a_level_far_from_the_band_does_not_move_it() {
 fn the_key_decides_the_cut_and_the_signal_is_cut() {
     // The signal is the sine at the centre, 0 dB. A key of the same sine cuts it by 15 dB; a silent key
     // and a key far from the band do not.
-    let step = |key| Step::new(480, CENTRE, Source::Silence).with_signal(1, key);
+    let step = |key| InputBlock::new(480, CENTRE, Source::Silence).with_signal(1, key);
     let cut = steady_peak(
         band::<f64>(Key::SideChain, DynamicMode::Downward).0,
         SIDE_CHAIN,
@@ -200,7 +193,7 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
     // +1 octave it is the band at 1 kHz.
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     controls.centre.store(Hz::new(500.0));
-    let step = Step::new(480, CENTRE, Source::Silence).with_control(0, Source::Constant(1.0));
+    let step = InputBlock::new(480, CENTRE, Source::Silence).with_control(0, Source::Constant(1.0));
     let peak = steady_peak(node, OWN, step);
     assert_near(
         peak,
@@ -212,7 +205,8 @@ fn a_centre_input_of_plus_one_octave_moves_the_band_to_the_signal() {
 
 #[test]
 fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
-    let step = Step::new(480, CENTRE, Source::Silence).with_control(2, Source::Constant(20.0));
+    let step =
+        InputBlock::new(480, CENTRE, Source::Silence).with_control(2, Source::Constant(20.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     assert_near(peak, 1.0, 0.01, "a threshold of 0 dB");
 }
@@ -220,7 +214,7 @@ fn a_threshold_input_of_plus_twenty_db_lifts_the_threshold_over_the_level() {
 #[test]
 fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
     // 8:1 cuts by 20 (1 - 1/8) = 17.5 dB, under the range of 24 dB.
-    let step = Step::new(480, CENTRE, Source::Silence).with_control(3, Source::Constant(1.0));
+    let step = InputBlock::new(480, CENTRE, Source::Silence).with_control(3, Source::Constant(1.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     assert_near(
         peak,
@@ -232,7 +226,8 @@ fn a_ratio_input_of_plus_one_octave_doubles_the_ratio() {
 
 #[test]
 fn a_range_input_of_minus_fifteen_db_cuts_the_range_to_nine() {
-    let step = Step::new(480, CENTRE, Source::Silence).with_control(6, Source::Constant(-15.0));
+    let step =
+        InputBlock::new(480, CENTRE, Source::Silence).with_control(6, Source::Constant(-15.0));
     let peak = steady_peak(band::<f64>(Key::Own, DynamicMode::Downward).0, OWN, step);
     assert_near(
         peak,
@@ -257,10 +252,11 @@ fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
 }
 
 /// The sound of `script`, then `silent` blocks of silence on every input.
-fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, CENTRE, Source::Silence).with_signal(1, CENTRE); loud];
+fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<InputBlock> {
+    let mut script =
+        vec![InputBlock::new(BLOCK, CENTRE, Source::Silence).with_signal(1, CENTRE); loud];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, control)
+        InputBlock::new(BLOCK, Source::Silence, control)
             .with_signal(1, key);
         silent
     ]);
@@ -377,9 +373,9 @@ fn a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block
         arrived < block && tail < block,
         "the band arrives after {arrived} frames, the tail is {tail}"
     );
-    let mut script = vec![Step::new(block, CENTRE, Source::Silence); 1];
+    let mut script = vec![InputBlock::new(block, CENTRE, Source::Silence); 1];
     script.extend(vec![
-        Step::new(block, Source::Silence, Source::Silence);
+        InputBlock::new(block, Source::Silence, Source::Silence);
         silent
     ]);
     let (node, _) = band::<f64>(Key::Own, DynamicMode::Downward);
@@ -468,7 +464,7 @@ fn lifting<F: Float>() -> Instance<F> {
 /// detector comes to rest in about 0.6 s and the `f64` one in about 5.6 s at 48 kHz, so 2 500 blocks
 /// (3.3 s) cover the first and 5 000 (6.7 s) the second. In blocks of `block` frames the frames of
 /// noise and of silence are the same, each rounded up to whole blocks.
-fn lifting_script(block: usize, silent: usize) -> Vec<Step> {
+fn lifting_script(block: usize, silent: usize) -> Vec<InputBlock> {
     sound_between_silences(
         block,
         1,
@@ -508,8 +504,9 @@ fn a_dynamic_eq_first_called_mid_stream_designs_on_the_graphs_interval() {
             || Instance::new(band::<f64>(Key::Own, DynamicMode::Downward).0),
             OWN,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -526,7 +523,7 @@ fn the_centre_and_quality_inputs_act_from_the_next_8th_frame() {
     // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
     // frames and no multiple of the grid's 16, and a pulse of one frame between two strides is never
     // read.
-    let script = [Step::new(2_048, CENTRE, Source::Silence)];
+    let script = [InputBlock::new(2_048, CENTRE, Source::Silence)];
     for control in 0..2 {
         let step = first_frame_acted_on(
             || working::<f64>(24.0),
@@ -557,12 +554,12 @@ fn the_threshold_attack_release_and_range_inputs_are_read_at_every_frame() {
     // frame, and the designs after it see it: the threshold and the range on a sine, whose cut is
     // past a range of 6 dB for the range, the attack on a sine that starts at 996, and the release
     // on a sine that stops at 1000.
-    let tone = |signal| [Step::new(2_048, signal, Source::Silence)];
+    let tone = |signal| [InputBlock::new(2_048, signal, Source::Silence)];
     let stopped = [
-        Step::new(1_000, CENTRE, Source::Silence),
-        Step::new(1_048, Source::Silence, Source::Silence),
+        InputBlock::new(1_000, CENTRE, Source::Silence),
+        InputBlock::new(1_048, Source::Silence, Source::Silence),
     ];
-    let cases: [(usize, &[Step], f64); 4] = [
+    let cases: [(usize, &[InputBlock], f64); 4] = [
         (2, &tone(CENTRE), 48.0),
         (4, &tone(Source::Step(996)), 48.0),
         (5, &stopped, 48.0),
@@ -585,7 +582,7 @@ fn the_threshold_attack_release_and_range_inputs_are_read_at_every_frame() {
 fn a_cell_written_on_the_grid_ramps_as_the_dsp_equalizer_retargeted_there_does() {
     // The threshold is written to -40 dB at frame 1024. The dsp equalizer, retargeted at 1024 and
     // run on, moves to it.
-    let script = [Step::new(512, CENTRE, Source::Silence); 4];
+    let script = [InputBlock::new(512, CENTRE, Source::Silence); 4];
     let (node, controls) = band::<f64>(Key::Own, DynamicMode::Downward);
     let node = Instance::new(node).with_tweak_at(1_024, move || {
         controls.threshold.store(Db::new(-40.0));

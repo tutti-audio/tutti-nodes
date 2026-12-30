@@ -8,7 +8,7 @@ use crate::keys::address;
 use crate::support::{control, frequency, off, on, rules, sent, streams};
 use crate::synth::component;
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{midi1_ump, note_number, pitch_bend, timed};
 use tutti_nodes_instrument::{
     Instrument, LadderFilter, LadderSaturation, LadderType, LfoShape, MelodicPatch, NoiseColour,

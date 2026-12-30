@@ -4,9 +4,9 @@
 
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes};
 use tutti_dsp_fir::FftFloat;
+use tutti_graph_contract::Source;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
-use tutti_nodes_contract::Source;
 use tutti_nodes_convolution::{
     Convolver, Head, ImpulseResponse, MatrixImpulseResponse, Partitioning, ResponseHandle,
     SwapSettings,

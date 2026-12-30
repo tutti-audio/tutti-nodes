@@ -111,8 +111,6 @@ serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # `Timed`, an event at a frame.
 tutti-events.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 # The transport and the maps of the songs the tests play under.
 tutti-tempo.workspace = true
 tutti-music.workspace = true
@@ -129,6 +127,7 @@ tutti-nodes-reverb = { path = "../tutti-nodes-reverb" }
 # node's test adds (`midi`), which builds one. `tutti-graph` does not build under `--cfg loom`.
 [target.'cfg(not(loom))'.dev-dependencies]
 tutti-graph.workspace = true
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 
 # The model of a controller's cell that a new instrument starts elsewhere, under `--cfg loom`.

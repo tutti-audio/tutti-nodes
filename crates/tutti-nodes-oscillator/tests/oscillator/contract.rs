@@ -2,12 +2,12 @@
 
 use crate::support::{SHAPE, WAVES, oscillator, table};
 use tutti_buffers::Float;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, writes_every_output_sample,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_oscillator::{
     Chaos, ChaosSystem, LogisticRate, MinBlepWave, Noise, NoiseColour, Oscillator, OscillatorWave,
     PulseOscillator, SyncedOscillator, Wavetable, WavetableOscillator,
@@ -31,11 +31,11 @@ fn every_check<F: Float>() {
     let config = RenderConfig::default();
     for wave in WAVES {
         let make = || moving::<F>(wave);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
-        process_does_not_allocate(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+        process_does_not_allocate(make, SHAPE, config).unwrap();
     }
 }
 
@@ -64,8 +64,10 @@ fn the_two_widths_play_the_same_sine_and_triangle() {
             || moving::<f64>(wave),
             SHAPE,
             config,
+            None,
             WIDTH_BOUND,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -115,16 +117,13 @@ fn moving_synced<F: Float>(minblep: bool) -> Instance<F> {
 }
 
 fn every_check_of<F: Float>(mut make: impl FnMut() -> Instance<F>) {
-    let shape = Shape {
-        signals: 0,
-        controls: 3,
-    };
+    let shape = Shape::new(0, 3);
     let config = RenderConfig::default();
-    writes_every_output_sample(&mut make, shape, config);
-    non_finite_input_does_not_latch(&mut make, shape, config);
-    silent_control_equals_cell(&mut make, shape, config);
-    output_does_not_depend_on_the_cut(&mut make, shape, config);
-    process_does_not_allocate(&mut make, shape, config);
+    writes_every_output_sample(&mut make, shape, config).unwrap();
+    non_finite_input_does_not_latch(&mut make, shape, config).unwrap();
+    silent_control_equals_knob(&mut make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(&mut make, shape, config).unwrap();
+    process_does_not_allocate(&mut make, shape, config).unwrap();
 }
 
 #[test]
@@ -146,13 +145,11 @@ fn the_synced_oscillators_pass_the_checks() {
 fn a_pulse_starts_its_phase_at_its_first_call() {
     first_call_equals_silence_before(
         moving_pulse::<f64>,
-        Shape {
-            signals: 0,
-            controls: 3,
-        },
+        Shape::new(0, 3),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -160,18 +157,16 @@ fn a_pulse_starts_its_phase_at_its_first_call() {
 fn a_synced_oscillator_starts_its_phases_at_its_first_call() {
     first_call_equals_silence_before(
         || moving_synced::<f64>(false),
-        Shape {
-            signals: 0,
-            controls: 3,
-        },
+        Shape::new(0, 3),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
 fn a_sounding_oscillator_is_never_skipped_whatever_its_control_inputs_do() {
-    let step = |control| Step::new(64, Source::Silence, control);
+    let step = |control| InputBlock::new(64, Source::Silence, control);
     let mut script = vec![step(Source::Silence); 30];
     script.extend(vec![step(Source::Noise(0.2)); 10]);
     script.extend(vec![step(Source::Silence); 30]);
@@ -181,7 +176,8 @@ fn a_sounding_oscillator_is_never_skipped_whatever_its_control_inputs_do() {
             SHAPE,
             RenderConfig::default(),
             &script,
-        );
+        )
+        .unwrap();
         assert_eq!(summary.skipped, 0, "{wave:?}");
     }
 }
@@ -199,8 +195,9 @@ fn an_oscillator_starts_its_phase_at_its_first_call() {
         || Instance::new(oscillator::<f64>(OscillatorWave::Sine, 440.0, 0.5).0),
         SHAPE,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -218,8 +215,9 @@ fn a_minblep_oscillator_starts_its_phase_at_its_first_call() {
         },
         SHAPE,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -239,13 +237,11 @@ fn a_wavetable_oscillator_starts_its_phase_at_its_first_call() {
             );
             Instance::new(node)
         },
-        Shape {
-            signals: 0,
-            controls: 3,
-        },
+        Shape::new(0, 3),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -253,13 +249,11 @@ fn a_wavetable_oscillator_starts_its_phase_at_its_first_call() {
 fn a_noise_starts_its_stream_when_it_is_added() {
     first_call_equals_silence_before(
         || Instance::new(Noise::<f64>::new(NoiseColour::Pink, 7, Amplitude::new(0.5).unwrap()).0),
-        Shape {
-            signals: 0,
-            controls: 1,
-        },
+        Shape::new(0, 1),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -274,11 +268,9 @@ fn a_chaos_starts_its_orbit_when_it_is_added() {
                     .0,
             )
         },
-        Shape {
-            signals: 0,
-            controls: 2,
-        },
+        Shape::new(0, 2),
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }

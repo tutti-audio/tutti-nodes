@@ -11,22 +11,23 @@ use crate::common::{
 };
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::{Comb, CombControls, CombForm};
 use tutti_units::{Bipolar, Normalized};
 
 const DELAY: usize = 48;
 
 fn shape(form: CombForm) -> Shape {
-    Shape {
-        signals: 1,
-        controls: match form {
+    Shape::new(
+        1,
+        match form {
             CombForm::Feedback => 2,
             _ => 1,
         },
-    }
+    )
 }
 
 const FORMS: [CombForm; 2] = [CombForm::Feedforward, CombForm::Feedback];
@@ -70,7 +71,7 @@ fn moved_every<F: Float>(map: ChannelMap, form: CombForm, every: usize) -> Insta
 
 /// The output of `node` for an impulse at frame 0, over `frames` frames.
 fn impulse_response(node: Comb<f64>, form: CombForm, frames: usize) -> Vec<f64> {
-    let script = vec![Step::new(frames, Source::Impulse(0), Source::Silence)];
+    let script = vec![InputBlock::new(frames, Source::Impulse(0), Source::Silence)];
     samples(node, shape(form), &script)
 }
 
@@ -290,7 +291,7 @@ fn a_damping_control_input_adds_to_the_damping() {
     let (g, d) = (0.5, 0.5);
     let node = mono_comb(CombForm::Feedback, g);
     let script = vec![
-        Step::new(3 * DELAY, Source::Impulse(0), Source::Silence)
+        InputBlock::new(3 * DELAY, Source::Impulse(0), Source::Silence)
             .with_control(1, Source::Constant(d)),
     ];
     let out = samples(node, shape(CombForm::Feedback), &script);
@@ -300,14 +301,16 @@ fn a_damping_control_input_adds_to_the_damping() {
 
 #[test]
 fn a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound() {
-    use tutti_nodes_contract::render_honouring_idle;
     // A delay of 480 frames in blocks of 64, the impulse at the first frame: the line holds the
     // impulse until frame 480 has been read, so the runner is at rest in the first call that ends at
     // or after frame 481, the eighth (ending at 512), and the rest of the 30 calls are skipped. The
     // tail counts the 480 frames from the end of the loud block and would report one call later.
     let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedforward, 480, 0.5);
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
-    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 29]);
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        29
+    ]);
     let rendered = render_honouring_idle(
         Instance::new(node),
         shape(CombForm::Feedforward),
@@ -321,10 +324,12 @@ fn a_feedforward_comb_reports_idle_once_the_delay_has_passed_after_the_sound() {
 
 #[test]
 fn a_feedback_comb_whose_loop_outlasts_the_silence_is_never_reported_as_idle() {
-    use tutti_nodes_contract::render_honouring_idle;
     let (node, _) = comb::<f64>(ChannelMap::MONO, CombForm::Feedback, 4_800, 0.99);
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
-    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 99]);
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        99
+    ]);
     let rendered = render_honouring_idle(
         Instance::new(node),
         shape(CombForm::Feedback),
@@ -336,13 +341,15 @@ fn a_feedback_comb_whose_loop_outlasts_the_silence_is_never_reported_as_idle() {
 
 #[test]
 fn a_feedback_comb_reports_idle_only_once_its_echoes_are_120_db_down() {
-    use tutti_nodes_contract::render_honouring_idle;
     // The echo `k` of an impulse is at frame `48 k` at `0.9^(k - 1)`: the 132nd is the last above
     // -120 dB, 1e-6, and the 66th the last above -60 dB.
     let g = 0.9_f64;
     let node = mono_comb(CombForm::Feedback, g);
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
-    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 199]);
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
+    steps.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        199
+    ]);
     let rendered = render_honouring_idle(
         Instance::new(node),
         shape(CombForm::Feedback),
@@ -397,12 +404,11 @@ fn cut_ring() -> usize {
 
 #[test]
 fn a_feedback_comb_at_a_damping_of_1_reports_idle_after_its_ring_out() {
-    use tutti_nodes_contract::render_honouring_idle;
     let ring = cut_ring();
     let (node, _) = cut_loop(0.9);
-    let mut steps = vec![Step::new(64, Source::Impulse(0), Source::Silence)];
+    let mut steps = vec![InputBlock::new(64, Source::Impulse(0), Source::Silence)];
     steps.extend(vec![
-        Step::new(64, Source::Silence, Source::Silence);
+        InputBlock::new(64, Source::Silence, Source::Silence);
         ring + 50
     ]);
     let rendered = render_honouring_idle(

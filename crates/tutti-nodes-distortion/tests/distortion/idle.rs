@@ -5,18 +5,20 @@ use crate::support::{Kind, node, node_moved_every};
 use tutti_buffers::{ChannelCount, ChannelMap};
 use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, TubeStage, Waveshape};
+use tutti_graph_contract::{InputBlock, Instance, Source, idle_is_honest};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_distortion::{BitCrusher, ClipperDrive, DiodeClipper, Waveshaper};
 use tutti_units::{Db, HoldFactor, Hz, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 64;
 
 /// `loud` blocks of `signal`, then `silent` blocks of silence on every input.
-fn script(loud: usize, signal: Source, silent: usize) -> Vec<Step> {
-    let mut steps = vec![Step::new(BLOCK, signal, Source::Silence); loud];
+fn script(loud: usize, signal: Source, silent: usize) -> Vec<InputBlock> {
+    let mut steps = vec![InputBlock::new(BLOCK, signal, Source::Silence); loud];
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     steps
@@ -27,11 +29,11 @@ fn script(loud: usize, signal: Source, silent: usize) -> Vec<Step> {
 fn skipped_and_dropped(
     make: impl Fn() -> Instance<f64>,
     kind: Kind,
-    steps: &[Step],
+    steps: &[InputBlock],
 ) -> (usize, f64) {
     let config = RenderConfig::default();
     let rendered = render_honouring_idle(make(), kind.shape(), config, steps);
-    let full = render(make(), kind.shape(), config, steps);
+    let full = rendered_every_block(make(), kind.shape(), config, steps);
     let left_out = full[steps.len() - rendered.skipped..]
         .iter()
         .flatten()
@@ -89,11 +91,14 @@ fn a_clipper_reports_idle_when_its_ring_is_120_db_down_and_not_before() {
         Instance::new(node)
     };
     let steps = vec![
-        Step::new(480, Source::Constant(1.0), Source::Silence),
-        Step::new(480, Source::Constant(1.0), Source::Silence),
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
     ]
     .into_iter()
-    .chain(vec![Step::new(480, Source::Silence, Source::Silence); 40])
+    .chain(vec![
+        InputBlock::new(480, Source::Silence, Source::Silence);
+        40
+    ])
     .collect::<Vec<_>>();
     let (skipped, left_out) = skipped_and_dropped(make, Kind::Clipper, &steps);
     assert!(skipped > 0 && skipped < 40, "{skipped} blocks skipped");
@@ -155,8 +160,8 @@ fn a_crusher_reports_idle_once_its_hold_has_passed() {
 
 /// Sound, a long silence on every input (the cells move during it), sound again, a burst on the
 /// control inputs over a silent signal, silence, sound on the signal and on the control inputs.
-fn long_script(silent: usize) -> Vec<Step> {
-    let step = |signal, control| Step::new(BLOCK, signal, control);
+fn long_script(silent: usize) -> Vec<InputBlock> {
+    let step = |signal, control| InputBlock::new(BLOCK, signal, control);
     let mut script = vec![step(Source::Noise(0.5), Source::Silence); 3];
     script.extend(vec![step(Source::Silence, Source::Silence); silent]);
     script.extend(vec![step(Source::Noise(0.5), Source::Silence); 3]);
@@ -190,7 +195,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_for_every_nod
                 kind.shape(),
                 config,
                 &long_script(silent),
-            );
+            )
+            .unwrap();
             if matches!(kind, Kind::Hysteresis) {
                 assert_eq!(summary.skipped, 0, "{kind:?}");
             } else {
@@ -249,9 +255,9 @@ fn an_oversampled_node_keeps_the_end_of_its_sound_at_every_block_length() {
         };
         for block in [1, 8, 64] {
             let last = Source::Impulse(block as u64 - 1);
-            let mut steps = vec![Step::new(block, last, Source::Silence)];
+            let mut steps = vec![InputBlock::new(block, last, Source::Silence)];
             steps.extend(vec![
-                Step::new(block, Source::Silence, Source::Silence);
+                InputBlock::new(block, Source::Silence, Source::Silence);
                 2_000 / block
             ]);
             let nodes: [(&str, Kind, Make); 2] = [

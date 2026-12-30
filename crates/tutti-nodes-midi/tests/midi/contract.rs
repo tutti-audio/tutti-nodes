@@ -2,14 +2,13 @@
 
 use tutti_buffers::Float;
 use tutti_events::Timed;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::midi::{EVENTS_ONLY, note_number, timed};
-use tutti_nodes_contract::{
-    Instance, SkipWrite, Source, Step, event_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Source, change_while_skipped_is_heard, event_while_skipped_is_heard,
     events_stay_within_the_declared_rate, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    write_while_skipped_is_heard,
 };
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::midi::{EVENTS_ONLY, note_number, timed};
 use tutti_nodes_midi::{
     Arpeggiator, ChannelMap, IntervalControl, MidiDelay, MidiFilter, NoteRepeat, Pass, Routes,
     ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
@@ -217,12 +216,18 @@ fn every_width<F: Float>() {
     let config = RenderConfig::default();
     for which in ALL {
         let make = || played::<F>(which);
-        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config);
+        output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config).unwrap();
         if !on_the_grid(which) {
-            first_call_equals_silence_before(make, EVENTS_ONLY, config, 1_003);
+            first_call_equals_silence_before(
+                make,
+                EVENTS_ONLY,
+                config,
+                tutti_units::Frame::new(1_003),
+            )
+            .unwrap();
         }
-        process_does_not_allocate(make, EVENTS_ONLY, config);
-        events_stay_within_the_declared_rate(make, EVENTS_ONLY, config);
+        process_does_not_allocate(make, EVENTS_ONLY, config).unwrap();
+        events_stay_within_the_declared_rate(make, EVENTS_ONLY, config).unwrap();
     }
 }
 
@@ -244,25 +249,27 @@ fn the_widths_of_every_event_node_agree() {
             || played::<f64>(which),
             EVENTS_ONLY,
             RenderConfig::default(),
+            None,
             0.0,
-        );
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn every_event_node_sleeps_between_its_events_and_gives_the_same() {
-    let script = vec![Step::new(64, Source::Silence, Source::Silence); 60];
+    let script = vec![InputBlock::new(64, Source::Silence, Source::Silence); 60];
     for which in ALL {
         let events: Vec<Timed<Ump>> = [message(which, 0), message(which, 3)].concat();
         let make = || node::<f64>(which, events.clone()).instance;
-        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script);
+        let summary = idle_is_honest(make, EVENTS_ONLY, RenderConfig::default(), &script).unwrap();
         assert!(summary.skipped >= 20, "{which:?}: {summary:?}");
     }
 }
 
 #[test]
 fn an_event_wakes_every_sleeping_event_node_at_its_frame() {
-    let script = SkipWrite::new(200);
+    let script = Gap::new(200);
     for which in ALL {
         let before = message(which, 0);
         // What the node gives an output for on its own.
@@ -278,13 +285,14 @@ fn an_event_wakes_every_sleeping_event_node_at_its_frame() {
             RenderConfig::default(),
             script,
             0.0,
-        );
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn a_setting_written_while_a_node_sleeps_is_heard() {
-    let script = SkipWrite::new(200);
+    let script = Gap::new(200);
     for which in ALL {
         let events: Vec<Timed<Ump>> = vec![
             timed(3, on(60, 100)),
@@ -294,7 +302,7 @@ fn a_setting_written_while_a_node_sleeps_is_heard() {
         if node::<f64>(which, Vec::new()).write.is_none() {
             continue;
         }
-        write_while_skipped_is_heard(
+        change_while_skipped_is_heard(
             || {
                 let Made { instance, write } = node::<f64>(which, events.clone());
                 (instance, write.expect("a setting"))
@@ -303,6 +311,7 @@ fn a_setting_written_while_a_node_sleeps_is_heard() {
             RenderConfig::default(),
             script,
             0.0,
-        );
+        )
+        .unwrap();
     }
 }

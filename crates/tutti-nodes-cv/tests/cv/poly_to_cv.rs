@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 
 use crate::support::{BLOCK, assert_stream, sent};
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{
     control_change, note_number, note_off, note_on, outputs, pitch_bend, timed,
 };

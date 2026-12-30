@@ -8,24 +8,22 @@ use crate::support::{
 };
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, MaxBlock, Planes, PlanesMut};
 use tutti_dsp_reverb::{MaxDecay, PlateControls as DspControls, PlateLayout, PlateReverb};
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
+    idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
+};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
-    frames_to_rest, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    silent_control_equals_cell, writes_every_output_sample,
-};
+use tutti_nodes_contract::frames_to_rest;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_reverb::{Plate, PlateControls};
 use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// One signal input and the decay, damping, bandwidth, diffusion, depth, rate, pre-delay, width and
 /// wet control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 9,
-};
+const SHAPE: Shape = Shape::new(1, 9);
 
 /// A mono plate of up to 20 s at `decay` seconds with no damping and the widest bandwidth, and its
 /// cells.
@@ -146,9 +144,9 @@ fn a_decay_input_adds_seconds_to_the_cell() {
     // A cell of 0.5 s and 0.5 s on the decay input make 1 s, which a tank of plain delays falls in.
     let (node, controls) = plate::<f64>(0.5);
     controls.diffusion.store(Mix::DRY);
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence)];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence)];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         3 * 48_000 / BLOCK
     ]);
     for step in &mut script {
@@ -229,11 +227,11 @@ fn every_check<F: Float>(map: ChannelMap) {
     // needs it at the first frame, is not one of them.
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -265,10 +263,10 @@ fn the_plate_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block()
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -283,15 +281,17 @@ fn the_two_widths_play_the_same_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 /// `loud` blocks of an impulse at the first frame, then `silent` blocks of silence.
-fn ring_script(loud: usize, silent: usize) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
+fn ring_script(loud: usize, silent: usize) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Impulse(0), Source::Silence); loud];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         silent
     ]);
     script
@@ -336,7 +336,7 @@ fn a_plate_never_reports_idle_while_a_control_input_has_sound() {
         let (node, _) = plate::<f64>(0.2);
         let mut steps = ring_script(1, 0);
         steps.extend(vec![
-            Step::new(BLOCK, Source::Silence, Source::Silence)
+            InputBlock::new(BLOCK, Source::Silence, Source::Silence)
                 .with_control(input, Source::Noise(0.0001));
             900
         ]);
@@ -357,7 +357,7 @@ fn a_plate_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_plate_never_reports_idle_while_its_input_has_sound() {
     let (node, _) = plate::<f64>(0.2);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 5_000];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 5_000];
     let rendered = render_honouring_idle(
         Instance::new(node),
         SHAPE,
@@ -372,8 +372,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lat
  {
     // A skipped call moves the modulation's phase on by the frames it skipped, so the call after a
     // skip and the call after the same silence rendered start at the same phase.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(900));
     steps.extend(sound(3));
@@ -395,7 +395,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_while_the_lat
             SHAPE,
             config_at(SampleRate::HZ_8000),
             &steps,
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "depth {depth}: the plate was skipped in {} blocks",
@@ -409,13 +410,13 @@ fn a_decay_written_while_the_plate_is_skipped_is_heard_in_full_from_the_first_ca
     // The decay is 0.2 s while the plate rings out and is skipped, 3 s after block 4 900, and an
     // impulse follows: the response falls 60 dB in the decay of 3 s from its first frame.
     let mut steps = ring_script(1, 5_000);
-    steps.push(Step::new(
+    steps.push(InputBlock::new(
         BLOCK,
         Source::Impulse(64 * 5_001),
         Source::Silence,
     ));
     steps.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         4_000
     ]);
     let make = || {
@@ -579,8 +580,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
     // The reports come from the runner's exact rest with the lattices modulated, so the oscillator
     // is moved on by the frames skipped and the cells written in the middle of the silence are taken
     // from the first call after it.
-    let sound = |n| vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut steps = sound(3);
     steps.extend(silence(4_000));
     steps.extend(sound(3));
@@ -596,7 +597,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them_when_the_runn
         SHAPE,
         config_at(SampleRate::HZ_8000),
         &steps,
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 200,
         "the plate was skipped in {} blocks",
@@ -620,8 +622,9 @@ fn a_plate_first_called_mid_stream_modulates_at_the_graphs_phase() {
             },
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 

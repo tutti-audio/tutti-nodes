@@ -8,13 +8,14 @@ use tutti_graph_node::testing::prepare_alone;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
+use tutti_graph_contract::{
+    Instance, Shape, Source, f32_agrees_with_f64, idle_is_honest,
+    output_does_not_depend_on_the_cut, process_does_not_allocate, sound_between_silences,
+    writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::song::{Song, stopped_on};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, assert_near, assert_same_bits, channel, f32_agrees_with_f64,
-    idle_is_honest, output_does_not_depend_on_the_cut, played, process_does_not_allocate, script,
-    sound_between_silences, writes_every_output_sample,
-};
+use tutti_nodes_contract::{assert_near, assert_same_bits, channel, played, script};
 use tutti_nodes_modulator::tutti_timeline::Transport;
 use tutti_nodes_modulator::{AutoPan, LfoWave, Tremolo};
 use tutti_units::{BeatDuration, Bipolar, Hz, SampleRate, Samples};
@@ -23,16 +24,10 @@ use tutti_units::{BeatDuration, Bipolar, Hz, SampleRate, Samples};
 const BLOCK: usize = 500;
 
 /// One signal input and the depth control input.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 1,
-};
+const SHAPE: Shape = Shape::new(1, 1);
 
 /// The free nodes add a rate control input.
-const FREE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const FREE: Shape = Shape::new(1, 2);
 
 fn beat() -> BeatDuration {
     BeatDuration::new(1.0)
@@ -219,9 +214,9 @@ fn synced_pan<F: Float>() -> Instance<F> {
 
 fn checks<F: Float>(make: fn() -> Instance<F>) {
     let config = RenderConfig::default();
-    writes_every_output_sample(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -236,9 +231,19 @@ fn a_synced_tremolo_and_auto_pan_pass_the_checks() {
         synced_tremolo::<f64>,
         SHAPE,
         config,
+        None,
         1e-6,
-    );
-    f32_agrees_with_f64(synced_pan::<f32>, synced_pan::<f64>, SHAPE, config, 1e-6);
+    )
+    .unwrap();
+    f32_agrees_with_f64(
+        synced_pan::<f32>,
+        synced_pan::<f64>,
+        SHAPE,
+        config,
+        None,
+        1e-6,
+    )
+    .unwrap();
     let (declaration, _) = prepare_alone(
         &mut tremolo::<f64>(&Publisher::new(stopped_on(0.0)), LfoWave::Sine),
         &config,
@@ -281,8 +286,8 @@ fn a_synced_tremolo_and_auto_pan_are_skipped_on_silence_and_give_the_same_bits()
     };
     let config = RenderConfig::default();
     for summary in [
-        idle_is_honest(tremolo, SHAPE, config, &steps),
-        idle_is_honest(pan, SHAPE, config, &steps),
+        idle_is_honest(tremolo, SHAPE, config, &steps).unwrap(),
+        idle_is_honest(pan, SHAPE, config, &steps).unwrap(),
     ] {
         assert!(summary.skipped > 20, "{summary:?}");
     }
@@ -300,13 +305,15 @@ fn a_synced_tremolo_and_auto_pan_under_a_loop_are_not_skipped_while_it_plays() {
         SHAPE,
         config,
         &steps,
-    );
+    )
+    .unwrap();
     let pan = idle_is_honest(
         || Instance::new(pan::<f64>(&looped())),
         SHAPE,
         config,
         &steps,
-    );
+    )
+    .unwrap();
     assert_eq!((tremolo.skipped, pan.skipped), (0, 0));
 }
 

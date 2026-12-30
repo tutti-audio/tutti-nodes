@@ -3,7 +3,7 @@
 
 use crate::support::{BLOCK, assert_stream, sent, sysex};
 use tutti_events::Timed;
-use tutti_nodes_contract::Instance;
+use tutti_graph_contract::Instance;
 use tutti_nodes_contract::midi::{
     control_change, first_address, midi1_ump, midi2_ump, note_number, note_off, note_on, outputs,
     pitch_bend, timed,

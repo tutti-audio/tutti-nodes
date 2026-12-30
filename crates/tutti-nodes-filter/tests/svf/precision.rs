@@ -1,7 +1,7 @@
 //! The two float widths agree.
 
 use crate::support::{RESPONSES, filter, samples, script};
-use tutti_nodes_contract::Source;
+use tutti_graph_contract::Source;
 
 /// The bound on the difference of the f32 and f64 output of a filter fed noise of amplitude 0.5,
 /// for a Q of at most 2: a few units in the last place of an f32.

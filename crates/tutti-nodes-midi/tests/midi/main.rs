@@ -1,9 +1,9 @@
 //! The nodes of this crate: the contract, what each gives in a graph, and the translations.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod clock_out;
 mod contract;

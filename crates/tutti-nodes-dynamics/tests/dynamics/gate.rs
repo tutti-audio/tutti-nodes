@@ -9,28 +9,16 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Expander, Gate, GateControls, Key};
 use tutti_units::{CompressionRatio, Db, Seconds};
 
-const OWN: Shape = Shape {
-    signals: 1,
-    controls: 5,
-};
-const SIDE_CHAIN: Shape = Shape {
-    signals: 2,
-    controls: 5,
-};
-const EXPANDER: Shape = Shape {
-    signals: 1,
-    controls: 6,
-};
-const EXPANDER_SIDE_CHAIN: Shape = Shape {
-    signals: 2,
-    controls: 6,
-};
+const OWN: Shape = Shape::new(1, 5);
+const SIDE_CHAIN: Shape = Shape::new(2, 5);
+const EXPANDER: Shape = Shape::new(1, 6);
+const EXPANDER_SIDE_CHAIN: Shape = Shape::new(2, 6);
 
 /// A mono gate at -40 dB, an attack of 1 ms, a release of 5 ms, a hold of 10 ms and a range of
 /// -30 dB, and its cells.
@@ -139,7 +127,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The last sample of `node` over 96 blocks of 480 frames of `step`.
-fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: Step) -> f64 {
+fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: InputBlock) -> f64 {
     *played_unwired(node, shape, &blocks(96, step))
         .last()
         .unwrap()
@@ -149,14 +137,14 @@ fn at_rest<F: Float>(node: impl Node<F> + 'static, shape: Shape, step: Step) -> 
 fn a_key_under_the_threshold_closes_the_gate_to_its_range() {
     // A constant 0.001 is -60 dB, under the threshold of -40 dB: the closed gate's gain is the range,
     // -30 dB.
-    let step = Step::new(480, Source::Constant(0.001), Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(0.001), Source::Silence);
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
     assert_near(got, 0.001 * amplitude(-30.0), 1e-12, "the closed gate");
 }
 
 #[test]
 fn a_key_over_the_threshold_opens_the_gate_to_unity() {
-    let step = Step::new(480, Source::Constant(0.1), Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence);
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
     assert_near(got, 0.1, 1e-12, "the open gate");
 }
@@ -166,10 +154,10 @@ fn the_gate_stays_open_for_the_hold_after_the_key_falls() {
     // The key is 0.5 for 12 blocks of 480 frames, then silence over a signal of 1.0. The hold of 10 ms
     // is 480 frames: the gain is 1 for the 480 frames after the key falls and starts to fall at the
     // next one.
-    let open = Step::new(480, Source::Constant(1.0), Source::Silence)
+    let open = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_signal(1, Source::Constant(0.5));
-    let closed =
-        Step::new(480, Source::Constant(1.0), Source::Silence).with_signal(1, Source::Silence);
+    let closed = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
+        .with_signal(1, Source::Silence);
     let mut script = blocks(12, open);
     script.extend(blocks(2, closed));
     let out = played_unwired(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, &script);
@@ -192,7 +180,7 @@ fn the_gate_stays_open_for_the_hold_after_the_key_falls() {
 fn the_expander_turns_a_level_under_the_threshold_down_by_ratio_less_one_per_db() {
     // A constant 0.00316 is -50 dB, 10 dB under the threshold of -40 dB: at 2:1 the gain is -10 dB.
     let level = amplitude(-50.0);
-    let step = Step::new(480, Source::Constant(level), Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(level), Source::Silence);
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
     let cut = (2.0 - 1.0) * (-40.0 - to_decibels(level));
     assert_near(
@@ -208,7 +196,7 @@ fn the_expander_stops_at_its_range() {
     // -70 dB is 30 dB under the threshold: 2:1 asks for -30 dB; -75 dB asks for -35 dB, past the range
     // of -30 dB.
     let level = amplitude(-75.0);
-    let step = Step::new(480, Source::Constant(level), Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(level), Source::Silence);
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
     assert_near(
         got,
@@ -220,7 +208,7 @@ fn the_expander_stops_at_its_range() {
 
 #[test]
 fn a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one() {
-    let loud_key = Step::new(480, Source::Constant(0.001), Source::Silence)
+    let loud_key = InputBlock::new(480, Source::Constant(0.001), Source::Silence)
         .with_signal(1, Source::Constant(0.5));
     assert_near(
         at_rest(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, loud_key),
@@ -228,8 +216,8 @@ fn a_loud_key_opens_a_quiet_signal_and_a_silent_key_closes_a_loud_one() {
         1e-12,
         "a quiet signal under a loud key",
     );
-    let silent_key =
-        Step::new(480, Source::Constant(0.5), Source::Silence).with_signal(1, Source::Silence);
+    let silent_key = InputBlock::new(480, Source::Constant(0.5), Source::Silence)
+        .with_signal(1, Source::Silence);
     assert_near(
         at_rest(gate::<f64>(Key::SideChain).0, SIDE_CHAIN, silent_key),
         0.5 * amplitude(-30.0),
@@ -257,7 +245,7 @@ fn the_ports_are_the_signal_the_key_the_control_inputs_then_the_output() {
 #[test]
 fn a_threshold_input_of_plus_forty_db_is_a_threshold_of_zero_db() {
     // The key of 0.1 is -20 dB: over the threshold of -40 dB, under 0 dB.
-    let step = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_control(0, Source::Constant(40.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
     assert_near(got, 0.1 * amplitude(-30.0), 1e-12, "the threshold at 0 dB");
@@ -265,7 +253,7 @@ fn a_threshold_input_of_plus_forty_db_is_a_threshold_of_zero_db() {
 
 #[test]
 fn a_range_input_of_minus_ten_db_closes_the_gate_ten_db_deeper() {
-    let step = Step::new(480, Source::Constant(0.001), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.001), Source::Silence)
         .with_control(4, Source::Constant(-10.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
     assert_near(got, 0.001 * amplitude(-40.0), 1e-12, "the range at -40 dB");
@@ -273,7 +261,7 @@ fn a_range_input_of_minus_ten_db_closes_the_gate_ten_db_deeper() {
 
 #[test]
 fn a_range_past_zero_reads_as_zero() {
-    let step = Step::new(480, Source::Constant(0.001), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.001), Source::Silence)
         .with_control(4, Source::Constant(100.0));
     let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
     assert_near(got, 0.001, 1e-12, "the range at 0 dB");
@@ -281,10 +269,10 @@ fn a_range_past_zero_reads_as_zero() {
 
 #[test]
 fn a_hold_input_of_plus_ten_ms_doubles_the_hold() {
-    let open = Step::new(480, Source::Constant(1.0), Source::Silence)
+    let open = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_signal(1, Source::Constant(0.5))
         .with_control(3, Source::Constant(0.01));
-    let closed = Step::new(480, Source::Constant(1.0), Source::Silence)
+    let closed = InputBlock::new(480, Source::Constant(1.0), Source::Silence)
         .with_signal(1, Source::Silence)
         .with_control(3, Source::Constant(0.01));
     let mut script = blocks(12, open);
@@ -304,7 +292,7 @@ fn a_hold_input_of_plus_ten_ms_doubles_the_hold() {
 fn a_ratio_input_moves_the_expander_ratio_in_octaves() {
     // An input of log2(1.5) octaves takes 2:1 to 3:1: 10 dB under the threshold is cut by 20 dB.
     let level = amplitude(-50.0);
-    let step = Step::new(480, Source::Constant(level), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(level), Source::Silence)
         .with_control(1, Source::Constant(1.5f64.log2()));
     let got = at_rest(expander::<f64>(Key::Own), EXPANDER, step);
     assert_near(got, level * amplitude(-20.0), 1e-12, "the ratio at 3");
@@ -312,10 +300,10 @@ fn a_ratio_input_moves_the_expander_ratio_in_octaves() {
 
 #[test]
 fn a_non_finite_control_input_moves_nothing() {
-    let plain = Step::new(480, Source::Constant(0.001), Source::Silence);
+    let plain = InputBlock::new(480, Source::Constant(0.001), Source::Silence);
     let want = at_rest(gate::<f64>(Key::Own).0, OWN, plain);
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let step = Step::new(480, Source::Constant(0.001), Source::Constant(bad));
+        let step = InputBlock::new(480, Source::Constant(0.001), Source::Constant(bad));
         let got = at_rest(gate::<f64>(Key::Own).0, OWN, step);
         assert_eq!(got.to_bits(), want.to_bits(), "{bad}");
     }
@@ -325,8 +313,8 @@ fn a_non_finite_control_input_moves_nothing() {
 fn a_ratio_input_is_read_at_the_frames_that_are_multiples_of_16() {
     // A ratio input that steps at 33, 40 or 47 is first read at frame 48; one that steps at 49 at 64.
     let play = |at: u64| {
-        let step =
-            Step::new(128, Source::Noise(0.5), Source::Silence).with_control(1, Source::Step(at));
+        let step = InputBlock::new(128, Source::Noise(0.5), Source::Silence)
+            .with_control(1, Source::Step(at));
         let (node, controls) = Expander::<f64>::new(ChannelMap::MONO, Key::Own);
         controls.threshold.store(Db::new(-3.0));
         bits(&played(node, EXPANDER, &[step]))
@@ -341,8 +329,8 @@ fn a_threshold_input_is_read_at_every_frame() {
     // The key of 0.1 (-20 dB) is over the threshold of -20.5 dB. The input steps by +1 dB at frame
     // 1201, inside a block: the threshold is then over the key and the gate starts closing at that
     // frame, and not at the next multiple of 16.
-    let step =
-        Step::new(480, Source::Constant(0.1), Source::Silence).with_control(0, Source::Step(1_201));
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
+        .with_control(0, Source::Step(1_201));
     let (node, controls) = gate::<f64>(Key::Own);
     controls.threshold.store(Db::new(-20.5));
     let out = played(node, OWN, &blocks(8, step));
@@ -352,14 +340,14 @@ fn a_threshold_input_is_read_at_every_frame() {
 }
 
 /// Sound, `silent` blocks of silence, sound.
-fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step> {
+fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<InputBlock> {
     let mut script = vec![
-        Step::new(BLOCK, Source::Constant(0.5), Source::Silence)
+        InputBlock::new(BLOCK, Source::Constant(0.5), Source::Silence)
             .with_signal(1, Source::Constant(0.5));
         loud
     ];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, control)
+        InputBlock::new(BLOCK, Source::Silence, control)
             .with_signal(1, key);
         silent
     ]);
@@ -397,7 +385,7 @@ fn a_gate_never_reports_idle_while_an_input_has_sound() {
     let control = script(1, 300, Source::Silence, Source::Noise(0.1));
     assert_eq!(idle_of(node, OWN, &control), (0, 0));
     let (node, _) = gate::<f64>(Key::Own);
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 300];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 300];
     assert_eq!(idle_of(node, OWN, &loud), (0, 0));
 }
 
@@ -492,9 +480,9 @@ fn side_chain_gate<F: Float>() -> Instance<F> {
 
 /// A constant 0.001 on the signal with a key of `first` for `frames` frames, then of `second`
 /// for `more`.
-fn keyed_script(first: f64, frames: usize, second: f64, more: usize) -> Vec<Step> {
+fn keyed_script(first: f64, frames: usize, second: f64, more: usize) -> Vec<InputBlock> {
     let step = |frames, key| {
-        Step::new(frames, Source::Constant(0.001), Source::Silence)
+        InputBlock::new(frames, Source::Constant(0.001), Source::Silence)
             .with_signal(1, Source::Constant(key))
     };
     vec![step(frames, first), step(more, second)]
@@ -594,7 +582,10 @@ fn a_hold_input_is_the_hold_of_the_last_open_frame() {
 
 #[test]
 fn an_expander_threshold_input_acts_at_the_frame_it_moves() {
-    let script = blocks(8, Step::new(480, Source::Constant(0.001), Source::Silence));
+    let script = blocks(
+        8,
+        InputBlock::new(480, Source::Constant(0.001), Source::Silence),
+    );
     let make = || Instance::new(expander::<f64>(Key::Own));
     assert_eq!(
         first_frame_acted_on(make, EXPANDER, &script, 0, Source::Step(2_001)),

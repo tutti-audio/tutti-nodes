@@ -2,13 +2,13 @@
 //! offset open and counted, the rate's refusals counted, nothing allocated.
 
 use crate::support::{config, damper, note_on, play};
-use assert_no_alloc::assert_no_alloc;
 use std::cell::RefCell;
 use std::sync::mpsc::TrySendError;
+use tutti_graph_contract::{Release, removal_ends_what_it_started};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_contract::midi::{first_address, midi1_ump, note_number};
-use tutti_nodes_contract::releases_what_it_sounds;
 use tutti_nodes_inlet::EventInlet;
 use tutti_ump::midi1::{U7, channel_voice};
 use tutti_units::{Frame, Losses, Samples};
@@ -122,7 +122,7 @@ fn process_allocates_nothing_while_it_plays_events() {
         )
     };
     for start in (0..256).step_by(64) {
-        assert_no_alloc(|| rig.run(Samples::new(64), output(start)).unwrap());
+        allocates_nothing(|| rig.run(Samples::new(64), output(start)).unwrap());
     }
 }
 
@@ -130,7 +130,7 @@ fn process_allocates_nothing_while_it_plays_events() {
 fn an_event_inlet_releases_the_notes_it_played() {
     // The writers outlive the nodes: a dropped one ends its notes.
     let writers = RefCell::new(Vec::new());
-    let got = releases_what_it_sounds(
+    let got = removal_ends_what_it_started(
         || {
             let (inlet, mut writer) = EventInlet::new(16);
             for (frame, note) in [(10, 60), (20, 64), (30, 67)] {
@@ -143,9 +143,10 @@ fn an_event_inlet_releases_the_notes_it_played() {
             writers.borrow_mut().push(writer);
             Box::new(inlet)
         },
-        &[],
+        &Release::NotesOff { input: Vec::new() },
         2,
-    );
+    )
+    .unwrap();
     assert_eq!((got.over_the_wire, got.at_the_end), (2, 2));
 }
 
@@ -164,7 +165,7 @@ fn a_note_past_the_note_capacity_is_not_played_and_counts_as_refused() {
 fn an_event_inlet_lifts_the_pedals_it_played() {
     // The writers outlive the nodes: a dropped one ends its notes.
     let writers = RefCell::new(Vec::new());
-    let got = releases_what_it_sounds(
+    let got = removal_ends_what_it_started(
         || {
             let (inlet, mut writer) = EventInlet::new(16);
             writer.push(Frame::new(10), note_on(60)).unwrap();
@@ -172,8 +173,9 @@ fn an_event_inlet_lifts_the_pedals_it_played() {
             writers.borrow_mut().push(writer);
             Box::new(inlet.with_note_capacity(1))
         },
-        &[],
+        &Release::NotesOff { input: Vec::new() },
         2,
-    );
+    )
+    .unwrap();
     assert_eq!(got.others, [vec![damper(0)], vec![damper(0)]]);
 }

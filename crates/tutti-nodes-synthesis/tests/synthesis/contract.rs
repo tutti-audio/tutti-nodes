@@ -3,23 +3,25 @@
 
 use crate::support::{PARTIALS, RATE, additive, fm, fof, grains, quiet, shape, vosim};
 use std::f64::consts::TAU;
+use tutti_graph_contract::{
+    Instance, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
+    process_does_not_allocate, writes_every_output_sample,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, OutputFrame};
-use tutti_nodes_contract::{
-    Instance, assert_near, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, render_honouring_idle, writes_every_output_sample,
-};
+use tutti_nodes_contract::assert_near;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_units::{Frame, Samples};
 
 macro_rules! passes {
     ($controls:expr, $make:expr) => {{
         let config = RenderConfig::default();
         let shape = shape($controls);
-        writes_every_output_sample(|| $make, shape, config);
-        non_finite_input_does_not_latch(|| $make, shape, config);
-        output_does_not_depend_on_the_cut(|| $make, shape, config);
-        process_does_not_allocate(|| $make, shape, config);
+        writes_every_output_sample(|| $make, shape, config).unwrap();
+        non_finite_input_does_not_latch(|| $make, shape, config).unwrap();
+        output_does_not_depend_on_the_cut(|| $make, shape, config).unwrap();
+        process_does_not_allocate(|| $make, shape, config).unwrap();
         let report = render_honouring_idle($make, shape, config, &quiet(4_800));
         assert_eq!((report.reported, report.skipped), (0, 0));
     }};

@@ -70,10 +70,10 @@ tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # The checks every node passes, and the songs.
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The test plugin: its library is what the tests load, and its `transcript` reads what it recorded.
 tutti-shared-plugin.workspace = true
-assert_no_alloc.workspace = true
 # The tests without a harness: the main thread is the plugins'.
 libtest-mimic.workspace = true
 tempfile.workspace = true

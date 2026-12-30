@@ -23,8 +23,8 @@ writer of a node outside this repository needs them too.
 of its own, which is to the MIDI nodes what tutti-dsp is to the audio nodes: the effects, and
 `tutti-voice-allocation`, which an instrument outside the graph takes as it is.
 
-**Test crates** are in `testing/` and are never published: `tutti-nodes-contract` (the checks every node
-passes), `tutti-nodes-bench` (benchmarks) and `tutti-nodes-test-plugin` (the plugin that the tests of the
+**Test crates** are in `testing/` and are never published: `tutti-nodes-contract` (what the node crates' tests
+share beyond `tutti-graph-contract`, the checks every node passes), `tutti-nodes-bench` (benchmarks) and `tutti-nodes-test-plugin` (the plugin that the tests of the
 plugin node load).
 
 ## Where a new thing goes

@@ -8,16 +8,13 @@ use crate::support::{
     to_decibels, with_input, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{TransientControls, TransientShaper, TransientTime, TransientTimes};
 use tutti_units::{Db, Seconds};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// The envelopes of 1 ms (48 frames) and 30 ms (1440 frames).
 fn times() -> TransientTimes {
@@ -72,7 +69,10 @@ fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_t
     // A constant 1 from frame 0, an attack of 12 dB and a sustain of 6 dB that does not act while the
     // fast envelope is over the slow one. After 48 frames (the fast time) the fast envelope is
     // 1 - 1/e and the slow one 1 - e^(-1/30): the gain is 12 (1 - s / f) dB.
-    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let script = blocks(
+        1,
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+    );
     let out = played(shaper::<f64>(12.0, 6.0).0, SHAPE, &script);
     for n in [1, 10, 48, 200] {
         let (fast, slow) = envelopes_after(n);
@@ -88,7 +88,10 @@ fn the_onset_of_a_constant_is_lifted_by_the_attack_times_one_less_the_ratio_of_t
 
 #[test]
 fn a_negative_attack_cuts_the_onset() {
-    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let script = blocks(
+        1,
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+    );
     let out = played(shaper::<f64>(-12.0, 0.0).0, SHAPE, &script);
     let (fast, slow) = envelopes_after(48);
     assert_near(
@@ -101,7 +104,10 @@ fn a_negative_attack_cuts_the_onset() {
 
 #[test]
 fn a_steady_level_is_not_changed() {
-    let script = blocks(80, Step::new(480, Source::Constant(0.5), Source::Silence));
+    let script = blocks(
+        80,
+        InputBlock::new(480, Source::Constant(0.5), Source::Silence),
+    );
     let out = played(shaper::<f64>(12.0, -12.0).0, SHAPE, &script);
     assert_near(*out.last().unwrap(), 0.5, 1e-4, "a steady level");
 }
@@ -110,8 +116,8 @@ fn a_steady_level_is_not_changed() {
 fn the_decay_of_a_fall_is_moved_by_the_sustain_times_one_less_the_ratio_of_the_envelopes() {
     // A constant 1 for 80 blocks, then a constant 0.1: the fast envelope falls to 0.1 faster than the
     // slow one, which is over it, and the gain is sustain * (1 - f / s) dB.
-    let loud = Step::new(480, Source::Constant(1.0), Source::Silence);
-    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence);
+    let loud = InputBlock::new(480, Source::Constant(1.0), Source::Silence);
+    let quiet = InputBlock::new(480, Source::Constant(0.1), Source::Silence);
     let mut script = blocks(80, loud);
     script.extend(blocks(1, quiet));
     let out = played(shaper::<f64>(6.0, -12.0).0, SHAPE, &script);
@@ -133,14 +139,20 @@ fn the_decay_of_a_fall_is_moved_by_the_sustain_times_one_less_the_ratio_of_the_e
 #[test]
 fn the_amount_is_the_most_the_gain_adds() {
     // The gain at any frame of a rising constant is under the attack: the output is under 1 plus it.
-    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let script = blocks(
+        1,
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+    );
     let out = played(shaper::<f64>(12.0, 0.0).0, SHAPE, &script);
     assert!(out.iter().all(|&x| to_decibels(x) <= 12.0 + 1e-9));
 }
 
 #[test]
 fn an_attack_past_the_largest_amount_reads_as_the_largest() {
-    let script = blocks(1, Step::new(480, Source::Constant(1.0), Source::Silence));
+    let script = blocks(
+        1,
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+    );
     let past = played(shaper::<f64>(100.0, 0.0).0, SHAPE, &script);
     let largest = played(shaper::<f64>(24.0, 0.0).0, SHAPE, &script);
     assert_eq!(past, largest);
@@ -149,8 +161,8 @@ fn an_attack_past_the_largest_amount_reads_as_the_largest() {
 #[test]
 fn an_attack_input_of_plus_six_db_adds_six_db_to_the_amount() {
     // The onset is at frame 480, after the amount's ramp of 5 ms (240 frames) to the input's 6 dB.
-    let step =
-        Step::new(480, Source::Step(480), Source::Silence).with_control(0, Source::Constant(6.0));
+    let step = InputBlock::new(480, Source::Step(480), Source::Silence)
+        .with_control(0, Source::Constant(6.0));
     let out = played(shaper::<f64>(6.0, 0.0).0, SHAPE, &[step; 2]);
     let (fast, slow) = envelopes_after(48);
     assert_near(
@@ -163,8 +175,8 @@ fn an_attack_input_of_plus_six_db_adds_six_db_to_the_amount() {
 
 #[test]
 fn a_sustain_input_of_minus_six_db_adds_minus_six_db_to_the_amount() {
-    let loud = Step::new(480, Source::Constant(1.0), Source::Silence);
-    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let loud = InputBlock::new(480, Source::Constant(1.0), Source::Silence);
+    let quiet = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_control(1, Source::Constant(-6.0));
     let mut script = blocks(80, loud);
     script.extend(blocks(1, quiet));
@@ -188,7 +200,7 @@ fn the_envelope_times_set_how_fast_the_onset_is_read() {
     let out = played(
         node,
         SHAPE,
-        &[Step::new(480, Source::Constant(1.0), Source::Silence)],
+        &[InputBlock::new(480, Source::Constant(1.0), Source::Silence)],
     );
     let f = 1.0 - (-1.0f64).exp();
     let s = 1.0 - (-96.0f64 / 1440.0).exp();
@@ -213,9 +225,12 @@ fn the_ports_are_the_signal_the_two_control_inputs_then_the_output() {
     assert_eq!(declaration.latency(), tutti_units::Latency::ZERO);
 }
 
-fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Constant(0.5), Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Constant(0.5), Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -247,7 +262,7 @@ fn the_shaper_never_reports_idle_while_an_input_has_sound() {
         ),
         (0, 0)
     );
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 500];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 500];
     assert_eq!(idle_of(shaper::<f64>(6.0, 6.0).0, SHAPE, &loud), (0, 0));
 }
 
@@ -284,10 +299,10 @@ fn lifting<F: Float>() -> Instance<F> {
 }
 
 /// A constant 1 for 480 frames, then 0.1: an onset, then a decay.
-fn onset_then_decay() -> Vec<Step> {
+fn onset_then_decay() -> Vec<InputBlock> {
     vec![
-        Step::new(480, Source::Constant(1.0), Source::Silence),
-        Step::new(480, Source::Constant(0.1), Source::Silence),
+        InputBlock::new(480, Source::Constant(1.0), Source::Silence),
+        InputBlock::new(480, Source::Constant(0.1), Source::Silence),
     ]
 }
 

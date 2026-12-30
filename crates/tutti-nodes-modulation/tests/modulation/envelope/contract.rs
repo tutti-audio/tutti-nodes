@@ -2,13 +2,14 @@
 
 use super::support::{SHAPE, envelope, frames, level, note};
 use tutti_buffers::Float;
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    CellWrite, Instance, SkipWrite, Source, every_cell_wakes, f32_agrees_with_f64,
-    first_call_equals_silence_before, idle_is_honest, non_finite_input_does_not_latch,
-    output_does_not_depend_on_the_cut, process_does_not_allocate, render_honouring_idle,
-    write_while_skipped_is_heard, writes_every_output_sample,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Source, change_while_skipped_is_heard, every_change_wakes,
+    f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest,
+    non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
+    writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_modulation::{EnvelopeControls, MAX_STAGE_TIME};
 
 /// A gate and a trigger of sines: they rise and fall many times wherever a check plays sound. No
@@ -23,13 +24,19 @@ fn sounding<F: Float>() -> Instance<F> {
 #[test]
 fn the_envelope_passes_the_checks() {
     let config = RenderConfig::default();
-    writes_every_output_sample(sounding::<f32>, SHAPE, config);
-    non_finite_input_does_not_latch(sounding::<f32>, SHAPE, config);
-    output_does_not_depend_on_the_cut(sounding::<f32>, SHAPE, config);
-    output_does_not_depend_on_the_cut(sounding::<f64>, SHAPE, config);
-    process_does_not_allocate(sounding::<f32>, SHAPE, config);
-    first_call_equals_silence_before(sounding::<f64>, SHAPE, config, 1_000);
-    f32_agrees_with_f64(sounding::<f32>, sounding::<f64>, SHAPE, config, 1e-6);
+    writes_every_output_sample(sounding::<f32>, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(sounding::<f32>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(sounding::<f32>, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(sounding::<f64>, SHAPE, config).unwrap();
+    process_does_not_allocate(sounding::<f32>, SHAPE, config).unwrap();
+    first_call_equals_silence_before(
+        sounding::<f64>,
+        SHAPE,
+        config,
+        tutti_units::Frame::new(1_000),
+    )
+    .unwrap();
+    f32_agrees_with_f64(sounding::<f32>, sounding::<f64>, SHAPE, config, None, 1e-6).unwrap();
 }
 
 #[test]
@@ -41,7 +48,8 @@ fn a_released_envelope_is_skipped_and_the_next_gate_starts_it_as_a_called_one() 
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     // Each silence is 10 blocks: the first has the release in it, the second is the first of zeros
     // and reports.
     assert_eq!(summary.skipped, 16);
@@ -51,17 +59,15 @@ fn a_released_envelope_is_skipped_and_the_next_gate_starts_it_as_a_called_one() 
 const SILENT: usize = 240;
 
 /// A gate that is high a third of each 128 frames, so every stage plays.
-fn gated() -> SkipWrite {
-    SkipWrite {
-        signal: Source::Sine(1.0 / 256.0),
-        after: 16,
-        ..SkipWrite::new(SILENT)
-    }
+fn gated() -> Gap {
+    Gap::new(SILENT)
+        .with_signal(Source::Sine(1.0 / 256.0))
+        .with_after(16)
 }
 
 #[test]
 fn a_release_written_while_skipped_is_heard_from_the_first_call_after_it() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = envelope::<f64>(48, 96, 0.5, 96);
             (Instance::new(node), move || {
@@ -72,12 +78,13 @@ fn a_release_written_while_skipped_is_heard_from_the_first_call_after_it() {
         RenderConfig::default(),
         gated(),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn every_cell_of_the_envelope_wakes_it() {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, controls) = envelope::<f64>(48, 96, 0.5, 96);
             let EnvelopeControls {
@@ -89,12 +96,12 @@ fn every_cell_of_the_envelope_wakes_it() {
                 release,
             } = controls;
             let writes = vec![
-                CellWrite::new("delay", move || delay.store(frames(16))),
-                CellWrite::new("attack", move || attack.store(frames(24))),
-                CellWrite::new("hold", move || hold.store(frames(32))),
-                CellWrite::new("decay", move || decay.store(frames(48))),
-                CellWrite::new("sustain", move || sustain.store(level(0.25))),
-                CellWrite::new("release", move || release.store(frames(48))),
+                Change::new("delay", move || delay.store(frames(16))),
+                Change::new("attack", move || attack.store(frames(24))),
+                Change::new("hold", move || hold.store(frames(32))),
+                Change::new("decay", move || decay.store(frames(48))),
+                Change::new("sustain", move || sustain.store(level(0.25))),
+                Change::new("release", move || release.store(frames(48))),
             ];
             (Instance::new(node), writes)
         },
@@ -103,7 +110,8 @@ fn every_cell_of_the_envelope_wakes_it() {
         RenderConfig::default(),
         gated(),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -129,8 +137,9 @@ fn an_envelope_first_called_late_takes_its_cells_at_once() {
         },
         SHAPE,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }
 
 #[test]

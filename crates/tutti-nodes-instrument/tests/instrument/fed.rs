@@ -5,10 +5,10 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tutti_buffers::Float;
+use tutti_graph_contract::Instance;
 use tutti_graph_node::{
     BackgroundWork, Due, Node, PrepareContext, PrepareError, WorkContext, WorkError,
 };
-use tutti_nodes_contract::Instance;
 use tutti_nodes_instrument::{
     Instrument, InstrumentControls, InstrumentPatch, InstrumentVoice, PatchReader, VoiceChannel,
     VoiceFeed, VoiceOutputs,

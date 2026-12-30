@@ -1,11 +1,11 @@
 //! What the tests share: the two halves of a pair in rigs, driven in either order.
 
-use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::{AtomicSample, ChannelMap, Float, MaxBlock};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{
     Alignment, Arrival, AudioInput, AudioOutput, OutputFrame, RenderConfig, RenderMode,
 };
+use tutti_nodes_contract::allocates_nothing;
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::{Frame, Samples};
@@ -93,13 +93,13 @@ impl<F: Wide> Rigs<F> {
                 *x = input_sample(channel, start + n as u64);
             }
         }
-        assert_no_alloc(|| self.send.run(Samples::new(frames), output_frame(start))).unwrap();
+        allocates_nothing(|| self.send.run(Samples::new(frames), output_frame(start))).unwrap();
     }
 
     /// Runs the return for the block of `frames` frames at `start`, with no allocation, and
     /// returns the planes it wrote.
     pub(crate) fn run_back(&mut self, start: u64, frames: usize) -> Vec<Vec<F>> {
-        assert_no_alloc(|| self.back.run(Samples::new(frames), output_frame(start))).unwrap();
+        allocates_nothing(|| self.back.run(Samples::new(frames), output_frame(start))).unwrap();
         let planes = self.back.audio_output(self.output);
         (0..self.channels)
             .map(|channel| planes.plane(channel)[..frames].to_vec())

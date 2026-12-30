@@ -3,7 +3,7 @@ name = "tutti-nodes-contract"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Checks that every tutti node passes, and helpers for the tests of nodes"
+description = "What the tests of the node crates share beyond the checks of tutti-graph-contract"
 license.workspace = true
 repository.workspace = true
 publish = false
@@ -27,23 +27,23 @@ tutti-buffers.workspace = true
 # `Timed` and `Ump`, the events a case gives to a node's event inputs.
 tutti-events.workspace = true
 tutti-ump.workspace = true
-# The Sample Dump NAK a release check sends.
-tutti-universal-sysex.workspace = true
 # `NodeRig`, which runs a node the way the renderer does.
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The renderer runs every node under it, so a check does too.
 flush-denormals.workspace = true
-# The graph the release checks edit.
-tutti-graph.workspace = true
-# The allocation gate: the test binary of a node installs `AllocDisabler`.
-assert_no_alloc.workspace = true
+# The checks every node passes, and what drives them.
+tutti-graph-contract.workspace = true
 # The transports of the songs a synced node is tested under.
 tutti-timeline.workspace = true
 arc-lend.workspace = true
 tutti-tempo.workspace = true
 tutti-music.workspace = true
+# The Sample Dump NAK the release of the time code node sends.
+tutti-universal-sysex.workspace = true
 
 [dev-dependencies]
+# The graph some tests of a node build.
+tutti-graph.workspace = true
 # The lock of what a test shares.
 tutti-rt-lock.workspace = true
 # The notifier a streamed clip is read with by hand.
@@ -99,10 +99,6 @@ path = "tests/breach/main.rs"
 [[test]]
 name = "checks"
 path = "tests/checks/main.rs"
-
-[[test]]
-name = "alloc"
-path = "tests/alloc/main.rs"
 
 [[test]]
 name = "table"

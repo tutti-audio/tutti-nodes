@@ -10,16 +10,15 @@ use crate::common::{
     idle_reports_are_honest_after,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_filter::{AnalogControls, DiodeLadder, DiodeSaturation};
 use tutti_units::{Drive, Hz, Resonance};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 const SATURATIONS: [DiodeSaturation; 2] = [DiodeSaturation::Linear, DiodeSaturation::Tanh];
 
@@ -203,14 +202,17 @@ fn a_saturating_diode_ladder_is_skipped_once_a_loud_burst_has_rung_to_exact_zero
     // With its saturators the dsp states no tail, so the node goes idle only when every state is
     // exactly 0. The linear ladder of the same controls is 120 dB down after about 114 blocks of
     // 64; exact zero in f32 is some way past that, and well inside 1000 blocks.
-    use tutti_nodes_contract::{Step, render, render_honouring_idle};
+    use tutti_graph_contract::InputBlock;
     let make = || {
         let (node, controls) = diode::<f32>(ChannelMap::MONO, DiodeSaturation::Tanh, 1_000.0, 0.9);
         controls.drive.store(Drive::new(8.0));
         Instance::new(node)
     };
-    let mut steps = vec![Step::new(64, Source::Noise(4.0), Source::Silence); 8];
-    steps.extend(vec![Step::new(64, Source::Silence, Source::Silence); 2_000]);
+    let mut steps = vec![InputBlock::new(64, Source::Noise(4.0), Source::Silence); 8];
+    steps.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        2_000
+    ]);
     let rendered = render_honouring_idle(make(), SHAPE, RenderConfig::default(), &steps);
     let called = steps.len() - 8 - rendered.skipped;
     assert!(
@@ -219,6 +221,6 @@ fn a_saturating_diode_ladder_is_skipped_once_a_loud_burst_has_rung_to_exact_zero
     );
     // It stays awake while it rings and nothing is cut: every sample a node called all along
     // writes in a block that this one is skipped in is exactly 0.
-    let full = render(make(), SHAPE, RenderConfig::default(), &steps);
+    let full = rendered_every_block(make(), SHAPE, RenderConfig::default(), &steps);
     assert!(full[8 + called..].iter().flatten().all(|&y| y == 0.0));
 }

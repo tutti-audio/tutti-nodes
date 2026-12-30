@@ -7,16 +7,14 @@ use crate::common::{
     idle_reports_are_honest,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_filter::{Bell, EqControls};
 use tutti_units::{Db, Hz, Q};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 fn amplitude_of(db: f64) -> f64 {
     Db::new(db).to_amplitude().get()
@@ -194,9 +192,9 @@ fn a_gain_above_the_highest_reads_as_the_highest() {
 
 #[test]
 fn a_bell_that_has_heard_only_silence_is_at_rest_and_skipped_after_one_call() {
-    use tutti_nodes_contract::{Step, render_honouring_idle};
+    use tutti_graph_contract::InputBlock;
     let (node, _) = bell::<f64>(ChannelMap::MONO, 1_000.0, 6.0);
-    let steps = vec![Step::new(64, Source::Silence, Source::Silence); 20];
+    let steps = vec![InputBlock::new(64, Source::Silence, Source::Silence); 20];
     let rendered =
         render_honouring_idle(Instance::new(node), SHAPE, RenderConfig::default(), &steps);
     assert_eq!((rendered.reported, rendered.skipped), (1, 19));

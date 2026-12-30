@@ -3,8 +3,8 @@
 
 use tutti_buffers::ChannelMap;
 use tutti_graph::{EditError, Graph, NodeKey};
-use tutti_graph_node::{AudioSink, PortKind, RenderConfig};
-use tutti_nodes_contract::{Instance, declaration_of};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{AudioSink, Declaration, Node, PortKind, RenderConfig};
 use tutti_nodes_filter::{Response, Svf};
 use tutti_nodes_oscillator::{Oscillator, OscillatorWave};
 use tutti_units::{Amplitude, Hz, Q};
@@ -23,9 +23,17 @@ fn filter() -> Svf<f32> {
     .0
 }
 
+/// The ports `node` declares.
+fn declared_by(mut node: impl Node<f32>) -> Declaration {
+    NodeRig::<f32>::prepare(&mut node, RenderConfig::default())
+        .expect("the node prepares")
+        .declaration()
+        .clone()
+}
+
 #[test]
 fn a_control_of_a_node_is_a_control_input() {
-    let declared = declaration_of(Instance::<f32>::new(oscillator()), RenderConfig::default());
+    let declared = declared_by(oscillator());
     // The frequency and the amplitude.
     assert_eq!(declared.audio_inputs().len(), 2);
     assert!(
@@ -37,7 +45,7 @@ fn a_control_of_a_node_is_a_control_input() {
     assert_eq!(declared.main_audio_input(), None);
 
     // A filter's signal is its first input, ahead of the cutoff and the resonance.
-    let declared = declaration_of(Instance::<f32>::new(filter()), RenderConfig::default());
+    let declared = declared_by(filter());
     let [signal, cutoff, resonance] = declared.audio_inputs().indices().expect("three inputs");
     assert_eq!(declared.main_audio_input(), Some(AudioSink::Input(signal)));
     assert!(declared.is_control_input(cutoff) && declared.is_control_input(resonance));

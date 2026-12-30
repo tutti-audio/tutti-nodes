@@ -79,13 +79,12 @@ serde = { workspace = true, optional = true }
 serde_json.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 # The checks every node passes, and what a MIDI node's test adds (`midi`).
+tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # `Timed`, an event at a frame.
 tutti-events.workspace = true
 # The scale of the tuning example.
 tutti-music.workspace = true
-# The allocation gate: the test binary installs `AllocDisabler`.
-assert_no_alloc.workspace = true
 # The voice bench.
 criterion.workspace = true
 # The examples play a note through a graph.

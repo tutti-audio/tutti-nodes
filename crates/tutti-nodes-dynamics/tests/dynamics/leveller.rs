@@ -9,16 +9,13 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source, first_call_equals_silence_before};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{Instance, Shape, Source, Step, first_call_equals_silence_before};
 use tutti_nodes_dynamics::{Leveller, LevellerControls};
 use tutti_units::{Db, Seconds};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 6,
-};
+const SHAPE: Shape = Shape::new(1, 6);
 
 /// A sine of amplitude 1 at 1 kHz at the rate of the tests: a mono loudness of
 /// `20 log10(1) - 3.01 = -3.01` LKFS, as the K-weighting is unity at 1 kHz.
@@ -80,7 +77,7 @@ fn the_two_widths_play_the_same_stream() {
 
 /// The peak of the last 480 frames of `leveller` over `seconds` seconds of the sine.
 fn steady_peak(node: impl Node<f64> + 'static, seconds: usize) -> f64 {
-    let script = blocks(100 * seconds, Step::new(480, SINE, Source::Silence));
+    let script = blocks(100 * seconds, InputBlock::new(480, SINE, Source::Silence));
     let out = played(node, SHAPE, &script);
     out[out.len() - 480..]
         .iter()
@@ -147,7 +144,7 @@ fn the_gain_falls_with_the_attack_time_constant_from_the_first_reading() {
     // The first hop of 100 ms, 4800 frames, reads a programme louder than the target by more than the
     // cut of 6 dB, so the aim is -6 dB from frame 4800 and the gain falls toward it with the attack of
     // 50 ms, 2400 frames: -6 (1 - exp(-(k + 1) / 2400)) dB at frame 4800 + k.
-    let script = blocks(20, Step::new(480, SINE, Source::Silence));
+    let script = blocks(20, InputBlock::new(480, SINE, Source::Silence));
     let out = played(leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0, SHAPE, &script);
     let (at, got) = gain_at(&out, 4_800 + 2_400);
     let k = (at - 4_800) as f64;
@@ -167,7 +164,7 @@ fn the_gain_falls_with_the_attack_time_constant_from_the_first_reading() {
 fn the_gain_rises_with_the_release_time_constant() {
     // A target of +5 LKFS aims at +3 dB (the boost): the gain rises toward it with the release of
     // 20 ms, 960 frames, from frame 4800.
-    let script = blocks(20, Step::new(480, SINE, Source::Silence));
+    let script = blocks(20, InputBlock::new(480, SINE, Source::Silence));
     let (node, controls) = leveller::<f64>(5.0, 3.0, 12.0, -50.0);
     controls.release.store(Seconds::new(0.02));
     let out = played(node, SHAPE, &script);
@@ -184,7 +181,7 @@ fn the_gain_rises_with_the_release_time_constant() {
 
 #[test]
 fn an_attack_input_of_plus_one_octave_doubles_the_attack_time() {
-    let step = Step::new(480, SINE, Source::Silence).with_control(4, Source::Constant(1.0));
+    let step = InputBlock::new(480, SINE, Source::Silence).with_control(4, Source::Constant(1.0));
     let out = played(
         leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0,
         SHAPE,
@@ -198,7 +195,7 @@ fn an_attack_input_of_plus_one_octave_doubles_the_attack_time() {
 
 #[test]
 fn a_cut_input_of_plus_six_db_allows_six_db_more_cut() {
-    let step = Step::new(480, SINE, Source::Silence).with_control(2, Source::Constant(6.0));
+    let step = InputBlock::new(480, SINE, Source::Silence).with_control(2, Source::Constant(6.0));
     let out = played(
         leveller::<f64>(-23.0, 12.0, 6.0, -50.0).0,
         SHAPE,
@@ -218,7 +215,7 @@ fn a_cut_input_of_plus_six_db_allows_six_db_more_cut() {
 fn a_boost_input_and_a_target_input_move_their_controls_in_db() {
     // A target of -23 LKFS with an input of +28 is +5: 8.01 dB of boost wanted, 3 allowed by a boost of
     // 0 dB with an input of +3.
-    let step = Step::new(480, SINE, Source::Silence)
+    let step = InputBlock::new(480, SINE, Source::Silence)
         .with_control(0, Source::Constant(28.0))
         .with_control(1, Source::Constant(3.0));
     let out = played(
@@ -266,9 +263,12 @@ fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
 }
 
 /// `loud` blocks of noise, then `silent` blocks of silence.
-fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -316,7 +316,7 @@ fn a_leveller_never_reports_idle_while_an_input_has_sound() {
         (0, 0)
     );
     let (node, _) = leveller::<f64>(-23.0, 0.0, 0.0, -50.0);
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
     assert_eq!(idle_of(node, SHAPE, &loud), (0, 0));
 }
 
@@ -358,8 +358,9 @@ fn a_leveller_first_called_mid_stream_completes_its_hops_on_the_graphs_grid() {
             || Instance::new(leveller::<f64>(-23.0, 12.0, 12.0, -50.0).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 
@@ -369,14 +370,14 @@ fn level_to_minus_6<F: Float>() -> Instance<F> {
 }
 
 /// `frames` frames of the sine at `amplitude`.
-fn sine(frames: usize, amplitude: f64) -> Vec<Step> {
+fn sine(frames: usize, amplitude: f64) -> Vec<InputBlock> {
     let cycles = 1_000.0 / 48_000.0;
     let signal = if amplitude == 1.0 {
         Source::Sine(cycles)
     } else {
         Source::Noise(amplitude)
     };
-    vec![Step::new(frames, signal, Source::Silence)]
+    vec![InputBlock::new(frames, signal, Source::Silence)]
 }
 
 #[test]

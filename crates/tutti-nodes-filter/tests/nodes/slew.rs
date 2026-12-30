@@ -5,19 +5,18 @@ use crate::common::{
     Checks, RATE, assert_near, assert_widths_agree, every_check_at_both_widths, samples,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{
+    Gap, InputBlock, Instance, Shape, Source, change_while_skipped_is_heard,
+    first_call_equals_silence_before, idle_is_honest,
+};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{
-    Instance, Shape, SkipWrite, Source, Step, channel, first_call_equals_silence_before,
-    idle_is_honest, played, render_honouring_idle, write_while_skipped_is_heard,
-};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{channel, played};
 use tutti_nodes_filter::{Slew, SlewControls};
 use tutti_units::Seconds;
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 2,
-};
+const SHAPE: Shape = Shape::new(1, 2);
 
 /// A time constant of `frames` frames.
 fn frames(frames: f64) -> Seconds {
@@ -34,9 +33,12 @@ fn left(n: usize, tau: f64) -> f64 {
 }
 
 /// 4 blocks of 480 frames of a constant 1, then 4 of silence.
-fn up_and_down() -> Vec<Step> {
-    let mut script = vec![Step::new(480, Source::Constant(1.0), Source::Silence); 4];
-    script.extend(vec![Step::new(480, Source::Silence, Source::Silence); 4]);
+fn up_and_down() -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(480, Source::Constant(1.0), Source::Silence); 4];
+    script.extend(vec![
+        InputBlock::new(480, Source::Silence, Source::Silence);
+        4
+    ]);
     script
 }
 
@@ -69,7 +71,7 @@ fn the_output_rises_at_the_rise_time_and_falls_at_the_fall_time() {
 
 #[test]
 fn a_time_of_zero_follows_the_signal_at_once() {
-    let script = vec![Step::new(64, Source::Noise(0.5), Source::Silence); 4];
+    let script = vec![InputBlock::new(64, Source::Noise(0.5), Source::Silence); 4];
     let out = samples(slew::<f64>(ChannelMap::MONO, 0.0, 0.0).0, SHAPE, &script);
     let want: Vec<f64> = (0..256)
         .map(|n| Source::Noise(0.5).sample_at(0, 0, n))
@@ -80,7 +82,7 @@ fn a_time_of_zero_follows_the_signal_at_once() {
 #[test]
 fn a_control_input_of_one_octave_doubles_its_own_time() {
     for (port, rise, fall) in [(0, 200.0, 400.0), (1, 100.0, 800.0)] {
-        let script: Vec<Step> = up_and_down()
+        let script: Vec<InputBlock> = up_and_down()
             .into_iter()
             .map(|step| step.with_control(port, Source::Constant(1.0)))
             .collect();
@@ -102,7 +104,7 @@ fn a_control_input_of_one_octave_doubles_its_own_time() {
 #[test]
 fn each_channel_is_smoothed_on_its_own() {
     let levels = Source::Levels([1.0, -0.5, 0.0, 0.0]);
-    let step = Step::new(480, levels, Source::Silence);
+    let step = InputBlock::new(480, levels, Source::Silence);
     let out = samples(
         slew::<f64>(ChannelMap::STEREO, 100.0, 400.0).0,
         SHAPE,
@@ -148,9 +150,9 @@ fn the_slews_two_widths_agree_to_a_few_units_in_the_last_place() {
 }
 
 /// Sound, then silence on every input for `silent` blocks of 64, then sound again.
-fn burst(silent: usize) -> Vec<Step> {
-    let loud = Step::new(64, Source::Noise(0.5), Source::Silence);
-    let quiet = Step::new(64, Source::Silence, Source::Silence);
+fn burst(silent: usize) -> Vec<InputBlock> {
+    let loud = InputBlock::new(64, Source::Noise(0.5), Source::Silence);
+    let quiet = InputBlock::new(64, Source::Silence, Source::Silence);
     let mut script = vec![loud; 3];
     script.extend(vec![quiet; silent]);
     script.extend(vec![loud; 3]);
@@ -165,7 +167,8 @@ fn a_slew_reports_idle_once_its_output_is_exactly_zero_and_skipping_changes_no_b
         SHAPE,
         RenderConfig::default(),
         &burst(20),
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 10, "{} blocks skipped", summary.skipped);
 }
 
@@ -186,7 +189,7 @@ fn a_slew_whose_output_has_not_reached_zero_is_never_skipped() {
 fn a_slew_that_a_step_no_longer_moves_is_skipped_at_its_level() {
     let make = || Instance::new(slew::<f32>(ChannelMap::MONO, 4.0, 1.0e300).0);
     let steps = burst(20);
-    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps);
+    let summary = idle_is_honest(make, SHAPE, RenderConfig::default(), &steps).unwrap();
     assert!(summary.skipped >= 18, "{} blocks skipped", summary.skipped);
     let out = played(make(), SHAPE, &steps);
     let rest = out[22 * 64 - 1];
@@ -195,7 +198,7 @@ fn a_slew_that_a_step_no_longer_moves_is_skipped_at_its_level() {
 
 #[test]
 fn a_fall_written_while_the_slew_rests_at_a_level_wakes_it() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = slew::<f32>(ChannelMap::MONO, 4.0, 1.0e300);
             let fall = controls.fall;
@@ -203,14 +206,15 @@ fn a_fall_written_while_the_slew_rests_at_a_level_wakes_it() {
         },
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-6,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
 fn a_rise_written_while_the_slew_is_skipped_is_heard() {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, controls) = slew::<f64>(ChannelMap::MONO, 4.0, 4.0);
             let rise = controls.rise;
@@ -218,9 +222,10 @@ fn a_rise_written_while_the_slew_is_skipped_is_heard() {
         },
         SHAPE,
         RenderConfig::default(),
-        SkipWrite::new(400),
+        Gap::new(400),
         1e-12,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -235,6 +240,7 @@ fn a_slew_first_called_late_takes_its_cells_at_once() {
         },
         SHAPE,
         RenderConfig::default(),
-        1_003,
-    );
+        tutti_units::Frame::new(1_003),
+    )
+    .unwrap();
 }

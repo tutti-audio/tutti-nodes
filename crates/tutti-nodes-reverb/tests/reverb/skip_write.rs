@@ -11,10 +11,10 @@
 
 use tutti_buffers::ChannelMap;
 use tutti_dsp_reverb::{MaxDecay, SpringLayout};
-use tutti_graph_node::Node;
-use tutti_nodes_contract::{
-    CellWrite, Instance, Shape, SkipWrite, every_cell_wakes, write_while_skipped_is_heard,
+use tutti_graph_contract::{
+    Change, Gap, Instance, Shape, change_while_skipped_is_heard, every_change_wakes,
 };
+use tutti_graph_node::Node;
 use tutti_nodes_reverb::{
     Fdn, FdnControls, Freeverb, FreeverbControls, Plate, PlateControls, Spring, SpringControls,
 };
@@ -35,13 +35,10 @@ fn fdn_rate() -> SampleRate {
 
 /// The script of a node at `rate`, with 5 s of silence: the plate's lattices and the bound on
 /// Freeverb's tail make their rings come to exact rest after 4 s.
-fn script(rate: SampleRate) -> SkipWrite {
-    SkipWrite {
-        block: 8,
-        // The wet signal comes back a line's length and a pre-delay after the input does.
-        after: 200,
-        ..SkipWrite::new((5.0 * rate.get()) as usize / 8)
-    }
+fn script(rate: SampleRate) -> Gap {
+    Gap::new((5.0 * rate.get()) as usize / 8)
+        .with_block(8)
+        .with_after(200)
 }
 
 fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(
@@ -49,19 +46,17 @@ fn heard<N: Node<f32> + 'static, W: FnOnce() + 'static>(
     controls: usize,
     mut make: impl FnMut() -> (N, W),
 ) {
-    write_while_skipped_is_heard(
+    change_while_skipped_is_heard(
         || {
             let (node, write) = make();
             (Instance::new(node), write)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         config_at(rate),
         script(rate),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 /// Every cell of the node `make` gives, with a write for each, wakes it: `controls` cells with a
@@ -70,22 +65,20 @@ fn cells<N: Node<f32> + 'static>(
     rate: SampleRate,
     controls: usize,
     settings: usize,
-    mut make: impl FnMut() -> (N, Vec<CellWrite>),
+    mut make: impl FnMut() -> (N, Vec<Change>),
 ) {
-    every_cell_wakes(
+    every_change_wakes(
         || {
             let (node, writes) = make();
             (Instance::new(node), writes)
         },
-        Shape {
-            signals: 1,
-            controls,
-        },
+        Shape::new(1, controls),
         settings,
         config_at(rate),
         script(rate),
         0.0,
-    );
+    )
+    .unwrap();
 }
 
 fn short_time() -> Seconds {
@@ -97,13 +90,13 @@ fn mix(value: f64) -> Mix {
 }
 
 /// The write of `value` to `cell`, as the cell `name`.
-fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> CellWrite {
-    CellWrite::new(name, move || cell.store(value))
+fn cell_write<T: ParamValue + 'static>(name: &'static str, cell: Param<T>, value: T) -> Change {
+    Change::new(name, move || cell.store(value))
 }
 
 /// The write that freezes a reverb. A reverb frozen while empty keeps being called: a frozen
 /// reverb never reports idle, so it is not asked to be skipped again.
-fn freeze_write(cell: Param<bool>) -> CellWrite {
+fn freeze_write(cell: Param<bool>) -> Change {
     cell_write("frozen", cell, true).with_sound()
 }
 

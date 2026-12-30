@@ -4,7 +4,8 @@
 use crate::support::{RATE, blocks, driven, ring};
 use std::f64::consts::PI;
 use tutti_buffers::ChannelMap;
-use tutti_nodes_contract::{Instance, Source, amplitude};
+use tutti_graph_contract::{Instance, Source};
+use tutti_nodes_contract::amplitude;
 use tutti_nodes_resonator::{FormantFilter, FormantFilterControls, Voice, Vowel};
 use tutti_units::Mix;
 

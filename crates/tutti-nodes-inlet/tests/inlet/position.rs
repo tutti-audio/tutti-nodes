@@ -249,7 +249,7 @@ fn a_position_counts_in_the_frames_of_the_graphs_outputs() {
         Alignment::new(Samples::new(100)),
         Arrival::new(Samples::ZERO),
     );
-    assert_no_alloc::assert_no_alloc(|| {
+    tutti_nodes_contract::allocates_nothing(|| {
         rig.run(Samples::new(BLOCK), output).expect("the rig runs");
     });
     assert_eq!(positions.latest().unwrap().output, output.frame());

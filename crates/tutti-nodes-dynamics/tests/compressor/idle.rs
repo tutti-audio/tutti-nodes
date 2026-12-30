@@ -1,8 +1,10 @@
 //! Idle: the compressor reports it once the gain has eased back, and not before.
 
 use crate::support::{OWN, SIDE_CHAIN, compressor};
+use tutti_graph_contract::{InputBlock, Instance, Source, idle_is_honest};
 use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{Instance, Source, Step, idle_is_honest, render, render_honouring_idle};
+use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::rendered_every_block;
 use tutti_nodes_dynamics::Key;
 use tutti_units::{Db, Seconds};
 
@@ -11,9 +13,9 @@ const BLOCK: usize = 64;
 /// Sound, a long silence on every input, sound again, a burst on the control inputs over a
 /// silent signal, silence, sound on the signal, the key and the control inputs. The silences are
 /// longer than the release the contract's compressor moves through (5 ms at most).
-pub(crate) fn idle_script(block: usize, key: Key) -> Vec<Step> {
+pub(crate) fn idle_script(block: usize, key: Key) -> Vec<InputBlock> {
     let step = |signal, control| {
-        let step = Step::new(block, signal, control);
+        let step = InputBlock::new(block, signal, control);
         if key == Key::SideChain {
             step.with_signal(1, signal)
         } else {
@@ -30,14 +32,14 @@ pub(crate) fn idle_script(block: usize, key: Key) -> Vec<Step> {
     script
 }
 
-fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<Step> {
+fn script(loud: usize, silent: usize, key: Source, control: Source) -> Vec<InputBlock> {
     let mut script = vec![
-        Step::new(BLOCK, Source::Constant(0.5), Source::Silence)
+        InputBlock::new(BLOCK, Source::Constant(0.5), Source::Silence)
             .with_signal(1, Source::Constant(0.5));
         loud
     ];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, control)
+        InputBlock::new(BLOCK, Source::Silence, control)
             .with_signal(1, key);
         silent
     ]);
@@ -103,7 +105,7 @@ fn a_compressor_never_reports_idle_while_a_control_input_has_sound() {
 #[test]
 fn a_compressor_never_reports_idle_while_its_signal_has_sound() {
     let (node, _) = compressor::<f64>(Key::Own);
-    let all_loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 1_500];
+    let all_loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 1_500];
     let rendered =
         render_honouring_idle(Instance::new(node), OWN, RenderConfig::default(), &all_loud);
     assert_eq!((rendered.skipped, rendered.reported), (0, 0));
@@ -124,11 +126,11 @@ fn a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_fi
             }
         })
     };
-    let step = |signal| Step::new(BLOCK, signal, Source::Silence);
+    let step = |signal| InputBlock::new(BLOCK, signal, Source::Silence);
     let mut script = vec![step(Source::Noise(0.5)); 3];
     script.extend(vec![step(Source::Silence); 80]);
     script.extend(vec![step(Source::Noise(0.5)); 3]);
-    let summary = idle_is_honest(make, OWN, RenderConfig::default(), &script);
+    let summary = idle_is_honest(make, OWN, RenderConfig::default(), &script).unwrap();
     assert!(summary.skipped > 20, "{} blocks skipped", summary.skipped);
 }
 
@@ -136,7 +138,7 @@ fn a_makeup_written_while_the_compressor_is_skipped_is_heard_in_full_from_the_fi
 fn a_driven_compressor_is_skipped_once_its_gain_has_eased_back_and_its_reports_are_honest() {
     // The control inputs are driven in the loud blocks alone. The silences outlast the release of
     // 100 ms, so the node is skipped in them.
-    let step = |signal, control| Step::new(BLOCK, signal, control);
+    let step = |signal, control| InputBlock::new(BLOCK, signal, control);
     let loud = vec![step(Source::Noise(0.5), Source::Noise(0.3)); 8];
     let quiet = vec![step(Source::Silence, Source::Silence); 1_200];
     let script = [&loud[..], &quiet, &loud, &quiet, &loud].concat();
@@ -145,7 +147,8 @@ fn a_driven_compressor_is_skipped_once_its_gain_has_eased_back_and_its_reports_a
         OWN,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 200, "{} blocks skipped", summary.skipped);
 }
 
@@ -178,7 +181,7 @@ fn a_makeup_written_as_the_tail_runs_out_ramps_to_its_aim_before_the_compressor_
     };
     // Against a compressor with no input marked silent, which never reports.
     let config = RenderConfig::default();
-    let called = render(written(), OWN, config, &heard);
+    let called = rendered_every_block(written(), OWN, config, &heard);
     let skipped = render_honouring_idle(written(), OWN, config, &heard);
     assert!(skipped.reported > 0, "the compressor never reports");
     let bits = |blocks: &[Vec<f64>]| -> Vec<u64> {
@@ -198,9 +201,9 @@ fn a_release_shortened_while_the_gain_is_down_is_the_one_waited_for() {
     let instance = Instance::new(node).with_tweak_at((8 * BLOCK) as u64, move || {
         release.store(Seconds::new(0.01));
     });
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 8];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 8];
     script.extend(vec![
-        Step::new(BLOCK, Source::Silence, Source::Silence);
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence);
         500
     ]);
     let rendered = render_honouring_idle(instance, OWN, RenderConfig::default(), &script);
@@ -214,7 +217,7 @@ fn a_release_shortened_while_the_gain_is_down_is_the_one_waited_for() {
 #[test]
 fn a_compressor_that_has_heard_only_silence_is_at_rest_and_skipped_after_one_call() {
     let (node, _) = compressor::<f64>(Key::Own);
-    let script = vec![Step::new(BLOCK, Source::Silence, Source::Silence); 20];
+    let script = vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); 20];
     let rendered =
         render_honouring_idle(Instance::new(node), OWN, RenderConfig::default(), &script);
     assert_eq!((rendered.reported, rendered.skipped), (1, 19));

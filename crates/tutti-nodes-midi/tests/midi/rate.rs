@@ -1,9 +1,9 @@
 //! The declared rate of each node, at the events that ask the most of it.
 
 use tutti_events::Timed;
+use tutti_graph_contract::{Instance, events_stay_within_the_declared_rate};
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi::{EVENTS_ONLY, timed};
-use tutti_nodes_contract::{Instance, events_stay_within_the_declared_rate};
 use tutti_nodes_midi::{ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw};
 use tutti_ump::Ump;
 use tutti_ump::midi1::parameter_number::Rpn;
@@ -24,7 +24,7 @@ fn all_notes_off_ends_every_note_within_the_declared_rate() {
         let (node, _) = Transpose::new(Semitones::new(0.0));
         Instance::<f64>::new(node.with_capacity(100)).with_events(0, events.clone())
     };
-    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default());
+    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default()).unwrap();
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_velocity_curve_gives_one_event_for_each() {
         let (node, _) = VelocityCurve::new(law);
         Instance::<f64>::new(node).with_events(0, (0..2_000).map(|k| timed(k * 7, on(60, 3))))
     };
-    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default());
+    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default()).unwrap();
 }
 
 /// Registered Controllers alone: four Control Changes for each.
@@ -51,7 +51,7 @@ fn a_registered_controller_stays_within_four_times_the_inputs_rate() {
         let (node, _) = ToMidi1::new(Translation::Default);
         Instance::<f64>::new(node).with_events(0, (0..2_000).map(|k| timed(k * 9, bend)))
     };
-    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default());
+    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default()).unwrap();
 }
 
 /// A Data Entry sent by its timeout into a window as full as any of the input: one more event than
@@ -70,5 +70,5 @@ fn a_timeout_stays_within_the_declared_rate_beside_a_full_window() {
         let (node, _) = ToMidi2::new(Seconds::new(0.1));
         Instance::<f64>::new(node).with_events(0, events.clone())
     };
-    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default());
+    events_stay_within_the_declared_rate(make, EVENTS_ONLY, RenderConfig::default()).unwrap();
 }

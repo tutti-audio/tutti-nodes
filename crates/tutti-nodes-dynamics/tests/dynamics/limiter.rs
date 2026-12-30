@@ -8,17 +8,14 @@ use crate::support::{
     zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source, Step};
 use tutti_nodes_dynamics::{Detection, Limiter, LimiterControls, Lookahead};
 use tutti_units::{Db, Seconds};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 /// A lookahead of 1 ms: 48 frames at the rate of the tests.
 fn lookahead() -> Lookahead {
@@ -77,7 +74,10 @@ fn peak(out: &[f64]) -> f64 {
 fn no_output_sample_is_over_the_ceiling_for_noise_twelve_db_over_full_scale() {
     // Noise of amplitude 4 is 12 dB over full scale; the ceiling is -1 dB.
     let ceiling = amplitude(-1.0);
-    let script = blocks(40, Step::new(480, Source::Noise(4.0), Source::Silence));
+    let script = blocks(
+        40,
+        InputBlock::new(480, Source::Noise(4.0), Source::Silence),
+    );
     for detection in [Detection::SamplePeak, Detection::TruePeak] {
         let out = played(
             limiter::<f64>(ChannelMap::MONO, detection).0,
@@ -108,7 +108,10 @@ fn no_output_sample_is_over_the_ceiling_for_noise_twelve_db_over_full_scale() {
 
 #[test]
 fn a_level_over_the_threshold_comes_out_at_the_ceiling() {
-    let script = blocks(8, Step::new(480, Source::Constant(4.0), Source::Silence));
+    let script = blocks(
+        8,
+        InputBlock::new(480, Source::Constant(4.0), Source::Silence),
+    );
     let out = played(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
         SHAPE,
@@ -120,7 +123,10 @@ fn a_level_over_the_threshold_comes_out_at_the_ceiling() {
 #[test]
 fn a_level_under_the_threshold_is_moved_by_the_drive() {
     // -20 dB is under -6 dB: the gain is ceiling - threshold = 5 dB.
-    let script = blocks(8, Step::new(480, Source::Constant(0.1), Source::Silence));
+    let script = blocks(
+        8,
+        InputBlock::new(480, Source::Constant(0.1), Source::Silence),
+    );
     let out = played(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
         SHAPE,
@@ -139,7 +145,10 @@ fn the_declared_latency_is_the_lookahead_and_the_signal_arrives_that_late() {
     let (mut node, _) = limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak);
     let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     assert_eq!(declaration.latency().get().get(), 48);
-    let script = blocks(2, Step::new(480, Source::Constant(0.1), Source::Silence));
+    let script = blocks(
+        2,
+        InputBlock::new(480, Source::Constant(0.1), Source::Silence),
+    );
     let out = played(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
         SHAPE,
@@ -155,7 +164,10 @@ fn a_true_peak_limiter_declares_the_detector_delay_on_top_of_the_lookahead() {
     let (declaration, _) = prepare_alone(&mut node, &RenderConfig::default()).unwrap();
     let latency = declaration.latency().get().get();
     assert!(latency > 48, "{latency} frames");
-    let script = blocks(2, Step::new(480, Source::Constant(0.1), Source::Silence));
+    let script = blocks(
+        2,
+        InputBlock::new(480, Source::Constant(0.1), Source::Silence),
+    );
     let out = played(
         limiter::<f64>(ChannelMap::MONO, Detection::TruePeak).0,
         SHAPE,
@@ -185,8 +197,8 @@ fn the_gain_recovers_over_the_release_time_constant_after_the_peak() {
     // 240 frames; the frame 240 after the peak's last plays the latency later.
     let g0 = amplitude(-1.0) / 4.0;
     let drive = amplitude(5.0);
-    let loud = Step::new(480, Source::Constant(4.0), Source::Silence);
-    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence);
+    let loud = InputBlock::new(480, Source::Constant(4.0), Source::Silence);
+    let quiet = InputBlock::new(480, Source::Constant(0.1), Source::Silence);
     let mut script = blocks(5, loud);
     script.extend(blocks(2, quiet));
     let out = played(
@@ -216,7 +228,7 @@ fn a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leave
     // A sine of 0.2 cycles a frame and amplitude 1: its samples reach sin(72 deg) = 0.951, 0.44 dB
     // under the 1 of the waveform between them. Both limiters bring what they read to the ceiling of
     // -1 dB, so the true-peak limiter's samples end 0.44 dB under the sample-peak limiter's.
-    let script = blocks(20, Step::new(480, Source::Sine(0.2), Source::Silence));
+    let script = blocks(20, InputBlock::new(480, Source::Sine(0.2), Source::Silence));
     let ceiling = amplitude(-1.0);
     let sample = played(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
@@ -248,7 +260,7 @@ fn a_true_peak_limiter_limits_the_reconstructed_peak_a_sample_peak_limiter_leave
 #[test]
 fn a_ceiling_input_moves_the_ceiling_in_db() {
     // The ceiling of -1 dB with an input of -3 dB is -4 dB.
-    let step = Step::new(480, Source::Constant(4.0), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(4.0), Source::Silence)
         .with_control(1, Source::Constant(-3.0));
     let out = played_unwired(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
@@ -266,7 +278,7 @@ fn a_ceiling_input_moves_the_ceiling_in_db() {
 #[test]
 fn a_threshold_input_moves_the_drive() {
     // The threshold of -6 dB with an input of +5 dB is -1 dB, the ceiling: the drive is 0 dB.
-    let step = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_control(0, Source::Constant(5.0));
     let out = played_unwired(
         limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak).0,
@@ -280,9 +292,9 @@ fn a_threshold_input_moves_the_drive() {
 fn a_release_input_of_plus_one_octave_doubles_the_release() {
     let g0 = amplitude(-1.0) / 4.0;
     let drive = amplitude(5.0);
-    let loud = Step::new(480, Source::Constant(4.0), Source::Silence)
+    let loud = InputBlock::new(480, Source::Constant(4.0), Source::Silence)
         .with_control(2, Source::Constant(1.0));
-    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence)
+    let quiet = InputBlock::new(480, Source::Constant(0.1), Source::Silence)
         .with_control(2, Source::Constant(1.0));
     let mut script = blocks(5, loud);
     script.extend(blocks(2, quiet));
@@ -307,8 +319,8 @@ fn a_release_under_a_millisecond_reads_as_a_millisecond() {
     cells.release.store(Seconds::new(1e-9));
     let g0 = amplitude(-1.0) / 4.0;
     let drive = amplitude(5.0);
-    let loud = Step::new(480, Source::Constant(4.0), Source::Silence);
-    let quiet = Step::new(480, Source::Constant(0.1), Source::Silence);
+    let loud = InputBlock::new(480, Source::Constant(4.0), Source::Silence);
+    let quiet = InputBlock::new(480, Source::Constant(0.1), Source::Silence);
     let mut script = blocks(5, loud);
     script.extend(blocks(2, quiet));
     let out = played(node, SHAPE, &script);
@@ -338,9 +350,12 @@ fn the_ports_are_the_signal_the_control_inputs_then_the_output() {
     assert_eq!(outputs, [ChannelMap::STEREO]);
 }
 
-fn script(loud: usize, silent: usize, control: Source) -> Vec<Step> {
-    let mut script = vec![Step::new(BLOCK, Source::Constant(0.5), Source::Silence); loud];
-    script.extend(vec![Step::new(BLOCK, Source::Silence, control); silent]);
+fn script(loud: usize, silent: usize, control: Source) -> Vec<InputBlock> {
+    let mut script = vec![InputBlock::new(BLOCK, Source::Constant(0.5), Source::Silence); loud];
+    script.extend(vec![
+        InputBlock::new(BLOCK, Source::Silence, control);
+        silent
+    ]);
     script
 }
 
@@ -367,7 +382,7 @@ fn a_limiter_never_reports_idle_while_an_input_has_sound() {
         (0, 0)
     );
     let (node, _) = limiter::<f64>(ChannelMap::MONO, Detection::SamplePeak);
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 300];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 300];
     assert_eq!(idle_of(node, SHAPE, &loud), (0, 0));
 }
 
@@ -395,10 +410,10 @@ fn sample_peak<F: Float>() -> Instance<F> {
 }
 
 /// A constant 4 for 4800 frames, far over the threshold, then 0.1, under it: the gain recovers.
-fn over_then_under() -> Vec<Step> {
+fn over_then_under() -> Vec<InputBlock> {
     vec![
-        Step::new(4_800, Source::Constant(4.0), Source::Silence),
-        Step::new(960, Source::Constant(0.1), Source::Silence),
+        InputBlock::new(4_800, Source::Constant(4.0), Source::Silence),
+        InputBlock::new(960, Source::Constant(0.1), Source::Silence),
     ]
 }
 
@@ -409,8 +424,16 @@ fn a_limiter_control_input_is_added_to_its_cell_once() {
         set(&cells);
         Instance::new(node)
     };
-    let under = [Step::new(4_800, Source::Constant(0.1), Source::Silence)];
-    let over = [Step::new(4_800, Source::Constant(4.0), Source::Silence)];
+    let under = [InputBlock::new(
+        4_800,
+        Source::Constant(0.1),
+        Source::Silence,
+    )];
+    let over = [InputBlock::new(
+        4_800,
+        Source::Constant(4.0),
+        Source::Silence,
+    )];
     let recovering = over_then_under();
     let cases = [
         (
@@ -440,7 +463,10 @@ fn a_limiter_control_input_acts_on_the_frame_that_enters_the_detector() {
     // 1 at frame 6001 that turns the gain down is heard at once, as the lookahead turns down
     // ahead of a peak (the threshold, under it: less drive). One that turns the gain up is heard
     // when that frame plays (the ceiling), and so is a step of the release during a recovery.
-    let under = blocks(20, Step::new(480, Source::Constant(0.1), Source::Silence));
+    let under = blocks(
+        20,
+        InputBlock::new(480, Source::Constant(0.1), Source::Silence),
+    );
     for (control, heard) in [(0, 6_001), (1, 6_001 + 48)] {
         assert_eq!(
             first_frame_acted_on(

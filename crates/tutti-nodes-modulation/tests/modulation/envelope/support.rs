@@ -1,15 +1,13 @@
 //! The node the tests build and the scripts that gate it.
 
 use tutti_buffers::Float;
-use tutti_nodes_contract::{Instance, Shape, Source, Step, played};
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
+use tutti_nodes_contract::played;
 use tutti_nodes_modulation::{Envelope, EnvelopeControls};
 use tutti_units::{Normalized, Seconds};
 
 /// The gate and the trigger, then the six control inputs.
-pub(crate) const SHAPE: Shape = Shape {
-    signals: 2,
-    controls: 6,
-};
+pub(crate) const SHAPE: Shape = Shape::new(2, 6);
 
 /// The positions of the control inputs.
 pub(crate) const DELAY: usize = 0;
@@ -44,19 +42,19 @@ pub(crate) fn envelope<F: Float>(
 }
 
 /// A step of `frames` frames with the gate at `gate`, no trigger and silent control inputs.
-pub(crate) fn gate(frames: usize, gate: Source) -> Step {
-    Step::new(frames, gate, Source::Silence).with_signal(1, Source::Silence)
+pub(crate) fn gate(frames: usize, gate: Source) -> InputBlock {
+    InputBlock::new(frames, gate, Source::Silence).with_signal(1, Source::Silence)
 }
 
 /// A gate that is high for `high` frames and low for `low`, in blocks of at most 64 frames.
-pub(crate) fn note(high: usize, low: usize) -> Vec<Step> {
+pub(crate) fn note(high: usize, low: usize) -> Vec<InputBlock> {
     let mut script = blocks(high, Source::Constant(1.0));
     script.extend(blocks(low, Source::Silence));
     script
 }
 
 /// `total` frames with the gate at `source`, in blocks of at most 64 frames.
-pub(crate) fn blocks(total: usize, source: Source) -> Vec<Step> {
+pub(crate) fn blocks(total: usize, source: Source) -> Vec<InputBlock> {
     (0..total)
         .step_by(64)
         .map(|at| gate((total - at).min(64), source))
@@ -64,7 +62,7 @@ pub(crate) fn blocks(total: usize, source: Source) -> Vec<Step> {
 }
 
 /// The level of `instance` over `script`.
-pub(crate) fn levels(instance: Instance<f64>, script: &[Step]) -> Vec<f64> {
+pub(crate) fn levels(instance: Instance<f64>, script: &[InputBlock]) -> Vec<f64> {
     played(instance, SHAPE, script)
 }
 

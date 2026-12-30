@@ -2086,7 +2086,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "arc-lend",
  "thiserror",
@@ -2110,9 +2110,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-graph-contract"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
+dependencies = [
+ "flush-denormals",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-graph",
+ "tutti-graph-node",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-graph-controls"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "arc-lend",
  "thiserror",
@@ -2130,7 +2144,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-idle"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "tutti-units",
 ]
@@ -2138,7 +2152,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-memory"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "bytemuck",
  "loom",
@@ -2149,7 +2163,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-node"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "arc-lend",
  "arrayvec",
@@ -2167,7 +2181,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-plan"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -2179,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-pool"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "loom",
  "thiserror",
@@ -2189,7 +2203,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-render"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "arrayvec",
  "atomic_refcell",
@@ -2217,7 +2231,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-spec"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "thiserror",
  "tutti-buffers",
@@ -2229,7 +2243,7 @@ dependencies = [
 [[package]]
 name = "tutti-graph-transport"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=0299cc4e0aceccb53bf397e60b1adddeecf2c3db#0299cc4e0aceccb53bf397e60b1adddeecf2c3db"
+source = "git+https://github.com/tutti-audio/tutti-graph?rev=f90460a294006714690f1eacdc7abb1fe03753cc#f90460a294006714690f1eacdc7abb1fe03753cc"
 dependencies = [
  "arc-lend",
  "thiserror",
@@ -2537,7 +2551,6 @@ name = "tutti-nodes-contract"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "flush-denormals",
  "rubato",
  "tutti-buffers",
@@ -2551,6 +2564,7 @@ dependencies = [
  "tutti-dsp-time-varying-delay",
  "tutti-events",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-node",
  "tutti-music",
  "tutti-nodes-clip",
@@ -2597,7 +2611,6 @@ name = "tutti-nodes-convolution"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "loom",
  "serde",
  "serde_json",
@@ -2606,6 +2619,7 @@ dependencies = [
  "tutti-dsp-fir",
  "tutti-dsp-spatial",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2622,7 +2636,6 @@ dependencies = [
 name = "tutti-nodes-cv"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "thiserror",
@@ -2630,6 +2643,7 @@ dependencies = [
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2647,7 +2661,6 @@ name = "tutti-nodes-delay"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2655,6 +2668,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-time-varying-delay",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2673,7 +2687,6 @@ dependencies = [
 name = "tutti-nodes-distortion"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2682,6 +2695,7 @@ dependencies = [
  "tutti-dsp-nonlinear",
  "tutti-dsp-quantization",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2696,7 +2710,6 @@ dependencies = [
 name = "tutti-nodes-dynamics"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2705,6 +2718,7 @@ dependencies = [
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2718,10 +2732,11 @@ dependencies = [
 name = "tutti-nodes-feedback"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "tutti-buffers",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-node",
+ "tutti-nodes-contract",
  "tutti-rt-metrics",
  "tutti-units",
 ]
@@ -2730,7 +2745,6 @@ dependencies = [
 name = "tutti-nodes-filter"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2741,6 +2755,7 @@ dependencies = [
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2754,12 +2769,12 @@ dependencies = [
 name = "tutti-nodes-gain"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2773,7 +2788,6 @@ dependencies = [
 name = "tutti-nodes-inlet"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "bytemuck",
  "rtrb",
  "rubato",
@@ -2782,6 +2796,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-events",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-node",
  "tutti-nodes-contract",
  "tutti-rt-lock",
@@ -2797,7 +2812,6 @@ name = "tutti-nodes-instrument"
 version = "0.1.0"
 dependencies = [
  "arrayvec",
- "assert_no_alloc",
  "criterion",
  "serde",
  "serde_json",
@@ -2813,6 +2827,7 @@ dependencies = [
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-music",
@@ -2830,7 +2845,6 @@ dependencies = [
 name = "tutti-nodes-meter"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "bytemuck",
  "serde",
  "serde_json",
@@ -2840,6 +2854,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-section",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-nodes-contract",
@@ -2856,13 +2871,13 @@ name = "tutti-nodes-metronome"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2882,12 +2897,12 @@ name = "tutti-nodes-midi"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
  "tutti-events",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-graph-transport",
@@ -2911,7 +2926,6 @@ name = "tutti-nodes-modulation"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2920,6 +2934,7 @@ dependencies = [
  "tutti-dsp-oscillator",
  "tutti-dsp-synthesis",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2942,7 +2957,6 @@ name = "tutti-nodes-modulator"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -2950,6 +2964,7 @@ dependencies = [
  "tutti-dsp-modulator",
  "tutti-dsp-oscillator",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -2968,7 +2983,6 @@ dependencies = [
 name = "tutti-nodes-oscillator"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "thiserror",
@@ -2981,6 +2995,7 @@ dependencies = [
  "tutti-dsp-oscillator",
  "tutti-dsp-synthesis",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-nodes-contract",
@@ -2995,7 +3010,6 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "arrayvec",
- "assert_no_alloc",
  "libtest-mimic",
  "loom",
  "objc2-foundation",
@@ -3005,6 +3019,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-events",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -3031,13 +3046,13 @@ dependencies = [
 name = "tutti-nodes-resonator"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -3052,7 +3067,6 @@ dependencies = [
 name = "tutti-nodes-reverb"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -3062,6 +3076,7 @@ dependencies = [
  "tutti-dsp-spatial",
  "tutti-dsp-stft",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -3078,7 +3093,6 @@ version = "0.1.0"
 dependencies = [
  "arc-lend",
  "arrayvec",
- "assert_no_alloc",
  "atomic_float",
  "atomic_refcell",
  "bytemuck",
@@ -3096,6 +3110,7 @@ dependencies = [
  "tutti-flac",
  "tutti-general-midi",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-graph-transport",
@@ -3133,7 +3148,6 @@ name = "tutti-nodes-soundfont"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "bytemuck",
  "serde",
  "serde_json",
@@ -3142,6 +3156,7 @@ dependencies = [
  "tutti-events",
  "tutti-general-midi",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-nodes-contract",
@@ -3166,7 +3181,6 @@ dependencies = [
 name = "tutti-nodes-spatial"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "tutti-buffers",
@@ -3174,6 +3188,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-spatial",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-idle",
  "tutti-graph-node",
@@ -3188,7 +3203,6 @@ name = "tutti-nodes-spectral"
 version = "0.1.0"
 dependencies = [
  "arc-lend",
- "assert_no_alloc",
  "serde",
  "serde_json",
  "thiserror",
@@ -3198,6 +3212,7 @@ dependencies = [
  "tutti-dsp-spectral-mask",
  "tutti-dsp-stft",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-nodes-contract",
@@ -3225,7 +3240,6 @@ dependencies = [
 name = "tutti-nodes-synthesis"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "serde",
  "serde_json",
  "thiserror",
@@ -3234,6 +3248,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
  "tutti-graph",
+ "tutti-graph-contract",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-nodes-contract",

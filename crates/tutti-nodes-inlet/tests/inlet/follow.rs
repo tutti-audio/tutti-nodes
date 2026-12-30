@@ -712,7 +712,7 @@ fn the_writer_of_a_following_inlet_refuses_a_push_of_the_wrong_width() {
 
 /// `process` allocates and frees nothing through a drifting producer, blocks of every length, the
 /// ratio moving every block and a ring that runs dry; the rig runs each call inside
-/// `assert_no_alloc`.
+/// `allocates_nothing`.
 #[test]
 fn a_block_allocates_nothing_while_the_ratio_moves_and_the_ring_runs_dry() {
     let (node, mut writer, readings) = FollowingInlet::<f32>::new(

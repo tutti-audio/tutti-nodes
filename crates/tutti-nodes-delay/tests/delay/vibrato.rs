@@ -5,22 +5,19 @@ use crate::support::{
     RATE, assert_near, assert_same_after, assert_same_bits, played, played_unwired, script, seconds,
 };
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
-use tutti_graph_node::testing::prepare_alone;
-use tutti_graph_node::{RenderConfig, RenderMode};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, f32_agrees_with_f64, first_call_equals_silence_before,
+use tutti_graph_contract::{
+    InputBlock, Instance, Shape, Source, f32_agrees_with_f64, first_call_equals_silence_before,
     idle_is_honest, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
-    process_does_not_allocate, silent_control_equals_cell, sound_between_silences,
+    process_does_not_allocate, silent_control_equals_knob, sound_between_silences,
     writes_every_output_sample,
 };
+use tutti_graph_node::testing::prepare_alone;
+use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_delay::{Vibrato, VibratoControls};
 use tutti_units::{Cents, Hz, SampleRate, Samples, Seconds};
 
 /// One signal input and the centre, swing and rate control inputs.
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 /// The swing that makes the delay move `depth` frames either side of its centre at `rate`: the
 /// depth is `(2^(swing / 1200) - 1) / (2 pi rate)` seconds, so the swing is its inverse.
@@ -88,7 +85,7 @@ fn modulated(centre: f64, swing: f64, rate: f64, controls: &[(usize, Source)]) -
 fn modulated_over(signal: Source, cells: [f64; 3], controls: &[(usize, Source)]) -> Vec<f64> {
     let [centre, swing, rate] = cells;
     let (node, _) = vibrato::<f64>(centre, Cents::new(swing), rate);
-    let mut step = Step::new(480, signal, Source::Silence);
+    let mut step = InputBlock::new(480, signal, Source::Silence);
     for &(input, source) in controls {
         step = step.with_control(input, source);
     }
@@ -194,7 +191,7 @@ fn a_swing_written_under_a_wired_input_still_glides() {
     let instance = Instance::new(node).with_tweak_at(640, move || {
         controls.centre.store(seconds(200.0));
     });
-    let step = Step::new(64, Source::Sine(SLOW), Source::Silence)
+    let step = InputBlock::new(64, Source::Sine(SLOW), Source::Silence)
         .with_control(0, Source::Constant(20.0 / RATE));
     let out = played(instance, SHAPE, &vec![step; 32]);
     assert_reads_delayed(&out, |n| {
@@ -206,7 +203,7 @@ fn a_swing_written_under_a_wired_input_still_glides() {
 fn audio_rate_vibrato_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_frames() {
     let play = |block: usize| {
         let (node, _) = vibrato::<f64>(300.0, Cents::new(50.0), 5.0);
-        let step = Step::new(block, Source::Noise(0.5), Source::Silence)
+        let step = InputBlock::new(block, Source::Noise(0.5), Source::Silence)
             .with_control(0, Source::Noise(20.0 / RATE))
             .with_control(1, Source::Noise(40.0))
             .with_control(2, Source::Noise(1.0));
@@ -221,19 +218,23 @@ fn audio_rate_vibrato_inputs_give_the_same_bits_in_blocks_of_1_17_64_and_512_fra
 #[test]
 fn a_vibrato_skipped_between_audio_rate_inputs_gives_the_bits_of_one_that_runs_the_silence() {
     let wired = |signal| {
-        Step::new(64, signal, Source::Silence)
+        InputBlock::new(64, signal, Source::Silence)
             .with_control(1, Source::Noise(40.0))
             .with_control(2, Source::Noise(1.0))
     };
     let mut script = vec![wired(Source::Noise(0.5)); 5];
-    script.extend(vec![Step::new(64, Source::Silence, Source::Silence); 401]);
+    script.extend(vec![
+        InputBlock::new(64, Source::Silence, Source::Silence);
+        401
+    ]);
     script.extend(vec![wired(Source::Noise(0.5)); 5]);
     let summary = idle_is_honest(
         || Instance::new(vibrato::<f32>(300.0, Cents::new(50.0), 5.0).0),
         SHAPE,
         RenderConfig::default(),
         &script,
-    );
+    )
+    .unwrap();
     assert!(summary.skipped > 300, "{} blocks skipped", summary.skipped);
 }
 
@@ -337,11 +338,11 @@ fn moving<F: Float>(map: ChannelMap) -> Instance<F> {
 fn every_check<F: Float>(map: ChannelMap) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map);
-    writes_every_output_sample(make, SHAPE, config);
-    non_finite_input_does_not_latch(make, SHAPE, config);
-    silent_control_equals_cell(make, SHAPE, config);
-    output_does_not_depend_on_the_cut(make, SHAPE, config);
-    process_does_not_allocate(make, SHAPE, config);
+    writes_every_output_sample(make, SHAPE, config).unwrap();
+    non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+    silent_control_equals_knob(make, SHAPE, config).unwrap();
+    output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
+    process_does_not_allocate(make, SHAPE, config).unwrap();
 }
 
 #[test]
@@ -373,10 +374,10 @@ fn the_vibrato_passes_the_checks_in_blocks_of_one_frame_and_at_the_largest_block
             RenderMode::Realtime,
         );
         let make = || moving::<f32>(ChannelMap::MONO);
-        writes_every_output_sample(make, SHAPE, config);
-        non_finite_input_does_not_latch(make, SHAPE, config);
-        silent_control_equals_cell(make, SHAPE, config);
-        output_does_not_depend_on_the_cut(make, SHAPE, config);
+        writes_every_output_sample(make, SHAPE, config).unwrap();
+        non_finite_input_does_not_latch(make, SHAPE, config).unwrap();
+        silent_control_equals_knob(make, SHAPE, config).unwrap();
+        output_does_not_depend_on_the_cut(make, SHAPE, config).unwrap();
     }
 }
 
@@ -391,8 +392,10 @@ fn the_two_widths_play_the_same_vibrato_stream() {
         || moving::<f64>(ChannelMap::STEREO),
         SHAPE,
         RenderConfig::default(),
+        None,
         WIDTH_BOUND,
-    );
+    )
+    .unwrap();
 }
 
 #[test]
@@ -410,7 +413,8 @@ fn a_vibrato_is_skipped_once_its_line_is_clear_and_honouring_it_gives_the_same_b
         SHAPE,
         RenderConfig::default(),
         &sound_between_silences(64, 400),
-    );
+    )
+    .unwrap();
     assert!(
         summary.skipped > 600,
         "skipped in {} blocks",
@@ -442,7 +446,8 @@ fn a_vibrato_first_called_mid_stream_sweeps_at_the_graphs_phase() {
             || Instance::new(vibrato::<f64>(96.0, Cents::new(50.0), 5.0).0),
             SHAPE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }

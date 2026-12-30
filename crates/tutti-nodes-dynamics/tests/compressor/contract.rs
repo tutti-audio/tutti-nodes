@@ -1,12 +1,12 @@
 //! The checks every node passes, with the signal as its key and with a side-chain.
 
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_node::RenderConfig;
-use tutti_nodes_contract::{
-    Instance, Shape, f32_agrees_with_f64, idle_is_honest, impulse_arrives_at_latency,
+use tutti_graph_contract::{
+    Instance, LatencyBy, Shape, f32_agrees_with_f64, idle_is_honest, latency_is_as_declared,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
-    silent_control_equals_cell, writes_every_output_sample,
+    silent_control_equals_knob, writes_every_output_sample,
 };
+use tutti_graph_node::RenderConfig;
 use tutti_nodes_dynamics::{Compressor, Key};
 use tutti_units::{CompressionRatio, Db, Seconds};
 
@@ -45,12 +45,12 @@ fn moving_every<F: Float>(map: ChannelMap, key: Key, makeup: bool, blocks: usize
 fn every_check<F: Float>(map: ChannelMap, key: Key, shape: Shape) {
     let config = RenderConfig::default();
     let make = || moving::<F>(map, key, true);
-    writes_every_output_sample(make, shape, config);
-    non_finite_input_does_not_latch(make, shape, config);
-    impulse_arrives_at_latency(make, shape, config);
-    silent_control_equals_cell(make, shape, config);
-    output_does_not_depend_on_the_cut(make, shape, config);
-    process_does_not_allocate(make, shape, config);
+    writes_every_output_sample(make, shape, config).unwrap();
+    non_finite_input_does_not_latch(make, shape, config).unwrap();
+    latency_is_as_declared(make, shape, config, LatencyBy::Onset).unwrap();
+    silent_control_equals_knob(make, shape, config).unwrap();
+    output_does_not_depend_on_the_cut(make, shape, config).unwrap();
+    process_does_not_allocate(make, shape, config).unwrap();
 }
 
 #[test]
@@ -79,8 +79,10 @@ fn the_two_widths_play_the_same_stream() {
             || moving::<f64>(ChannelMap::STEREO, key, true),
             shape,
             config,
+            None,
             WIDTH_BOUND,
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -95,7 +97,8 @@ fn honouring_the_idle_reports_gives_the_same_bits_as_dropping_them() {
             shape,
             config,
             &idle_script(64, key),
-        );
+        )
+        .unwrap();
         assert!(
             summary.skipped > 100,
             "{key:?}: the compressor was skipped in {} blocks",

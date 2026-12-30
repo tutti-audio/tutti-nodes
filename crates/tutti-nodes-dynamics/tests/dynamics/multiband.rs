@@ -14,27 +14,20 @@ use tutti_dsp_dynamics::{
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::CrossoverDesign;
+use tutti_graph_contract::{InputBlock, Instance, Shape, Source, first_call_equals_silence_before};
 use tutti_graph_controls::control_label;
 use tutti_graph_node::testing::{NodeRig, prepare_alone};
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::{
-    Instance, Shape, Source, Step, assert_same_after, first_call_equals_silence_before,
-    render_honouring_idle,
-};
+use tutti_nodes_contract::assert_same_after;
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_dynamics::{BandControls, Multiband, MultibandControls};
 use tutti_param::{Controls, NamedParam};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds, Tail};
 
 /// Three bands: two splits and fifteen band controls.
-const THREE: Shape = Shape {
-    signals: 1,
-    controls: 17,
-};
+const THREE: Shape = Shape::new(1, 17);
 /// Two bands: one split and ten band controls.
-const TWO: Shape = Shape {
-    signals: 1,
-    controls: 11,
-};
+const TWO: Shape = Shape::new(1, 11);
 
 /// A sine of amplitude 1 at 1 kHz at the rate of the tests.
 const KILOHERTZ: Source = Source::Sine(1_000.0 / 48_000.0);
@@ -90,7 +83,7 @@ fn the_two_widths_play_the_same_stream() {
 }
 
 /// The peak of the last 480 frames of `node` over 100 blocks of 480 frames of `step`.
-fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: Step) -> f64 {
+fn steady_peak(node: impl Node<f64> + 'static, shape: Shape, step: InputBlock) -> f64 {
     let out = played_unwired(node, shape, &blocks(100, step));
     out[out.len() - 480..]
         .iter()
@@ -109,7 +102,7 @@ fn bands_with_no_reduction_and_no_makeup_sum_to_an_all_pass() {
         let peak = steady_peak(
             three_band::<f64>().0,
             THREE,
-            Step::new(480, source, Source::Silence),
+            InputBlock::new(480, source, Source::Silence),
         );
         assert_near(peak, 1.0, 2e-3, "an all-pass");
     }
@@ -123,7 +116,7 @@ fn the_low_band_compresses_a_constant_by_the_static_curve() {
     controls.bands[0]
         .ratio
         .store(CompressionRatio::new(4.0).unwrap());
-    let step = Step::new(480, Source::Constant(0.5), Source::Silence);
+    let step = InputBlock::new(480, Source::Constant(0.5), Source::Silence);
     let out = played_unwired(node, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(to_decibels(0.5) + 18.0) * 0.75);
     assert_near(*out.last().unwrap(), want, 1e-9, "the low band's curve");
@@ -142,7 +135,7 @@ fn a_makeup_moves_only_its_own_band() {
     for (band, source, want, bound) in cases {
         let (node, controls) = three_band::<f64>();
         controls.bands[band].makeup.store(Db::new(6.0));
-        let step = Step::new(480, source, Source::Silence);
+        let step = InputBlock::new(480, source, Source::Silence);
         let peak = steady_peak(node, THREE, step);
         assert_near(peak, want, bound, &format!("the makeup of band {band}"));
         for other in (0..3).filter(|&other| other != band) {
@@ -165,7 +158,8 @@ fn a_split_input_of_plus_four_octaves_moves_the_first_split_from_100_hz_to_1600_
     // middle band at 0.1324 of it, in phase; the middle band has 6 dB of makeup.
     let (node, controls) = three_band::<f64>();
     controls.bands[1].makeup.store(Db::new(6.0));
-    let step = Step::new(480, KILOHERTZ, Source::Silence).with_control(0, Source::Constant(4.0));
+    let step =
+        InputBlock::new(480, KILOHERTZ, Source::Silence).with_control(0, Source::Constant(4.0));
     let peak = steady_peak(node, THREE, step);
     let m = 0.625f64.powi(4);
     let want = 1.0 / (1.0 + m) + m / (1.0 + m) * amplitude(6.0);
@@ -180,7 +174,7 @@ fn a_threshold_input_moves_the_threshold_of_its_band_in_db() {
     controls.bands[0]
         .ratio
         .store(CompressionRatio::new(4.0).unwrap());
-    let step = Step::new(480, Source::Constant(0.5), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.5), Source::Silence)
         .with_control(2, Source::Constant(6.0));
     let out = played_unwired(node, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(to_decibels(0.5) + 12.0) * 0.75);
@@ -197,8 +191,8 @@ fn a_threshold_input_of_a_later_band_moves_that_band_and_no_other() {
         controls.bands[1]
             .ratio
             .store(CompressionRatio::new(8.0).unwrap());
-        let step =
-            Step::new(480, KILOHERTZ, Source::Silence).with_control(7, Source::Constant(input));
+        let step = InputBlock::new(480, KILOHERTZ, Source::Silence)
+            .with_control(7, Source::Constant(input));
         steady_peak(node, THREE, step)
     };
     assert!(compressed(0.0) < 0.5, "{}", compressed(0.0));
@@ -214,7 +208,7 @@ fn a_threshold_input_of_a_later_band_moves_that_band_and_no_other() {
 fn a_ratio_input_of_plus_two_octaves_makes_four_to_one_of_one_to_one_on_its_band_only() {
     // The ratio input of band 0 is the control after its threshold. An input of +2 octaves takes 1:1 to
     // 4:1.
-    let step = Step::new(480, Source::Constant(0.5), Source::Silence)
+    let step = InputBlock::new(480, Source::Constant(0.5), Source::Silence)
         .with_control(3, Source::Constant(2.0));
     let out = played_unwired(three_band::<f64>().0, THREE, &blocks(100, step));
     let want = 0.5 * amplitude(-(to_decibels(0.5) + 18.0) * 0.75);
@@ -230,7 +224,11 @@ fn a_split_below_the_one_before_it_is_read_just_above_it() {
     let (node, controls) = three_band::<f64>();
     controls.splits[1].store(Hz::new(50.0));
     controls.bands[1].makeup.store(Db::new(-20.0));
-    let peak = steady_peak(node, THREE, Step::new(480, KILOHERTZ, Source::Silence));
+    let peak = steady_peak(
+        node,
+        THREE,
+        InputBlock::new(480, KILOHERTZ, Source::Silence),
+    );
     assert_near(peak, 1.0, 2e-3, "the sine in the top band");
 }
 
@@ -244,7 +242,7 @@ fn a_split_past_the_top_is_read_just_under_it() {
     }
     controls.bands[0].makeup.store(Db::new(-20.0));
     controls.splits[0].store(Hz::new(30_000.0));
-    let peak = steady_peak(node, TWO, Step::new(480, KILOHERTZ, Source::Silence));
+    let peak = steady_peak(node, TWO, InputBlock::new(480, KILOHERTZ, Source::Silence));
     assert_near(peak, 0.1, 2e-3, "the sine in the low band");
 }
 
@@ -304,14 +302,17 @@ fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
     // The dsp follows each band past the floor by the count of bands and the most makeup, so the
     // figure with 24 dB of makeup is longer than the crossover's to the floor alone.
     let silent = 2_000;
-    let quiet = blocks(silent, Step::new(BLOCK, Source::Silence, Source::Silence));
+    let quiet = blocks(
+        silent,
+        InputBlock::new(BLOCK, Source::Silence, Source::Silence),
+    );
     let (node, controls) = three_band::<f64>();
     controls.bands[1].makeup.store(Db::new(24.0));
     // One that has heard nothing is at rest, and reports in its first block.
     let (never, makeup) = three_band::<f64>();
     makeup.bands[1].makeup.store(Db::new(24.0));
     assert_eq!(idle_of(never, THREE, &quiet), (silent - 1, 1));
-    let mut script = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence)];
+    let mut script = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence)];
     script.extend(quiet);
     let (skipped, reported) = idle_of(node, THREE, &script);
 
@@ -346,10 +347,10 @@ fn a_multiband_with_makeup_reports_idle_when_the_dsps_tail_has_run() {
 #[test]
 fn a_multiband_never_reports_idle_while_a_signal_or_control_input_has_sound() {
     let (node, _) = three_band::<f64>();
-    let loud = vec![Step::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
+    let loud = vec![InputBlock::new(BLOCK, Source::Noise(0.5), Source::Silence); 2_600];
     assert_eq!(idle_of(node, THREE, &loud), (0, 0));
     let (node, _) = three_band::<f64>();
-    let controls = vec![Step::new(BLOCK, Source::Silence, Source::Noise(0.5)); 2_600];
+    let controls = vec![InputBlock::new(BLOCK, Source::Silence, Source::Noise(0.5)); 2_600];
     assert_eq!(idle_of(node, THREE, &controls), (0, 0));
 }
 
@@ -367,7 +368,7 @@ fn compressed_middle(
         Some(frame) => Instance::new(node).with_tweak_at(frame, move || tweak(&controls)),
         None => Instance::new(node),
     };
-    let step = Step::new(480, KILOHERTZ, Source::Silence);
+    let step = InputBlock::new(480, KILOHERTZ, Source::Silence);
     tutti_nodes_contract::played_unwired(instance, THREE, &blocks(20, step))
 }
 
@@ -423,8 +424,8 @@ fn a_bypass_and_a_solo_written_while_the_multiband_is_skipped_are_heard_from_the
     // the reports gives the bits of dropping them, and the first sound that follows is the soloed
     // band's alone from its first frame: a 1 kHz sine, which the low band holds 80 dB down, is gone
     // at once, where a solo that ramped in after the call began would let it through.
-    let sound = |n| vec![Step::new(BLOCK, KILOHERTZ, Source::Silence); n];
-    let silence = |n| vec![Step::new(BLOCK, Source::Silence, Source::Silence); n];
+    let sound = |n| vec![InputBlock::new(BLOCK, KILOHERTZ, Source::Silence); n];
+    let silence = |n| vec![InputBlock::new(BLOCK, Source::Silence, Source::Silence); n];
     let mut script = sound(3);
     script.extend(silence(2_500));
     script.extend(sound(3));
@@ -482,10 +483,10 @@ fn slow_low_band<F: Float>() -> Instance<F> {
 
 /// A constant 0.5 for `first` frames, then silence for `second`: the low band is cut, then its
 /// gain eases back while the crossover rings.
-fn low_then_silence(first: usize, second: usize) -> Vec<Step> {
+fn low_then_silence(first: usize, second: usize) -> Vec<InputBlock> {
     vec![
-        Step::new(first, Source::Constant(0.5), Source::Silence),
-        Step::new(second, Source::Constant(0.0), Source::Silence),
+        InputBlock::new(first, Source::Constant(0.5), Source::Silence),
+        InputBlock::new(second, Source::Constant(0.0), Source::Silence),
     ]
 }
 
@@ -496,7 +497,11 @@ fn a_band_control_input_is_added_to_its_cell_once() {
         set(&controls.bands[0]);
         Instance::new(node)
     };
-    let attacking = [Step::new(4_800, Source::Constant(0.5), Source::Silence)];
+    let attacking = [InputBlock::new(
+        4_800,
+        Source::Constant(0.5),
+        Source::Silence,
+    )];
     let easing = low_then_silence(4_800, 480);
     // The control inputs of the low band follow the two of the splits.
     let cases = [
@@ -561,7 +566,7 @@ fn a_driven_multiband_is_skipped_once_it_has_rung_out_and_its_reports_are_honest
     fn bands_driven() -> Instance<f64> {
         Instance::new(low_band::<f64>(0.001).0)
     }
-    let step = |signal| Step::new(BLOCK, signal, Source::Silence);
+    let step = |signal| InputBlock::new(BLOCK, signal, Source::Silence);
     let mut driven = step(Source::Noise(0.5));
     for control in 0..17 {
         driven = driven.with_control(control, Source::Noise(0.3));
@@ -577,7 +582,7 @@ fn a_split_input_acts_from_the_next_8th_frame() {
     // A step at frame 1009 is read first at frame 1016, the next multiple of the dsp's stride of 8
     // frames and no multiple of the grid's 16, and a pulse of one frame between two strides is never
     // read.
-    let script = [Step::new(2_048, Source::Noise(0.5), Source::Silence)];
+    let script = [InputBlock::new(2_048, Source::Noise(0.5), Source::Silence)];
     let from = |source| {
         first_frame_acted_on(
             || Instance::new(three_band::<f64>().0),
@@ -594,7 +599,7 @@ fn a_split_input_acts_from_the_next_8th_frame() {
 
 #[test]
 fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_does() {
-    let script = [Step::new(512, KILOHERTZ, Source::Silence); 4];
+    let script = [InputBlock::new(512, KILOHERTZ, Source::Silence); 4];
     let (node, controls) = three_band::<f64>();
     let cells = controls.clone();
     let node = Instance::new(node).with_tweak_at(1_024, move || {
@@ -661,10 +666,17 @@ fn a_split_cell_written_on_the_grid_ramps_as_the_dsp_multiband_retargeted_there_
 
 #[test]
 fn honouring_the_reports_of_a_driven_multiband_in_blocks_of_17_frames_gives_the_same_bits() {
-    let mut script = vec![Step::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
-    script.extend(vec![Step::new(17, Source::Silence, Source::Silence); 6_000]);
+    let mut script = vec![InputBlock::new(17, Source::Noise(0.5), Source::Noise(0.3)); 40];
     script.extend(vec![
-        Step::new(17, Source::Noise(0.5), Source::Noise(0.3));
+        InputBlock::new(17, Source::Silence, Source::Silence);
+        6_000
+    ]);
+    script.extend(vec![
+        InputBlock::new(
+            17,
+            Source::Noise(0.5),
+            Source::Noise(0.3)
+        );
         40
     ]);
     let skipped = honest_idle_skips(|| Instance::new(low_band::<f32>(0.001).0), THREE, &script);
@@ -678,8 +690,9 @@ fn a_multiband_first_called_late_plays_as_one_called_from_the_start() {
             || Instance::new(three_band::<f32>().0),
             THREE,
             RenderConfig::default(),
-            first,
-        );
+            tutti_units::Frame::new(first),
+        )
+        .unwrap();
     }
 }
 

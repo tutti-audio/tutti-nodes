@@ -10,16 +10,13 @@ use crate::common::{
 };
 use std::f64::consts::PI;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_graph_contract::{Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
 use tutti_graph_node::testing::prepare_alone;
-use tutti_nodes_contract::{Instance, Shape, Source};
 use tutti_nodes_filter::{AnalogControls, Ladder, LadderSaturation, LadderType};
 use tutti_units::{Drive, Hz, Resonance};
 
-const SHAPE: Shape = Shape {
-    signals: 1,
-    controls: 3,
-};
+const SHAPE: Shape = Shape::new(1, 3);
 
 const TYPES: [LadderType; 4] = [
     LadderType::LP12,
