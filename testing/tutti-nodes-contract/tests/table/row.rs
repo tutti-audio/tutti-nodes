@@ -655,14 +655,18 @@ macro_rules! row {
     (@sinks $sink:ident) => {
         Some(($sink::<f32>, $sink::<f64>))
     };
+    (@values) => {
+        &[]
+    };
+    (@values $values:expr) => {
+        &$values
+    };
     (@build [$($values:expr)?] make $make:expr) => {
         ($make, Vec::<tutti_graph_contract::Change>::new())
     };
     (@build [$($values:expr)?] knobs $built:expr) => {{
         let (node, controls) = $built;
-        let values: &[(&str, f64)] = &[];
-        $(let values: &[(&str, f64)] = &$values;)?
-        (node, $crate::row::writes(&controls, values))
+        (node, $crate::row::writes(&controls, row!(@values $($values)?)))
     }};
     (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
         fn turned<F: $crate::row::Width>()

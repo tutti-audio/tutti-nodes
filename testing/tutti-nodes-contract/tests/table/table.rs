@@ -24,7 +24,7 @@ use tutti_dsp_nonlinear::{Curve, SecondOrderCurve, Waveshape};
 use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
 use tutti_dsp_reverb::{MaxDecay, Tap, VelvetDensity, VelvetLength};
 use tutti_dsp_sample::SampleLayout;
-use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout};
+use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout, SpreadAngle};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
 use tutti_graph_contract::{Check, Source};
@@ -96,8 +96,8 @@ use tutti_nodes_spatial::{
 use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
 #[cfg(feature = "fft")]
 use tutti_nodes_spectral::{
-    Bin, ColumnCount, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, Margin,
-    MaskRule, NoiseProfile, PitchShifter, SpectralSubtraction, Spectrum, WindowLength,
+    Bin, CrossSynthesizer, Denoiser, HopSize, Hpss, HpssConfig, Lifter, Margin, MaskRule,
+    NoiseProfile, PitchShifter, SpectralSubtraction, Spectrum, WindowLength,
 };
 use tutti_nodes_synthesis::{
     Additive, Algorithm, Fm, FmPatch, Fof, GrainSource, Grains, MaxGrains, OperatorCount,
@@ -650,10 +650,11 @@ fn plate() {
         spec: no_impulse("plate", 1, 0, "its output is wet alone, whose first reflection is musical"),
         // Some depth of modulation, so that its rate is heard.
         knobs: set(Plate::new(STEREO, MaxDecay::DEFAULT), |c| {
-            c.decay.store(Seconds::new(0.5));
+            c.decay.store(Seconds::new(2.0));
             c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
         }),
-        // A loop of a decay near the shortest gives back next to nothing.
+        // A decay long enough that a knob read wrong is heard: a loop of one near the shortest gives
+        // back next to nothing.
         writes: [("decay", 1.0), ("damping", 0.9)],
     }
 }
@@ -761,9 +762,13 @@ fn spatial() {
         node: Vbap<F>,
         spec: onset("vbap", 1, 0),
         // Speakers above as well as around, so that the elevation is heard.
-        knobs: Vbap::new(cube(), ChannelMap::default_for(8.into()), at(10.0)).expect("eight speakers"),
+        // Spread wide, so that every speaker is given something.
+        knobs: set(
+            Vbap::new(cube(), ChannelMap::default_for(8.into()), at(10.0)).expect("eight speakers"),
+            |c| c.spread.store(SpreadAngle::new(90.0).expect("a spread")),
+        ),
         // A quarter of a degree of spread adds next to nothing.
-        writes: [("elevation", 30.0), ("spread", 90.0)],
+        writes: [("elevation", 30.0), ("spread", 10.0)],
     }
     row! {
         node: Width<F>,
@@ -868,7 +873,6 @@ fn spectral() {
             PitchShifter::new(STEREO, window(), hop(), Semitones::new(7.0), mix)
                 .expect("a geometry")
         },
-        writes: [("semitones", ANOTHER_ROW)],
     }
 }
 
@@ -1304,7 +1308,7 @@ fn midi_to_cv() {
         node: PolyToCv,
         spec: no_impulse("poly to cv", 0, 0, "events in"),
         make: PolyToCv::new(NonZeroUsize::new(2).expect("2"), note_number(69)).expect("at most 16"),
-        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase()),
+        with: |i: tutti_graph_contract::Instance<F>| i.with_events(0, phrase_pressed()),
     }
     row! {
         node: ControllersToCv,
@@ -1364,11 +1368,28 @@ fn instruments() {
 fn instrument_phrase() -> Vec<Timed<Ump>> {
     let request = sysex7::Message::try_from(&[0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7][..])
         .expect("a System Exclusive message");
+    // General MIDI 2's Global Parameter Control, for the outputs that give what it sets: the
+    // reverb's time, and the chorus's rate, depth, feedback and send to the reverb.
+    let settings = [(1, 1), (2, 1), (2, 2), (2, 3), (2, 4)].map(|(slot, parameter)| {
+        [
+            0xF0, 0x7F, 0x7F, 0x04, 0x05, 1, 1, 1, 1, slot, parameter, 100, 0xF7,
+        ]
+    });
+    let settings = settings
+        .each_ref()
+        .map(|bytes| sysex7::Message::try_from(&bytes[..]).expect("a System Exclusive message"));
     let mut events = phrase();
     events.extend((0..24).flat_map(|k| {
-        request
-            .packets(Group::MIN)
+        // The chorus send, which a channel starts with at 0.
+        let chorus = timed(
+            k * 700 + 3,
+            midi2_ump(first_address(), control_change(93, u32::MAX)),
+        );
+        core::iter::once(&request)
+            .chain(&settings)
+            .flat_map(move |message| message.packets(Group::MIN))
             .map(move |packet| timed(k * 700 + 9, packet))
+            .chain([chorus])
             .collect::<Vec<_>>()
     }));
     events.sort_by_key(|event| event.offset);
@@ -1377,7 +1398,8 @@ fn instrument_phrase() -> Vec<Timed<Ump>> {
 
 /// An instrument of one generator, a sine, which asks for no file.
 fn sine_sfz<F: tutti_buffers::Float>() -> std::sync::Arc<LoadedSfz<F>> {
-    let text = b"<region> sample=*sine ampeg_release=0.1";
+    let text =
+        b"<region> sample=*sine ampeg_release=0.1 effect1=50 effect2=50 effect3=50 effect4=50";
     let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default()).expect("parses");
     LoadSfz::new(sfz, NoFiles).run().expect("an instrument")
 }
@@ -1591,6 +1613,23 @@ pub(crate) fn phrase() -> Vec<Timed<Ump>> {
             ]
         })
         .collect()
+}
+
+/// [`phrase`] with each of its two notes pushed harder once it is down, for the outputs that give a
+/// note's own pressure.
+fn phrase_pressed() -> Vec<Timed<Ump>> {
+    let mut events = phrase();
+    events.extend((0..24).flat_map(|k| {
+        [60, 64].map(|key| {
+            let pressure = tutti_ump::midi2::ChannelVoice::PolyPressure {
+                note: note_number(key),
+                value: tutti_ump::midi2::ControlValue::new(u32::MAX),
+            };
+            timed(k * 700 + 170, midi2_ump(first_address(), pressure))
+        })
+    }));
+    events.sort_by_key(|event| event.offset);
+    events
 }
 
 /// [`phrase`], and again a second later, after a node added late has joined.
