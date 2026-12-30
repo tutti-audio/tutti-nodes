@@ -4,15 +4,11 @@ use core::fmt;
 use std::sync::Arc;
 
 use arc_lend::Publisher;
-#[cfg(feature = "fft")]
-use std::time::Duration;
 use tutti_buffers::Float;
 use tutti_graph_node::{
     BackgroundWork, Declaration, FixedRate, Node, PrepareContext, PrepareError, Processor,
     Readiness, RenderMode,
 };
-#[cfg(feature = "fft")]
-use tutti_graph_node::{Due, WorkContext, WorkError};
 use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_rt_metrics::gauge;
 use tutti_rt_seqlock::SeqLockWriter;
@@ -257,7 +253,8 @@ impl<F: ClipFloat> Clip<F> {
         let starved = controls.not_loaded.reopen().ok_or_else(in_use)?;
         let (at, seen) = gauge(0);
         let needed = Publisher::new(None);
-        let notifier = (!offline).then(|| cx.notifier());
+        // Offline there is no work to ask, and it still tells who waits for readiness.
+        let notifier = Some(cx.notifier());
         let error_reporter = offline.then(|| cx.error_reporter());
         let number = controls.stream_state.start_new_work(notifier.clone());
         let page = capacity.page.get();
@@ -352,25 +349,6 @@ impl StreamBufferSizes {
     }
 }
 
-/// The work of a clip that reads nothing and still has to get ready: it does nothing, and its
-/// being asked notifies whoever waits for the graph's readiness to look again.
-#[cfg(feature = "fft")]
-struct ReadinessWakeWork;
-
-#[cfg(feature = "fft")]
-impl BackgroundWork for ReadinessWakeWork {
-    fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
-        Due::After {
-            wait: Duration::from_secs(60),
-            time_left: None,
-        }
-    }
-
-    fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
-        Ok(())
-    }
-}
-
 impl<F: ClipFloat> Node<F> for Clip<F> {
     fn prepare(
         &mut self,
@@ -400,13 +378,8 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), false) => {
                 let clip_renderer = self.new_vocoder(cx, &settings)?;
-                let is_offline = cx.config().mode() == RenderMode::Offline;
-                // A graph notifies whoever waits for readiness after it has asked a node's work, so a
-                // clip that has only its vocoder to prime has a work to be asked.
-                let ready_notifier = (!is_offline).then(|| cx.notifier());
-                if !is_offline {
-                    self.work = Some(Box::new(ReadinessWakeWork));
-                }
+                // Primed in its processor alone: that is who says it is ready.
+                let ready_notifier = Some(cx.notifier());
                 self.build(cx, clip_renderer, AudioInMemory { ready_notifier })
             }
             #[cfg(feature = "fft")]

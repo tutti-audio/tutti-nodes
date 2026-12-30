@@ -334,8 +334,16 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
 
     fn read_ahead_offline(&mut self, from: Frame) {
         if let Some(mut work) = self.own_work.take() {
+            let was_failed = self.stream_state.is_failed();
             work.read_all_needed(from, || self.drain());
             self.own_work = Some(work);
+            // No work fails here to be asked, so who waits for readiness is notified of it.
+            if !was_failed
+                && self.stream_state.is_failed()
+                && let Some(notifier) = &self.work_notifier
+            {
+                notifier.notify();
+            }
         }
     }
 
