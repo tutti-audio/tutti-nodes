@@ -1,26 +1,24 @@
 //! The ring modulator node.
 
-use crate::{GRID, nyquist};
+use crate::nyquist;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_modulator as dsp;
-use tutti_graph_controls::{Control, DesignedValues, Grid, OctaveLaw, Ports, run_range};
-use tutti_graph_idle::Idle;
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
-};
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
 use tutti_param::{Controls, Param};
-use tutti_units::{Hz, SampleRate, Tail};
+use tutti_units::Hz;
 
 /// The knob of a [`RingModulator`]: the frequency of its sine.
 ///
 /// Clones are the same knob, so any thread can have one. The node limits it to 0 up to half the
 /// sample rate when it reads it.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct RingModulatorControls {
     /// The frequency of the *carrier*, the sine the signal is multiplied by.
     ///
     /// A control input moves it in octaves: +1 doubles it.
+    #[control(Octaves, Hz::ZERO..=nyquist(rate), per_frame, steps)]
     pub frequency: Param<Hz>,
 }
 
@@ -48,7 +46,7 @@ pub struct RingModulatorControls {
 ///
 /// # Changing the frequency
 ///
-/// The knob is read every [`GRID`] frames. The control input acts at every frame, so
+/// The knob is read every [`GRID`](crate::GRID) frames. The control input acts at every frame, so
 /// a signal at audio rate can modulate the frequency. A change never makes the carrier jump.
 ///
 /// # Examples
@@ -76,10 +74,10 @@ pub struct RingModulatorControls {
 /// assert!((heard.plane(0)[360] + 1.0).abs() < 1e-4); // its trough
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct RingModulator<F> {
     map: ChannelMap,
-    frequency: Param<Hz>,
+    controls: RingModulatorControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -104,102 +102,61 @@ impl<F: Float> RingModulator<F> {
         };
         let node = Self {
             map,
-            frequency: controls.frequency.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 }
 
-/// The dsp controls for a frequency.
-fn aim(frequency: f64) -> dsp::RingModulatorControls {
-    dsp::RingModulatorControls {
-        frequency: Hz::new(frequency),
-    }
-}
+/// The sound of a [`RingModulator`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RingEffect;
 
-impl<F: Float> Node<F> for RingModulator<F> {
-    fn prepare(
+impl<F: Float> AudioEffect<F> for RingEffect {
+    type Controls = RingModulatorControls;
+    type State = dsp::RingModulator;
+
+    fn set_controls(
         &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate: SampleRate = cx.config().sample_rate();
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let frequency = Control::declare(
-            &mut ports,
-            self.frequency.clone(),
-            OctaveLaw,
-            Hz::ZERO..=nyquist(rate),
-        );
-        let out = ports.audio_output(self.map);
-        let designed = frequency.value();
-        let ring = dsp::RingModulator::new(self.map.channels(), rate, &aim(designed));
-        let latency = ring.latency();
-        ports.set_latency(latency);
-        let processor = RingProcessor {
-            ring,
-            designed: DesignedValues::new([designed]),
-            idle: Idle::new(latency, Tail::None),
-            signal,
-            frequency,
-            out,
-        };
-        Ok(ports.finish(processor))
+        ring: &mut dsp::RingModulator,
+        values: &RingModulatorControlsValues,
+    ) {
+        ring.retarget(&dsp::RingModulatorControls {
+            frequency: values.frequency,
+        });
+    }
+
+    fn process(
+        &mut self,
+        ring: &mut dsp::RingModulator,
+        now: Stretch<'_, '_, '_, F, RingModulatorControls>,
+    ) {
+        let frequency = now.modulation().frequency;
+        now.run(|block, _| ring.process(dsp::RingModulatorSignals { frequency }, block));
     }
 }
 
-struct RingProcessor {
-    ring: dsp::RingModulator,
-    designed: DesignedValues<1>,
-    idle: Idle,
-    signal: AudioInput,
-    frequency: Control<Hz>,
-    out: AudioOutput,
-}
+impl<F: Float> AudioEffectNode<F> for RingModulator<F> {
+    type Effect = RingEffect;
 
-impl<F: Float> Processor<F> for RingProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let (first, frames) = (io.output_frame(), io.block_frames());
-        // A node first called past frame 0 takes its cells at once: the frames before it run on them.
-        let adding = self.idle.is_first_call() && first.get() > 0;
-        if adding {
-            let value = self.frequency.value();
-            if self.designed.update([value]) {
-                self.ring.retarget(&aim(value));
-            }
-        }
-        // The carrier runs through the skipped frames before the cell is read, so a woken node runs
-        // them at the frequency it had.
-        self.ring.advance(self.idle.start_block(first, frames));
-        let quiet;
-        {
-            let (inputs, mut outputs) = io.audio();
-            let signal_silent = inputs.is_silent(self.signal);
-            quiet = signal_silent && self.frequency.is_silent(&inputs);
-            let input = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.out);
-            for cell in Grid::new(GRID).cells(first, frames) {
-                if cell.on_grid {
-                    let value = self.frequency.value();
-                    if self.designed.update([value]) {
-                        self.ring.retarget(&aim(value));
-                    }
-                }
-                let range = cell.range;
-                let frequency = self.frequency.modulation(&inputs, range.clone());
-                run_range(&input, &mut output, range.clone(), |block| {
-                    self.ring
-                        .process(dsp::RingModulatorSignals { frequency }, block)
-                });
-                if signal_silent {
-                    // The product of silence and the carrier is exact zeros, whatever its sign.
-                    output.slice_mut(range).silence();
-                }
-            }
-        }
-        if self.idle.rest(quiet, frames, || {}) {
-            io.report_idle();
-        }
+    fn controls(&self) -> RingModulatorControls {
+        self.controls.clone()
+    }
+
+    fn input_channels(&self) -> ChannelMap {
+        self.map
+    }
+
+    fn new_effect(
+        &self,
+        config: &RenderConfig,
+    ) -> Result<(RingEffect, dsp::RingModulator), PrepareError> {
+        let aim = dsp::RingModulatorControls {
+            frequency: self.controls.frequency.load(),
+        };
+        let ring = dsp::RingModulator::new(self.map.channels(), config.sample_rate(), &aim);
+        Ok((RingEffect, ring))
     }
 }
