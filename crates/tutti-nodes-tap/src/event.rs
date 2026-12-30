@@ -54,8 +54,9 @@ pub enum TapItem {
 ///
 /// Events are queued in order, each with its output frame. When the queue is full, events are lost:
 /// the queue then says [`TapItem::Lost`] with the frame of the first one, in its place among the
-/// events, and [`EventTapReader::losses`] counts them. A loss is said once, until an event is
-/// queued again. The queue keeps one place beyond its capacity to say it.
+/// events, and [`EventTapReader::losses`] counts them. After the queue has said a loss, it says the
+/// next one only once an event has been queued since. It keeps one place beyond its capacity to say
+/// it, and an unread one of these takes a place of the capacity.
 ///
 /// [`EventTapReader::end_frame`] is how far the tap has come: once [`pull`](EventTapReader::pull)
 /// answers [`Pull::Ended`], it is where the tap ended.
@@ -281,6 +282,10 @@ impl EventTapReader {
 
     /// Returns the frame up to which every event has been queued or lost, or `None` before the
     /// first block.
+    ///
+    /// To know that all up to a frame has been read, call this before draining: once
+    /// [`pull`](Self::pull) has then answered [`Pull::Starved`], every event before the frame
+    /// returned here has been pulled or said lost.
     #[must_use]
     pub fn end_frame(&self) -> Option<Frame> {
         match self.end.get() {

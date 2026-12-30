@@ -231,3 +231,29 @@ fn a_block_with_events_notifies_and_one_without_does_not() {
     run(&mut rig, 16, 48);
     assert!(!notified());
 }
+
+/// A reader that takes some of a full queue while the loss goes on hears of it once: what comes
+/// in no room is left is the same loss.
+#[test]
+fn a_loss_read_partway_is_not_said_again() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(2);
+    let mut rig = rig(&mut tap);
+    send(&mut rig, &[(0, 1), (2, 2), (4, 3)], 16);
+    run(&mut rig, 16, 0);
+    let event = |frame, n| {
+        Pull::Ready(TapItem::Event(TapEvent {
+            frame: Frame::new(frame),
+            event: note_on(n),
+        }))
+    };
+    assert_eq!(reader.pull(), event(0, 1));
+    send(&mut rig, &[(1, 4), (3, 5)], 16);
+    run(&mut rig, 16, 16);
+    assert_eq!(reader.pull(), event(2, 2));
+    let lost = TapItem::Lost {
+        from: Frame::new(4),
+    };
+    assert_eq!(reader.pull(), Pull::Ready(lost));
+    assert_eq!(reader.pull(), Pull::Starved);
+    assert_eq!(reader.losses(), Losses::lost(3));
+}
