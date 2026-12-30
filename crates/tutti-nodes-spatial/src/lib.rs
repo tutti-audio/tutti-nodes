@@ -113,7 +113,7 @@
 //!
 //! A node reports idle once its signal and control inputs are silent, and the graph may skip it.
 //! [`Distance`] and `Hrtf` first wait for their *tail*, how long they keep sounding after the input
-//! stops; the others have none.
+//! stops; the others have none. [`Panner`] also waits until its gains have arrived.
 //!
 //! Skipping does not change the output. A woken node first moves its glide on by the frames it
 //! missed. Storing a knob wakes it.

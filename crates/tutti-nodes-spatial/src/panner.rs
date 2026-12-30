@@ -79,8 +79,9 @@ pub struct PannerControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The node has no latency and no tail. It rests once its inputs are silent. See
-/// [Resting and skipping](crate#resting-and-skipping).
+/// The node has no latency and no tail. It rests once its inputs are silent and its gains have
+/// arrived: a change of position glides over 16 frames, and the node reports idle after the block
+/// in which the glide ends. See [Resting and skipping](crate#resting-and-skipping).
 #[derive(Debug, AudioEffectNode)]
 pub struct Panner<F> {
     law: PanLaw,

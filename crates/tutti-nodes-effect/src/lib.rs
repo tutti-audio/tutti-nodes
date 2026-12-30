@@ -144,7 +144,7 @@ pub use runner::prepare_effect;
 pub use tutti_buffers;
 pub use tutti_dsp_interpolation::{Modulation, Offset};
 pub use tutti_dsp_processor::StatefulProcessor;
-pub use tutti_graph_controls::{ControlLaw, DecibelLaw, LinearLaw, OctaveLaw, TakesLaw};
+pub use tutti_graph_controls::{ControlLaw, DecibelLaw, Fits, LinearLaw, OctaveLaw};
 pub use tutti_graph_node;
 pub use tutti_nodes_effect_derive::{AudioEffectNode, EffectControls};
 pub use tutti_units;

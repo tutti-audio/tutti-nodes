@@ -4,7 +4,7 @@ use core::ops::RangeInclusive;
 
 use tutti_buffers::Float;
 use tutti_dsp_interpolation::Modulation;
-use tutti_graph_controls::{ControlLaw, TakesLaw};
+use tutti_graph_controls::Fits;
 use tutti_graph_node::AudioInputs;
 use tutti_param::{Controls, Param, ParamValue, Stepped};
 use tutti_units::{Quantity, SampleRate, Unit};
@@ -28,7 +28,7 @@ use crate::runner::ControlPort;
 ///
 /// `Law` is `Linear`, `Octaves` or `Decibels` ([`LinearLaw`](crate::LinearLaw),
 /// [`OctaveLaw`](crate::OctaveLaw), [`DecibelLaw`](crate::DecibelLaw)), and compiles only for a
-/// unit it [fits](crate::TakesLaw): a value in decibels takes `Linear`, which adds decibels to
+/// unit it [fits](crate::Fits): a value in decibels takes `Linear`, which adds decibels to
 /// decibels.
 ///
 /// The range may use `rate`, the [`SampleRate`] the node is prepared for. `LOW` must not be above
@@ -201,14 +201,14 @@ impl<'v> ValuesInOrder<'v> {
 /// What [`EffectControls::list_ports`] tells the node. Used by the derive.
 #[doc(hidden)]
 pub trait PortList {
-    fn number<L: ControlLaw, U>(
+    fn number<L: Fits<U>, U>(
         &mut self,
         cell: &Param<U>,
         law: L,
         range: RangeInclusive<U>,
         is_per_frame: bool,
     ) where
-        U: ParamValue + Quantity + TakesLaw<L> + Send + Sync + 'static;
+        U: ParamValue + Quantity + Send + Sync + 'static;
 
     fn choice<S: Stepped + Send + Sync + 'static>(&mut self, cell: &Param<S>);
 }

@@ -5,7 +5,7 @@ use core::ops::{Range, RangeInclusive};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_processor::{Input, Ran, SilenceSkipper, StatefulProcessor};
-use tutti_graph_controls::{Choice, Control, ControlLaw, Grid, Ports, TakesLaw};
+use tutti_graph_controls::{Choice, Control, Fits, Grid, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, PrepareContext, PrepareError, Processor,
@@ -104,20 +104,22 @@ struct DeclaredPorts<'p, F: Float> {
 }
 
 impl<F: Float> PortList for DeclaredPorts<'_, F> {
-    fn number<L: ControlLaw, U>(
+    fn number<L: Fits<U>, U>(
         &mut self,
         cell: &Param<U>,
         law: L,
         range: RangeInclusive<U>,
         is_per_frame: bool,
     ) where
-        U: ParamValue + Quantity + TakesLaw<L> + Send + Sync + 'static,
+        U: ParamValue + Quantity + Send + Sync + 'static,
     {
         let (low, high) = (range.start().get(), range.end().get());
-        // Refused here and not by a comparison inside: a NaN end is refused too.
+        // `Control::declare` panics on a reversed range or a NaN end, and a node fails to prepare
+        // instead. The ports after it are of no use, as the node is not made.
         if low.partial_cmp(&high).is_none_or(|order| order.is_gt()) {
             self.refused_range
                 .get_or_insert((self.ports.len(), low, high));
+            return;
         }
         let control = Control::declare(self.declaration, cell.clone(), law, range);
         self.ports.push(Box::new(NumberPort {
