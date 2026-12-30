@@ -79,6 +79,8 @@ const ASK_PROCESS: f64 = 14.0 / 255.0;
 const OFFER_PORT_CONFIGS: f64 = 103.0 / 255.0;
 /// CLAP: `process` answers `CLAP_PROCESS_SLEEP` from then on.
 const STATUS_SLEEP: f64 = 84.0 / 255.0;
+/// The frames of latency the test plugin reports when it delays.
+const DELAY_LATENCY: usize = 137;
 /// The frames of the tail the test plugin reports.
 const TAIL: usize = 8191;
 const BLOCK: usize = 64;
@@ -131,6 +133,7 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_second_instance_renders_offline_while_the_first_plays,
         a_plugin_that_is_loaded_again_plays_on_in_its_node,
         a_restore_wakes_a_node_at_rest,
+        a_late_plugin_rests_after_its_latency_and_its_tail,
         a_reload_ends_the_held_notes,
         the_notes_of_a_plugin_that_was_dropped_are_ended,
         a_note_off_without_room_is_sent_later,
@@ -928,6 +931,20 @@ fn at_rest(app: &App, hosting: Hosting, case: &Case) -> (Player<f32>, usize) {
     };
     assert_eq!(player.rest(2 * TAIL / BLOCK), Some(blocks));
     (player, plugin)
+}
+
+/// A VST 3 plugin and an Audio Unit that are late rest once their latency and their tail have
+/// passed. A CLAP plugin rests by the status of its blocks, which the other cases try.
+fn a_late_plugin_rests_after_its_latency_and_its_tail(app: &App, hosting: Hosting) {
+    if hosting.format == Format::Clap {
+        return;
+    }
+    let Made { mut node, .. } = app.make::<f32>(&case(hosting, word::DELAY));
+    let mut player = Player::new(&mut node);
+    assert_eq!(
+        player.rest(2 * TAIL / BLOCK),
+        Some((DELAY_LATENCY + TAIL).div_ceil(BLOCK))
+    );
 }
 
 fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {

@@ -9,7 +9,7 @@ use tutti_graph_node::{
 };
 use tutti_param::Controls;
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
-use tutti_units::{Samples, Tail};
+use tutti_units::{Latency, Samples, Tail};
 
 /// The most frames the node hands the dsp quantizer in one call, the length of its interleaved
 /// buffers.
@@ -164,7 +164,10 @@ impl<F: Float, I: Sample + Send + 'static> Node<F> for Quantizer<F, I> {
         let stateless = self.dither.is_none() && self.shaping.is_none();
         let processor = QuantizerProcessor {
             quantizer,
-            idle: Idle::new(if stateless { Tail::None } else { Tail::Unknown }),
+            idle: Idle::new(
+                Latency::ZERO,
+                if stateless { Tail::None } else { Tail::Unknown },
+            ),
             input: vec![F::ZERO; width.count() * CHUNK],
             output: vec![I::SILENCE; width.count() * CHUNK],
             width,

@@ -6,7 +6,7 @@ use tutti_buffers::{Block, BlockMismatch, Float};
 use tutti_graph_controls::{ControlInputs, DesignedValues, Grid, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioInputs, AudioOutput, Io, Processor};
-use tutti_units::{Samples, Tail};
+use tutti_units::{Latency, Samples, Tail};
 
 /// The number of frames between two looks at the controls, and the length of a glide: 16.
 pub const GRID: usize = 16;
@@ -74,7 +74,12 @@ impl<S, const N: usize> Steered<S, N> {
     }
 
     /// The processor of `signal` into `out`, at rest on the controls' values.
-    pub(crate) fn new<F: Float>(steer: S, signal: AudioInput, out: AudioOutput) -> Self
+    pub(crate) fn new<F: Float>(
+        steer: S,
+        latency: Latency,
+        signal: AudioInput,
+        out: AudioOutput,
+    ) -> Self
     where
         S: Steer<F, N>,
     {
@@ -82,7 +87,7 @@ impl<S, const N: usize> Steered<S, N> {
         Self {
             steer,
             designed,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             out,
         }

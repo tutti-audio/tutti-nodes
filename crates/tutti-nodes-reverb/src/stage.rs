@@ -14,7 +14,7 @@ use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Io, PrepareError, Processor, RenderConfig,
 };
 use tutti_param::{Param, ParamValue};
-use tutti_units::{Db, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Latency, Quantity, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// The number of frames between two looks at the controls, 16.
 pub const GRID: usize = 16;
@@ -391,10 +391,10 @@ pub(crate) struct Reverb<F: Float, E: Engine<F>> {
 }
 
 impl<F: Float, E: Engine<F>> Reverb<F, E> {
-    pub(crate) fn new(engine: E, stage: Stage<F>, signal: AudioInput) -> Self {
+    pub(crate) fn new(engine: E, stage: Stage<F>, latency: Latency, signal: AudioInput) -> Self {
         Self {
             parts: (engine, stage),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
         }
     }

@@ -161,11 +161,12 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         );
         shaper.retarget_clamped(&aim(designed));
         shaper.jump_to_target();
-        ports.set_latency(shaper.latency());
+        let latency = shaper.latency();
+        ports.set_latency(latency);
         let processor = TransientProcessor {
             shaper,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             attack,
             sustain,

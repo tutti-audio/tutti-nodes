@@ -5,7 +5,7 @@ use tutti_dsp_reverb::{Decorrelator, EarlyReflections};
 use tutti_graph_controls::run_range;
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInput, AudioOutput, Io, Processor};
-use tutti_units::{Samples, Tail};
+use tutti_units::{Latency, Samples, Tail};
 
 /// A runner of a fixed set of taps: what the processor asks of the dsp type.
 pub(crate) trait Taps<F: Float>: Send {
@@ -61,7 +61,7 @@ impl<T> Fixed<T> {
         let tail = taps.tail();
         Self {
             taps,
-            idle: Idle::new(tail),
+            idle: Idle::new(Latency::ZERO, tail),
             signal,
             out,
         }

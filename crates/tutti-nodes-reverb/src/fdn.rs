@@ -9,7 +9,7 @@ use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{Db, Hz, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
+use tutti_units::{Db, Hz, Latency, Mix, SampleRate, Samples, Seconds, StereoWidth, Tail};
 
 /// The most delay lines a network can have, 16.
 pub const MAX_FDN_LINES: usize = 16;
@@ -359,7 +359,7 @@ impl<F: Float> Node<F> for Fdn<F> {
             designed: DesignedValues::new(designed),
             network,
         };
-        Ok(ports.finish(Reverb::new(engine, stage, signal)))
+        Ok(ports.finish(Reverb::new(engine, stage, Latency::ZERO, signal)))
     }
 }
 

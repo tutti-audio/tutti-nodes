@@ -389,12 +389,13 @@ impl<F: Float> Node<F> for Multiband<F> {
             let at = splits.len() + BAND * band;
             designed[at..at + BAND].copy_from_slice(&ports.values());
         }
+        let latency = multiband.latency();
         let mut processor = MultibandProcessor {
             multiband,
             rate,
             design,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             splits,
             bands,
@@ -402,7 +403,7 @@ impl<F: Float> Node<F> for Multiband<F> {
         };
         processor.retarget(&designed);
         processor.multiband.jump_to_target();
-        ports.set_latency(processor.multiband.latency());
+        ports.set_latency(latency);
         Ok(ports.finish(processor))
     }
 }

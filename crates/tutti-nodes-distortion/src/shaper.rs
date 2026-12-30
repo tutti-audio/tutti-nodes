@@ -124,7 +124,8 @@ where
     let mut circuit = circuit(&stage);
     circuit.retarget(designed);
     circuit.jump_to_target();
-    ports.set_latency(stage.latency_with(circuit.latency()));
+    let latency = stage.latency_with(circuit.latency());
+    ports.set_latency(latency);
     let tail = if C::TAIL_MOVES {
         Tail::Unknown
     } else {
@@ -134,7 +135,7 @@ where
         circuit,
         stage,
         designed: DesignedValues::new(designed),
-        idle: Idle::new(tail),
+        idle: Idle::new(latency, tail),
         signal,
         cells,
         out,

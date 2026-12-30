@@ -136,11 +136,12 @@ impl<F: Float> Node<F> for RingModulator<F> {
         let out = ports.audio_output(self.map);
         let designed = frequency.value();
         let ring = dsp::RingModulator::new(self.map.channels(), rate, &aim(designed));
-        ports.set_latency(ring.latency());
+        let latency = ring.latency();
+        ports.set_latency(latency);
         let processor = RingProcessor {
             ring,
             designed: DesignedValues::new([designed]),
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(latency, Tail::None),
             signal,
             frequency,
             out,

@@ -13,7 +13,7 @@ use tutti_dsp_spatial::{AmbisonicFormatError, AmbisonicRotator as Dsp, Rotation}
 use tutti_graph_controls::{Control, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
-use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Samples};
+use tutti_units::{ArcDegrees, Azimuth, Direction, Elevation, Latency, Samples};
 
 /// The knobs of an [`AmbisonicRotator`].
 ///
@@ -168,7 +168,7 @@ impl<F: Float> Node<F> for AmbisonicRotator<F> {
             elevation,
             roll,
         };
-        Ok(ports.finish(Steered::new::<F>(steer, signal, out)))
+        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
     }
 }
 

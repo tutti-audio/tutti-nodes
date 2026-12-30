@@ -11,7 +11,7 @@ use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Gain, Samples, Tail};
+use tutti_units::{Gain, Latency, Samples, Tail};
 
 /// The knobs of a [`Mix`] node, one for each signal, in the order of its inputs.
 ///
@@ -156,7 +156,7 @@ impl<F: Float> Node<F> for Mix<F> {
                 .iter()
                 .map(|weight| DesignedValues::new([weight.value()]))
                 .collect(),
-            idle: Idle::new(Tail::None),
+            idle: Idle::new(Latency::ZERO, Tail::None),
             signals,
             weights,
             out,

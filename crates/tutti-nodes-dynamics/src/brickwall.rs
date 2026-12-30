@@ -124,11 +124,12 @@ impl<F: Float> Node<F> for Brickwall<F> {
         let designed = [ceiling.value()];
         let mut wall = Runner::new(self.map.channels());
         wall.retarget_clamped(&aim(designed));
-        ports.set_latency(wall.latency());
+        let latency = wall.latency();
+        ports.set_latency(latency);
         let processor = BrickwallProcessor {
             wall,
             designed: DesignedValues::new(designed),
-            idle: Idle::new(wall.tail(Idle::FLOOR)),
+            idle: Idle::new(latency, wall.tail(Idle::FLOOR)),
             signal,
             ceiling,
             out,

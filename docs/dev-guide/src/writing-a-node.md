@@ -62,6 +62,7 @@ The rules that are easy to get wrong:
 - **The cut must change no bit** (N15). Read on the grid counted from frame 0 of the graph's outputs, never
   from the start of a block.
 - **The tail is the dsp's** (N7), at `Idle::FLOOR`. Do not estimate one.
+- **`Idle::new` takes the latency you declare** (N7, N12), beside the tail.
 - **A NaN or infinity** passes through once and is then cleared (N10).
 
 ## Then test and list it

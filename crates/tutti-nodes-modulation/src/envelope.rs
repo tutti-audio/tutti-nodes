@@ -16,7 +16,7 @@ use tutti_graph_node::{
     Processor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Normalized, SampleRate, Seconds, Tail};
+use tutti_units::{Latency, Normalized, SampleRate, Seconds, Tail};
 
 /// The longest time a stage of an [`Envelope`] can have: 60 seconds.
 pub const MAX_STAGE_TIME: Seconds = Seconds::new(60.0);
@@ -373,7 +373,7 @@ impl<F: Float> Node<F> for Envelope<F> {
         let processor = EnvelopeProcessor {
             envelope: dsp::Envelope::new(design(values, self.shape, rate)),
             designed: DesignedValues::new(values),
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(Latency::ZERO, Tail::Unknown),
             stages,
             curves: self.shape,
             rate,

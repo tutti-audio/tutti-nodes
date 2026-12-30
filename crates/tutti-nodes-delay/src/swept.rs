@@ -415,12 +415,13 @@ impl<F: Float> Node<F> for SweptDelay<F> {
         .with_spread(self.spread)
         .with_interpolation(InterpolationMode::CubicHermite);
         let delay = ModulatedDelay::new(&layout, &aim(designed));
-        ports.set_latency(delay.latency());
+        let latency = delay.latency();
+        ports.set_latency(latency);
         let processor = SweptDelayProcessor {
             delay,
             designed: DesignedValues::new(designed),
             aimed: designed,
-            idle: Idle::new(Tail::Unknown),
+            idle: Idle::new(latency, Tail::Unknown),
             signal,
             centre,
             depth,
