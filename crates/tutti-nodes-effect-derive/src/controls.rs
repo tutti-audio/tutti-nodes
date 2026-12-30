@@ -17,11 +17,11 @@ struct Control {
     is_per_frame: bool,
 }
 
-const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH, ramped)]";
-const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH, ramped)]";
-const NEEDS_CHANGE: &str = "say how a change arrives: `ramped` or `steps`";
-const UNKNOWN_WORD: &str = "expected `per_frame`, `ramped` or `steps`";
-const ONE_CHANGE: &str = "say how a change arrives once";
+const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH)]";
+const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH)]";
+const UNKNOWN_WORD: &str = "expected `per_frame` or nothing after the range";
+const UNKNOWN_LAW: &str = "expected `Linear`, `Octaves` or `Decibels`";
+const RANGE_IS_REVERSED: &str = "the low end of this range is above its high end";
 const SKIP_IS_CONTROLS: &str =
     "`skip` goes in `#[controls(skip)]`, which `Controls` and `EffectControls` both read";
 const LAW_IS_CONTROL: &str = "`#[controls(..)]` takes `skip` alone: the law and range of a control \
@@ -41,28 +41,65 @@ fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
     let mut rest = Punctuated::<Expr, Token![,]>::parse_terminated(input)?.into_iter();
     let range = rest.next().ok_or_else(|| input.error(NEEDS_RANGE))?;
     // Any expression of a range does, so a word in its place is the one slip to name.
-    let words = ["per_frame", "ramped", "steps"];
-    if matches!(&range, Expr::Path(path) if words.iter().any(|word| path.path.is_ident(word))) {
+    if matches!(&range, Expr::Path(path) if path.path.is_ident("per_frame")) {
         return Err(syn::Error::new(range.span(), NEEDS_RANGE));
     }
-    let (mut is_per_frame, mut has_change) = (false, false);
+    let mut is_per_frame = false;
     for word in rest {
-        let is = |name: &str| matches!(&word, Expr::Path(path) if path.path.is_ident(name));
-        if is("per_frame") {
-            is_per_frame = true;
-        } else if !is("ramped") && !is("steps") {
+        if !matches!(&word, Expr::Path(path) if path.path.is_ident("per_frame")) || is_per_frame {
             return Err(syn::Error::new(word.span(), UNKNOWN_WORD));
-        } else if core::mem::replace(&mut has_change, true) {
-            return Err(syn::Error::new(word.span(), ONE_CHANGE));
         }
+        is_per_frame = true;
     }
-    if !has_change {
-        return Err(input.error(NEEDS_CHANGE));
-    }
+    let name = match law.to_string().as_str() {
+        "Linear" => "LinearLaw",
+        "Octaves" => "OctaveLaw",
+        "Decibels" => "DecibelLaw",
+        _ => return Err(syn::Error::new(law.span(), UNKNOWN_LAW)),
+    };
     Ok(Control {
-        law,
+        law: Ident::new(name, law.span()),
         range,
         is_per_frame,
+    })
+}
+
+/// Whether `expression` is a literal, a constant, or `new` of such, so that a `const` can hold it
+/// outside the node.
+fn is_constant(expression: &Expr) -> bool {
+    let is_named_constant = |path: &syn::Path| {
+        path.segments.last().is_some_and(|last| {
+            let name = last.ident.to_string();
+            name.chars().any(|c| c.is_ascii_uppercase())
+                && !name.chars().any(|c| c.is_ascii_lowercase())
+        }) && !path.segments.iter().any(|segment| segment.ident == "Self")
+    };
+    match expression {
+        Expr::Lit(_) => true,
+        // A unit's own `-` is not `const`; a literal's is.
+        Expr::Unary(unary) => matches!(&*unary.expr, Expr::Lit(_)),
+        Expr::Paren(paren) => is_constant(&paren.expr),
+        Expr::Path(path) => path.qself.is_none() && is_named_constant(&path.path),
+        Expr::Call(call) => {
+            matches!(&*call.func, Expr::Path(path) if path.qself.is_none()
+                && !path.path.segments.iter().any(|segment| segment.ident == "Self")
+                && path.path.segments.last().is_some_and(|last| last.ident == "new"))
+                && call.args.iter().all(is_constant)
+        }
+        _ => false,
+    }
+}
+
+/// The check, made when the crate compiles, that a range of constants is not reversed.
+fn constant_range_check(range: &Expr) -> Option<TokenStream> {
+    let Expr::Range(range) = range else {
+        return None;
+    };
+    let (low, high) = (range.start.as_deref()?, range.end.as_deref()?);
+    (is_constant(low) && is_constant(high)).then(|| {
+        quote_spanned!(high.span()=>
+            const _: () = assert!((#low).get() <= (#high).get(), #RANGE_IS_REVERSED);
+        )
     })
 }
 
@@ -127,6 +164,7 @@ struct GeneratedFields {
     places: Vec<TokenStream>,
     modulation_fields: Vec<TokenStream>,
     modulations: Vec<TokenStream>,
+    range_checks: Vec<TokenStream>,
 }
 
 impl GeneratedFields {
@@ -161,7 +199,7 @@ impl GeneratedFields {
             self.list
                 .push(quote!(#group::list_ports(&self.#name, rate, list);));
             self.value_fields
-                .push(quote!(#visibility #name: #group::Values));
+                .push(quote_spanned!(name.span()=> #visibility #name: #group::Values));
             self.values.push(quote!(#name: #group::values(&self.#name)));
             self.read
                 .push(quote!(#group::read_values(&mut values.#name, from);));
@@ -170,22 +208,28 @@ impl GeneratedFields {
             self.places
                 .push(quote!(#name: #group::places(&self.#name, next)));
             self.modulation_fields
-                .push(quote!(#visibility #name: #group::Modulations<'s, F>));
+                .push(quote_spanned!(name.span()=> #[allow(dead_code)] #visibility #name: #group::Modulations<'s, F>));
             self.modulations
                 .push(quote!(#name: #group::modulations(&places.#name, source)));
             return Ok(());
         };
 
+        self.range_checks.extend(
+            control
+                .as_ref()
+                .and_then(|control| constant_range_check(&control.range)),
+        );
         // One port, for the parameter `cell`.
         let port = |cell: TokenStream| match &control {
             Some(Control {
                 law,
                 range,
                 is_per_frame,
-            }) => quote_spanned!(range.span()=> #effect::PortList::number(
+                // The law is named, so that one that does not fit is refused by its own name.
+            }) => quote_spanned!(law.span()=> #effect::PortList::number::<#effect::#law, _>(
                 list,
                 #cell,
-                #effect::Offset::#law,
+                #effect::#law,
                 #range,
                 #is_per_frame,
             );),
@@ -204,7 +248,7 @@ impl GeneratedFields {
             let port = port(quote!(cell));
             self.list.push(quote!(for cell in &self.#name { #port }));
             self.value_fields
-                .push(quote!(#visibility #name: ::std::vec::Vec<#value>));
+                .push(quote_spanned!(name.span()=> #visibility #name: ::std::vec::Vec<#value>));
             self.values
                 .push(quote!(#name: self.#name.iter().map(|cell| cell.load()).collect()));
             self.read
@@ -214,8 +258,9 @@ impl GeneratedFields {
             self.places
                 .push(quote!(#name: self.#name.iter().map(|_| #next).collect()));
             if is_per_frame {
-                self.modulation_fields
-                    .push(quote!(#visibility #name: #effect::ModulationList<'s, F>));
+                self.modulation_fields.push(
+                    quote_spanned!(name.span()=> #visibility #name: #effect::ModulationList<'s, F>),
+                );
                 self.modulations
                     .push(quote!(#name: #effect::ModulationList::new(&places.#name, source)));
             }
@@ -223,8 +268,9 @@ impl GeneratedFields {
             let port = port(quote!(cell));
             self.list
                 .push(quote!(if let ::core::option::Option::Some(cell) = &self.#name { #port }));
-            self.value_fields
-                .push(quote!(#visibility #name: ::core::option::Option<#value>));
+            self.value_fields.push(
+                quote_spanned!(name.span()=> #visibility #name: ::core::option::Option<#value>),
+            );
             self.values
                 .push(quote!(#name: self.#name.as_ref().map(|cell| cell.load())));
             self.read.push(
@@ -243,14 +289,16 @@ impl GeneratedFields {
             }
         } else {
             self.list.push(port(quote!(&self.#name)));
-            self.value_fields.push(quote!(#visibility #name: #value));
+            self.value_fields
+                .push(quote_spanned!(name.span()=> #visibility #name: #value));
             self.values.push(quote!(#name: self.#name.load()));
             self.read.push(quote!(values.#name = #read;));
             self.place_fields.push(quote!(#visibility #name: usize));
             self.places.push(quote!(#name: #next));
             if is_per_frame {
-                self.modulation_fields
-                    .push(quote!(#visibility #name: #effect::Modulation<'s, F>));
+                self.modulation_fields.push(
+                    quote_spanned!(name.span()=> #visibility #name: #effect::Modulation<'s, F>),
+                );
                 self.modulations
                     .push(quote!(#name: source.at_place(places.#name)));
             }
@@ -297,6 +345,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         places,
         modulation_fields,
         modulations,
+        range_checks,
     } = generated;
     let visibility = &input.vis;
     let values_name = format_ident!("{name}Values");
@@ -307,9 +356,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let modulations_doc =
         format!("The modulation inputs of the `per_frame` controls of [`{name}`].");
     let effect = quote!(::tutti_nodes_effect);
+    // No `dead_code` allowed on the values and the modulations: a control that the effect never
+    // reads is then warned of.
     Ok(quote! {
+        #(#range_checks)*
+
         #[doc = #values_doc]
-        #[allow(missing_docs, missing_debug_implementations, dead_code)]
+        #[allow(missing_docs, missing_debug_implementations)]
         #visibility struct #values_name { #(#value_fields,)* }
 
         #[doc = #places_doc]
@@ -318,9 +371,10 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         #visibility struct #places_name { #(#place_fields,)* }
 
         #[doc = #modulations_doc]
-        #[allow(missing_docs, missing_debug_implementations, dead_code)]
+        #[allow(missing_docs, missing_debug_implementations)]
         #visibility struct #modulations_name<'s, F: #effect::tutti_buffers::Float> {
             #(#modulation_fields,)*
+            #[allow(dead_code)]
             samples: ::core::marker::PhantomData<&'s F>,
         }
 

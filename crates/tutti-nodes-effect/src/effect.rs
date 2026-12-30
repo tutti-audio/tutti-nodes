@@ -30,7 +30,7 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, Controls, EffectControls)]
 /// struct VolumeControls {
-///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), steps)]
+///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0))]
 ///     volume: Param<Db>,
 /// }
 ///
@@ -57,8 +57,8 @@ pub trait AudioEffect<F: Float>: Send + 'static {
         values: &<Self::Controls as EffectControls>::Values,
     );
 
-    /// Writes the output of one stretch of a block, which is no longer than to the next point where
-    /// the controls are read.
+    /// Writes the output of one stretch of a block: at most 16 frames, and no further than the next
+    /// point where the controls are read.
     fn process(&mut self, state: &mut Self::State, now: Stretch<'_, '_, '_, F, Self::Controls>);
 }
 
@@ -135,7 +135,7 @@ impl StatefulProcessor for NoState {
     fn reset(&mut self) {}
 }
 
-/// One stretch of a block: the frames from here to the next point where the controls are read.
+/// One stretch of a block: at most 16 frames, up to the next point where the controls are read.
 ///
 /// See the [crate page](crate#examples) for an example.
 pub struct Stretch<'s, 'a, 'b, F: Float, C: EffectControls> {

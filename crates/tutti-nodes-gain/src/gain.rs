@@ -18,7 +18,7 @@ use tutti_units::{Db, Samples};
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub struct GainControls {
     /// The gain in decibels: 0 dB changes nothing, and every -6 dB halves the signal.
-    #[control(Linear, GainControls::MIN..=GainControls::MAX, ramped)]
+    #[control(Linear, GainControls::MIN..=GainControls::MAX)]
     pub gain: Param<Db>,
 }
 
@@ -27,6 +27,10 @@ pub struct GainControls {
 /// The gain goes from [`GainControls::MIN`] (-144 dB, exact silence) to [`GainControls::MAX`]
 /// (+60 dB). A new gain is reached in a short glide, so it does not click. See
 /// [Changing a control](crate#changing-a-control).
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Ports
 ///

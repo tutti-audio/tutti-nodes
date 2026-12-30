@@ -23,12 +23,12 @@ pub use tutti_dsp_delay_line::CombForm;
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub struct CombControls {
     /// How loud the delayed copy is. A control input adds to it.
-    #[control(Linear, Bipolar::MIN..=Bipolar::MAX, ramped)]
+    #[control(Linear, Bipolar::MIN..=Bipolar::MAX)]
     pub gain: Param<Bipolar>,
     /// How much of the highs each pass round a feedback comb loses: 0 none, up to 1.
     ///
     /// A control input adds to it. `None` for a feedforward comb, which has no loop.
-    #[control(Linear, Normalized::MIN..=Normalized::MAX, ramped)]
+    #[control(Linear, Normalized::MIN..=Normalized::MAX)]
     pub damping: Option<Param<Normalized>>,
 }
 
@@ -68,6 +68,10 @@ pub struct CombControls {
 ///
 /// Knobs and control inputs are read every [`GRID`] frames (16). The gain glides there
 /// over 16 frames; the damping takes effect at once.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Examples
 ///

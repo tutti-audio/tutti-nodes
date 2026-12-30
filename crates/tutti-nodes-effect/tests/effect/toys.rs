@@ -9,7 +9,7 @@ use tutti_nodes_effect::{
     AudioEffect, AudioEffectNode, EffectControls, NoState, StatefulProcessor, Stretch,
 };
 use tutti_param::{Controls, Param, Stepped};
-use tutti_units::{Azimuth, Db, Latency, Samples, Tail};
+use tutti_units::{Azimuth, Db, Hz, Latency, Samples, Tail};
 
 #[derive(Clone, Copy, Debug, PartialEq, Stepped)]
 pub(crate) enum Mode {
@@ -19,9 +19,9 @@ pub(crate) enum Mode {
 
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub(crate) struct ProbeControls {
-    #[control(Linear, Db::new(-60.0)..=Db::new(12.0), steps)]
+    #[control(Linear, Db::new(-60.0)..=Db::new(12.0))]
     pub(crate) level: Param<Db>,
-    #[control(Linear, Azimuth::new(-180.0)..=Azimuth::new(180.0), steps)]
+    #[control(Linear, Azimuth::new(-180.0)..=Azimuth::new(180.0))]
     pub(crate) angle: Param<Azimuth>,
     pub(crate) mode: Param<Mode>,
 }
@@ -67,6 +67,8 @@ impl<F: Float> AudioEffect<F> for Probing {
         let values = self.values;
         now.run(|block, _| {
             let (input, mut output) = block.split();
+            let length = input.get_plane(0).expect("a mono signal").len();
+            assert!(length <= 16, "a stretch of {length} frames");
             let signal = input.get_plane(0).expect("a mono signal");
             for (channel, value) in values.into_iter().enumerate() {
                 for (out, &sample) in output.plane_mut(channel).iter_mut().zip(signal) {
@@ -220,7 +222,7 @@ impl<F: Float> AudioEffectNode<F> for Echo {
 
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub(crate) struct BandControls {
-    #[control(Linear, Db::new(-60.0)..=Db::new(60.0), per_frame, steps)]
+    #[control(Linear, Db::new(-60.0)..=Db::new(60.0), per_frame)]
     pub(crate) weights: Vec<Param<Db>>,
     pub(crate) muted: Param<bool>,
 }
@@ -317,5 +319,61 @@ impl<F: Float> AudioEffectNode<F> for Sum {
     }
     fn new_effect(&self, _: &RenderConfig) -> Result<(Summing, NoState), PrepareError> {
         Ok((Summing { weights: [0.0; 2] }, NoState))
+    }
+}
+
+/// A level in hertz from 20 up to a top that the node is given.
+#[derive(Clone, Debug, Controls, EffectControls)]
+pub(crate) struct CappedControls {
+    #[controls(skip)]
+    pub(crate) top: f64,
+    #[control(Octaves, Hz::new(20.0)..=Hz::new(self.top))]
+    pub(crate) pitch: Param<Hz>,
+}
+
+#[derive(Debug, AudioEffectNode)]
+pub(crate) struct Capped {
+    controls: CappedControls,
+}
+
+impl Capped {
+    pub(crate) fn new(top: f64) -> Self {
+        let pitch = Param::new(Hz::new(20.0));
+        Self {
+            controls: CappedControls { top, pitch },
+        }
+    }
+}
+
+pub(crate) struct CappedEffect;
+
+impl<F: Float> AudioEffect<F> for CappedEffect {
+    type Controls = CappedControls;
+    type State = NoState;
+
+    fn set_controls(&mut self, _: &mut NoState, values: &CappedControlsValues) {
+        let _ = values.pitch;
+    }
+
+    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, CappedControls>) {
+        now.run(|block, _| {
+            let (_, mut output) = block.split();
+            output.silence();
+            Ok(())
+        });
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Capped {
+    type Effect = CappedEffect;
+
+    fn controls(&self) -> CappedControls {
+        self.controls.clone()
+    }
+    fn input_channels(&self) -> ChannelMap {
+        ChannelMap::MONO
+    }
+    fn new_effect(&self, _: &RenderConfig) -> Result<(CappedEffect, NoState), PrepareError> {
+        Ok((CappedEffect, NoState))
     }
 }

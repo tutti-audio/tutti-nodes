@@ -3,7 +3,8 @@
 use core::ops::RangeInclusive;
 
 use tutti_buffers::Float;
-use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_interpolation::Modulation;
+use tutti_graph_controls::{ControlLaw, TakesLaw};
 use tutti_graph_node::AudioInputs;
 use tutti_param::{Controls, Param, ParamValue, Stepped};
 use tutti_units::{Quantity, SampleRate, Unit};
@@ -23,18 +24,29 @@ use crate::runner::ControlPort;
 /// | another struct of controls, or a `Vec` or `Option` of one | its controls, as a group |
 /// | a field with `#[controls(skip)]` | nothing, as for [`Controls`] |
 ///
-/// `#[control(Law, LOW..=HIGH, HOW)]` says how modulation moves the value ([`Offset::Linear`],
-/// [`Offset::Octaves`] or [`Offset::Decibels`]), the range it is kept in, and how a new value
-/// arrives. The range may use `rate`, the [`SampleRate`] the node is prepared for. `HOW` is one of
-/// these, and has no default:
+/// `#[control(Law, LOW..=HIGH)]` says how modulation moves the value and the range it is kept in.
 ///
-/// - `ramped`: the state ramps it itself. It then says so in
-///   [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
-/// - `steps`: it arrives at once.
+/// `Law` is `Linear`, `Octaves` or `Decibels` ([`LinearLaw`](crate::LinearLaw),
+/// [`OctaveLaw`](crate::OctaveLaw), [`DecibelLaw`](crate::DecibelLaw)), and compiles only for a
+/// unit it [fits](crate::TakesLaw): a value in decibels takes `Linear`, which adds decibels to
+/// decibels.
+///
+/// The range may use `rate`, the [`SampleRate`] the node is prepared for. `LOW` must not be above
+/// `HIGH`. A range whose ends are literals, constants and `new` of those is checked when you
+/// compile, so those ends need a `const` `new` and `get`, as the units of `tutti-units` have. Any
+/// other range is checked when the node is prepared, which then fails.
+///
+/// A new value arrives at once. A state that ramps to it must say so in
+/// [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
 ///
 /// `per_frame` after the range means that the effect applies the modulation itself, frame by frame,
 /// from [`Stretch::modulation`](crate::Stretch::modulation). The value handed to
-/// [`set_controls`](crate::AudioEffect::set_controls) then has no modulation in it.
+/// [`set_controls`](crate::AudioEffect::set_controls) then has no modulation in it. **The range is
+/// not applied to the sum of that value and the modulation**: the effect keeps the sum in its own
+/// limits.
+///
+/// An effect that never reads a value or a `per_frame` modulation gets a `dead_code` warning, if
+/// the struct of controls is not public.
 ///
 /// The derive writes `NameValues`, the values under the same names and in their units, and
 /// `NameModulations`, the `per_frame` modulation inputs under theirs.
@@ -53,9 +65,9 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, Controls, EffectControls)]
 /// struct BandControls {
-///     #[control(Octaves, Hz::new(20.0)..=Hz::new(rate.get() / 2.0), ramped)]
+///     #[control(Octaves, Hz::new(20.0)..=Hz::new(rate.get() / 2.0))]
 ///     cutoff: Param<Hz>,
-///     #[control(Linear, Db::new(-24.0)..=Db::new(24.0), per_frame, steps)]
+///     #[control(Linear, Db::new(-24.0)..=Db::new(24.0), per_frame)]
 ///     gain: Param<Db>,
 ///     shape: Param<Shape>,
 /// }
@@ -86,6 +98,32 @@ use crate::runner::ControlPort;
 /// }
 /// ```
 ///
+/// A law must fit the unit:
+///
+/// ```compile_fail
+/// use tutti_nodes_effect::{EffectControls, tutti_units::Db};
+/// use tutti_param::{Controls, Param};
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct VolumeControls {
+///     #[control(Decibels, Db::new(-60.0)..=Db::new(0.0))]
+///     volume: Param<Db>,
+/// }
+/// ```
+///
+/// A range written with constants must not be reversed:
+///
+/// ```compile_fail
+/// use tutti_nodes_effect::{EffectControls, tutti_units::Db};
+/// use tutti_param::{Controls, Param};
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct VolumeControls {
+///     #[control(Linear, Db::new(12.0)..=Db::new(-60.0))]
+///     volume: Param<Db>,
+/// }
+/// ```
+///
 /// [`Controls`] must be derived too:
 ///
 /// ```compile_fail
@@ -94,7 +132,7 @@ use crate::runner::ControlPort;
 ///
 /// #[derive(Clone, EffectControls)]
 /// struct VolumeControls {
-///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0), ramped)]
+///     #[control(Linear, Db::new(-60.0)..=Db::new(0.0))]
 ///     volume: Param<Db>,
 /// }
 /// ```
@@ -131,7 +169,6 @@ pub trait EffectControls: Controls {
     ) -> Self::Modulations<'s, F>;
 }
 
-/// How a new value of a control reaches the effect. Written by the derive.
 /// The values in the order of the ports, taken one by one. Used by the derive.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -164,14 +201,14 @@ impl<'v> ValuesInOrder<'v> {
 /// What [`EffectControls::list_ports`] tells the node. Used by the derive.
 #[doc(hidden)]
 pub trait PortList {
-    fn number<U>(
+    fn number<L: ControlLaw, U>(
         &mut self,
         cell: &Param<U>,
-        law: Offset,
+        law: L,
         range: RangeInclusive<U>,
         is_per_frame: bool,
     ) where
-        U: ParamValue + Quantity + Send + Sync + 'static;
+        U: ParamValue + Quantity + TakesLaw<L> + Send + Sync + 'static;
 
     fn choice<S: Stepped + Send + Sync + 'static>(&mut self, cell: &Param<S>);
 }
@@ -179,8 +216,8 @@ pub trait PortList {
 /// A value that is one of a few steps, so a control with no modulation input. A number is not one.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is a number: say its law, its range and how a change arrives",
-    label = "needs `#[control(Linear, LOW..=HIGH, ramped)]` above this field"
+    message = "`{Self}` is a number: say its law and its range",
+    label = "needs `#[control(Linear, LOW..=HIGH)]` above this field"
 )]
 pub trait ChoiceValue: Stepped + Send + Sync + 'static {}
 
@@ -233,7 +270,10 @@ impl<'s, F: Float> ModulationSource<'s, F> {
 ///
 /// /// The sum of the offsets of every input at `frame` of the stretch.
 /// fn total<F: Float>(list: &ModulationList<'_, F>, frame: usize) -> f64 {
-///     (0..list.len()).map(|index| list.get(index).frames[frame].into()).sum()
+///     (0..list.len())
+///         .map(|index| Into::<f64>::into(list.get(index).frames[frame]))
+///         .filter(|offset| offset.is_finite())
+///         .sum()
 /// }
 /// ```
 #[derive(Debug)]

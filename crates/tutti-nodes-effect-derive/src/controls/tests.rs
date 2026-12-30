@@ -24,7 +24,7 @@ fn a_law_without_a_range() {
 fn a_word_where_the_range_goes() {
     let input = quote!(
         struct C {
-            #[control(Linear, ramped)]
+            #[control(Linear, per_frame)]
             gain: Param<Db>,
         }
     );
@@ -32,43 +32,68 @@ fn a_word_where_the_range_goes() {
 }
 
 #[test]
-fn a_control_that_does_not_say_how_a_change_arrives() {
-    let input = quote!(
-        struct C {
-            #[control(Linear, LOW..=HIGH, per_frame)]
-            gain: Param<Db>,
-        }
-    );
-    assert!(refusal(input).contains(NEEDS_CHANGE));
-}
-
-#[test]
 fn an_unknown_word() {
-    let input = quote!(
-        struct C {
-            #[control(Linear, LOW..=HIGH, smooth)]
-            gain: Param<Db>,
-        }
-    );
-    assert_eq!(refusal(input), UNKNOWN_WORD);
+    for word in [quote!(smooth), quote!(steps), quote!(per_frame, per_frame)] {
+        let input = quote!(
+            struct C {
+                #[control(Linear, LOW..=HIGH, #word)]
+                gain: Param<Db>,
+            }
+        );
+        assert_eq!(refusal(input), UNKNOWN_WORD);
+    }
 }
 
 #[test]
-fn two_ways_for_a_change_to_arrive() {
+fn an_unknown_law() {
     let input = quote!(
         struct C {
-            #[control(Linear, LOW..=HIGH, ramped, steps)]
+            #[control(Semitones, LOW..=HIGH)]
             gain: Param<Db>,
         }
     );
-    assert_eq!(refusal(input), ONE_CHANGE);
+    assert_eq!(refusal(input), UNKNOWN_LAW);
+}
+
+/// The range checked at compile time, if the derive writes one for `range`.
+fn is_checked(range: TokenStream) -> bool {
+    let input = quote!(
+        struct C {
+            #[control(Linear, #range)]
+            gain: Param<Db>,
+        }
+    );
+    let written = expand(input).expect("a control").to_string();
+    written.contains(RANGE_IS_REVERSED)
+}
+
+#[test]
+fn a_range_of_constants_is_checked_and_another_is_left_to_prepare() {
+    for range in [
+        quote!(Db::new(-60.0)..=Db::new(12.0)),
+        quote!(Db::FLOOR..=MAX_THRESHOLD),
+        quote!(Controls::MIN..=Controls::MAX),
+        quote!(Hz::ZERO..=Hz::new(f64::MAX)),
+    ] {
+        assert!(is_checked(range.clone()), "{range}");
+    }
+    for range in [
+        quote!(Hz::ZERO..=Hz::new(rate.get())),
+        quote!(Self::MIN..=Self::MAX),
+        quote!(-LIMIT..=LIMIT),
+        quote!(floor..=ceiling),
+        quote!(cutoff_range(rate)),
+        quote!(Db::new(-MAX.get())..=MAX),
+    ] {
+        assert!(!is_checked(range.clone()), "{range}");
+    }
 }
 
 #[test]
 fn a_law_in_the_attribute_of_controls() {
     let input = quote!(
         struct C {
-            #[controls(Linear, LOW..=HIGH, ramped)]
+            #[controls(Linear, LOW..=HIGH)]
             gain: Param<Db>,
         }
     );
@@ -93,7 +118,7 @@ fn a_skipped_field_with_a_law() {
     let input = quote!(
         struct C {
             #[controls(skip)]
-            #[control(Linear, LOW..=HIGH, ramped)]
+            #[control(Linear, LOW..=HIGH)]
             gain: Param<Db>,
         }
     );
@@ -104,7 +129,7 @@ fn a_skipped_field_with_a_law() {
 fn a_law_on_a_field_that_is_no_parameter() {
     let input = quote!(
         struct C {
-            #[control(Linear, LOW..=HIGH, ramped)]
+            #[control(Linear, LOW..=HIGH)]
             band: Band,
         }
     );

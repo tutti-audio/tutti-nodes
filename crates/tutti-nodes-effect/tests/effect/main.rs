@@ -12,7 +12,7 @@ use tutti_nodes_effect::EffectControls;
 use tutti_param::Controls;
 use tutti_units::{Azimuth, Db, Frame, Samples};
 
-use toys::{Echo, Mode, Probe};
+use toys::{Capped, Echo, Mode, Probe};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -93,6 +93,31 @@ fn a_node_added_late_takes_its_controls_at_once_and_modulation_from_the_grid() {
     // Frame 112 of the output is the first point of the grid.
     assert_eq!(level[..12], [-3.0; 12]);
     assert_eq!(level[12..], [-4.0; 52]);
+}
+
+#[test]
+fn a_value_written_is_heard_from_the_next_point_of_the_grid() {
+    let (mut node, controls) = Probe::new();
+    let mut run = Run::new::<3>(&mut node, 0);
+    run.block(100, &[SIGNAL]);
+    controls.level.store(Db::new(-3.0));
+    let level = run.block(64, &[SIGNAL]).remove(0);
+    // The block starts at frame 100 of the output, and frame 112 is the next point.
+    assert_eq!(level[..12], [-12.0; 12]);
+    assert_eq!(level[12..], [-3.0; 52]);
+}
+
+#[test]
+fn a_range_reversed_by_what_the_node_is_given_is_refused() {
+    let prepared = |top| {
+        let mut node = Capped::new(top);
+        NodeRig::<f32>::prepare(&mut node, RenderConfig::default()).map(|_| ())
+    };
+    assert!(prepared(20.0).is_ok());
+    for top in [10.0, f64::NAN] {
+        let refusal = prepared(top).expect_err("no range").to_string();
+        assert!(refusal.contains("control 0 has no range"), "{refusal}");
+    }
 }
 
 #[test]

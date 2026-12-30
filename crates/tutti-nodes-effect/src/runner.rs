@@ -5,7 +5,7 @@ use core::ops::{Range, RangeInclusive};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_processor::{Input, Ran, SilenceSkipper, StatefulProcessor};
-use tutti_graph_controls::{Choice, Control, ControlInputs, Grid, Ports};
+use tutti_graph_controls::{Choice, Control, ControlLaw, Grid, Ports, TakesLaw};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, PrepareContext, PrepareError, Processor,
@@ -99,18 +99,26 @@ struct PreparedControls<F: Float, C: EffectControls> {
 struct DeclaredPorts<'p, F: Float> {
     declaration: &'p mut Ports,
     ports: Vec<Box<dyn ControlPort<F>>>,
+    /// The first control whose range is reversed or has a NaN: its place and its ends.
+    refused_range: Option<(usize, f64, f64)>,
 }
 
 impl<F: Float> PortList for DeclaredPorts<'_, F> {
-    fn number<U>(
+    fn number<L: ControlLaw, U>(
         &mut self,
         cell: &Param<U>,
-        law: Offset,
+        law: L,
         range: RangeInclusive<U>,
         is_per_frame: bool,
     ) where
-        U: ParamValue + Quantity + Send + Sync + 'static,
+        U: ParamValue + Quantity + TakesLaw<L> + Send + Sync + 'static,
     {
+        let (low, high) = (range.start().get(), range.end().get());
+        // Refused here and not by a comparison inside: a NaN end is refused too.
+        if low.partial_cmp(&high).is_none_or(|order| order.is_gt()) {
+            self.refused_range
+                .get_or_insert((self.ports.len(), low, high));
+        }
         let control = Control::declare(self.declaration, cell.clone(), law, range);
         self.ports.push(Box::new(NumberPort {
             control,
@@ -191,9 +199,19 @@ pub fn prepare_effect<F: Float, N: AudioEffectNode<F>>(
     let mut list = DeclaredPorts {
         declaration: &mut declaration,
         ports: Vec::new(),
+        refused_range: None,
     };
     handles.list_ports(rate, &mut list);
-    let DeclaredPorts { ports, .. } = list;
+    let DeclaredPorts {
+        ports,
+        refused_range,
+        ..
+    } = list;
+    if let Some((place, low, high)) = refused_range {
+        return Err(PrepareError::failed(format!(
+            "control {place} has no range from {low} up to {high}"
+        )));
+    }
     let output = declaration.audio_output(node.output_channels());
 
     let applied_values: Vec<f64> = ports.iter().map(|port| port.value()).collect();
@@ -263,16 +281,15 @@ impl<F: Float, E: AudioEffect<F>> Processor<F> for EffectProcessor<F, E> {
         {
             let input = inputs.get(*signal);
             let mut output = outputs.get_mut(*output);
-            // With nothing moving but what the app wrote, the block is read once.
-            let grid_inputs = if is_driven {
-                ControlInputs::Driven
-            } else {
-                ControlInputs::Silent
-            };
             let block = |state: &mut E::State| {
-                for cell in Grid::new(GRID_FRAMES).reads(first, frames, grid_inputs) {
-                    if cell.on_grid && controls.read(Some((&inputs, cell.range.start))) {
-                        effect.set_controls(state, &controls.values);
+                let mut has_read = false;
+                for cell in Grid::new(GRID_FRAMES).cells(first, frames) {
+                    // With no input driven, nothing moves after the first read of the block.
+                    if cell.on_grid && (is_driven || !has_read) {
+                        has_read = true;
+                        if controls.read(Some((&inputs, cell.range.start))) {
+                            effect.set_controls(state, &controls.values);
+                        }
                     }
                     effect.process(
                         state,

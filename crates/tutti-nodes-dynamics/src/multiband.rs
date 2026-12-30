@@ -27,24 +27,24 @@ pub struct BandControls {
     /// The level above which the band is turned down, in dB. A control input adds dB.
     ///
     /// It is kept from -144 dB (silence) to 400 dB.
-    #[control(Linear, Db::FLOOR..=MAX_THRESHOLD, per_frame, steps)]
+    #[control(Linear, Db::FLOOR..=MAX_THRESHOLD, per_frame)]
     pub threshold: Param<Db>,
     /// How hard the band is turned down. 1 does nothing, and it is never lower. A control input
     /// moves it in octaves.
-    #[control(Octaves, CompressionRatio::MIN..=CompressionRatio::MAX, steps)]
+    #[control(Octaves, CompressionRatio::MIN..=CompressionRatio::MAX)]
     pub ratio: Param<CompressionRatio>,
     /// How fast the band's volume comes down, as a time constant. A control input moves it in
     /// octaves.
     /// It is never below 0.
-    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame)]
     pub attack: Param<Seconds>,
     /// How fast it comes back, as a time constant. A control input moves it in octaves.
     /// It is never below 0.
-    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame)]
     pub release: Param<Seconds>,
     /// A gain in dB added to the band afterwards, within 400 dB either way. A control input adds
     /// dB.
-    #[control(Linear, -MAX_MAKEUP..=MAX_MAKEUP, per_frame, ramped)]
+    #[control(Linear, -MAX_MAKEUP..=MAX_MAKEUP, per_frame)]
     pub makeup: Param<Db>,
     /// Passes the band as it is, with no compression and no makeup. The change glides.
     ///
@@ -69,8 +69,7 @@ pub struct MultibandControls {
     #[control(
         Octaves,
         Hz::new(1.0)..=Hz::new(rate.get() / 2.0 * 0.998),
-        per_frame,
-        ramped
+        per_frame
     )]
     pub splits: Vec<Param<Hz>>,
     /// The knobs of each band, lowest first.
@@ -146,6 +145,10 @@ pub struct MultibandControls {
 ///
 /// The 8-sample points are counted from when the node was built, or from the graph's first sample
 /// for a node that rested or was added while playing.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Latency, tail and idle
 ///

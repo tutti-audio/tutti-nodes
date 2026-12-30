@@ -27,8 +27,9 @@ value it gets back. An instrument gives its losses as one value from `losses()`.
 Build the declaration on `tutti_graph_controls::Ports`, in the order your documentation gives: signal inputs
 first, then control inputs, then outputs.
 
-- `Control::declare(&mut ports, cell, offset, range)` adds a control input for a cell. `offset` says how the
-  input adds to the value (`Linear`, `Octaves` or `Decibels`), and `range` is what the node can play.
+- `Control::declare(&mut ports, cell, law, range)` adds a control input for a cell. `law` says how the
+  input moves the value (`LinearLaw`, `OctaveLaw` or `DecibelLaw`) and compiles only for a unit it fits, and
+  `range` is what the node can play.
 - `ports.choice(cell)` is for a choice or a switch, which has no input.
 - `ports.finish(processor)` wraps the processor so that a write to any cell wakes a sleeping node. There is no
   other way from a `Ports` to a processor.

@@ -178,21 +178,14 @@ mod transient;
 mod upward;
 
 pub use brickwall::{Brickwall, BrickwallControls};
-pub use compressor::{
-    Compressor, CompressorControls, CompressorControlsModulations, CompressorControlsValues,
-};
+pub use compressor::{Compressor, CompressorControls};
 pub use dynamic_eq::{DynamicEq, DynamicEqControls};
 pub use envelope_filter::{EnvelopeFilter, EnvelopeFilterControls};
 pub use gate::{Expander, ExpanderControls, Gate, GateControls};
-pub use key::{
-    Key, KeyFilterControls, KeyFilterControlsModulations, KeyFilterControlsValues, KeyFilterKind,
-};
+pub use key::{Key, KeyFilterControls, KeyFilterKind};
 pub use leveller::{Leveller, LevellerControls};
 pub use limiter::{Detection, Limiter, LimiterControls};
-pub use multiband::{
-    BandControls, BandControlsModulations, BandControlsValues, Multiband, MultibandControls,
-    MultibandControlsModulations, MultibandControlsValues,
-};
+pub use multiband::{BandControls, Multiband, MultibandControls};
 pub use transient::{TransientControls, TransientShaper};
 /// The channel layouts, sample types and blocks of audio this crate's API names, re-exported.
 pub use tutti_buffers;

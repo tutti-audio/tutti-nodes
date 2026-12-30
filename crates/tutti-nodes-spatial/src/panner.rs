@@ -15,7 +15,7 @@ pub struct PannerControls {
     /// The position, from -1 (hard left) through 0 to 1 (hard right). A control input adds to it.
     ///
     /// A value outside that range is limited when the node reads it.
-    #[control(Linear, Pan::LEFT..=Pan::RIGHT, ramped)]
+    #[control(Linear, Pan::LEFT..=Pan::RIGHT)]
     pub pan: Param<Pan>,
 }
 
@@ -58,6 +58,10 @@ pub struct PannerControls {
 /// | audio input 0 | the source, mono |
 /// | audio input 1 | the position control input, mono |
 /// | audio output 0 | the left and right speaker, stereo |
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # The pan laws
 ///

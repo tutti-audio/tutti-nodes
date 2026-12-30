@@ -70,13 +70,13 @@ pub struct KeyFilterControls {
     /// octaves.
     ///
     /// It is kept in the range the filter allows at the graph's sample rate (`Svf::cutoff_range`).
-    #[control(Octaves, Svf::<f32>::cutoff_range(rate), steps)]
+    #[control(Octaves, Svf::<f32>::cutoff_range(rate))]
     pub cutoff: Param<Hz>,
     /// How sharp the filter is, called its *quality* or Q. A control input adds to it.
     ///
     /// It is kept from `Svf::MIN_Q` to `Svf::MAX_Q`. [`Q::BUTTERWORTH`] gives the flattest
     /// high-pass.
-    #[control(Linear, Svf::<f32>::MIN_Q..=Svf::<f32>::MAX_Q, steps)]
+    #[control(Linear, Svf::<f32>::MIN_Q..=Svf::<f32>::MAX_Q)]
     pub quality: Param<Q>,
 }
 

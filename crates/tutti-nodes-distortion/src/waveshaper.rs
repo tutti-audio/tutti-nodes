@@ -21,7 +21,7 @@ pub struct WaveshaperControls {
     ///
     /// A control input moves it in octaves: +1 doubles it. The node keeps it from 0 to a very large
     /// limit (the drive `WaveshaperControls::MAX_DRIVE` of `tutti-dsp-nonlinear`).
-    #[control(Octaves, Aim::MIN_DRIVE..=Aim::MAX_DRIVE, per_frame, steps)]
+    #[control(Octaves, Aim::MIN_DRIVE..=Aim::MAX_DRIVE, per_frame)]
     pub drive: Param<Drive>,
 }
 
@@ -70,8 +70,12 @@ pub struct WaveshaperControls {
 /// | audio input 1 | the drive control input, mono: octaves |
 /// | audio output 0 | the result, with the signal's channels |
 ///
-/// The drive is read at every sample, so an input can move it at audio speed. A stored value is
-/// heard from the next point of the 16-frame grid, with no glide.
+/// The drive is read at every sample, so an input can move it at audio speed. A stored value has no
+/// glide.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Oversampling
 ///

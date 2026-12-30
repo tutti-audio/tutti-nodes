@@ -21,10 +21,10 @@ use tutti_units::{Hz, Q, Samples};
 #[derive(Clone, Debug, Controls, EffectControls)]
 pub struct SvfControls {
     /// The cutoff, or the centre of a band. A control input moves it in octaves.
-    #[control(Octaves, cutoff_range(rate), per_frame, ramped)]
+    #[control(Octaves, cutoff_range(rate), per_frame)]
     pub cutoff: Param<Hz>,
     /// The quality factor, `Q`. A control input adds to it.
-    #[control(Linear, Design::<f32>::MIN_Q..=Design::<f32>::MAX_Q, per_frame, ramped)]
+    #[control(Linear, Design::<f32>::MIN_Q..=Design::<f32>::MAX_Q, per_frame)]
     pub resonance: Param<Q>,
     /// What the filter keeps. No control input moves it.
     ///
@@ -63,6 +63,10 @@ pub struct SvfControls {
 /// frames. The control inputs are read every 8 frames, counted from frame 0 of the graph's
 /// outputs: the value of that frame applies up to the next one. They are added to the gliding
 /// value, so they can sweep fast.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Examples
 ///

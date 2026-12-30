@@ -30,8 +30,8 @@
 //! /// The controls. The app keeps a clone and writes to it.
 //! #[derive(Clone, Controls, EffectControls)]
 //! pub struct ClipperControls {
-//!     // Modulation is added in decibels; a new value arrives at once.
-//!     #[control(Linear, Db::new(0.0)..=Db::new(36.0), steps)]
+//!     // Modulation is added in decibels.
+//!     #[control(Linear, Db::new(0.0)..=Db::new(36.0))]
 //!     pub drive: Param<Db>,
 //! }
 //!
@@ -118,7 +118,10 @@
 //! # What the node does for you
 //!
 //! - **Reading.** The controls and their modulation are read on every 16th output frame.
-//!   [`AudioEffect::set_controls`] is called when a value differs from the one it last had.
+//!   [`AudioEffect::set_controls`] is called when a value differs from the one it last had. A value
+//!   the app writes is heard from the next of those frames, not from the start of the block.
+//! - **Stretches.** [`AudioEffect::process`] is given at most 16 frames at a time, whatever the
+//!   block, so a scratch buffer of 16 is enough.
 //! - **A node added while the graph plays** takes the controls as they are, at once; modulation
 //!   moves them from the next point of the 16-frame grid on.
 //! - **Rest.** A block is skipped while the signal, the side chain and every modulation input are
@@ -141,6 +144,7 @@ pub use runner::prepare_effect;
 pub use tutti_buffers;
 pub use tutti_dsp_interpolation::{Modulation, Offset};
 pub use tutti_dsp_processor::StatefulProcessor;
+pub use tutti_graph_controls::{ControlLaw, DecibelLaw, LinearLaw, OctaveLaw, TakesLaw};
 pub use tutti_graph_node;
 pub use tutti_nodes_effect_derive::{AudioEffectNode, EffectControls};
 pub use tutti_units;

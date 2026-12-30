@@ -81,7 +81,7 @@ wire, and a modulator that output 0 would read as 0 Hz.
 
 ### A control declares itself
 
-`Control::declare(&mut ports, cell, offset, range)` adds the control input to the graph's `Declaration` and keeps the
+`Control::declare(&mut ports, cell, law, range)` adds the control input to the graph's `Declaration` and keeps the
 port it returns, so a port is named once and there is no second pass to bind a table of ports.
 
 `Control::declare` and `Ports::choice` are the only ways to a cell that a processor reads, and both take a `Ports`.

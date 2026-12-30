@@ -18,7 +18,7 @@ pub struct RingModulatorControls {
     /// The frequency of the *carrier*, the sine the signal is multiplied by.
     ///
     /// A control input moves it in octaves: +1 doubles it.
-    #[control(Octaves, Hz::ZERO..=nyquist(rate), per_frame, steps)]
+    #[control(Octaves, Hz::ZERO..=nyquist(rate), per_frame)]
     pub frequency: Param<Hz>,
 }
 
@@ -48,6 +48,10 @@ pub struct RingModulatorControls {
 ///
 /// The knob is read every [`GRID`](crate::GRID) frames. The control input acts at every frame, so
 /// a signal at audio rate can modulate the frequency. A change never makes the carrier jump.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Examples
 ///

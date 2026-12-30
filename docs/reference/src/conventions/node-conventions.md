@@ -78,7 +78,9 @@ control's own unit, by `tutti_dsp_interpolation::Offset`, in one of three forms:
 | `Decibels` | `value * 10^(offset / 20)` | a gain stored as an amplitude |
 
 A cell whose unit is already logarithmic or a weight (a gain in decibels, a mix weight) takes `Linear`,
-which adds decibels or adds to the weight. Each form shall map the offset 0 to the value itself.
+which adds decibels or adds to the weight. Each form shall map the offset 0 to the value itself. A node names the form
+as a type, `LinearLaw`, `OctaveLaw` or `DecibelLaw`, in `Control::declare`, which compiles only for a unit
+the form fits.
 
 The input shall never replace the cell. A node cannot tell a wire that carries silence from no wire, so a
 control that took the input as its value would read 0 Hz whenever the modulator happened to output 0.

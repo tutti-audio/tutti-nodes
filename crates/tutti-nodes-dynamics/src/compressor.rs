@@ -23,27 +23,27 @@ pub struct CompressorControls {
     /// The level above which the signal is turned down, in dB. A control input adds dB.
     ///
     /// It is kept from -144 dB (silence) to 400 dB.
-    #[control(Linear, Db::FLOOR..=MAX_THRESHOLD, per_frame, steps)]
+    #[control(Linear, Db::FLOOR..=MAX_THRESHOLD, per_frame)]
     pub threshold: Param<Db>,
     /// How hard it holds back: at 4, every 4 dB over the threshold comes out as 1 dB.
     ///
     /// 1 does nothing, and it is never lower. A control input moves it in octaves: +1 doubles it.
-    #[control(Octaves, CompressionRatio::MIN..=CompressionRatio::MAX, steps)]
+    #[control(Octaves, CompressionRatio::MIN..=CompressionRatio::MAX)]
     pub ratio: Param<CompressionRatio>,
     /// How fast the volume comes down when the sound gets loud, as a time constant.
     ///
     /// Zero or more. A control input moves it in octaves.
-    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame)]
     pub attack: Param<Seconds>,
     /// How fast the volume comes back, as a time constant.
     ///
     /// Zero or more. A control input moves it in octaves.
-    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame, steps)]
+    #[control(Octaves, Seconds::ZERO..=Seconds::new(f64::MAX), per_frame)]
     pub release: Param<Seconds>,
     /// A gain in dB added afterwards, to make up for what was turned down.
     ///
     /// It is kept within 400 dB either way. A control input adds dB.
-    #[control(Linear, -MAX_MAKEUP..=MAX_MAKEUP, per_frame, ramped)]
+    #[control(Linear, -MAX_MAKEUP..=MAX_MAKEUP, per_frame)]
     pub makeup: Param<Db>,
 }
 
@@ -100,6 +100,10 @@ pub struct CompressorControls {
 /// The threshold, makeup and time inputs act at every sample; the ratio's and the key filter's
 /// every 16 samples. The makeup knob glides over 5 ms. The key filter's knobs take effect at once,
 /// as the filter is not heard.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Latency, tail and idle
 ///
