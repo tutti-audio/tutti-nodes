@@ -2,7 +2,7 @@
 //! computes, so what a frame reads is checked against a figure worked out here.
 
 #[global_allocator]
-static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+static ALLOC: tutti_graph_contract::Counting = tutti_graph_contract::Counting;
 
 mod checked;
 mod clip_test_setup;

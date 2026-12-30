@@ -3,7 +3,6 @@
 
 use crate::drive::{Built, ClipHandle, ClipValue, memory_clip};
 use arc_lend::Publisher;
-use assert_no_alloc::assert_no_alloc;
 use std::sync::Arc;
 use tutti_buffers::{AudioBuf, ChannelCount, ChannelMap, Float, Planes};
 use tutti_dsp_sample::SampleLayout;
@@ -11,6 +10,7 @@ use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Alignment, Arrival, AudioOutput, Node, OutputFrame, RenderConfig};
 use tutti_music::MeterMap;
 use tutti_nodes_clip::ClipAudio;
+use tutti_nodes_contract::allocates_nothing;
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{
     At, Command, LoopRegion, Machine, Playback, SecondsPerBeat, Segment, StopMode, TimeMap,
@@ -329,7 +329,7 @@ impl<F: Float, H> ClipTestSetup<F, H> {
         self.next = Some(at + Samples::new(frames));
         let output = OutputFrame::new(at, Alignment::ZERO, Arrival::ZERO).following(follows);
         let node = &mut self.node;
-        assert_no_alloc(|| node.run(Samples::new(frames), output)).unwrap();
+        allocates_nothing(|| node.run(Samples::new(frames), output)).unwrap();
         let planes = self.node.audio_output(self.port);
         // The first block gives the width.
         self.out.resize(planes.channels().count(), Vec::new());

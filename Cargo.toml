@@ -147,7 +147,6 @@ flush-denormals = { git = "https://github.com/tutti-audio/flush-denormals", rev 
 criterion = "0.8.2"
 # The models of an order across threads.
 loom = "0.7.3"
-assert_no_alloc = { version = "1.1.2", default-features = false }
 
 # The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
 # `tutti-plugin` itself.

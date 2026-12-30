@@ -414,17 +414,15 @@ fn a_tap_prepared_again_after_its_processor_dropped_goes_on_with_a_new_span() {
 
 #[test]
 fn the_contract_finds_no_allocation_in_process_with_a_ring_that_fills() {
-    use tutti_nodes_contract::{Instance, Shape, process_does_not_allocate};
-    let shape = Shape {
-        signals: 1,
-        controls: 0,
-    };
+    use tutti_graph_contract::{Instance, Shape, process_does_not_allocate};
+    let shape = Shape::new(1, 0);
     // A ring of 40 frames against scripts of thousands: it fills and refuses most of them.
     process_does_not_allocate::<f32>(
         || Instance::new(AudioTap::<f32>::new(STEREO, Samples::new(40)).0),
         shape,
         crate::support::config(),
-    );
+    )
+    .unwrap();
 }
 
 #[test]

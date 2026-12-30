@@ -1,12 +1,12 @@
 //! The tap nodes: what the ring carries, where a loss shows, the reads that never wait and the
 //! allocation gate.
 //!
-//! The binary installs `AllocDisabler`, so a block that allocates in `process` aborts the test.
+//! The binary installs `Counting`, so a block that allocates in `process` aborts the test.
 
-use assert_no_alloc::AllocDisabler;
+use tutti_graph_contract::Counting;
 
 #[global_allocator]
-static ALLOC: AllocDisabler = AllocDisabler;
+static ALLOC: Counting = Counting;
 
 mod audio;
 mod event;
