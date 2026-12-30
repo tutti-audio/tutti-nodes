@@ -369,6 +369,25 @@ fn dynamics() {
         // and the release.
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, SWELL),
     }
+    // Its threshold at the floor lets silence open it: one added late must start open, as one that
+    // heard the silence before is. The release is short, so that after a write of the threshold it
+    // closes and rests within the 200 blocks the check of waking gives it.
+    row! {
+        node: Gate<F>,
+        spec: onset("gate, opened by silence", 1, 0),
+        knobs: set(Gate::new(STEREO, Key::Own), |c| {
+            c.threshold.store(Db::FLOOR);
+            c.release.store(Seconds::new(0.005));
+        }),
+        // Open on the noise, it asks for none of these: the row below does.
+        writes: [
+            ("threshold", 0.0),
+            ("attack", ANOTHER_ROW),
+            ("release", ANOTHER_ROW),
+            ("hold", ANOTHER_ROW),
+            ("range", ANOTHER_ROW),
+        ],
+    }
     row! {
         node: Gate<F>,
         spec: onset("gate", 1, 0),

@@ -299,8 +299,7 @@ fn every_cell_of_the_separation_wakes_it() {
                     time,
                 } = controls;
                 let power = Change::new("power", move || power.store(Power::new(8.0).unwrap()));
-                let margin =
-                    Change::new("margin", move || margin.store(Margin::new(3.0).unwrap()));
+                let margin = Change::new("margin", move || margin.store(Margin::new(3.0).unwrap()));
                 let (power, margin) = if soft {
                     let margin = margin.cannot_be_heard("a soft mask reads no margin");
                     (power, margin)
