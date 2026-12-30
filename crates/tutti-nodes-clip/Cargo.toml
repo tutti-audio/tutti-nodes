@@ -68,7 +68,8 @@ arc-lend.workspace = true
 # `Gauge` and `Counter`: the readings a handle takes.
 tutti-rt-metrics.workspace = true
 tutti-rt-notify.workspace = true
-# `Generation`: which `set` a node has applied; in the public API.
+# `Generation`: which `set` a node has applied, in the public API. A sequence lock: what a
+# processor says it is ready for.
 tutti-rt-seqlock.workspace = true
 thiserror.workspace = true
 # The source of a streamed sound, taken by the first clip, and the state the controls share.

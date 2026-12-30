@@ -11,7 +11,7 @@ use tutti_graph_contract::{
 };
 use tutti_graph_node::RenderConfig;
 use tutti_nodes_contract::midi;
-use tutti_nodes_tap::{AudioTap, EventTap, Pull};
+use tutti_nodes_tap::{AudioTap, EventTap, Pull, TapItem};
 use tutti_units::Samples;
 
 const AUDIO: Shape = Shape::new(1, 0);
@@ -112,7 +112,10 @@ fn events<F: Float>() -> Instance<F> {
             Some(reader.losses().lost as f64),
             Combine::Latest,
         ));
-        while let Pull::Ready(event) = reader.pull() {
+        while let Pull::Ready(item) = reader.pull() {
+            let TapItem::Event(event) = item else {
+                continue;
+            };
             out.push(SinkReading::new(
                 0,
                 event.frame.get(),

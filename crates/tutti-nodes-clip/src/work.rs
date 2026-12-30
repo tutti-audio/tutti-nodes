@@ -19,10 +19,11 @@ use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
 use crate::check::{LoadedAudio, PreparedConfig, PublishedConfig};
 use crate::config::ClipFloat;
+use crate::place::next_sounding_frame;
 use crate::processor::{TransportRoll, transport_to_prepare_for};
 use crate::reopening::ReopeningSource;
 use crate::source_spans::spans_read;
-use crate::streamed::{READ_MARGIN_FRAMES, StoppedNeeds, StreamState};
+use crate::streamed::{READ_MARGIN_FRAMES, ReadinessSpans, StreamState};
 
 /// What a streamed clip reads: its source at the graph's rate.
 pub(crate) type ResampledClipSource<F> = ResampledSource<F, ReopeningSource<F>>;
@@ -68,8 +69,8 @@ pub(crate) struct ClipWorkParts<F: ClipFloat> {
     pub(crate) cues: PublishedValueReader<Arc<[Beat]>>,
     /// Where the node is: see [`AudioInPages`](crate::frame_source::AudioInPages).
     pub(crate) node_position: Gauge<u64>,
-    /// What a stopped node needs to be prepared.
-    pub(crate) stopped_needs: Publisher<Option<StoppedNeeds>>,
+    /// What has to be loaded for the node to be ready.
+    pub(crate) readiness_spans: Publisher<Option<ReadinessSpans>>,
     pub(crate) stream_state: Arc<StreamState>,
     /// The frames the node has been short of.
     pub(crate) frames_not_loaded: Counter<Samples>,
@@ -100,6 +101,8 @@ pub(crate) struct ClipWork<F: ClipFloat> {
     stopped_span_count: usize,
     /// The source frames each place playback can jump to reads.
     jump_target_spans: Vec<Vec<Range<Samples>>>,
+    /// The place among them that a waiting change moves to.
+    waiting_move_target: Option<usize>,
     last_plan: Option<LastPlan>,
     /// The output frame up to which everything requested has been sent, under `last_plan`.
     sent_until: Option<u64>,
@@ -120,19 +123,18 @@ struct PlanInput<'a> {
 
 impl PlanInput<'_> {
     /// Lists the source frames read from each place playback can jump to, the most urgent first:
-    /// the loop's start, the queued jump and the cues.
+    /// the loop's start, the queued jump and the cues. Returns where in the list the queued jump
+    /// is.
     fn jump_targets<F: ClipFloat>(
         &self,
         clip: Option<&PreparedConfig<F, LoadedAudio<F>>>,
         cues: &[Beat],
         from: Frame,
         targets: &mut Vec<Vec<Range<Samples>>>,
-    ) {
+    ) -> Option<usize> {
         let transport = self.transport;
         targets.clear();
-        let Some(clip) = clip.filter(|_| transport.sample_rate() == self.rate) else {
-            return;
-        };
+        let clip = clip.filter(|_| transport.sample_rate() == self.rate)?;
         let now = transport.at(from);
         let loop_start = now.loop_region().map(|region| (now, region.start()));
         // The first queued change that starts the transport or moves it while it rolls.
@@ -143,6 +145,14 @@ impl PlanInput<'_> {
                 TransportRoll::of(then).is_some_and(|roll| Some(roll) != TransportRoll::of(now))
             })
             .map(|(span, then)| (then, then.position_at(span.start).beat));
+        // With no move queued, the first queued loop takes its place: its wrap goes to the start.
+        let jump = jump.or_else(|| {
+            transport.spans(from..end).find_map(|(_, then)| {
+                let region = then.loop_region()?;
+                (now.loop_region() != Some(region)).then(|| (then, region.start()))
+            })
+        });
+        let waiting_move = jump.map(|_| usize::from(loop_start.is_some()));
         let cues = cues.iter().map(|beat| (now, *beat));
         for (then, beat) in [loop_start, jump].into_iter().flatten().chain(cues) {
             // What plays from the beat, as a transport that had just come to it. Nothing for a
@@ -156,6 +166,48 @@ impl PlanInput<'_> {
                 spans_read(&there, clip, 0..self.jump_margin_frames, &mut spans);
             }
             targets.push(spans);
+        }
+        waiting_move
+    }
+
+    /// `clip`, if it keeps its pitch and the transport is at the clip's rate.
+    fn kept_pitch_clip<'c, F: ClipFloat>(
+        &self,
+        clip: Option<&'c PreparedConfig<F, LoadedAudio<F>>>,
+    ) -> Option<&'c PreparedConfig<F, LoadedAudio<F>>> {
+        clip.filter(|clip| {
+            clip.vocoder_read_range.is_some() && self.transport.sample_rate() == self.rate
+        })
+    }
+
+    /// Adds what a vocoder is primed with for where the clip next sounds after `from`, however far
+    /// off that is. Under a stopped transport that never comes there, as with a loop before the
+    /// clip, it is the clip's start.
+    fn plan_priming_reads<F: ClipFloat>(
+        &self,
+        clip: &PreparedConfig<F, LoadedAudio<F>>,
+        from: Frame,
+        spans: &mut Vec<Range<Samples>>,
+    ) {
+        let margin = self.jump_margin_frames;
+        if let Some((sounds, now)) = next_sounding_frame(self.transport, clip, from) {
+            let sounds = sounds.get();
+            spans_read(now, clip, sounds..sounds.saturating_add(margin), spans);
+            return;
+        }
+        // Nowhere under the transport: a play from where it comes to stand, past any loop.
+        let last = self.transport.at(Frame::new(u64::MAX));
+        let Playback::Stopped { beat } = last.playback() else {
+            return;
+        };
+        let playing = Playback::Playing {
+            since: Frame::ZERO,
+            from: if beat < clip.start { clip.start } else { beat },
+        };
+        if let Ok(there) = last.clone().with_loop(None)
+            && let Ok(there) = there.with_playback(playing)
+        {
+            spans_read(&there, clip, 0..margin, spans);
         }
     }
 
@@ -194,6 +246,9 @@ impl PlanInput<'_> {
                 None => play(next, Frame::new(from))
                     .map_or(to, |rolls| spans_read(&rolls, clip, first, spans)),
             };
+            if clip.vocoder_read_range.is_some() {
+                self.plan_priming_reads(clip, Frame::new(from), spans);
+            }
         }
         let first = spans.len();
         for (span, now) in transport.spans(Frame::new(from)..Frame::new(to)) {
@@ -232,6 +287,7 @@ impl<F: ClipFloat> ClipWork<F> {
             planned_extent: (None, 0),
             stopped_span_count: 0,
             jump_target_spans: Vec::new(),
+            waiting_move_target: None,
             last_plan: None,
             sent_until: None,
             next_step: NextStep::Now,
@@ -292,10 +348,11 @@ impl<F: ClipFloat> ClipWork<F> {
             jump_margin_frames: self.parts.jump_margin_frames,
         };
         let cues = &mut self.parts.cues;
-        let needed = &self.parts.stopped_needs;
+        let needed = &self.parts.readiness_spans;
         let (last_plan, covered) = (&self.last_plan, &mut self.sent_until);
         let (spans, targets) = (&mut self.planned_spans, &mut self.jump_target_spans);
         let (window_of_spans, first) = (&mut self.planned_extent, &mut self.stopped_span_count);
+        let waiting_move = &mut self.waiting_move_target;
         let (number, cue_generation) = self.parts.published_configs.peek(|value| {
             cues.peek_with_generation(|cues, generation| {
                 let generation = generation.get();
@@ -315,18 +372,30 @@ impl<F: ClipFloat> ClipWork<F> {
                     });
                 let clip = value.clip.as_ref();
                 if !same_targets {
-                    input.jump_targets(clip, cues, node, targets);
+                    *waiting_move = input.jump_targets(clip, cues, node, targets);
                 }
                 if !same || window_of_spans.0 != start {
                     let (to, needs) = input.plan_reads(clip, from, spans);
+                    // Rolling, it comes after what is about to sound: a vocoder is primed for where
+                    // a clip next sounds as soon as those pages are in. Stopped, `plan_reads` has
+                    // planned it among what the node has to have.
+                    if !stopped && let Some(clip) = input.kept_pitch_clip(clip) {
+                        input.plan_priming_reads(clip, Frame::new(from), spans);
+                    }
                     *window_of_spans = (start, to - from);
                     *first = needs;
                 }
-                if !same && stopped {
-                    needed.publish(Some(StoppedNeeds {
+                if !same || !same_targets {
+                    let play = if stopped { &spans[..*first] } else { &[] };
+                    let moved_to = waiting_move.and_then(|index| targets.get(index));
+                    needed.publish(Some(ReadinessSpans {
                         transport: Arc::clone(&transport),
-                        value: value.config_version,
-                        spans: spans[..*first].into(),
+                        config_version: value.config_version,
+                        spans: play
+                            .iter()
+                            .chain(moved_to.into_iter().flatten())
+                            .cloned()
+                            .collect(),
                     }));
                 }
                 (value.config_version, generation)

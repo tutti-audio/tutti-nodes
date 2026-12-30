@@ -12,7 +12,7 @@ use tutti_units::{Latency, Samples};
 const BLOCK: usize = 512;
 
 /// A silent source that declares a latency.
-struct Late(Latency);
+pub(crate) struct Late(pub(crate) Latency);
 
 struct Silent(tutti_graph_node::AudioOutput);
 

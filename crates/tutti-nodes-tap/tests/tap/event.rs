@@ -7,7 +7,7 @@ use std::task::{Context, Waker};
 use tutti_events::Timed;
 use tutti_graph_node::testing::prepare_alone;
 use tutti_nodes_contract::midi::{first_address, midi1_ump};
-use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
+use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent, TapItem};
 use tutti_rt_notify::Notifiers;
 use tutti_ump::Ump;
 use tutti_ump::midi1::U7;
@@ -24,8 +24,10 @@ fn note_on(note: u32) -> Ump {
 
 fn drain(reader: &mut EventTapReader) -> Vec<TapEvent> {
     let mut events = Vec::new();
-    while let Pull::Ready(event) = reader.pull() {
-        events.push(event);
+    while let Pull::Ready(item) = reader.pull() {
+        if let TapItem::Event(event) = item {
+            events.push(event);
+        }
     }
     events
 }
@@ -83,8 +85,21 @@ fn a_full_ring_loses_exactly_the_newest_events_and_counts_them() {
     send(&mut rig, &[(0, 1), (2, 2), (4, 3), (6, 4), (8, 5)], 16);
     run(&mut rig, 16, 100);
     assert_eq!(reader.losses(), Losses::lost(2));
-    let notes: Vec<Ump> = drain(&mut reader).into_iter().map(|e| e.event).collect();
-    assert_eq!(notes, [note_on(1), note_on(2), note_on(3)]);
+    let event = |frame, n| {
+        Pull::Ready(TapItem::Event(TapEvent {
+            frame: Frame::new(frame),
+            event: note_on(n),
+        }))
+    };
+    assert_eq!(reader.pull(), event(100, 1));
+    assert_eq!(reader.pull(), event(102, 2));
+    assert_eq!(reader.pull(), event(104, 3));
+    let lost = TapItem::Lost {
+        from: Frame::new(106),
+    };
+    assert_eq!(reader.pull(), Pull::Ready(lost));
+    assert_eq!(reader.pull(), Pull::Starved);
+    assert_eq!(reader.end_frame(), Some(Frame::new(116)));
     // The ring has room again for the next block.
     send(&mut rig, &[(1, 6)], 16);
     run(&mut rig, 16, 116);
@@ -103,18 +118,54 @@ fn a_read_answers_starved_until_the_tap_is_gone_and_ended_after() {
     let (mut tap, mut reader) = EventTap::<f32>::new(4);
     let mut rig = rig(&mut tap);
     assert_eq!(reader.pull(), Pull::Starved);
+    assert_eq!(reader.end_frame(), None);
     send(&mut rig, &[(3, 9)], 8);
     run(&mut rig, 8, 0);
     drop(rig);
     drop(tap);
     assert_eq!(
         reader.pull(),
-        Pull::Ready(TapEvent {
+        Pull::Ready(TapItem::Event(TapEvent {
             frame: Frame::new(3),
             event: note_on(9)
-        })
+        }))
     );
     assert_eq!(reader.pull(), Pull::Ended);
+    assert_eq!(reader.end_frame(), Some(Frame::new(8)));
+}
+
+/// A queue that stays full says once that something was lost, from the first one on, and again
+/// only after an event has come in.
+#[test]
+fn a_loss_that_goes_on_is_said_once() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(1);
+    let mut rig = rig(&mut tap);
+    send(&mut rig, &[(0, 1), (2, 2)], 16);
+    run(&mut rig, 16, 0);
+    send(&mut rig, &[(1, 3)], 16);
+    run(&mut rig, 16, 16);
+    assert_eq!(reader.losses(), Losses::lost(2));
+    let event = |frame, n| {
+        Pull::Ready(TapItem::Event(TapEvent {
+            frame: Frame::new(frame),
+            event: note_on(n),
+        }))
+    };
+    assert_eq!(reader.pull(), event(0, 1));
+    let lost = TapItem::Lost {
+        from: Frame::new(2),
+    };
+    assert_eq!(reader.pull(), Pull::Ready(lost));
+    assert_eq!(reader.pull(), Pull::Starved);
+    assert_eq!(reader.end_frame(), Some(Frame::new(32)));
+
+    send(&mut rig, &[(4, 4), (5, 5)], 16);
+    run(&mut rig, 16, 32);
+    assert_eq!(reader.pull(), event(36, 4));
+    let lost = TapItem::Lost {
+        from: Frame::new(37),
+    };
+    assert_eq!(reader.pull(), Pull::Ready(lost));
 }
 
 #[test]
@@ -179,4 +230,30 @@ fn a_block_with_events_notifies_and_one_without_does_not() {
     send(&mut rig, &[], 16);
     run(&mut rig, 16, 48);
     assert!(!notified());
+}
+
+/// A reader that takes some of a full queue while the loss goes on hears of it once: what comes
+/// in no room is left is the same loss.
+#[test]
+fn a_loss_read_partway_is_not_said_again() {
+    let (mut tap, mut reader) = EventTap::<f32>::new(2);
+    let mut rig = rig(&mut tap);
+    send(&mut rig, &[(0, 1), (2, 2), (4, 3)], 16);
+    run(&mut rig, 16, 0);
+    let event = |frame, n| {
+        Pull::Ready(TapItem::Event(TapEvent {
+            frame: Frame::new(frame),
+            event: note_on(n),
+        }))
+    };
+    assert_eq!(reader.pull(), event(0, 1));
+    send(&mut rig, &[(1, 4), (3, 5)], 16);
+    run(&mut rig, 16, 16);
+    assert_eq!(reader.pull(), event(2, 2));
+    let lost = TapItem::Lost {
+        from: Frame::new(4),
+    };
+    assert_eq!(reader.pull(), Pull::Ready(lost));
+    assert_eq!(reader.pull(), Pull::Starved);
+    assert_eq!(reader.losses(), Losses::lost(3));
 }

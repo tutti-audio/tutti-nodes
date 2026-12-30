@@ -11,6 +11,7 @@ use tutti_graph_node::{
 };
 use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_rt_metrics::gauge;
+use tutti_rt_seqlock::SeqLockWriter;
 use tutti_stream::{Feeder, ResampledSource};
 
 use crate::check::LoadedAudio;
@@ -19,7 +20,8 @@ use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_control
 use crate::error::ClipError;
 use crate::frame_source::{AudioInMemory, AudioInPages, FrameSource};
 use crate::processor::{
-    ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, SplicedOutput, WakeCondition,
+    ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, ReadinessReport, SplicedOutput,
+    WakeCondition,
 };
 use crate::streamed::{READ_MARGIN_FRAMES, StreamCapacity};
 use crate::work::{ClipWork, ClipWorkParts};
@@ -148,9 +150,9 @@ impl<F: ClipFloat> Clip<F> {
     /// Creates a clip node that plays `sound` as `config` says, and its controls.
     ///
     /// The node follows `transport`: a
-    /// [`TransportPublisher`](tutti_graph_transport::TransportPublisher) of the program's own, or the
-    /// [`HostTransportWriter`](tutti_graph_transport::HostTransportWriter) of a plugin. The graph it
-    /// goes into renders at the transport's sample rate.
+    /// [`TransportPublisher`](tutti_graph_transport::TransportPublisher) of the program's own, or
+    /// the [`HostTransportWriter`](tutti_graph_transport::HostTransportWriter) of a plugin. The
+    /// graph it goes into renders at the transport's sample rate.
     ///
     /// # Errors
     ///
@@ -184,10 +186,10 @@ impl<F: ClipFloat> Clip<F> {
         let in_use = || PrepareError::failed(ClipError::InUse);
         let out_of_range = controls.out_of_range.reopen().ok_or_else(in_use)?;
         let other_rate = controls.other_rate.reopen().ok_or_else(in_use)?;
-        let mut prepared = controls.ready_locate_id.reopen().ok_or_else(in_use)?;
-        // A processor that has not rendered is prepared for nothing, whatever the one before
-        // was.
-        prepared.set(0);
+        let processor_alive = controls.processor_alive.reopen().ok_or_else(in_use)?;
+        // A processor that has not rendered is ready for nothing, whatever the one before was.
+        let ready_request = SeqLockWriter::new();
+        let ready_reader = ready_request.reader();
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(controls.channels);
         declaration.set_final_call(FixedRate::ZERO);
@@ -209,10 +211,12 @@ impl<F: ClipFloat> Clip<F> {
                 spliced_output: SplicedOutput::new(controls.channels.channels()),
                 out_of_range,
                 other_rate,
-                ready_locate_id: prepared,
+                readiness: ReadinessReport::new(ready_request, processor_alive),
+                seen_retry_count: controls.stream_state.retry_count(),
                 sleep: WakeCondition::UNTIL_PUBLICATION,
             },
         };
+        *controls.ready_request.lock() = Some(ready_reader);
         controls
             .has_processor
             .store(true, std::sync::atomic::Ordering::Release);
@@ -249,7 +253,8 @@ impl<F: ClipFloat> Clip<F> {
         let starved = controls.not_loaded.reopen().ok_or_else(in_use)?;
         let (at, seen) = gauge(0);
         let needed = Publisher::new(None);
-        let notifier = (!offline).then(|| cx.notifier());
+        // Offline there is no work to ask, and it still tells who waits for readiness.
+        let notifier = Some(cx.notifier());
         let error_reporter = offline.then(|| cx.error_reporter());
         let number = controls.stream_state.start_new_work(notifier.clone());
         let page = capacity.page.get();
@@ -260,7 +265,7 @@ impl<F: ClipFloat> Clip<F> {
             published_configs: controls.published_configs.reader(cx),
             cues: controls.cues.reader(cx),
             node_position: seen,
-            stopped_needs: needed.clone(),
+            readiness_spans: needed.clone(),
             stream_state: Arc::clone(&controls.stream_state),
             frames_not_loaded: controls.not_loaded.clone(),
             rate: session,
@@ -285,7 +290,7 @@ impl<F: ClipFloat> Clip<F> {
             work_notifier: notifier,
             stream_state: Arc::clone(&controls.stream_state),
             own_work: kept,
-            stopped_needs: cx.reader(&needed),
+            readiness_spans: cx.reader(&needed),
         })
     }
 }
@@ -357,9 +362,15 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             }));
         }
         self.work = None;
+        // Offline, whoever renders is the one who waits.
         let (sound, config) = self.controls.sound_and_config();
         match (config.pitch, sound.is_streamed()) {
-            (ClipPitch::FollowsSpeed(_), false) => self.build(cx, DirectRenderer, AudioInMemory),
+            (ClipPitch::FollowsSpeed(_), false) => {
+                let loaded = AudioInMemory {
+                    ready_notifier: None,
+                };
+                self.build(cx, DirectRenderer, loaded)
+            }
             (ClipPitch::FollowsSpeed(_), true) => {
                 let paged = self.new_pages_and_work(cx, &sound, &config)?;
                 self.build(cx, DirectRenderer, paged)
@@ -367,7 +378,9 @@ impl<F: ClipFloat> Node<F> for Clip<F> {
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), false) => {
                 let clip_renderer = self.new_vocoder(cx, &settings)?;
-                self.build(cx, clip_renderer, AudioInMemory)
+                // Primed in its processor alone: that is who says it is ready.
+                let ready_notifier = Some(cx.notifier());
+                self.build(cx, clip_renderer, AudioInMemory { ready_notifier })
             }
             #[cfg(feature = "fft")]
             (ClipPitch::Kept(settings), true) => {

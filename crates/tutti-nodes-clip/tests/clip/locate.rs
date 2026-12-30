@@ -2,13 +2,10 @@
 //! makes the transports, as an app's would. At 120 BPM a beat is 24 000 frames.
 
 use crate::clip_test_setup::*;
-use crate::drive::{Built, ClipValue, memory_clip};
-use arc_lend::Publisher;
-use tutti_graph_node::RenderConfig;
-use tutti_graph_node::testing::NodeRig;
+use crate::drive::ClipValue;
 use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, Locate, Machine, Roll};
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Frame, Samples};
 
 /// A machine and the clips that follow it, each in its own setup.
 struct Session {
@@ -72,81 +69,28 @@ fn seek(to: f64) -> Command {
     }
 }
 
-/// Before a node has rendered it is prepared for nothing; then for the last move of the
-/// transport it rendered under, and again for each further locate. A node that idles wakes for
-/// one.
+/// A clip over loaded audio that follows the speed has nothing to get ready: it is ready for the
+/// last move of its transport before it has rendered, after a seek and after a set, idle or not.
 #[test]
-fn prepared_reaches_the_id_of_the_last_move() {
+fn a_loaded_clip_is_ready_for_every_move_at_once() {
     let mut session = Session::new(Machine::new(stopped(0.0)), vec![ramp_clip(0.0)]);
     let id = session.machine.transport().locate_id();
-    assert_eq!(session.clips[0].handle.prepared(), None);
-    session.to(64);
     assert_eq!(session.clips[0].handle.prepared(), Some(id));
-
+    session.to(64);
     session.clips[0].node.honour_idle(true);
     session.to(192);
     assert!(session.clips[0].node.is_skipped());
-    for to in [1.0, 2.0] {
-        session.give(seek(to));
-        let frame = session.clips[0].frame();
-        session.to(frame + 64);
-        let id = session.machine.transport().locate_id();
-        assert_eq!(session.clips[0].handle.prepared(), Some(id), "beat {to}");
-        session.to(frame + 192);
-    }
-}
-
-/// A value set is not prepared until the node has rendered from it.
-#[test]
-fn a_set_while_stopped_prepares_again() {
-    let mut session = Session::new(Machine::new(stopped(0.0)), vec![ramp_clip(0.0)]);
-    session.to(64);
-    let id = session.machine.transport().locate_id();
+    session.give(seek(1.0));
+    assert!(session.clips[0].handle.prepared().is_some());
     session.clips[0].handle.set(ramp_clip(1.0)).unwrap();
-    assert_eq!(session.clips[0].handle.prepared(), None);
-    session.to(128);
-    assert_eq!(session.clips[0].handle.prepared(), Some(id));
+    assert!(session.clips[0].handle.prepared().is_some());
 }
 
-/// A node prepared again is prepared for nothing until it renders, and one under a transport of
-/// another rate is not prepared.
+/// A locate over loaded clips rolls at once, and playback then rolls on the frame it was asked
+/// for, where each clip is at the located beat: one that starts there at its first sample, and one
+/// a beat into its audio fading in.
 #[test]
-fn a_node_that_cannot_play_is_not_prepared() {
-    let config = RenderConfig::default();
-    let transport = Publisher::new(stopped(0.0));
-    let (mut node, handle) =
-        memory_clip(tutti_buffers::ChannelMap::MONO, &transport, Built::Direct);
-    handle.set(ramp_clip(0.0)).unwrap();
-    let mut first = ClipTestSetup::over(&mut node, handle, transport);
-    first.block(64);
-    assert!(first.handle.prepared().is_some());
-    let ClipTestSetup {
-        node: processor,
-        handle,
-        ..
-    } = first;
-    drop(processor);
-    let _again = NodeRig::prepare(&mut node, config).unwrap();
-    assert_eq!(handle.prepared(), None);
-
-    let mut session = Session::new(Machine::new(stopped(0.0)), vec![ramp_clip(0.0)]);
-    session.to(64);
-    let other = tutti_timeline::Transport::new(
-        TempoMap::constant(Bpm::new(120.0).unwrap()),
-        Default::default(),
-        SampleRate::HZ_44100,
-        Samples::new(512),
-    );
-    session.clips[0].publish(other);
-    session.clips[0].block(64);
-    assert_eq!(session.clips[0].handle.prepared(), None);
-}
-
-/// A locate waits for every clip, and playback then rolls on the frame it was asked for, where
-/// each clip is at the located beat: one that starts there at its first sample, and one a beat
-/// into its audio fading in.
-#[test]
-fn a_locate_rolls_once_every_clip_is_prepared_and_lands_on_its_frame() {
+fn a_locate_over_loaded_clips_rolls_at_once_and_lands_on_its_frame() {
     let values = vec![ramp_clip(0.0), ramp_clip(1.0)];
     let mut session = Session::new(Machine::new(stopped(0.0)), values);
     session.to(64);
@@ -160,17 +104,10 @@ fn a_locate_rolls_once_every_clip_is_prepared_and_lands_on_its_frame() {
     let bound = Some(Samples::new(48_000));
     let mut locate = Locate::new(id, Beat::new(1.0), 2, now, bound);
     session.report(&mut locate);
-    assert_eq!(
-        locate.poll(now),
-        None,
-        "no clip has rendered since the seek"
-    );
-    session.clips[0].block(64);
-    session.report(&mut locate);
-    assert_eq!(locate.poll(now), None, "one clip has not");
-    session.clips[1].block(64);
-    session.report(&mut locate);
     assert_eq!(locate.poll(now), Some(Roll::Ready));
+    for setup in &mut session.clips {
+        setup.block(64);
+    }
 
     session.give(Command::Play {
         at: At::Frame(Frame::new(500)),

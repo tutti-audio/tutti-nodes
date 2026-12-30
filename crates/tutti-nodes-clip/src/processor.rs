@@ -1,6 +1,7 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
 use crate::check::{PreparedConfig, PublishedConfig};
+use crate::controls::ReadinessRequest;
 use crate::frame_source::{DrainArrivals, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
@@ -11,6 +12,7 @@ use tutti_graph_controls::PublishedValueReader;
 use tutti_graph_node::{AudioOutput, Io, Processor};
 use tutti_graph_transport::SyncedTransport;
 use tutti_rt_metrics::{CounterWriter, GaugeWriter};
+use tutti_rt_seqlock::SeqLockWriter;
 use tutti_timeline::{LocateId, Transport};
 use tutti_units::{Frame, Samples};
 
@@ -727,6 +729,56 @@ pub(crate) fn transport_to_prepare_for(transport: &Transport, frame: Frame) -> &
         .unwrap_or_else(|| transport.at(end))
 }
 
+/// What a processor reports to its controls of readiness: the request it is ready for.
+///
+/// The answer stays until the request changes. A loop's wrap, a queued change that comes due and
+/// a page that comes late change none of it: what they cost is counted in the losses.
+pub(crate) struct ReadinessReport {
+    /// The request the clip is ready for, or [`ReadinessRequest::NONE`].
+    ready_request: SeqLockWriter<[u64; 3]>,
+    /// Closed when the processor is dropped, by which the controls see that the node is gone.
+    _processor_alive: GaugeWriter<u64>,
+}
+
+impl ReadinessReport {
+    pub(crate) fn new(
+        ready_request: SeqLockWriter<[u64; 3]>,
+        processor_alive: GaugeWriter<u64>,
+    ) -> Self {
+        Self {
+            ready_request,
+            _processor_alive: processor_alive,
+        }
+    }
+
+    /// Takes in, after a block, what the clip is asked to be ready for and whether it has what that
+    /// takes. Returns whether it has become ready for it.
+    fn update(&mut self, request: Option<ReadinessRequest>, has_what_it_needs: bool) -> bool {
+        let request = request.map(ReadinessRequest::to_words);
+        if request.is_some() && self.ready_request.last() == request {
+            return false;
+        }
+        match request.filter(|_| has_what_it_needs) {
+            Some(request) => {
+                self.ready_request.write(request);
+                true
+            }
+            None => {
+                // A request can come back, as a host's restored song does: it is asked anew.
+                self.clear();
+                false
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        let none = ReadinessRequest::NONE;
+        if self.ready_request.last().is_some_and(|last| last != none) {
+            self.ready_request.write(none);
+        }
+    }
+}
+
 /// The processor of a [`Clip`](crate::Clip).
 pub(crate) struct ClipProcessor<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M> = DirectRenderer>
 {
@@ -747,8 +799,10 @@ pub(crate) struct ClipPlayback<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M
     pub(crate) spliced_output: SplicedOutput<F>,
     pub(crate) out_of_range: CounterWriter<Samples>,
     pub(crate) other_rate: CounterWriter<Samples>,
-    /// The id of the move prepared for, or 0, which is no id.
-    pub(crate) ready_locate_id: GaugeWriter<u64>,
+    /// What the controls are told of readiness.
+    pub(crate) readiness: ReadinessReport,
+    /// The retries asked for, as of the last block: another one wakes a node that sleeps.
+    pub(crate) seen_retry_count: u64,
     /// What the last report of idle wakes for.
     pub(crate) sleep: WakeCondition,
 }
@@ -781,7 +835,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.other_rate.add(frames);
             self.spliced_output.clear();
             self.clip_renderer.clear();
-            self.ready_locate_id.set(0);
+            self.readiness.clear();
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             io.report_idle();
             return;
@@ -822,7 +876,8 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         if silenced.not_loaded > 0 {
             self.frame_source.count_not_loaded(silenced.not_loaded);
         }
-        // The count goes out before the generation that a reader of readiness looks at first.
+        // Read before the block looks at what it has: a retry asked for later is another request.
+        self.seen_retry_count = self.frame_source.retry_count();
         let waits_for_pages = self.spliced_output.waits_for_pages();
         let primed = self.clip_renderer.prepare_ahead(
             &mut self.frame_source,
@@ -835,17 +890,26 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                 has_new_publication: published,
             },
         );
-        let ready = primed
+        // Whether all that the clip needs from here has been made: what decides whether it goes on
+        // priming and looking for pages, or may sleep.
+        let has_what_it_needs = primed
+            && !self.frame_source.is_retrying()
             && (clip.is_none()
                 || self.frame_source.is_prepared_for(
                     transport,
                     value.config_version,
                     stopped,
+                    transport.at(next).next_change().is_some(),
                     waits_for_pages,
                 ));
-        let id = transport_to_prepare_for(transport, next).locate_id();
-        self.ready_locate_id
-            .set(if ready { id.get().get() } else { 0 });
+        let request = transport.revision().map(|revision| ReadinessRequest {
+            revision: revision.get(),
+            config_version: value.config_version,
+            retry_count: self.seen_retry_count,
+        });
+        if self.readiness.update(request, has_what_it_needs) {
+            self.frame_source.notify_ready();
+        }
         self.frame_source.note_block_end(next);
         // The frames ahead are silence, and a stopped transport gives no more sound; a rolling one
         // gives none before what `next_sounding_frame` says. A clip that is not prepared yet goes on
@@ -858,7 +922,7 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             self.spliced_output.clear();
             io.report_idle();
-        } else if ready && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
+        } else if has_what_it_needs && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
             let lead = self.frame_source.wake_lead_frames();
             let sleep = WakeCondition::after_silent_block(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
@@ -914,5 +978,6 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
             || self.published_configs.has_new_value()
             || self.playback.frame_source.has_arrivals()
             || self.playback.frame_source.has_retry_to_read()
+            || self.playback.frame_source.retry_count() != self.playback.seen_retry_count
     }
 }

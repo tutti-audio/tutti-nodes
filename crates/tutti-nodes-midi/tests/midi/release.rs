@@ -15,7 +15,7 @@ use tutti_nodes_midi::{
     Arpeggiator, ChannelMap, ClipTimeline, ClockOut, MidiClip, MidiDelay, MidiFilter, MtcOut,
     NoteRepeat, Pass, Routes, ToMidi1, ToMidi2, Translation, Transpose, VelocityCurve, VelocityLaw,
 };
-use tutti_nodes_tap::{EventTap, Pull};
+use tutti_nodes_tap::{EventTap, Pull, TapItem};
 use tutti_tempo::TempoMap;
 use tutti_units::{Beat, Bpm, Frame, Hz, Normalized, SampleRate, Samples, Seconds, Semitones};
 
@@ -162,8 +162,10 @@ fn a_removed_wire_into_a_velocity_curve_is_released_by_its_source() {
     let mut render = || {
         renderer.render(Samples::new(RELEASE_BLOCK), |_, _, _| {});
         let mut heard = Vec::new();
-        while let Pull::Ready(event) = reader.pull() {
-            heard.push((event.frame.get(), event.event));
+        while let Pull::Ready(item) = reader.pull() {
+            if let TapItem::Event(event) = item {
+                heard.push((event.frame.get(), event.event));
+            }
         }
         heard
     };

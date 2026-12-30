@@ -18,7 +18,7 @@ The graph itself is [tutti-graph](https://github.com/tutti-audio/tutti-graph): i
 tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes" }
 tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "f90460a294006714690f1eacdc7abb1fe03753cc" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a4bcee6db9f0f6cf5264942169d98944f72ed547" }
 ```
 
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
@@ -33,7 +33,7 @@ use tutti_nodes_midi::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber}
 use tutti_nodes_midi::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_nodes_midi::tutti_ump::{Message, Ump};
 use tutti_nodes_midi::tutti_units::{Frame, Semitones};
-use tutti_nodes_tap::{EventTap, Pull};
+use tutti_nodes_tap::{EventTap, Pull, TapItem};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parts = Graph::<f32>::builder().build()?;
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // On the audio thread.
     renderer.render(Samples::new(64), |_, _, _| {});
 
-    let Pull::Ready(event) = heard.pull() else { panic!("nothing came out") };
+    let Pull::Ready(TapItem::Event(event)) = heard.pull() else { panic!("nothing came out") };
     let (_address, note) = event.event.decode()?.started_note().unwrap();
     assert_eq!(note.get(), 72); // an octave up
     Ok(())

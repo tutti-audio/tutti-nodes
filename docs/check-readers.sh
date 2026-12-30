@@ -18,6 +18,8 @@ searched=${1:-"$root/crates"}
 allowed=(
   # The reader of a meter's own seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-meter/src/reading.rs: cell: cell.reader(),'
+  # The reader of a clip's own seqlock cell of readiness, which is no `arc_lend` publisher.
+  'tutti-nodes-clip/src/node.rs: let ready_reader = ready_request.reader();'
   # The reader of an inlet's own seqlock cell, which is no `arc_lend` publisher.
   'tutti-nodes-inlet/src/position.rs: cell: cell.reader(),'
   # The reading side of the feedback pair's count, from its writer, which is no published cell.

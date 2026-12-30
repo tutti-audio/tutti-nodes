@@ -185,8 +185,8 @@ struct UnitRateFill {
 
 impl UnitRateFill {
     /// Reads the source from the path's place on, `position` at `index`. It is crossfaded there,
-    /// unless the splice does so, as `spliced` says. One in the middle of a crossfade stays where it
-    /// is: it is near the path.
+    /// unless the splice does so, as `spliced` says. One in the middle of a crossfade stays where
+    /// it is: it is near the path.
     fn move_to_path(&mut self, index: i64, position: i128, spliced: bool) {
         if !spliced {
             let fades = |from: Option<i64>| {
@@ -1838,6 +1838,16 @@ where
                     && same_count
                     && index == primable.first_index
                     && has_transient_detector(clip) == primable.keeps_transients
+                    // A priming for a place where the clip no longer sounds, as after a slower
+                    // tempo has run its audio out, would wait for pages that nothing reads.
+                    && primable.sounds_at(
+                        ClipPath {
+                            transport: block.transport,
+                            clip,
+                            origin,
+                        },
+                        index,
+                    )
                     && {
                         let path = ClipPath {
                             transport: block.transport,
