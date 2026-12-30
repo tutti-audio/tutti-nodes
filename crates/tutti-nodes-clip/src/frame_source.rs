@@ -69,7 +69,7 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
         false
     }
 
-    /// Says that `frames` frames of a block were silent because pages were not loaded.
+    /// Says that `frames` frames of a block were changed because pages were not loaded.
     fn count_not_loaded(&mut self, _frames: usize) {}
 
     /// Wakes whoever waits for the node to be ready.

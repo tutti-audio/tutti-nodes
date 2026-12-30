@@ -349,7 +349,9 @@ impl<F: ClipFloat> Readiness for ClipReadiness<F> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClipLosses {
-    /// Frames silent because a streamed sound had not been read yet.
+    /// Frames that are not the song's because a streamed sound had not been read in time: the
+    /// silent ones, and those of a fade out before them and of a fade in after them. A page that
+    /// comes before any frame it changes is put out is not counted.
     pub not_loaded: Samples,
     /// Frames silent because the tempo gives a segment of the time map a speed the clip does not
     /// read at, or too few frames.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** `ClipLosses::not_loaded` counts every frame a late page changes, the 64 of the fade to silence and the 64 of the fade back too, not only the silent ones. A page that comes before the fade is heard now leaves no dip and counts nothing; before, it left a fade out and in that was not counted.
 - **Breaking:** `ClipControls::is_ready` answers for the song, the config and the retries as they are now. It is `false` from the call that changes one of them until a block has seen that what the clip needs is read, a waiting command too. Before, it could be `true` for what was asked earlier. Once `true` it stays until the next change. Under a transport at another rate than the graph's it is `true`.
 - A loaded clip that follows the speed is always ready. Before, a move or a new config made `is_ready` `false` until a block had rendered.
 - A streamed clip that keeps its pitch, and that starts far after where a stopped song stands, is ready. Before, it was never ready. A clip that keeps its pitch also now reads what its priming needs long before it sounds.

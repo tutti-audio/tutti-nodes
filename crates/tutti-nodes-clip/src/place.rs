@@ -45,7 +45,8 @@ pub(crate) struct FrameState {
     pub(crate) is_speed_refused: bool,
     /// Whether it is silent because the pages it reads, or runs on to, are not in.
     pub(crate) is_not_loaded: bool,
-    /// Whether it is a frame to count as missing: absent, with no old side fading over it.
+    /// Whether it is a frame to count as missing: not what the song has there, as pages were not
+    /// in.
     pub(crate) counts_as_not_loaded: bool,
     /// Whether the transport's position jumps onto this frame.
     is_position_jump: bool,
@@ -90,6 +91,24 @@ impl FrameState {
             && (!self.sounds
                 || (self.reads_same_position(other)
                     && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
+    }
+
+    /// Whether the song is on its material's first frame here, whether or not its page is in.
+    pub(crate) fn is_on_sample_start(&self) -> bool {
+        (self.sounds || self.is_not_loaded) && self.position <= SAME_POSITION_COUNTS as i128
+    }
+
+    /// Whether the song has nothing here: the clip does not sound, and not for a missing page.
+    pub(crate) fn has_nothing(&self) -> bool {
+        !self.sounds && !self.is_not_loaded && self.gain == 0.0
+    }
+
+    /// Whether both have the clip sound, or not, at the same place and level, whatever pages
+    /// were in for each.
+    pub(crate) fn differs_by_pages_alone(&self, other: &Self) -> bool {
+        (self.sounds || self.is_not_loaded) == (other.sounds || other.is_not_loaded)
+            && self.position.abs_diff(other.position) <= SAME_POSITION_COUNTS
+            && (self.gain - other.gain).abs() <= GAIN_TOLERANCE
     }
 
     /// Whether both read the same place of the source.

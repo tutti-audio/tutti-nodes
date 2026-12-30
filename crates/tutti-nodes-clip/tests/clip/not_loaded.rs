@@ -65,8 +65,14 @@ pub(crate) fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) 
     }
 }
 
-/// With no one filling, the clip plays what is loaded, fades out ahead of the gap, counts each
-/// silent frame and no other, and fades in again on time once its pages arrive.
+/// Frames of the fade to silence that are not the song's: all but the first.
+const FADE_OUT: u64 = 63;
+
+/// Frames of the fade back that are not the song's.
+const FADE_IN: u64 = 64;
+
+/// With no one filling, the clip plays what is loaded, fades out ahead of the gap, and fades in
+/// again on time once its pages arrive, counting each frame of the three that is not the song's.
 #[test]
 fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
@@ -83,16 +89,11 @@ fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
     }
     assert_eq!(silent(&out.out[0], gap..12_032), 12_032 - gap);
-    assert_eq!(
-        streamed.handle.readings.missing.get().lost,
-        (12_032 - gap) as u64
-    );
+    let lost = (12_032 - gap) as u64 + FADE_OUT;
+    assert_eq!(streamed.handle.readings.missing.get().lost, lost);
 
     run(&mut out, &mut streamed, 16_000, true);
-    assert_eq!(
-        streamed.handle.readings.missing.get().lost,
-        (12_032 - gap) as u64
-    );
+    assert_eq!(streamed.handle.readings.missing.get().lost, lost + FADE_IN);
     for (k, sample) in out.out[0][12_032..12_096].iter().enumerate() {
         let faded = mix(0.0, ramp(12_032 + k, 0), k) as f32;
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
@@ -101,7 +102,7 @@ fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     no_step(&out.out[0]);
 }
 
-/// Seeks with no one filling fade out what played, and count what is then silent.
+/// Seeks with no one filling fade out what played, and count what the new place is missing.
 #[test]
 fn seeks_while_pages_are_not_loaded_count_their_silent_frames() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
@@ -111,11 +112,15 @@ fn seeks_while_pages_are_not_loaded_count_their_silent_frames() {
         streamed.roll_at(at, beat);
         run(&mut out, &mut streamed, at + 512, false);
     }
-    // The first seek is faded over 64 frames, which are not missing.
+    // Under the first seek's fade, only the old side is heard: the new one is missing from all
+    // but the first frame.
     assert_eq!(silent(&out.out[0], 1_088..2_048), 960);
-    assert_eq!(streamed.handle.readings.missing.get().lost, 960);
+    assert_eq!(streamed.handle.readings.missing.get().lost, FADE_OUT + 960);
     run(&mut out, &mut streamed, 4_096, true);
-    assert_eq!(streamed.handle.readings.missing.get().lost, 960);
+    assert_eq!(
+        streamed.handle.readings.missing.get().lost,
+        FADE_OUT + 960 + FADE_IN
+    );
     // Beat 6 is frame 144 000, on frame 1 536.
     on_time(&out.out[0], 2_112..4_096, 1_536_usize.wrapping_sub(144_000));
 }
@@ -357,7 +362,7 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     assert_eq!(silent(&out.out[0], 4_096..8_192), 4_096);
     assert_eq!(
         streamed.handle.readings.missing.get().lost,
-        silent(&out.out[0], 0..8_192) as u64
+        silent(&out.out[0], 0..8_192) as u64 + FADE_OUT
     );
     assert!(streamed.feeder.fault().is_some());
     for _ in 0..2 {
@@ -450,7 +455,7 @@ fn pages_of_64_frames_are_each_looked_at() {
     run(&mut out, &mut streamed, 8_000, false);
     assert_eq!(
         streamed.handle.readings.missing.get().lost,
-        silent(&out.out[0], 0..8_000) as u64
+        silent(&out.out[0], 0..8_000) as u64 + FADE_OUT
     );
     no_step(&out.out[0]);
 }
@@ -459,6 +464,18 @@ fn pages_of_64_frames_are_each_looked_at() {
 /// are there: seeking back to just before pages already loaded leaves such a gap while it fills.
 #[test]
 fn a_gap_between_two_loaded_pages_is_found() {
+    let (slow, lost) = across_a_seek_back(false);
+    let (kept_up, none) = across_a_seek_back(true);
+    assert_eq!(none, 0);
+    let changed = slow.iter().zip(&kept_up).filter(|(a, b)| a != b).count();
+    assert!(changed > 0);
+    assert_eq!(lost, changed as u64);
+    no_step(&slow);
+}
+
+/// Plays from a page's start and seeks back by two pages, the feeder run before every block
+/// where `keeps_up`, and else one step every fourth block. The output and the frames lost.
+fn across_a_seek_back(keeps_up: bool) -> (Vec<f32>, u64) {
     let source = MemorySource::new(ramps(LONG, 1));
     let capacity = StreamCapacity {
         page: NonZeroUsize::new(64).unwrap(),
@@ -472,21 +489,17 @@ fn a_gap_between_two_loaded_pages_is_found() {
     run(&mut out, &mut streamed, 64, true);
     // Back by two pages, less the few frames the first block then starts with.
     streamed.roll_at(64, 6_086.0 / BEAT as f64);
-    // One step every fourth block, so that each page is played around before it arrives.
     while out.frame() < 4_096 {
-        if out.frame() % 256 == 64 {
+        if keeps_up {
+            load(&mut streamed.feeder);
+        } else if out.frame() % 256 == 64 {
+            // Each page is played around before it arrives.
             let _ = streamed.feeder.fill().unwrap();
         }
         out.block(64);
     }
-    // Besides the missing frames, only the first of each fade in is silent.
-    let missing = streamed.handle.readings.missing.get().lost;
-    let uncounted = silent(&out.out[0], 0..4_096) as u64 - missing;
-    assert!(
-        missing > 0 && uncounted <= 8,
-        "{missing} missing, {uncounted} more"
-    );
-    no_step(&out.out[0]);
+    let lost = streamed.handle.readings.missing.get().lost;
+    (out.out[0][..4_096].to_vec(), lost)
 }
 
 /// The old side of a region's end that is inside the file is loaded, though it is on the next
@@ -511,4 +524,47 @@ fn the_frames_past_a_region_end_are_loaded_for_its_fade() {
         assert!((sample - faded).abs() < 1e-5, "frame {k} of the fade");
     }
     assert_eq!(streamed.handle.readings.missing.get().lost, 0);
+}
+
+/// Renders a clip with no one filling from frame 4 096 to `arrives`, then fed up to 16 000. The
+/// output and the frames counted as lost.
+fn late_page(arrives: usize) -> (Vec<f32>, u64) {
+    let mut streamed = clip_of_ramp(playing(0, 0.0));
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 4_096, true);
+    while out.frame() < arrives {
+        out.block(64.min(arrives - out.frame()));
+    }
+    run(&mut out, &mut streamed, 16_000, true);
+    let lost = streamed.handle.readings.missing.get().lost;
+    (out.out[0][..16_000].to_vec(), lost)
+}
+
+/// A page that comes after the frames ahead were composed without it, at each frame about the
+/// start of their fade: with none of the fade put out there is no dip and nothing is lost, and
+/// from then on the frames lost are those that are not the song's.
+#[test]
+fn a_late_page_counts_the_frames_it_changes_and_no_other() {
+    let (never, _) = late_page(12_032);
+    let fade = (4_096..12_032).find(|n| never[*n] != ramp(*n, 0) as f32);
+    // The fade's first frame is the song's own.
+    let fade = fade.unwrap() - 1;
+    for arrives in fade - 130..fade + 200 {
+        let (out, lost) = late_page(arrives);
+        let changed = out
+            .iter()
+            .enumerate()
+            .filter(|(n, sample)| **sample != ramp(*n, 0) as f32)
+            .count();
+        assert_eq!(
+            lost, changed as u64,
+            "arriving at {arrives}, fade at {fade}"
+        );
+        if arrives <= fade {
+            assert_eq!(changed, 0, "arriving at {arrives}, fade at {fade}");
+        } else {
+            assert!(changed > 0, "arriving at {arrives}, fade at {fade}");
+        }
+        no_step(&out);
+    }
 }
