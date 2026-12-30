@@ -415,9 +415,9 @@ fn every_cell_of_the_brickwall_wakes_it() {
 
 #[test]
 fn every_cell_of_the_leveller_wakes_it() {
-    // Loud noise is turned down and quiet noise raised, and each asks for its own half of the
-    // knobs, so each is a run. The quiet one is in blocks long enough for the leveller to read
-    // its loudness before the silence.
+    // Loud noise is turned down and quiet noise raised, and a gate over the quiet noise holds the
+    // gain where it is: each run asks for its own knobs. The quiet ones are in blocks long enough
+    // for the leveller to read its loudness before the silence.
     let quiet = Gap::new(500).with_block(2_048).with_after(20);
     let long_blocks = RenderConfig::new(
         RenderConfig::DEFAULT_SAMPLE_RATE,
@@ -425,14 +425,28 @@ fn every_cell_of_the_leveller_wakes_it() {
         RenderConfig::default().mode(),
     );
     let loud = Gap::new(4_000).with_after(600);
-    for (sound, script, config) in [
-        (0.5, loud, RenderConfig::default()),
-        (0.01, quiet, long_blocks),
-    ] {
+    // Each run's noise, gate and the knobs it hears.
+    let runs: [(f64, Option<f64>, &[&str]); 3] = [
+        (0.5, None, &["max_cut", "attack", "target", "max_boost"]),
+        (0.01, None, &["gate", "release", "target", "max_boost"]),
+        (0.01, Some(-30.0), &["gate"]),
+    ];
+    for (sound, gate_at, heard) in runs {
+        let (script, config) = if sound > 0.1 {
+            (loud, RenderConfig::default())
+        } else {
+            (quiet, long_blocks)
+        };
         cells_at(config, 6, 0, script, Source::Noise(sound), || {
             let (node, controls) = Leveller::new(ChannelMap::MONO);
             controls.attack.store(quick_time());
-            controls.release.store(quick_time());
+            // Quiet noise is raised slowly, so that the release is still at work at the silence.
+            if sound > 0.1 {
+                controls.release.store(quick_time());
+            }
+            if let Some(gate) = gate_at {
+                controls.gate.store(Db::new(gate));
+            }
             let LevellerControls {
                 target,
                 max_boost,
@@ -441,29 +455,35 @@ fn every_cell_of_the_leveller_wakes_it() {
                 attack,
                 release,
             } = controls;
-            let cut = [
+            // Under the quiet noise where the run starts with the gate over it, to open it.
+            let opened = if gate_at.is_some() { -70.0 } else { -30.0 };
+            let writes = [
                 cell_write("max_cut", max_cut, Db::new(3.0)),
                 cell_write("attack", attack, Seconds::new(0.004)),
-            ];
-            // Heard in both runs: each has a target to aim at, and the loud one boosts while its
-            // reading is still low.
-            let both = [
+                cell_write("gate", gate, Db::new(opened)),
+                cell_write("release", release, Seconds::new(0.004)),
                 cell_write("target", target, Db::new(-40.0)),
                 cell_write("max_boost", max_boost, Db::new(3.0)),
             ];
-            let boost = [
-                cell_write("gate", gate, Db::new(-30.0)),
-                cell_write("release", release, Seconds::new(0.004)),
+            let names = [
+                "max_cut",
+                "attack",
+                "gate",
+                "release",
+                "target",
+                "max_boost",
             ];
-            let other = |write: Change| {
-                write.cannot_be_heard("this run's noise asks for the other half of the knobs")
-            };
-            let mut writes: Vec<Change> = if sound > 0.1 {
-                cut.into_iter().chain(boost.map(other)).collect()
-            } else {
-                cut.map(other).into_iter().chain(boost).collect()
-            };
-            writes.extend(both);
+            let writes = writes
+                .into_iter()
+                .zip(names)
+                .map(|(write, name)| {
+                    if heard.contains(&name) {
+                        write
+                    } else {
+                        write.cannot_be_heard("another run's noise and gate ask for this knob")
+                    }
+                })
+                .collect();
             (node, writes)
         });
     }

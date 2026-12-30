@@ -12,7 +12,8 @@ use tutti_soundfont_file_testing::amount;
 use tutti_ump::Ump;
 
 use crate::support::{
-    BLOCK, EXCLUSIVE_CLASS, HALF, SHAPE, SINE, control, node, off, on, one, request, zone,
+    BLOCK, EXCLUSIVE_CLASS, HALF, SHAPE, SINE, control, node, off, on, one, request,
+    system_exclusive, zone,
 };
 
 /// Notes and controllers every 700 frames, past the frames any check reads.
@@ -33,7 +34,20 @@ fn phrase() -> Vec<Timed<Ump>> {
         .collect();
     // Dump requests, so the event output gives replies within the frames every check reads.
     events.extend((0..30).flat_map(|k| request(k * 700 + 9)));
+    events.extend((0..30).flat_map(|k| effect_settings(k * 700)));
     events.sort_by_key(|event| event.offset);
+    events
+}
+
+/// What gives the chorus send, and the signals of General MIDI 2's Global Parameter Control,
+/// something to carry: a channel starts with no chorus send, and each signal at 0.
+fn effect_settings(at: u64) -> Vec<Timed<Ump>> {
+    let mut events = vec![control(at + 3, 93, 127)];
+    // The reverb's time, and the chorus's rate, depth, feedback and send to the reverb.
+    for (slot, parameter) in [(1, 1), (2, 1), (2, 2), (2, 3), (2, 4)] {
+        let bytes = [0xF0, 0x7F, 0x7F, 0x04, 0x05, 1, 1, 1, 1, slot, parameter, 100, 0xF7];
+        events.extend(system_exclusive(at + 9, &bytes));
+    }
     events
 }
 

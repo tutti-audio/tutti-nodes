@@ -100,8 +100,8 @@ use tutti_nodes_spectral::{
     NoiseProfile, PitchShifter, SpectralSubtraction, Spectrum, WindowLength,
 };
 use tutti_nodes_synthesis::{
-    Additive, Algorithm, Fm, FmPatch, Fof, GrainSource, Grains, MaxGrains, OperatorCount,
-    OperatorFrequency, OperatorSpec, Partial, Partials, PulseCount, Vosim,
+    Additive, Algorithm, Fm, FmPatch, Fof, GrainSource, Grains, MaxGrains, Operator, OperatorCount,
+    OperatorFrequency, OperatorSpec, Partial, Partials, PulseCount, Route, Vosim,
 };
 use tutti_nodes_tap::{AudioTap, EventTap};
 use tutti_rt_notify::Notifiers;
@@ -112,8 +112,8 @@ use tutti_ump::{Group, Ump, sysex7};
 use tutti_units::Semitones;
 use tutti_units::{
     Amplitude, ArcDegrees, Azimuth, Beat, BeatDuration, Bipolar, Cents, Db, Direction, Drive,
-    Elevation, Feedback, Frame, FrequencyRatio, Gain, Hz, Metres, Normalized, Pan, Q, Resonance,
-    SampleRate, SampleSpan, Samples, Seconds, Semitones as Semis, StereoWidth,
+    Elevation, Feedback, Frame, FrequencyRatio, Gain, HoldFactor, Hz, Metres, Normalized, Pan, Q,
+    Resonance, SampleRate, SampleSpan, Samples, Seconds, Semitones as Semis, StereoWidth,
 };
 use tutti_voice_allocation::VoiceConfig;
 
@@ -270,7 +270,17 @@ fn distortion() {
             .within(0.0)
             .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 128.0 }),
         knobs: BitCrusher::new(STEREO),
-        writes: [("hold", 4.0)],
+        // At a hold of 1 its control input, in octaves, asks for the same hold: the row below.
+        writes: [("hold", ANOTHER_ROW)],
+    }
+    // An impulse between two captures is lost, so the row above measures the latency.
+    row! {
+        node: BitCrusher<F>,
+        spec: no_impulse("bit crusher, holding", 1, 0, "the row above measures it")
+            .within(0.0)
+            .sounding(Source::BetweenSteps { amplitude: 0.5, step: 1.0 / 128.0 }),
+        knobs: set(BitCrusher::new(STEREO), |c| c.hold.store(HoldFactor::new(4.0).expect("a hold"))),
+        writes: [("hold", 8.0)],
     }
     row! {
         node: Quantizer<F>,
@@ -352,7 +362,8 @@ fn dynamics() {
     row! {
         node: DynamicEq<F>,
         spec: onset("dynamic eq", 1, 0),
-        knobs: DynamicEq::new(STEREO, Key::Own, DynamicMode::Downward),
+        // A range under what the noise is cut by, so that its control input is heard.
+        knobs: set(DynamicEq::new(STEREO, Key::Own, DynamicMode::Downward), |c| c.range.store(Db::new(2.0))),
         // The noise is cut by under 6 dB, so no range over that is heard.
         writes: [("range", 0.0)],
     }
@@ -401,7 +412,9 @@ fn leveller_and_limiters() {
     row! {
         node: Leveller<F>,
         spec: onset("leveller", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
-        knobs: Leveller::new(STEREO),
+        // A cut that holds the loud noise alone and not the loud and quiet noise read together, so
+        // that the control inputs of the target and of the cut are both heard.
+        knobs: set(Leveller::new(STEREO), |c| c.max_cut.store(Db::new(14.0))),
         // Loud noise is turned down, which asks for neither a boost nor the gate under it.
         writes: [("max_boost", ANOTHER_ROW), ("gate", ANOTHER_ROW), ("release", ANOTHER_ROW)],
     }
@@ -410,7 +423,30 @@ fn leveller_and_limiters() {
         spec: onset("leveller, quiet", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
         knobs: Leveller::new(STEREO),
         // Quiet noise is raised, which asks for no cut.
-        writes: [("target", ANOTHER_ROW), ("max_cut", ANOTHER_ROW), ("attack", ANOTHER_ROW)],
+        // The gate stays under the noise however it is written: the row below hears it.
+        writes: [
+            ("target", ANOTHER_ROW),
+            ("max_cut", ANOTHER_ROW),
+            ("attack", ANOTHER_ROW),
+            ("gate", ANOTHER_ROW),
+            ("gate", -50.5),
+        ],
+        with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Noise(0.01)),
+    }
+    row! {
+        node: Leveller<F>,
+        spec: onset("leveller, gated", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
+        // The gate at the level of the quiet noise, over which it holds the gain where it is, so that
+        // the knob and its control input are heard.
+        knobs: set(Leveller::new(STEREO), |c| c.gate.store(Db::new(-40.0))),
+        writes: [
+            ("gate", -70.0),
+            ("target", ANOTHER_ROW),
+            ("max_boost", ANOTHER_ROW),
+            ("max_cut", ANOTHER_ROW),
+            ("attack", ANOTHER_ROW),
+            ("release", ANOTHER_ROW),
+        ],
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Noise(0.01)),
     }
     // The lookahead: `Lookahead::DEFAULT` is 5 ms, 240 frames.
@@ -1082,7 +1118,9 @@ fn oscillators() {
             let cycle: Vec<F> = (0..64)
                 .map(|i| F::from_design((core::f64::consts::TAU * f64::from(i) / 64.0).sin()))
                 .collect();
-            let table = Arc::new(Wavetable::new(&[&cycle]).expect("a table"));
+            // A second waveform, so that the position is heard.
+            let square: Vec<F> = (0..64).map(|i| F::from_design(if i < 32 { 0.5 } else { -0.5 })).collect();
+            let table = Arc::new(Wavetable::new(&[&cycle, &square]).expect("a table"));
             WavetableOscillator::new(table, Hz::new(440.0), Amplitude::new(0.5).expect("an amplitude"), Normalized::MIN)
         },
     }
@@ -1131,8 +1169,13 @@ fn two_operators() -> FmPatch {
             FrequencyRatio::new(r).expect("a ratio"),
         ))
     };
-    FmPatch::new(Algorithm::chain(OperatorCount::new(2).expect("two")))
-        .with_operators(&[ratio(1.0), ratio(5.0)])
+    // The modulator also moves itself, so that the feedback is heard.
+    let count = OperatorCount::new(2).expect("two");
+    let [first, second] = [0, 1].map(|at| Operator::new(at).expect("an operator"));
+    let routes =
+        [(first, first), (first, second)].map(|(modulator, target)| Route { modulator, target });
+    let algorithm = Algorithm::try_from((count, &routes[..], &[second][..])).expect("an algorithm");
+    FmPatch::new(algorithm).with_operators(&[ratio(1.0), ratio(5.0)])
 }
 
 #[test]
@@ -1146,7 +1189,8 @@ fn synthesis() {
     row! {
         node: Fm<F>,
         spec: no_impulse("fm, X2", 0, 33, "a generator").never_rests("it sounds on its own").leaves_out(Check::FirstCall, "its phase begins where it joins"),
-        knobs: Fm::new(two_operators(), Hz::new(440.0)),
+        // An index to begin with, so that the modulator's feedback is heard.
+        knobs: set(Fm::new(two_operators(), Hz::new(440.0)), |c| c.index.store(tutti_units::ModulationIndex::new(1.0).expect("an index"))),
     }
     row! {
         node: Fof<F>,

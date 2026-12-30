@@ -59,6 +59,8 @@ fn panner<F: Float>(layout: SpeakerLayout, direction: Direction) -> (Vbap<F>, Vb
 /// A quad panner whose cells move to a new direction before every block.
 fn moving<F: Float>() -> Instance<F> {
     let (node, controls, _) = panner::<F>(quad(), direction(45.0, 0.0));
+    // Spread wide where the tweak does not run, so that every speaker is given something.
+    controls.spread.store(SpreadAngle::new(90.0).unwrap());
     Instance::new(node).with_tweak(move |block| {
         controls
             .azimuth

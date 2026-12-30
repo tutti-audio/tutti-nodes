@@ -275,7 +275,10 @@ pub(crate) const ANOTHER_ROW: f64 = f64::INFINITY;
 /// A knob states no range here, so a derived value may be one the node clamps to what it holds,
 /// and the check of waking refuses a change nothing hears: an entry names a value then.
 pub(crate) fn writes(controls: &(impl Controls + ?Sized), values: &[(&str, f64)]) -> Vec<Change> {
-    let params = controls.params();
+    let mut params = controls.params();
+    // The changes of the control inputs come first, in order; the separation lists its mask, which
+    // has no input, ahead of them.
+    params.sort_by_key(|param| param.name() == "mask");
     for (name, _) in values {
         assert!(
             params.iter().any(|param| param.name() == *name),
