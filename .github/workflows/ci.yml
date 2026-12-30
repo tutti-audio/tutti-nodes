@@ -40,12 +40,6 @@ jobs:
       # The plugins the tests of the plugin node load: cargo builds a library a test only names on request.
       - run: cargo build -p tutti-nodes-test-plugin -p tutti-nodes-ara-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
-      # The voice allocation is no node: it takes nothing of the graph, in any dependency.
-      - run: |
-          tree=$(cargo tree -p tutti-voice-allocation --all-features --locked --prefix none) || exit 1
-          if echo "$tree" | grep -E '^tutti-graph'; then
-            echo "tutti-voice-allocation depends on the graph"; exit 1
-          fi
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked
       - run: cargo clippy --workspace --all-targets --no-default-features --locked

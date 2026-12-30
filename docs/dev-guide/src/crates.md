@@ -18,10 +18,9 @@ writer of a node outside this repository needs them too.
 
 - `tutti-nodes-stream` is recorded audio read by position, which the players share.
 
-**A pure crate**, `tutti-voice-allocation`, contains algorithms and nothing of the graph, which CI checks. It is
-`no_std`, so an instrument outside the graph takes it as it is.
-[tutti-midi-effects](https://github.com/tutti-audio/tutti-midi-effects), a repository of its own, is to the MIDI
-effect nodes what tutti-dsp is to the audio nodes.
+**What needs no graph** is in [tutti-midi-effects](https://github.com/tutti-audio/tutti-midi-effects), a repository
+of its own, which is to the MIDI nodes what tutti-dsp is to the audio nodes: the effects, and
+`tutti-voice-allocation`, which an instrument outside the graph takes as it is.
 
 **Test crates** are in `testing/` and are never published: `tutti-nodes-contract` (the checks every node
 passes), `tutti-nodes-bench` (benchmarks) and `tutti-nodes-test-plugin` (the plugin that the tests of the
@@ -34,7 +33,7 @@ plugin node load).
   crate, not worked around here.
 - The rules for a note and a channel are the receivers', and the reading of a MIDI packet is `tutti-ump`'s,
   both of [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec). Which voice takes a note is
-  `tutti-voice-allocation`'s, here.
+  `tutti-voice-allocation`'s, of tutti-midi-effects.
 - A SoundFont instrument is in the instrument family: `tutti-nodes-soundfont` has no node of its own, only the
   patch and the voice that `tutti-nodes-instrument`'s `Instrument` plays a bank with. It is apart so that an
   instrument without SoundFonts builds no bank code.

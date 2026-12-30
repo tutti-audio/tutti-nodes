@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking:** `tutti-voice-allocation` is taken from tutti-midi-effects, where it now lives; a crate that names it beside this one takes it from there too, at the same revision.
+
 - A node prepared offline reports a sample file that fails to read, once, as an error of the node with its name. Before, an offline render went on with the voices silent past memory and reported nothing.
 - `LoadSfz::progress`, from 0 to 1, and `PartialEq`, `Eq` and `Hash` of `LoadedSfz` by the identity of its bank.
 - **Breaking:** `SfzConfig::control_inputs` gives the instrument's own controllers audio-rate control inputs, found by `SfzNode::control_input`: the controller is its knob plus the signal, read every 64 frames. `SfzConfig` is no longer `Copy`.

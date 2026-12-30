@@ -120,14 +120,14 @@ The [documentation of `tutti-nodes-gain`](crates/tutti-nodes-gain/src/lib.rs) go
 | Following the tempo and position of a song | [`tutti-graph-transport`](https://github.com/tutti-audio/tutti-graph/tree/main/crates/tutti-graph-transport) |
 | Resting while there is nothing to play | [`tutti-graph-idle`](https://github.com/tutti-audio/tutti-graph/tree/main/crates/tutti-graph-idle) |
 | Stopping a voice at once without a click | [`tutti-dsp-splice`](https://github.com/tutti-audio/tutti-dsp/tree/main/crates/tutti-dsp-splice) |
-| Which voice of an instrument plays which note | [`tutti-voice-allocation`](crates/tutti-voice-allocation) |
+| Which voice of an instrument plays which note | [`tutti-voice-allocation`](https://github.com/tutti-audio/tutti-midi-effects/tree/main/crates/tutti-voice-allocation) |
 | MIDI effects without a graph | [`tutti-midi-effects`](https://github.com/tutti-audio/tutti-midi-effects) |
 
 ## Good to know
 
 The sound itself is computed by the crates of [tutti-dsp](https://github.com/tutti-audio/tutti-dsp), which you can also use without a graph.
 
-Nodes need the standard library and 64-bit atomics. `tutti-voice-allocation` needs neither. Every crate builds for WebAssembly.
+Nodes need the standard library and 64-bit atomics. Every crate builds for WebAssembly.
 
 What every node promises is in [the reference](docs/reference/src/README.md). The crates are not on crates.io yet. They need Rust 1.100 or later; that minimum is raised only in a minor release. To work on this repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

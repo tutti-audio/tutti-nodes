@@ -2,9 +2,9 @@
 
 The crates of this repository depend on crates of `tutti-units` (`tutti-units`, `tutti-param`), `tutti-buffers`,
 `tutti-graph` (`tutti-graph-node`, `-controls`, `-transport`, `-idle`), `tutti-dsp` (`tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `tutti-dsp-splice`), `tutti-midi-spec` (`tutti-ump`, `tutti-midi1`,
-`tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`, `tutti-general-midi`, and `tutti-midi-ci-profiles` for tests), which are git
+`tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`, `tutti-general-midi`) and `tutti-midi-effects` (`tutti-midi-effects`, `tutti-voice-allocation`), which are git
 dependencies pinned by revision until they are published, and crates.io refuses a crate with a git
-dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph`, `tutti-dsp`, `tutti-midi-spec` are published first,
+dependency. The order is fixed: `tutti-units`, `tutti-buffers`, `tutti-graph`, `tutti-dsp`, `tutti-midi-spec`, `tutti-midi-effects` are published first,
 then the crates here, lowest level of the table in [CONTRIBUTING.md](CONTRIBUTING.md) first. `tutti-nodes-contract` is `publish = false` and is never released.
 
 The crates here have independent versions. Each crate's `version` is in its own manifest, and a
@@ -38,7 +38,7 @@ Make these changes in one pull request, before the first release:
 
 1. In the root `Cargo.toml`, replace each `git` + `rev` entry (`tutti-units`, `tutti-param`,
    `tutti-buffers`, `tutti-graph-node`, `tutti-dsp-section`, `tutti-dsp-interpolation`, `tutti-dsp-oscillator`, `tutti-ump`, `tutti-midi1`, `tutti-midi-set`, `tutti-universal-sysex`, `tutti-mpe`,
-   `tutti-general-midi`, `tutti-midi-ci-profiles`, `flush-denormals`)
+   `tutti-general-midi`, `tutti-midi-effects`, `tutti-voice-allocation`, `flush-denormals`)
    by the published version. `tutti-graph-node`'s `testing` feature, which the contract crate turns on,
    is part of the published crate.
 2. In `deny.toml`, remove the `allow-git` list.
