@@ -7,10 +7,12 @@ use tutti_graph_contract::{
     latency_is_as_declared, non_finite_input_does_not_latch, output_does_not_depend_on_the_cut,
     process_does_not_allocate, silent_control_equals_knob, writes_every_output_sample,
 };
-use tutti_graph_node::{Node, RenderConfig};
+use tutti_graph_node::testing::NodeRig;
+use tutti_graph_node::{Alignment, Arrival, Node, OutputFrame, RenderConfig};
 use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_contract::rendered_every_block;
 pub(crate) use tutti_nodes_contract::{assert_near, bits};
+use tutti_units::{Frame, Samples};
 
 /// The frames of the blocks of the idle scripts.
 pub(crate) const BLOCK: usize = 64;
@@ -370,4 +372,40 @@ pub(crate) fn written_as_the_tail_runs_out<W: FnOnce() + 'static>(
     let skipped = render_honouring_idle(written(), shape, config, &script);
     assert!(skipped.reported > 0, "the node never reports");
     (skipped.blocks.concat(), called.concat())
+}
+
+/// The block of `signal` that a node with `PORTS` audio inputs, the signal first, makes at frame
+/// `at`, after silence from frame `first`. With `first` at `at`, the block is the node's first.
+pub(crate) fn block_after_silence<const PORTS: usize>(
+    node: &mut impl Node<f32>,
+    mut first: u64,
+    at: u64,
+    signal: &[f32],
+) -> Vec<f32> {
+    let mut rig = NodeRig::prepare(node, RenderConfig::default()).unwrap();
+    let input = rig.declaration().audio_inputs().indices::<PORTS>().unwrap()[0];
+    let [output] = rig.declaration().audio_outputs().indices().unwrap();
+    let frames = Samples::new(signal.len());
+    let mut run = |signal: &[f32], first: u64| {
+        rig.audio_input_mut(input).plane_mut(0)[..signal.len()].copy_from_slice(signal);
+        let start = OutputFrame::new(Frame::new(first), Alignment::ZERO, Arrival::ZERO);
+        rig.run(frames, start).unwrap();
+        rig.audio_output(output).plane(0)[..signal.len()].to_vec()
+    };
+    let silence = vec![0.0; signal.len()];
+    while first < at {
+        run(&silence, first);
+        first += signal.len() as u64;
+    }
+    run(signal, at)
+}
+
+/// Every sample of `added`, a node added late, is that of `silent`, one that heard the silence.
+pub(crate) fn assert_alike(added: &[f32], silent: &[f32]) {
+    for (frame, (a, b)) in added.iter().zip(silent).enumerate() {
+        assert!(
+            (a - b).abs() < 1e-5,
+            "frame {frame}: added {a}, heard silence {b}"
+        );
+    }
 }

@@ -128,6 +128,11 @@
 //! A new value does not always glide. Each page says which knobs do. A node added while the graph
 //! is playing starts at its knobs' values, with no glide.
 //!
+//! No added gate, dynamic equalizer or upward compressor or expander starts with a lift already
+//! in. A gate and a dynamic equalizer start where silence would have left them, but for a lift.
+//! An upward compressor or expander starts at 0 dB. The attack brings a lift in, and a short one
+//! does so within the first cycles of a sound.
+//!
 //! # Latency and resting
 //!
 //! Only [`Limiter`] has *latency* (a delay between input and output).

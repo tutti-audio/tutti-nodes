@@ -2,11 +2,11 @@
 //! inputs and idle.
 
 use crate::support::{
-    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_near, assert_widths_agree,
-    bits, blocks, driven_between_silences, driven_is_the_same_at_every_cut, every_check,
-    first_frame_acted_on, honest_idle_skips, idle_of, idle_script, input_is_the_moved_cell, played,
-    played_unwired, skipping_equals_running, sound_between_silences, to_decibels,
-    zero_and_nan_inputs_move_nothing,
+    BLOCK, a_write_as_the_tail_runs_out_is_ramped, amplitude, assert_alike, assert_near,
+    assert_widths_agree, bits, block_after_silence, blocks, driven_between_silences,
+    driven_is_the_same_at_every_cut, every_check, first_frame_acted_on, honest_idle_skips, idle_of,
+    idle_script, input_is_the_moved_cell, played, played_unwired, skipping_equals_running,
+    sound_between_silences, to_decibels, zero_and_nan_inputs_move_nothing,
 };
 use tutti_buffers::{ChannelMap, Float};
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
@@ -632,4 +632,26 @@ fn a_range_written_as_the_tail_runs_out_is_ramped_before_the_gate_is_skipped() {
         },
         OWN,
     );
+}
+
+/// The first block of a gate that silence opens, first called at frame `at`, after silence from
+/// frame `first`.
+fn block_of_a_gate_that_silence_opens(first: u64, at: u64) -> Vec<f32> {
+    let (mut node, controls) = gate::<f32>(Key::Own);
+    controls.threshold.store(Db::FLOOR);
+    block_after_silence::<6>(&mut node, first, at, &[0.001; BLOCK])
+}
+
+#[test]
+fn a_gate_there_from_frame_0_starts_closed() {
+    let block = block_of_a_gate_that_silence_opens(0, 0);
+    assert!(block[0] < 0.0001, "open from the first frame: {}", block[0]);
+}
+
+#[test]
+fn a_gate_that_silence_opens_added_late_is_open() {
+    let added = block_of_a_gate_that_silence_opens(48_000, 48_000);
+    let silent = block_of_a_gate_that_silence_opens(0, 48_000);
+    assert_alike(&silent, &[0.001; BLOCK]);
+    assert_alike(&added, &silent);
 }

@@ -121,6 +121,12 @@ pub struct DynamicEqControls {
 /// it has stopped moving, and keeps its lift. A node with a signal on a control input does not
 /// rest.
 ///
+/// # Added while it plays
+///
+/// A band added while the graph plays starts at 0 dB, as one there from the first frame does: it
+/// has no lift already in. An upward band's attack brings the lift in, and a short one does so
+/// within the first cycles of a sound.
+///
 /// # Sample rate
 ///
 /// The graph must run at 2 kHz or more. Below that, preparing the node fails.
@@ -321,7 +327,9 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
                         self.idle.end_report();
                     }
                     if at_once {
-                        self.eq.jump_to_target();
+                        // Added as the sound plays: where silence leaves it, for these knobs, but not
+                        // lifted. No knob makes this band cut silence, so it starts at 0 dB.
+                        self.eq.reset();
                     }
                 }
                 let range = cell.range;

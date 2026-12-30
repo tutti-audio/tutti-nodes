@@ -266,6 +266,13 @@ fn aim<C: Lift>(values: [f64; 8], filter: Option<&KeyFilterPorts>) -> DynamicsCo
 ///
 /// With a threshold of -144 dB, a ratio of 1 or a range of 0, nothing is lifted, and the node rests
 /// once its release is over. A key filter's rest time assumes a key within full scale.
+///
+/// # Added while it plays
+///
+/// A node added while the graph plays starts at 0 dB, as one there from the first frame does, and
+/// the attack brings the lift in. So it has no lift already in: a quiet sound right after it is
+/// added is not lifted yet, unlike through a node that heard the silence before it. A short attack
+/// brings the lift in within the first cycles, also of a loud sound.
 #[derive(Debug)]
 pub struct UpwardCompressor<F> {
     cells: Cells,
