@@ -11,7 +11,7 @@ use tutti_nodes_contract::{
     process_does_not_allocate, readings_do_not_depend_on_the_cut, sound_between_silences,
     standard_script,
 };
-use tutti_nodes_tap::{AudioTap, EventTap, Pull};
+use tutti_nodes_tap::{AudioTap, EventTap, Pull, TapItem};
 use tutti_units::Samples;
 
 const AUDIO: Shape = Shape {
@@ -113,7 +113,10 @@ fn events<F: Float>() -> Sink<F> {
             value: Some(reader.losses().lost as f64),
             combine: Combine::Latest,
         });
-        while let Pull::Ready(event) = reader.pull() {
+        while let Pull::Ready(item) = reader.pull() {
+            let TapItem::Event(event) = item else {
+                continue;
+            };
             out.push(SinkReading {
                 slot: 0,
                 frame: event.frame.get(),

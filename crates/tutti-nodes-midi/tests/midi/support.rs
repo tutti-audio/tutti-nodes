@@ -8,7 +8,7 @@ use tutti_graph::{
 use tutti_graph_node::{EventOutput, FixedRate};
 use tutti_nodes_contract::midi::note_number;
 use tutti_nodes_inlet::{EventInlet, EventInletWriter};
-use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
+use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapItem};
 use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::{MidiChannel, U7, channel_voice};
 use tutti_ump::midi2::{ChannelVoice, Velocity};
@@ -171,8 +171,10 @@ impl Chain {
             self.frames += BLOCK as u64;
         }
         let mut heard = Vec::new();
-        while let Pull::Ready(event) = self.reader.pull() {
-            heard.push((event.frame.get(), event.event));
+        while let Pull::Ready(item) = self.reader.pull() {
+            if let TapItem::Event(event) = item {
+                heard.push((event.frame.get(), event.event));
+            }
         }
         assert_eq!(self.reader.losses().total(), 0);
         heard

@@ -10,7 +10,7 @@ use tutti_nodes_feedback::feedback;
 use tutti_nodes_meter::{
     Level, LevelMeter, LoudnessMeter, Reading, ReadingValue, StereoMeter, TruePeakMeter,
 };
-use tutti_nodes_tap::{AudioTap, EventTap, Pull};
+use tutti_nodes_tap::{AudioTap, EventTap, Pull, TapItem};
 use tutti_units::{Frame, Samples};
 
 const STEREO: ChannelMap = ChannelMap::STEREO;
@@ -62,7 +62,10 @@ pub(crate) fn event_tap<F: Width>() -> Sink<F> {
     let (node, mut reader) = EventTap::<F>::new(256);
     Sink::new(Instance::new(node).with_events(0, phrase()), move |out| {
         out.push(lost(4, reader.losses().lost));
-        while let Pull::Ready(event) = reader.pull() {
+        while let Pull::Ready(queued) = reader.pull() {
+            let TapItem::Event(event) = queued else {
+                continue;
+            };
             for (slot, &word) in event.event.words().iter().enumerate() {
                 out.push(item(slot, event.frame.get(), f64::from(word)));
             }

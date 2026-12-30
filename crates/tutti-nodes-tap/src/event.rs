@@ -9,7 +9,7 @@ use tutti_graph_controls::Handoff;
 use tutti_graph_node::{
     Declaration, EventInput, Io, Node, PrepareContext, PrepareError, Processor,
 };
-use tutti_rt_metrics::{Counter, CounterWriter, counter};
+use tutti_rt_metrics::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
 use tutti_rt_notify::Notifier;
 use tutti_rt_slot::SlotReceiver;
 use tutti_ump::Ump;
@@ -22,6 +22,18 @@ pub struct TapEvent {
     pub frame: Frame,
     /// The event, a *Universal MIDI Packet*: one MIDI message.
     pub event: Ump,
+}
+
+/// What an [`EventTapReader`] gives, in the order it happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TapItem {
+    /// An event.
+    Event(TapEvent),
+    /// Events from the frame `from` on were lost to a full queue.
+    Lost {
+        /// The frame of the first one lost.
+        from: Frame,
+    },
 }
 
 /// Takes events out of the graph: copies each one wired into it to a queue that your program reads.
@@ -40,8 +52,13 @@ pub struct TapEvent {
 ///
 /// # What is queued
 ///
-/// Events are queued in order, each with its output frame. When the queue fills during a block, the
-/// rest of that block's events are lost, and counted in [`EventTapReader::losses`].
+/// Events are queued in order, each with its output frame. When the queue is full, events are lost:
+/// the queue then says [`TapItem::Lost`] with the frame of the first one, in its place among the
+/// events, and [`EventTapReader::losses`] counts them. A loss is said once, until an event is
+/// queued again. The queue keeps one place beyond its capacity to say it.
+///
+/// [`EventTapReader::end_frame`] is how far the tap has come: once [`pull`](EventTapReader::pull)
+/// answers [`Pull::Ended`], it is where the tap ended.
 ///
 /// # Latency, tail and idle
 ///
@@ -60,7 +77,7 @@ pub struct TapEvent {
 ///
 /// ```
 /// use tutti_events::Timed;
-/// use tutti_nodes_tap::{EventTap, Pull};
+/// use tutti_nodes_tap::{EventTap, Pull, TapItem};
 /// use tutti_ump::Ump;
 /// use tutti_units::{Frame, Samples};
 /// # use tutti_graph_node::{Alignment, Arrival, OutputFrame, RenderConfig, testing::NodeRig};
@@ -77,7 +94,7 @@ pub struct TapEvent {
 /// # let start = OutputFrame::new(Frame::new(1000), Alignment::ZERO, Arrival::ZERO);
 /// rig.run(Samples::new(64), start)?; // the block that starts at frame 1000
 ///
-/// let Pull::Ready(heard) = reader.pull() else {
+/// let Pull::Ready(TapItem::Event(heard)) = reader.pull() else {
 ///     panic!("one event was queued");
 /// };
 /// assert_eq!(heard.frame, Frame::new(1005));
@@ -109,10 +126,16 @@ impl<F: Float> EventTap<F> {
     /// ```
     #[must_use]
     pub fn new(capacity: usize) -> (Self, EventTapReader) {
-        let (events, drain) = RingBuffer::new(capacity.max(1));
+        let (events, drain) = RingBuffer::new(capacity.max(1).saturating_add(1));
         let (lost, losses) = counter::<Losses>();
+        let (end, ends) = gauge::<u64>(0);
         let tap = Self {
-            writer: Handoff::new(Writer { events, lost }),
+            writer: Handoff::new(Writer {
+                events,
+                lost,
+                end,
+                is_losing: false,
+            }),
             notifier: None,
             float: std::marker::PhantomData,
         };
@@ -121,6 +144,7 @@ impl<F: Float> EventTap<F> {
             EventTapReader {
                 events: drain,
                 losses,
+                end: ends,
             },
         )
     }
@@ -172,8 +196,12 @@ impl<F: Float> Node<F> for EventTap<F> {
 }
 
 struct Writer {
-    events: Producer<TapEvent>,
+    events: Producer<TapItem>,
     lost: CounterWriter<Losses>,
+    /// One past the last frame whose events are in the queue or lost.
+    end: GaugeWriter<u64>,
+    /// The queue has been told of the loss that goes on.
+    is_losing: bool,
 }
 
 struct Tap {
@@ -194,20 +222,26 @@ impl<F: Float> Processor<F> for Tap {
             any = true;
             // After a refusal the rest of the block is refused, so the ring never holds an
             // event newer than one it refused.
-            if lost > 0
-                || w.events
-                    .push(TapEvent {
-                        frame,
-                        event: *event,
-                    })
-                    .is_err()
-            {
-                lost += 1;
+            // The last place in the queue is kept for saying that something was lost.
+            if lost == 0 && w.events.slots() > 1 {
+                let item = TapItem::Event(TapEvent {
+                    frame,
+                    event: *event,
+                });
+                if w.events.push(item).is_ok() {
+                    w.is_losing = false;
+                    continue;
+                }
             }
+            if !w.is_losing {
+                w.is_losing = w.events.push(TapItem::Lost { from: frame }).is_ok();
+            }
+            lost += 1;
         }
         if lost > 0 {
             w.lost.add(Losses::lost(lost));
         }
+        w.end.set((start + io.block_frames()).get());
         // After the events are in the ring, so that an app that is woken finds them.
         if any && let Some(notifier) = &self.notifier {
             notifier.notify();
@@ -217,8 +251,9 @@ impl<F: Float> Processor<F> for Tap {
 
 /// The reading end of an [`EventTap`]. No call on it waits.
 pub struct EventTapReader {
-    events: Consumer<TapEvent>,
+    events: Consumer<TapItem>,
     losses: Counter<Losses>,
+    end: Gauge<u64>,
 }
 
 impl fmt::Debug for EventTapReader {
@@ -228,10 +263,10 @@ impl fmt::Debug for EventTapReader {
 }
 
 impl EventTapReader {
-    /// Takes the oldest event from the queue.
+    /// Takes the oldest item from the queue.
     ///
     /// See [`Pull`] for what the three answers mean.
-    pub fn pull(&mut self) -> Pull<TapEvent> {
+    pub fn pull(&mut self) -> Pull<TapItem> {
         // A tap gone is read before the ring, so an event written before it went is read.
         let abandoned = self.events.is_abandoned();
         // `is_abandoned` is a relaxed load: with this, what was written before the tap went is
@@ -241,6 +276,16 @@ impl EventTapReader {
             Ok(event) => Pull::Ready(event),
             Err(_) if abandoned => Pull::Ended,
             Err(_) => Pull::Starved,
+        }
+    }
+
+    /// Returns the frame up to which every event has been queued or lost, or `None` before the
+    /// first block.
+    #[must_use]
+    pub fn end_frame(&self) -> Option<Frame> {
+        match self.end.get() {
+            0 => None,
+            end => Some(Frame::new(end)),
         }
     }
 

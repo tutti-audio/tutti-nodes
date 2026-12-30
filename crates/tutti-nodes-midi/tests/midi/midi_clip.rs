@@ -23,7 +23,7 @@ use tutti_nodes_midi::{
     Capacity, ClipTimeline, Count, MidiClip, MidiClipConfig, MidiClipError, SetError,
     TransportSource,
 };
-use tutti_nodes_tap::{EventTap, Pull};
+use tutti_nodes_tap::{EventTap, Pull, TapItem};
 use tutti_tempo::TempoMap;
 use tutti_ump::{Group, Ump, sysex7};
 use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
@@ -280,8 +280,10 @@ fn merged(
         renderer.render(Samples::new(BLOCK), |_, _, _| {});
     }
     let mut heard = Vec::new();
-    while let Pull::Ready(event) = reader.pull() {
-        heard.push((event.frame.get(), event.event));
+    while let Pull::Ready(item) = reader.pull() {
+        if let TapItem::Event(event) = item {
+            heard.push((event.frame.get(), event.event));
+        }
     }
     heard
 }
