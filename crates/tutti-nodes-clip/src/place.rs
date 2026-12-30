@@ -48,6 +48,9 @@ pub(crate) struct FrameState {
     /// Whether it is a frame to count as missing: not what the song has there, as pages were not
     /// in.
     pub(crate) counts_as_not_loaded: bool,
+    /// Whether no tail from before this frame reaches it, so that it and those after it can be
+    /// composed anew.
+    pub(crate) is_clear_of_tails: bool,
     /// Whether the transport's position jumps onto this frame.
     is_position_jump: bool,
     /// Whether a queued change of the transport takes effect on this frame.
@@ -101,6 +104,15 @@ impl FrameState {
     /// Whether the song has nothing here: the clip does not sound, and not for a missing page.
     pub(crate) fn has_nothing(&self) -> bool {
         !self.sounds && !self.is_not_loaded && self.gain == 0.0
+    }
+
+    /// Whether `other` sounds as this does with every page in.
+    pub(crate) fn sounds_same_when_loaded_as(&self, other: &Self) -> bool {
+        let sounds = self.sounds || self.is_not_loaded;
+        sounds == (other.sounds || other.is_not_loaded)
+            && (!sounds
+                || (self.position.abs_diff(other.position) <= SAME_POSITION_COUNTS
+                    && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
     }
 
     /// Whether both have the clip sound, or not, at the same place and level, whatever pages

@@ -14,7 +14,7 @@ use tutti_nodes_clip::StreamCapacity;
 use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_stream::{FeedError, FillProgress};
 use tutti_timeline::{At, Command, Machine, Transport};
-use tutti_units::{Beat, Frame, Samples, Seconds};
+use tutti_units::{Beat, BeatDuration, Frame, Samples, Seconds};
 
 /// The most one frame of a mono ramp of [`LONG`] frames moves to the next, jumps and gaps
 /// included: the tallest of its values, faded over 64 frames, and a little for the two ramps
@@ -567,4 +567,95 @@ fn a_late_page_counts_the_frames_it_changes_and_no_other() {
         }
         no_step(&out);
     }
+}
+
+/// A clip of the ramp from the beat `start`, `length` beats long if any, rendered in blocks of
+/// `block` frames up to 14 000: stopped until a play published at the first frame of `play`, fed
+/// while `fed` says, and sought at frame 12 000 to the beat `seek`. The output, and the frames
+/// counted as lost by frame 12 000 and at the end.
+fn script(
+    (start, length): (f64, Option<f64>),
+    play: Option<(usize, usize)>,
+    seek: Option<f64>,
+    fed: impl Fn(usize) -> bool,
+    block: usize,
+) -> (Vec<f32>, u64, u64) {
+    let mut streamed = clip_of_ramp(playing(0, 0.0));
+    let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+    let mut value = ClipValue::streamed(layout, Beat::new(start));
+    if let Some(length) = length {
+        value = value.with_length(BeatDuration::new(length));
+    }
+    streamed.handle.set(value).unwrap();
+    if play.is_some() {
+        streamed.stop_on(0, 0.0);
+    }
+    let mut out = Rendering::over(&mut streamed.node);
+    let mut before = 0;
+    while out.frame() < 14_000 {
+        let at = out.frame();
+        if let Some((published, sounds)) = play
+            && published == at
+        {
+            streamed.roll_at(sounds, 2.25);
+        }
+        if let Some(beat) = seek
+            && at == 12_000
+        {
+            before = streamed.handle.readings.missing.get().lost;
+            streamed.roll_at(at, beat);
+        }
+        if fed(at) {
+            load(&mut streamed.feeder);
+        }
+        // Blocks are cut at the frames where something is done, whatever their length.
+        let next = [play.map(|(published, _)| published), Some(12_000), Some(14_000)]
+            .into_iter()
+            .flatten()
+            .filter(|&n| n > at)
+            .min()
+            .unwrap();
+        out.block(block.min(next - at));
+    }
+    let lost = streamed.handle.readings.missing.get().lost;
+    (out.out[0][..14_000].to_vec(), before, lost)
+}
+
+/// A clip whose start comes up while the song plays, and one a play published ahead starts, with
+/// pages that come in time: nothing differs, and nothing is counted.
+#[test]
+fn a_page_in_time_for_what_has_not_begun_to_sound_is_not_counted() {
+    for block in [1, 16, 64] {
+        for (place, play, sounds) in [
+            ((0.25, None), None, 6_000),
+            ((0.0, None), Some((5_960, 6_000)), 6_000),
+        ] {
+            let (whole, _, none) = script(place, play, None, |_| true, block);
+            let (out, _, lost) = script(place, play, None, |at| at >= sounds - 100, block);
+            assert_eq!(none, 0);
+            assert_eq!(out, whole, "blocks of {block}, play {play:?}");
+            assert_eq!(lost, 0, "blocks of {block}, play {play:?}");
+        }
+    }
+}
+
+/// A seek past the end of a clip with a length, from a place whose pages are missing, by which
+/// the node goes to sleep: the fade that is not there is counted, the same whatever the blocks.
+#[test]
+fn a_seek_from_a_missing_place_counts_the_fade_that_is_not_there_by_any_block() {
+    let place = (0.0, Some(1.0));
+    let fed = |at| at < 4_096;
+    let (whole, ..) = script(place, None, Some(3.0), |_| true, 64);
+    let counts = [1, 16, 64, 500].map(|block| {
+        let (out, before, lost) = script(place, None, Some(3.0), fed, block);
+        let after = lost - before;
+        let differ = (12_000..14_000).filter(|&n| out[n] != whole[n]).count() as u64;
+        assert!(differ > 0, "blocks of {block}");
+        assert!(
+            (differ..=64).contains(&after),
+            "blocks of {block}: {after} counted of {differ} that differ"
+        );
+        (before, lost)
+    });
+    assert!(counts.iter().all(|c| *c == counts[0]), "{counts:?}");
 }
