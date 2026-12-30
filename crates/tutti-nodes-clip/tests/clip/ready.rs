@@ -211,25 +211,27 @@ fn is_notified(listener: &mut Listener) -> bool {
     std::pin::pin!(listener.notified()).poll(&mut cx).is_ready()
 }
 
-/// Looks at the clip, and again only when notified, while the graph renders and serves. Whether it
-/// has learnt that the clip is ready.
+/// Looks at the clip, and again only when notified, while the graph renders and serves. What the
+/// request itself notified is heard before any block, so only what comes later can tell of what a
+/// block did. Whether it has learnt that the clip is ready.
 fn is_notified_ready(app: &mut App, controls: &ClipControls, listener: &mut Listener) -> bool {
     let mut ready = controls.is_ready();
     for _ in 0..200 {
-        if ready {
-            break;
-        }
         app.serve();
-        app.block();
         if is_notified(listener) {
             ready = controls.is_ready();
         }
+        if ready {
+            break;
+        }
+        app.block();
     }
     ready
 }
 
 /// A waiter on the graph's change notifier learns of a clip that has become ready for another
-/// config, and for another song: a streamed clip and, with `fft`, one that keeps its pitch.
+/// config, and for another song: a streamed clip and, with `fft`, one that keeps its pitch, in a
+/// graph that plays live and in one that renders offline.
 #[test]
 fn a_waiter_is_notified_of_every_new_request() {
     let mut clips = vec![("streamed", false, false)];
@@ -238,8 +240,10 @@ fn a_waiter_is_notified_of_every_new_request() {
         clips.push(("streamed, pitch kept", true, true));
     }
     for (name, is_kept, is_streamed) in clips {
-        for playing in [false, true] {
-            let mut app = App::new(RenderMode::Realtime);
+        for (playing, mode) in [false, true].into_iter().flat_map(|playing| {
+            [RenderMode::Realtime, RenderMode::Offline].map(|mode| (playing, mode))
+        }) {
+            let mut app = App::new(mode);
             let mut transport = TransportPublisher::new(transport());
             let mut config = ClipConfig::new(Beat::ZERO);
             if is_kept {
@@ -268,7 +272,7 @@ fn a_waiter_is_notified_of_every_new_request() {
             // Looked at before any block: what comes after has to be notified.
             assert!(
                 is_notified_ready(&mut app, &controls, &mut listener),
-                "{name}, playing {playing}: a config"
+                "{name}, playing {playing}, {mode:?}: a config"
             );
             app.run(3);
             let _ = is_notified(&mut listener);
@@ -276,10 +280,31 @@ fn a_waiter_is_notified_of_every_new_request() {
             assert!(!controls.is_ready(), "{name}: sought");
             assert!(
                 is_notified_ready(&mut app, &controls, &mut listener),
-                "{name}, playing {playing}: a song"
+                "{name}, playing {playing}, {mode:?}: a song"
             );
         }
     }
+}
+
+/// Offline only the node's processor sees a source fail, and a waiter is notified of it.
+#[test]
+fn offline_a_waiter_is_notified_of_a_failure() {
+    let mut app = App::new(RenderMode::Offline);
+    let mut transport = TransportPublisher::new(transport());
+    let (sound, switch) = streamed();
+    let (clip, controls) = Clip::new(&transport, sound, ClipConfig::new(Beat::ZERO)).unwrap();
+    app.add(clip);
+    app.run(10);
+    let (notifiers, _tick) = Notifiers::new();
+    let (notifier, mut listener) = notifiers.notifier();
+    app.graph.add_change_notifier(notifier);
+    app.run(3);
+    let _ = is_notified(&mut listener);
+    switch.broken.store(true, SeqCst);
+    app.send(&mut transport, seek(8.0, At::NextBlock));
+    assert!(!controls.is_ready());
+    assert!(is_notified_ready(&mut app, &controls, &mut listener));
+    assert!(controls.fault().is_some());
 }
 
 #[cfg(feature = "fft")]

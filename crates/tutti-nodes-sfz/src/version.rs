@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use atomic_float::AtomicF64;
 use atomic_refcell::AtomicRefCell;
+use tutti_param::ParamCell;
 use tutti_sfz::Selector;
 use tutti_sfz_file::SourceNumber;
 use tutti_units::Normalized;
@@ -18,7 +18,7 @@ use crate::load::LoadedSfz;
 pub(crate) struct Own {
     pub(crate) number: SourceNumber,
     /// The node's cell of the controller, which every version that has the number shares.
-    cell: Arc<AtomicF64>,
+    cell: ParamCell,
     follows: FollowsCell,
     /// The first of the node's control inputs that moves this controller, if one does.
     pub(crate) input: Option<usize>,
@@ -27,7 +27,7 @@ pub(crate) struct Own {
 impl Own {
     /// Returns the cell's value where this version is to take it.
     pub(crate) fn read_followed(&self) -> Option<Normalized> {
-        let value = self.follows.read_followed(&*self.cell)?;
+        let value = self.follows.read_followed(&self.cell)?;
         Some(Normalized::clamped(value))
     }
 }
@@ -76,7 +76,7 @@ impl<F> Version<F> {
                 let cell = controllers.cell(number)?;
                 Some(Own {
                     number,
-                    cell: cell.to_cell().into(),
+                    cell: cell.to_cell(),
                     follows: FollowsCell::new(),
                     input: inputs.iter().position(|&of| of == number),
                 })

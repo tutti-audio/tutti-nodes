@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use atomic_float::AtomicF64;
 use tutti_param::{Controls, Param, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_sfz_file::SourceNumber;
@@ -79,6 +78,9 @@ impl KnobList {
 /// start, and follow no later write of that knob; where it kept its value, they follow it as
 /// before.
 ///
+/// A knob you made follow a parameter of a [`bank`](tutti_param::bank())
+/// ([`Param::share_with`]) is yours too: a `set` leaves it at the bank's value.
+///
 /// # Saving
 ///
 /// The knobs are [`Controls`], each listed by its number as SFZ writes it, `cc200`: never by its
@@ -154,9 +156,9 @@ impl SfzControllers {
                 Ok(at) => {
                     let knob = &mut list.all[at];
                     if knob.start != start {
-                        let cell: Arc<AtomicF64> = knob.cell.to_cell().into();
+                        let cell = knob.cell.to_cell();
                         let before = before.iter().filter_map(|version| version.follows(number));
-                        move_start(&*cell, knob.start.get(), start.get(), before);
+                        move_start(&cell, knob.start.get(), start.get(), before);
                         knob.start = start;
                     }
                 }
