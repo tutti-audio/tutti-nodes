@@ -9,7 +9,9 @@ use crate::support::{
 };
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
 use tutti_dsp_dynamics::{ChannelWeight, ChannelWeights};
-use tutti_graph_contract::{InputBlock, Instance, Shape, Source, first_call_equals_silence_before};
+use tutti_graph_contract::{
+    Calls, InputBlock, Instance, Shape, Source, first_call_equals_silence_before, render,
+};
 use tutti_graph_node::testing::prepare_alone;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_dynamics::{Leveller, LevellerControls};
@@ -456,4 +458,36 @@ fn a_driven_leveller_is_the_same_bits_whatever_the_blocks_are_cut_at() {
 fn a_driven_leveller_is_skipped_once_its_window_has_emptied_and_its_reports_are_honest() {
     let script = driven_between_silences(SHAPE, 3_600);
     assert!(honest_idle_skips(level_to_minus_6::<f64>, SHAPE, &script) > 0);
+}
+
+/// What comes back after a long silence, from a node called as the graph calls it, is what comes
+/// back from one called every block.
+fn a_long_silence_skipped<F: Float>() {
+    let blocks = |n: usize, source| vec![InputBlock::new(BLOCK, source, Source::Silence); n];
+    // Under a tenth of a second of quiet noise, 5 s of silence, the noise again.
+    let mut script = blocks(4, Source::Noise(0.01));
+    script.extend(blocks(4_000, Source::Silence));
+    script.extend(blocks(1_000, Source::Noise(0.01)));
+    let played = |calls| {
+        let (node, _controls) = Leveller::<F>::new(ChannelMap::MONO);
+        render(
+            Instance::new(node),
+            SHAPE,
+            RenderConfig::default(),
+            &script,
+            calls,
+        )
+        .expect("the node renders")
+    };
+    let (every, graph) = (played(Calls::EveryBlock), played(Calls::AsAGraph));
+    assert!(graph.skipped > 0, "the leveller was never skipped");
+    let (every, graph) = (every.blocks.concat(), graph.blocks.concat());
+    let at = every.iter().zip(&graph).position(|(a, b)| a != b);
+    assert_eq!(at, None, "the skipped leveller plays something else");
+}
+
+#[test]
+fn a_leveller_skipped_through_a_silence_plays_as_one_called_all_along() {
+    a_long_silence_skipped::<f32>();
+    a_long_silence_skipped::<f64>();
 }

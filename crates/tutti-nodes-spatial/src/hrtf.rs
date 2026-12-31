@@ -5,9 +5,10 @@ use crate::steer::{GRID, Steer, Steered};
 use std::sync::Arc;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::FftFloat;
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_spatial::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_spatial::{HrtfBinaural, HrtfSet};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Latency, Samples, Tail};
@@ -125,12 +126,11 @@ impl<F: Float + FftFloat> Node<F> for Hrtf<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
-        let azimuth =
-            Control::declare(&mut ports, self.azimuth.clone(), Offset::Linear, bearings());
+        let azimuth = Control::declare(&mut ports, self.azimuth.clone(), LinearLaw, bearings());
         let elevation = Control::declare(
             &mut ports,
             self.elevation.clone(),
-            Offset::Linear,
+            LinearLaw,
             Elevation::DOWN..=Elevation::UP,
         );
         let out = ports.audio_output(ChannelMap::STEREO);
@@ -195,11 +195,14 @@ impl<F: Float + FftFloat> Steer<F, 2> for HrtfSteer<F> {
     }
 
     fn tail(&self) -> Tail {
-        self.dsp.tail()
+        self.dsp.tail(Idle::FLOOR)
     }
 
     fn clear(&mut self) {
-        self.dsp.reset();
+        // A reset would end the blend to a new direction.
+        if !StatefulProcessor::is_ramping(&self.dsp) {
+            self.dsp.reset();
+        }
     }
 
     fn takes_whole_blocks(&self) -> bool {

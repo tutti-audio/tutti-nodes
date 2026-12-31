@@ -4,12 +4,12 @@ use crate::key::{KeyFilterCells, KeyFilterPorts, key_filter};
 use crate::{Key, KeyFilterControls, KeyFilterKind};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, GainCurve, MAX_MAKEUP, MAX_RANGE,
     MAX_THRESHOLD, UpwardCompressorCurve, UpwardExpanderCurve,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -106,32 +106,27 @@ impl Cells {
         let threshold = Control::declare(
             &mut ports,
             cells.threshold.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let ratio = Control::declare(
             &mut ports,
             cells.ratio.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             CompressionRatio::MIN..=CompressionRatio::MAX,
         );
-        let attack = Control::declare(
-            &mut ports,
-            cells.attack.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
+        let attack = Control::declare(&mut ports, cells.attack.clone(), OctaveLaw, seconds.clone());
+        let release = Control::declare(&mut ports, cells.release.clone(), OctaveLaw, seconds);
         let makeup = Control::declare(
             &mut ports,
             cells.makeup.clone(),
-            Offset::Linear,
+            LinearLaw,
             -MAX_MAKEUP..=MAX_MAKEUP,
         );
         let range = Control::declare(
             &mut ports,
             cells.range.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::UNITY..=MAX_RANGE,
         );
         let filter = self
@@ -491,7 +486,12 @@ impl<F: Float, C: Lift> Processor<F> for UpwardProcessor<F, C> {
             frames,
             &mut self.dynamics,
             Dynamics::is_at_rest,
-            Dynamics::reset,
+            // A reset would end a glide.
+            |dynamics| {
+                if !StatefulProcessor::is_ramping(dynamics) {
+                    dynamics.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

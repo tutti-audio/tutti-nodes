@@ -3,9 +3,8 @@
 use crate::design::{cutoff_range, drive_range};
 use crate::runner::{Aim, Runner, section_engine};
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, Section};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Drive, Hz, Resonance, SampleRate};
@@ -120,21 +119,16 @@ pub(crate) fn declare<F: Float, C: Circuit<F>>(
         cutoff: Control::declare(
             &mut ports,
             cells.cutoff.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             cutoff_range(rate),
         ),
         resonance: Control::declare(
             &mut ports,
             cells.resonance.clone(),
-            Offset::Linear,
+            LinearLaw,
             Resonance::MIN..=Resonance::MAX,
         ),
-        drive: Control::declare(
-            &mut ports,
-            cells.drive.clone(),
-            Offset::Linear,
-            drive_range(),
-        ),
+        drive: Control::declare(&mut ports, cells.drive.clone(), LinearLaw, drive_range()),
     };
     let out = ports.audio_output(map);
     let runner = Runner::new(aim, rate, map.channels(), signal, out);

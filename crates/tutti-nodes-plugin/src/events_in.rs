@@ -262,7 +262,8 @@ impl InputPort {
         }
     }
 
-    /// Ends every note the plugin holds from this port, and lifts the pedals left down.
+    /// Ends every note the plugin holds from this port, and lifts the pedals and
+    /// switches (CC 64 to 69) left down.
     fn release<F: Float>(
         &mut self,
         plugin: &mut impl Hosted<F>,

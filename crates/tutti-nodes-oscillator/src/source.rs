@@ -1,8 +1,7 @@
 //! What the source nodes share: the amplitude control and the pass that scales a stream by it.
 
 use tutti_buffers::Float;
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, DecibelLaw, Ports};
 use tutti_graph_node::{AudioInputs, AudioOutput, Io};
 use tutti_param::Param;
 use tutti_units::Amplitude;
@@ -19,7 +18,7 @@ pub(crate) fn amplitude_control(ports: &mut Ports, cell: Param<Amplitude>) -> Co
     Control::declare(
         ports,
         cell,
-        Offset::Decibels,
+        DecibelLaw,
         Amplitude::MIN..=Amplitude::clamped(MAX_AMPLITUDE),
     )
 }

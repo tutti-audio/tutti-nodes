@@ -104,6 +104,8 @@ fn plate() -> (Plate<f32>, PlateControls) {
     let (node, controls) = Plate::new(ChannelMap::MONO, MaxDecay::DEFAULT);
     // The lattices take the slowest frequency up to 1.75 times as long as the decay.
     controls.decay.store(Seconds::new(0.1));
+    // Some depth, without which the rate of the modulation is not heard.
+    controls.depth.store(mix(1.0));
     (node, controls)
 }
 
@@ -112,6 +114,7 @@ fn fdn() -> (Fdn<f32>, FdnControls) {
     controls.low.store(short_time());
     controls.mid.store(short_time());
     controls.high.store(short_time());
+    controls.depth.store(mix(1.0));
     (node, controls)
 }
 
@@ -279,8 +282,9 @@ fn every_cell_of_the_shimmer_wakes_it() {
         let (node, controls) =
             Shimmer::<f32>::new(ChannelMap::MONO, 8, MaxDecay::DEFAULT, interval);
         for cell in [&controls.low, &controls.mid, &controls.high] {
-            cell.store(Seconds::new(0.05));
+            cell.store(Seconds::new(0.25));
         }
+        controls.depth.store(mix(1.0));
         let ShimmerControls {
             low,
             mid,
@@ -296,9 +300,10 @@ fn every_cell_of_the_shimmer_wakes_it() {
             wet,
         } = controls;
         let writes = vec![
-            cell_write("low", low, Seconds::new(0.04)),
-            cell_write("mid", mid, Seconds::new(0.03)),
-            cell_write("high", high, Seconds::new(0.02)),
+            cell_write("low", low, Seconds::new(1.0)),
+            // A decay is no longer than the one of the band under it.
+            cell_write("mid", mid, Seconds::new(0.1)),
+            cell_write("high", high, Seconds::new(0.05)),
             cell_write("size", size, mix(0.3)),
             cell_write("diffusion", diffusion, mix(0.3)),
             cell_write("depth", depth, mix(0.5)),

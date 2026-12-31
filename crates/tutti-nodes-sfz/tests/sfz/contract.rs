@@ -38,7 +38,7 @@ fn phrase() -> Vec<Timed<Ump>> {
 /// Two voices, so that a phrase fills them.
 fn played<F: Float + SamplePoint<F>>() -> Instance<F> {
     let text = "<region> sample=ramp.wav lokey=0 hikey=127 pitch_keycenter=60 effect1=50\n\
-                <region> sample=c5.wav key=67 output=1 effect4=25";
+                <region> sample=c5.wav key=67 output=1 effect2=25 effect3=25 effect4=25";
     let config = SfzConfig {
         outputs: Outputs::new(2).expect("two outputs"),
         ..config(2)

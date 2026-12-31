@@ -218,9 +218,8 @@ fn called_after_an_impulse(response: ImpulseResponse<f64>) -> usize {
 fn a_node_is_called_for_the_tail_of_its_response_to_the_floor() {
     // h[n] = 0.9^n for 400 frames: S(k) = (0.9^k - 0.9^400) / 0.1 and S(0) is about 10, so the
     // floor is 1e-6 of the input's peak, first under it at k = ceil(ln(1e-7) / ln(0.9)) = 153.
-    // The response's tail is the latency and k - 1. The node counts the latency it declares
-    // before the tail, so the latent head is called one latency longer than it must be, until
-    // the tail of `tutti-dsp`'s convolver leaves the latency out.
+    // The convolver's tail is k - 1 and leaves the latency out, so the node is called for the
+    // latency it declares and then the tail.
     let h: Vec<f64> = (0..400).map(|n| 0.9_f64.powi(n)).collect();
     let n = (1e-7_f64.ln() / 0.9_f64.ln()).ceil() as usize;
     assert_eq!(n, 153);
@@ -230,7 +229,7 @@ fn a_node_is_called_for_the_tail_of_its_response_to_the_floor() {
     );
     assert_eq!(
         called_after_an_impulse(response(&[&h], cut(P, Head::Latent))),
-        P + P + n - 1
+        P + n - 1
     );
 }
 

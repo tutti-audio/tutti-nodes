@@ -3,9 +3,8 @@
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::Follower;
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -137,13 +136,8 @@ impl<F: Float> Node<F> for Slew<F> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let times = Seconds::ZERO..=Seconds::new(f64::MAX);
-        let rise = Control::declare(
-            &mut ports,
-            self.rise.clone(),
-            Offset::Octaves,
-            times.clone(),
-        );
-        let fall = Control::declare(&mut ports, self.fall.clone(), Offset::Octaves, times);
+        let rise = Control::declare(&mut ports, self.rise.clone(), OctaveLaw, times.clone());
+        let fall = Control::declare(&mut ports, self.fall.clone(), OctaveLaw, times);
         let out = ports.audio_output(self.map);
         let designed = [rise.value(), fall.value()];
         let processor = SlewProcessor {

@@ -2,8 +2,8 @@
 
 use crate::stage::{Cells, GRID, Reading, Stage, WET_MAX, WET_MIN, amplitude, read};
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
-use tutti_dsp_interpolation::{Offset, Ramp};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_dsp_interpolation::Ramp;
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -259,12 +259,7 @@ impl<F: Float + FftFloat, R: Response<Float = F>> Node<F> for ConvolutionReverb<
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.input);
         let stage = Stage::declare(&mut ports, &self.cells, self.input, self.output, config)?;
-        let dry = Control::declare(
-            &mut ports,
-            self.dry.clone(),
-            Offset::Linear,
-            WET_MIN..=WET_MAX,
-        );
+        let dry = Control::declare(&mut ports, self.dry.clone(), LinearLaw, WET_MIN..=WET_MAX);
         let level = dry.value();
         Ok(ports.finish(Convolving {
             runner,

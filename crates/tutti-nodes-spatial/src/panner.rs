@@ -4,9 +4,8 @@ use crate::fan::Fan;
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{PanLaw, pan_gains};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Pan, Samples};
@@ -122,7 +121,7 @@ impl<F: Float> Node<F> for Panner<F> {
         let pan = Control::declare(
             &mut ports,
             self.pan.clone(),
-            Offset::Linear,
+            LinearLaw,
             Pan::LEFT..=Pan::RIGHT,
         );
         let out = ports.audio_output(ChannelMap::STEREO);

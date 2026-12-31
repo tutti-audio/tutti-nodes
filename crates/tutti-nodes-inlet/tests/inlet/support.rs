@@ -41,6 +41,15 @@ pub(crate) fn damper(value: u8) -> Ump {
     midi1_ump(first_address(), message)
 }
 
+/// Returns the soft pedal at `value`.
+pub(crate) fn soft_pedal(value: u8) -> Ump {
+    let message = channel_voice::Message::ControlChange {
+        controller: ControllerNumber::SOFT_PEDAL,
+        value: U7::new(value).unwrap(),
+    };
+    midi1_ump(first_address(), message)
+}
+
 /// One call of `frames` frames starting at output frame `start`; the offset and the note of each
 /// event played.
 pub(crate) fn play(rig: &mut NodeRig<f32>, start: u64, frames: usize) -> Vec<(usize, Ump)> {

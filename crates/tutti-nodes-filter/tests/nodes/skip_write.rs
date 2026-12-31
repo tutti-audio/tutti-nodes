@@ -340,12 +340,13 @@ fn every_cell_of_the_sallen_key_filter_wakes_it() {
 
 #[test]
 fn every_cell_of_the_bell_wakes_it() {
+    // A gain, without which neither a frequency nor a width is heard.
     cells(SILENT, 3, || {
         let (node, controls) = Bell::new(
             ChannelMap::MONO,
             Hz::new(2_000.0),
             Q::BUTTERWORTH,
-            Db::new(0.0),
+            Db::new(6.0),
         );
         (node, eq_writes(controls))
     });
@@ -359,7 +360,7 @@ fn every_cell_of_the_eq_band_wakes_it() {
             BandShape::LowShelf,
             Hz::new(2_000.0),
             Q::BUTTERWORTH,
-            Db::new(0.0),
+            Db::new(6.0),
         );
         (node, eq_writes(controls))
     });
@@ -368,7 +369,7 @@ fn every_cell_of_the_eq_band_wakes_it() {
 #[test]
 fn every_cell_of_the_tilt_wakes_it() {
     cells(SILENT, 2, || {
-        let (node, controls) = Tilt::new(ChannelMap::MONO, Hz::new(2_000.0), Db::new(0.0));
+        let (node, controls) = Tilt::new(ChannelMap::MONO, Hz::new(2_000.0), Db::new(6.0));
         let TiltControls { centre, gain } = controls;
         let writes = vec![
             cell_write("centre", centre, Hz::new(4_000.0)),

@@ -14,10 +14,13 @@ use tutti_graph_node::{RenderConfig, RenderMode};
 use tutti_nodes_contract::render_honouring_idle;
 use tutti_nodes_contract::{amplitude, assert_near, assert_same_bits, played, script};
 use tutti_nodes_spectral::{HopSize, PitchShifter, PitchShifterControls, WindowLength};
-use tutti_units::{Latency, Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
+use tutti_units::{Db, Latency, Mix, SampleRate, Samples, Semitones, StretchFactor, Tail};
 
 /// The signal and the semitones and mix control inputs.
 const SHAPE: Shape = Shape::new(1, 2);
+
+/// How far down the dsp's tail is asked for, as the nodes ask: 120 dB.
+const FLOOR: Db = Db::new(-120.0);
 
 const WINDOW: usize = 1_024;
 const HOP: usize = 256;
@@ -202,7 +205,7 @@ fn called_in_silence(semitones: f64) -> usize {
 #[test]
 fn the_node_reports_after_the_latency_and_the_dsps_tail() {
     for (semitones, cents) in [(0.0, 0.0), (-24.0, -2_400.0)] {
-        let Tail::Finite(tail) = dsp_shifter(cents).tail() else {
+        let Tail::Finite(tail) = dsp_shifter(cents).tail(FLOOR) else {
             panic!("a finite tail");
         };
         // The first frame past the ring-out is the `LATENCY + tail + 1`th silent one.
@@ -218,7 +221,7 @@ fn the_node_reports_after_the_latency_and_the_dsps_tail() {
 fn the_output_ends_within_the_latency_and_the_tail() {
     // The sound ends at frame 512; past it and the latency and the dsp's tail the stream of a node
     // that is never skipped is exactly zero.
-    let Tail::Finite(tail) = dsp_shifter(700.0).tail() else {
+    let Tail::Finite(tail) = dsp_shifter(700.0).tail(FLOOR) else {
         panic!("a finite tail");
     };
     let mut steps = script(8, 64, Source::Noise(0.5), Source::Silence);
@@ -286,7 +289,8 @@ fn honouring_the_idle_reports_gives_the_same_bits() {
 fn every_cell_wakes_a_skipped_shifter() {
     every_change_wakes(
         || {
-            let (node, controls) = shifter::<f64>(ChannelMap::MONO, 0.0, 0.5);
+            // A shift, so that the mix has two sounds to choose between.
+            let (node, controls) = shifter::<f64>(ChannelMap::MONO, 5.0, 0.5);
             let PitchShifterControls { semitones, mix } = controls;
             let writes = vec![
                 Change::new("semitones", move || semitones.store(Semitones::new(7.0))),
@@ -438,7 +442,7 @@ fn the_ports_are_the_signal_then_the_semitones_then_the_mix_then_the_output() {
 fn a_shift_raised_during_the_ring_out_does_not_cut_it_short() {
     // The sound ends at frame 512 with the shift two octaves down; the shift then goes to 0, whose
     // tail is shorter. Frames made before the write still sound past that shorter figure.
-    let Tail::Finite(short) = dsp_shifter(0.0).tail() else {
+    let Tail::Finite(short) = dsp_shifter(0.0).tail(FLOOR) else {
         panic!("a finite tail");
     };
     let (node, controls) = shifter::<f64>(ChannelMap::MONO, -24.0, 1.0);

@@ -1,22 +1,26 @@
 //! What an entry states and the checks it runs.
 
 use crate::sinks::Sink;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_contract::{
-    Change, Check, Instance, LatencyBy, Release as Ending, Shape, Source, check_node,
+    Change, Check, InputBlock, Instance, LatencyBy, Release as Ending, Shape, Source, check_node,
     f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     removal_ends_what_it_started, sound_between_silences, writes_every_output_sample,
 };
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{AudioSink, Declaration, Node, RenderConfig};
+use tutti_graph_node::{
+    Alignment, Arrival, AudioSink, Declaration, Node, OutputFrame, RenderConfig,
+};
 use tutti_nodes_contract::midi::{naks_the_time_it_sent, stops_what_it_started};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_param::Controls;
 use tutti_ump::Ump;
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, SampleRate, Samples};
 
 /// A width every node of the repository is built at.
 pub(crate) trait Width:
@@ -225,44 +229,142 @@ struct Ports {
     events: bool,
 }
 
+/// Rates far under any a sound card has, and the lowest one that leaves 30 Hz below itself.
+const TINY_RATES: [f64; 2] = [1.0, 30.0];
+
+/// Prepares the node at each of the [`TINY_RATES`] and runs a block of it. A node may refuse such a
+/// rate, and one that accepts it runs: neither panics.
+pub(crate) fn takes_tiny_rates<F: Width>(spec: &Spec, node: impl Fn() -> Box<dyn Node<F>>) {
+    let label = spec.label;
+    for hz in TINY_RATES {
+        let rate = SampleRate::new(hz).expect("a rate over 0 Hz");
+        let usual = RenderConfig::default();
+        let config = RenderConfig::new(rate, usual.max_block(), usual.mode());
+        let ran = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut node = node();
+            if let Ok(mut rig) = NodeRig::prepare(&mut node, config) {
+                let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+                rig.run(Samples::new(64), start).expect("a block");
+            }
+        }));
+        assert!(ran.is_ok(), "{label} panics at {hz} Hz");
+    }
+}
+
 /// What `node` declares, prepared for the default configuration.
 pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
     let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
     rig.declaration().clone()
 }
 
-/// A change of each knob and setting of `controls`, to a value its unit takes.
-pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
-    controls
-        .params()
+/// A write of one knob, by its name.
+type Write = (&'static str, Box<dyn FnOnce()>);
+
+thread_local!(
+    /// The writes of the node built last, for [`glides_through_rest`].
+    static KEPT: std::cell::RefCell<Vec<Write>> = Default::default()
+);
+
+/// The value of a knob that this row's sound and knobs never ask for, and another row's do.
+pub(crate) const ANOTHER_ROW: f64 = f64::INFINITY;
+
+/// A change of each knob and setting of `controls`, to the value `values` gives its name, or to
+/// another its unit takes. A name whose value is [`ANOTHER_ROW`] is heard in another row of the
+/// same node, and is written here only to be woken by it.
+///
+/// A knob states no range here, so a derived value may be one the node clamps to what it holds,
+/// and the check of waking refuses a change nothing hears: an entry names a value then.
+pub(crate) fn writes(controls: &(impl Controls + ?Sized), values: &[(&str, f64)]) -> Vec<Change> {
+    let mut params = controls.params();
+    // The changes of the control inputs come first, in order; the separation lists its mask, which
+    // has no input, ahead of them.
+    params.sort_by_key(|param| param.name() == "mask");
+    for (name, _) in values {
+        assert!(
+            params.iter().any(|param| param.name() == *name),
+            "`{name}`: no such knob or setting"
+        );
+    }
+    params
         .into_iter()
         .map(|param| {
             let now = param.cell().load(Ordering::Relaxed);
-            let value = [
+            // Up from 0 before down, for a time or a count that does not go below it.
+            let derived = [
                 now * 0.5,
-                now - 0.25,
                 now + 0.25,
+                now + 1.0,
+                now - 0.25,
                 now - 6.0,
                 now - 1.0,
-                now + 1.0,
                 now * 2.0,
                 0.0,
                 1.0,
                 2.0,
-            ]
-            .into_iter()
-            .find(|&value| value != now && param.unit().accepts(value))
-            .unwrap_or_else(|| panic!("`{}`: no other value for {now}", param.name()));
+            ];
+            let elsewhere = values.contains(&(param.name(), ANOTHER_ROW));
+            let named = values
+                .iter()
+                .find(|(name, value)| *name == param.name() && *value != ANOTHER_ROW);
+            let value = match named {
+                Some(&(name, value)) => {
+                    assert!(
+                        value != now && param.unit().accepts(value),
+                        "`{name}`: {value} is not another value of it, from {now}"
+                    );
+                    value
+                }
+                None => derived
+                    .into_iter()
+                    .find(|&value| value != now && param.unit().accepts(value))
+                    .unwrap_or_else(|| panic!("`{}`: no other value for {now}", param.name())),
+            };
             // Named for the whole run of the tests.
             let name: &'static str = Box::leak(param.name().to_owned().into_boxed_str());
             let cell = param.cell().clone();
+            let again = cell.clone();
+            KEPT.with_borrow_mut(|kept| {
+                kept.push((
+                    name,
+                    Box::new(move || again.store(value, Ordering::Relaxed)),
+                ));
+            });
             let change = Change::new(name, move || cell.store(value, Ordering::Relaxed));
+            let change = if elsewhere {
+                change.cannot_be_heard(
+                    "this row's sound and knobs never ask for it; another row of the node does",
+                )
+            } else {
+                change
+            };
             // A frozen reverb never rests again.
             if name == "frozen" {
                 change.with_sound()
             } else {
                 change
             }
+        })
+        .collect()
+}
+
+/// The control inputs the row names as unread, each by the name of its knob, as the places
+/// [`Instance::with_unread_control_input`] takes. The knobs with a control input are listed in the
+/// order of the inputs.
+pub(crate) fn unread_inputs(
+    controls: &(impl Controls + ?Sized),
+    unread: &[(&str, &'static str)],
+) -> Vec<(usize, &'static str)> {
+    let mut params = controls.params();
+    // The separation lists its mask, which has no input, ahead of its knobs that have one.
+    params.sort_by_key(|param| param.name() == "mask");
+    unread
+        .iter()
+        .map(|&(name, reason)| {
+            let input = params.iter().position(|param| param.name() == name);
+            (
+                input.unwrap_or_else(|| panic!("`{name}`: no such knob")),
+                reason,
+            )
         })
         .collect()
 }
@@ -563,7 +665,8 @@ fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64
 }
 
 /// One entry of the table: the node's type, its figures and how it is built at the width `F`, with
-/// an optional `with` that gives the instance its events or sounds. A sink's entry names its
+/// an optional `unread` that names the control inputs the row cannot show to be read, and an
+/// optional `with` that gives the instance its events or sounds. A sink's entry names its
 /// `sink` as well, what builds it with its readings.
 macro_rules! row {
     (@release) => {
@@ -578,18 +681,36 @@ macro_rules! row {
     (@sinks $sink:ident) => {
         Some(($sink::<f32>, $sink::<f64>))
     };
-    (@build make $make:expr) => {
-        ($make, Vec::<tutti_graph_contract::Change>::new())
+    (@values) => {
+        &[]
     };
-    (@build knobs $built:expr) => {{
+    (@values $values:expr) => {
+        &$values
+    };
+    (@build [$($values:expr)?] [$($unread:expr)?] make $make:expr) => {
+        (
+            $make,
+            Vec::<tutti_graph_contract::Change>::new(),
+            Vec::<(usize, &'static str)>::new(),
+        )
+    };
+    (@build [$($values:expr)?] [$($unread:expr)?] knobs $built:expr) => {{
         let (node, controls) = $built;
-        (node, $crate::row::writes(&controls))
+        (
+            node,
+            $crate::row::writes(&controls, row!(@values $($values)?)),
+            $crate::row::unread_inputs(&controls, row!(@values $($unread)?)),
+        )
     }};
-    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
+    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, unread: $unread:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
         fn turned<F: $crate::row::Width>()
         -> (tutti_graph_contract::Instance<F>, Vec<tutti_graph_contract::Change>) {
-            let (node, changes): ($node, _) = row!(@build $how $make);
-            let instance = tutti_graph_contract::Instance::new(node);
+            let (node, changes, unread): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
+            let instance = unread.into_iter().fold(
+                tutti_graph_contract::Instance::new(node),
+                |instance, (input, reason)| instance.with_unread_control_input(input, reason),
+            );
             $(let instance = ($with)(instance);)?
             (instance, changes)
         }
@@ -597,9 +718,16 @@ macro_rules! row {
             turned::<F>().0
         }
         fn declared<F: $crate::row::Width>() -> tutti_graph_node::Declaration {
-            let (node, _): ($node, _) = row!(@build $how $make);
+            let (node, ..): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
             $crate::row::declared::<F>(Box::new(node))
         }
+        fn boxed<F: $crate::row::Width>() -> Box<dyn tutti_graph_node::Node<F>> {
+            let (node, ..): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
+            Box::new(node)
+        }
+        $crate::row::takes_tiny_rates::<f32>(&$spec, boxed::<f32>);
         $crate::row::check(
             &$spec,
             (make::<f32>, make::<f64>, turned::<f32>),
@@ -607,6 +735,94 @@ macro_rules! row {
             row!(@release $($release)?),
             (declared::<f32>(), declared::<f64>()),
         );
+        fn turned_wide() -> (
+            tutti_graph_contract::Instance<f64>,
+            Vec<tutti_graph_contract::Change>,
+        ) {
+            turned::<f64>()
+        }
+        $crate::row::glides_through_rest(&$spec, declared::<f64>(), turned_wide);
     }};
 }
 pub(crate) use row;
+
+/// The blocks of sound before the silence, and after it.
+const LOUD: usize = 4;
+const AFTER: usize = 24;
+
+/// How far a node that rested may be from one that did not.
+const APART: f64 = 1e-4;
+
+/// Writes each knob of the node on each of the last blocks before it rests, brings the sound back
+/// one and two blocks later, and compares with the node that never rests: a rest may not end the
+/// glide of any knob. A node that does not rest within the script passes.
+pub(crate) fn glides_through_rest(
+    spec: &Spec,
+    declared: Declaration,
+    turned: fn() -> (Instance<f64>, Vec<Change>),
+) {
+    let (label, signals) = (spec.label, spec.signals);
+    let inputs = declared.audio_inputs();
+    // The script of a case gives one plane to each input.
+    let is_mono = inputs
+        .iter()
+        .all(|(_, input)| input.channels().count() == 1);
+    let built = || {
+        KEPT.with_borrow_mut(Vec::clear);
+        let node = turned().0;
+        (node, KEPT.take())
+    };
+    let count = built().1.len();
+    if signals == 0 || count == 0 || !is_mono {
+        return;
+    }
+    let config = RenderConfig::default();
+    let shape = Shape::new(1, inputs.len() - 1);
+    // Short blocks find a short glide, long ones a long tail.
+    for (block, longest) in [(4, 6_000), (64, 3_000)] {
+        let script = |silent: usize, after: usize, quiet: Source| {
+            let sound = InputBlock::new(block, Source::Noise(0.5), Source::Silence);
+            let mut blocks = vec![sound; LOUD];
+            blocks.extend(vec![InputBlock::new(block, quiet, Source::Silence); silent]);
+            blocks.extend(vec![sound; after]);
+            blocks
+        };
+        let render = |instance, blocks: &[InputBlock]| {
+            render_honouring_idle::<f64>(instance, shape, config, blocks)
+        };
+        let skipped = render(turned().0, &script(longest, 0, Source::Silence)).skipped;
+        if skipped == 0 {
+            continue;
+        }
+        let rest = longest - skipped;
+        for index in 0..count {
+            for before in 1..=6.min(rest) {
+                for gap in [1, 2] {
+                    let write = rest - before;
+                    let silent = write + gap;
+                    let mut name = "";
+                    let mut play = |quiet| {
+                        let (node, mut writes) = built();
+                        let (knob, store) = writes.swap_remove(index);
+                        name = knob;
+                        let node = node.with_tweak_at(((LOUD + write) * block) as u64, store);
+                        render(node, &script(silent, AFTER, quiet)).blocks
+                    };
+                    // Not marked silent, and 600 dB down: the node never rests on it.
+                    let awake = play(Source::Constant(1e-30));
+                    let rested = play(Source::Silence);
+                    for (rested, awake) in rested.iter().zip(&awake).skip(LOUD + silent) {
+                        for (x, y) in rested.iter().zip(awake) {
+                            assert!(
+                                (x - y).abs() <= APART,
+                                "{label}: `{name}` written {before} blocks of {block} before \
+                                 the rest, sound back {gap} later: {x} against {y} in the node \
+                                 that never rested"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

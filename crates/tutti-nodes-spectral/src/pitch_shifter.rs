@@ -5,9 +5,10 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_delay_line::DelayLine;
-use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
+use tutti_dsp_interpolation::{Modulation, Ramp};
 use tutti_dsp_stft::{self as dsp, FftFloat, HopSize, PitchShift, StftError, WindowLength};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -201,15 +202,10 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
         let semitones = Control::declare(
             &mut ports,
             self.semitones.clone(),
-            Offset::Linear,
+            LinearLaw,
             range(PitchShift::MIN)..=range(PitchShift::MAX),
         );
-        let mix = Control::declare(
-            &mut ports,
-            self.mix.clone(),
-            Offset::Linear,
-            Mix::DRY..=Mix::WET,
-        );
+        let mix = Control::declare(&mut ports, self.mix.clone(), LinearLaw, Mix::DRY..=Mix::WET);
         let out = ports.audio_output(self.map);
 
         let width = self.map.channels();
@@ -221,7 +217,7 @@ impl<F: Float + FftFloat> Node<F> for PitchShifter<F> {
         let channels = width.count();
         let block = config.max_block().get();
         let processor = PitchShifterProcessor {
-            tail: frames_of(shifter.tail()),
+            tail: frames_of(shifter.tail(Idle::FLOOR)),
             longest_tail: 0,
             designed: DesignedValues::new([designed]),
             shifter,
@@ -280,7 +276,7 @@ impl<F: Float + FftFloat> PitchShifterProcessor<F> {
         if self.designed.update([semitones]) {
             self.shifter
                 .retarget(StretchFactor::UNITY, shift_of(semitones));
-            self.tail = frames_of(self.shifter.tail());
+            self.tail = frames_of(self.shifter.tail(Idle::FLOOR));
         }
         self.longest_tail = self.longest_tail.max(self.tail);
     }
@@ -390,7 +386,7 @@ impl<F: Float + FftFloat> Processor<F> for PitchShifterProcessor<F> {
                     if (0..self.dry.len()).any(|c| input.plane(c)[i] != F::ZERO) {
                         if self.resting {
                             if core::mem::replace(&mut self.fresh, false) {
-                                self.shifter.reset();
+                                self.shifter.restart();
                             } else {
                                 self.pass((i - from) as u64);
                             }

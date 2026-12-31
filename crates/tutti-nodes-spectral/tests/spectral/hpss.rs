@@ -281,34 +281,56 @@ fn each_control_input_of_a_separation_adds_to_its_cell_on_the_grid() {
 
 #[test]
 fn every_cell_of_the_separation_wakes_it() {
-    every_change_wakes(
-        || {
-            let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, binary());
-            let HpssControls {
-                mask,
-                margin,
-                power,
-                frequency,
-                time,
-            } = controls;
-            let writes = vec![
-                Change::new("margin", move || margin.store(Margin::new(3.0).unwrap())),
-                Change::new("power", move || power.store(Power::new(8.0).unwrap())),
-                Change::new("mask", move || mask.store(MaskKind::Soft)),
-                Change::new("frequency", move || {
-                    frequency.store(KernelLength::ONE);
-                }),
-                Change::new("time", move || time.store(KernelLength::ONE)),
-            ];
-            (Instance::new(node), writes)
-        },
-        SHAPE,
-        3,
-        RenderConfig::default(),
-        Gap::new(320),
-        0.0,
-    )
-    .unwrap();
+    // A binary mask reads the margin and a soft one the power, so each has its own run.
+    for soft in [false, true] {
+        every_change_wakes(
+            || {
+                let config = if soft {
+                    HpssConfig::default()
+                } else {
+                    binary()
+                };
+                let (node, controls) = controlled::<f64>(ChannelMap::MONO, 256, config);
+                let HpssControls {
+                    mask,
+                    margin,
+                    power,
+                    frequency,
+                    time,
+                } = controls;
+                let power = Change::new("power", move || power.store(Power::new(8.0).unwrap()));
+                let margin = Change::new("margin", move || margin.store(Margin::new(3.0).unwrap()));
+                let (power, margin) = if soft {
+                    let margin = margin.cannot_be_heard("a soft mask reads no margin");
+                    (power, margin)
+                } else {
+                    let power = power.cannot_be_heard("a binary mask reads no power");
+                    (power, margin)
+                };
+                let other = if soft {
+                    MaskKind::Binary
+                } else {
+                    MaskKind::Soft
+                };
+                let writes = vec![
+                    margin,
+                    power,
+                    Change::new("mask", move || mask.store(other)),
+                    Change::new("frequency", move || {
+                        frequency.store(KernelLength::ONE);
+                    }),
+                    Change::new("time", move || time.store(KernelLength::ONE)),
+                ];
+                (Instance::new(node), writes)
+            },
+            SHAPE,
+            3,
+            RenderConfig::default(),
+            Gap::new(320),
+            0.0,
+        )
+        .unwrap();
+    }
 }
 
 #[test]

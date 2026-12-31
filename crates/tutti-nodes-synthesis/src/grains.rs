@@ -4,9 +4,8 @@ use crate::fof::AlreadyPrepared;
 use crate::source::{Generator, SourceProcessor};
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, PlanesMut};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_synthesis::{GrainSettings, GrainSource, Granular, MaxGrains};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
@@ -170,20 +169,20 @@ impl<F: Float> Node<F> for Grains<F> {
         let density = Control::declare(
             &mut ports,
             self.cells.density.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::new(0.01)..=Hz::new(rate.get()),
         );
         let length = Control::declare(
             &mut ports,
             self.cells.length.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=Seconds::new(10.0),
         );
         let share = |ports: &mut Ports, cell: &Param<Normalized>| {
             Control::declare(
                 ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Normalized::MIN..=Normalized::MAX,
             )
         };
@@ -191,7 +190,7 @@ impl<F: Float> Node<F> for Grains<F> {
         let pitch = Control::declare(
             &mut ports,
             self.cells.pitch.clone(),
-            Offset::Linear,
+            LinearLaw,
             Cents::new(-2_400.0)..=Cents::new(2_400.0),
         );
         let position_jitter = share(&mut ports, &self.cells.position_jitter);

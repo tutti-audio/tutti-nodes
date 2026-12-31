@@ -3,9 +3,8 @@
 use crate::steer::{GRID, Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::StereoWidening;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Latency, Samples, StereoWidth};
@@ -105,7 +104,7 @@ impl<F: Float> Node<F> for Width<F> {
         let width = Control::declare(
             &mut ports,
             self.width.clone(),
-            Offset::Linear,
+            LinearLaw,
             StereoWidth::MIN..=StereoWidth::MAX,
         );
         let out = ports.audio_output(ChannelMap::STEREO);

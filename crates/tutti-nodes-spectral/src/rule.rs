@@ -2,12 +2,11 @@
 
 use core::ops::RangeInclusive;
 use tutti_buffers::Float;
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spectral_mask::{
     GainRule, LogSpectralAmplitude, OverSubtraction, Smoothing, SpectralFloor, SpectralSubtraction,
     Wiener,
 };
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, Ports};
 use tutti_graph_node::AudioInputs;
 use tutti_param::{Controls, Param, ParamValue};
 use tutti_units::Quantity;
@@ -100,11 +99,11 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> RuleWiring<U> {
         floor: &Param<SpectralFloor>,
     ) -> Self {
         Self {
-            first: Control::declare(ports, first.clone(), Offset::Linear, range),
+            first: Control::declare(ports, first.clone(), LinearLaw, range),
             floor: Control::declare(
                 ports,
                 floor.clone(),
-                Offset::Linear,
+                LinearLaw,
                 SpectralFloor::MIN..=SpectralFloor::MAX,
             ),
             // No cell reads as NaN, so the first read is taken as a move.

@@ -5,9 +5,8 @@ use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -199,7 +198,7 @@ impl<F: Float> Node<F> for Oscillator<F> {
         let frequency = Control::declare(
             &mut ports,
             self.frequency.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::new(f64::NEG_INFINITY)..=Hz::new(f64::INFINITY),
         );
         let amplitude = amplitude_control(&mut ports, self.amplitude.clone());

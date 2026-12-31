@@ -3,9 +3,8 @@
 use crate::{GRID, nyquist};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -130,7 +129,7 @@ impl<F: Float> Node<F> for RingModulator<F> {
         let frequency = Control::declare(
             &mut ports,
             self.frequency.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::ZERO..=nyquist(rate),
         );
         let out = ports.audio_output(self.map);

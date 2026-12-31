@@ -12,6 +12,7 @@ use tutti_dsp_spectral_mask::{
 };
 use tutti_dsp_stft::{FftFloat, HopSize, StftError, WindowLength};
 use tutti_graph_controls::Ports;
+use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::Controls;
 use tutti_spectrum::{Bin, ColumnCount, GridError, Spectrum, SpectrumMut};
@@ -469,8 +470,8 @@ where
     R: TunedRule,
     S: NoiseSource<F> + Send + 'static,
 {
-    fn reset(&mut self) {
-        self.denoiser.reset();
+    fn restart(&mut self) {
+        self.denoiser.restart();
     }
 
     fn aim(&mut self, at: Option<(&AudioInputs<'_, '_, F>, usize)>) {
@@ -514,7 +515,7 @@ where
             .map_err(PrepareError::failed)?;
         let latency = denoiser.latency();
         ports.set_latency(latency);
-        let ring = ring(latency, denoiser.tail());
+        let ring = ring(latency, denoiser.tail(Idle::FLOOR));
         let processor = Streamed::new(
             DenoiserEngine { denoiser, wired },
             vec![(signal, width.count())],

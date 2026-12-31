@@ -5,8 +5,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::{
     Brickwall as Runner, BrickwallControls as RunnerControls, BrickwallSignals, MAX_THRESHOLD,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -117,7 +116,7 @@ impl<F: Float> Node<F> for Brickwall<F> {
         let ceiling = Control::declare(
             &mut ports,
             self.ceiling.clone(),
-            Offset::Linear,
+            LinearLaw,
             Db::FLOOR..=MAX_THRESHOLD,
         );
         let out = ports.audio_output(self.map);

@@ -3,9 +3,8 @@
 use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -121,14 +120,14 @@ impl<F: Float> Node<F> for PulseOscillator<F> {
         let frequency = Control::declare(
             &mut ports,
             self.frequency.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Hz::new(f64::NEG_INFINITY)..=Hz::new(f64::INFINITY),
         );
         let amplitude = amplitude_control(&mut ports, self.amplitude.clone());
         let width = Control::declare(
             &mut ports,
             self.width.clone(),
-            Offset::Linear,
+            LinearLaw,
             Normalized::MIN..=Normalized::MAX,
         );
         let out = ports.audio_output(ChannelMap::MONO);

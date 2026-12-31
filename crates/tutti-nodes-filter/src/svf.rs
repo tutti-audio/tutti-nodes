@@ -5,11 +5,11 @@ use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_section::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
-use tutti_graph_controls::{Choice, Control, Ports};
+use tutti_graph_controls::{Choice, Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param, Stepped};
@@ -154,13 +154,13 @@ impl<F: Float> Node<F> for Svf<F> {
         let cutoff = Control::declare(
             &mut ports,
             self.cutoff.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             cutoff_range(rate),
         );
         let resonance = Control::declare(
             &mut ports,
             self.resonance.clone(),
-            Offset::Linear,
+            LinearLaw,
             Design::<F>::MIN_Q..=Design::<F>::MAX_Q,
         );
         let out = ports.audio_output(self.map);
@@ -199,6 +199,10 @@ impl<F: Float> Engine<F> for SvfEngine<F> {
 
     fn jump_to_target(&mut self) {
         self.filter.jump_to_target();
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.filter)
     }
 
     fn reset(&mut self) {

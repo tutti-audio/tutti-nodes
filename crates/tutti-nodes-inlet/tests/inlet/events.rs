@@ -1,7 +1,7 @@
 //! The event inlet: each event at its frame's offset in its block, late ones at the earliest
 //! offset open and counted, the rate's refusals counted, nothing allocated.
 
-use crate::support::{config, damper, note_on, play};
+use crate::support::{config, damper, note_on, play, soft_pedal};
 use std::cell::RefCell;
 use std::sync::mpsc::TrySendError;
 use tutti_graph_contract::{Release, removal_ends_what_it_started};
@@ -170,6 +170,8 @@ fn an_event_inlet_lifts_the_pedals_it_played() {
             let (inlet, mut writer) = EventInlet::new(16);
             writer.push(Frame::new(10), note_on(60)).unwrap();
             writer.push(Frame::new(20), damper(127)).unwrap();
+            // The soft pedal keeps no note, but nobody else will lift it.
+            writer.push(Frame::new(30), soft_pedal(127)).unwrap();
             writers.borrow_mut().push(writer);
             Box::new(inlet.with_note_capacity(1))
         },
@@ -177,5 +179,6 @@ fn an_event_inlet_lifts_the_pedals_it_played() {
         2,
     )
     .unwrap();
-    assert_eq!(got.others, [vec![damper(0)], vec![damper(0)]]);
+    let lifts = vec![damper(0), soft_pedal(0)];
+    assert_eq!(got.others, [lifts.clone(), lifts]);
 }

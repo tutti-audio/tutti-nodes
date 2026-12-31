@@ -5,11 +5,12 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::{DelayTime, InterpolationMode};
 use tutti_dsp_interpolation::{Modulation, Offset};
+use tutti_dsp_time_varying_delay::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_time_varying_delay::{
     ModulatedDelay, ModulatedDelayLayout, ModulatedDelaySignals, Sweep, Vibrato as Engine,
     VibratoSignals,
 };
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -285,13 +286,13 @@ impl<F: Float> Node<F> for Vibrato<F> {
         let centre = Control::declare(
             &mut ports,
             self.centre.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=MAX_CENTRE,
         );
         let swing = Control::declare(
             &mut ports,
             self.swing.clone(),
-            Offset::Linear,
+            LinearLaw,
             Cents::new(0.0)..=MAX_SWING,
         );
         let layout = ModulatedDelayLayout::new(
@@ -302,12 +303,9 @@ impl<F: Float> Node<F> for Vibrato<F> {
         )
         .with_interpolation(InterpolationMode::CubicHermite);
         let rate = match &self.rate {
-            Rate::Hertz(cell) => Control::declare(
-                &mut ports,
-                cell.clone(),
-                Offset::Octaves,
-                Hz::new(0.0)..=MAX_RATE,
-            ),
+            Rate::Hertz(cell) => {
+                Control::declare(&mut ports, cell.clone(), OctaveLaw, Hz::new(0.0)..=MAX_RATE)
+            }
             Rate::Beats(transport, division, transport_losses) => {
                 let song = Song::new(transport, division.clone(), transport_losses.clone(), cx)
                     .map_err(PrepareError::failed)?;
@@ -416,7 +414,13 @@ impl<F: Float> Processor<F> for VibratoProcessor<F> {
             frames,
             &mut self.delay,
             Engine::is_at_rest,
-            Engine::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }
@@ -572,7 +576,13 @@ impl<F: Float> Processor<F> for SyncedVibratoProcessor<F> {
             frames,
             &mut self.delay,
             ModulatedDelay::is_at_rest,
-            ModulatedDelay::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

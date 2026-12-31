@@ -3,9 +3,8 @@
 use crate::weigh::{GRID, accumulate, clear};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::{FadeLaw, Ramp};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -128,7 +127,7 @@ impl<F: Float> Node<F> for Crossfade<F> {
         let position = Control::declare(
             &mut ports,
             self.position.clone(),
-            Offset::Linear,
+            LinearLaw,
             Normalized::MIN..=Normalized::MAX,
         );
         let out = ports.audio_output(self.map);

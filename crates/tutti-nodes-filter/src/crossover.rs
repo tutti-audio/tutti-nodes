@@ -6,7 +6,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, PlanesBuf};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{Crossover as Dsp, CrossoverDesign, CrossoverSignals, MAX_SPLITS};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -183,14 +183,7 @@ impl<F: Float> Node<F> for Crossover<F> {
             .cells
             .splits
             .iter()
-            .map(|cell| {
-                Control::declare(
-                    &mut ports,
-                    cell.clone(),
-                    Offset::Octaves,
-                    cutoff_range(rate),
-                )
-            })
+            .map(|cell| Control::declare(&mut ports, cell.clone(), OctaveLaw, cutoff_range(rate)))
             .collect();
         let bands = splits.len() + 1;
         for _ in 0..bands {
@@ -337,7 +330,12 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             frames,
             &mut self.crossover,
             Dsp::is_at_rest,
-            Dsp::reset,
+            // A reset would end a glide.
+            |crossover| {
+                if !crossover.is_ramping() {
+                    crossover.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

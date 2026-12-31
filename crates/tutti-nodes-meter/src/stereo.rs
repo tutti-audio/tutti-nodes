@@ -5,9 +5,8 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_analysis::StereoSums;
 use tutti_dsp_dynamics::Follower;
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::OnePoleState;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -171,7 +170,7 @@ impl<F: Float> Node<F> for StereoMeter<F> {
         let time = Control::declare(
             &mut ports,
             self.time.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=crate::MAX_TIME,
         );
         let rate = cx.config().sample_rate();

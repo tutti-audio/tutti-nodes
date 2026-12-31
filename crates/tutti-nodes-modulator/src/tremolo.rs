@@ -6,7 +6,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_modulator as dsp;
 use tutti_dsp_oscillator::LfoWave;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -267,7 +267,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
             Rate::Hertz(cell) => Source::Cell(Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 -top..=top,
             )),
             Rate::Beats(transport, division, transport_losses) => Source::Song(
@@ -278,7 +278,7 @@ impl<F: Float> Node<F> for Tremolo<F> {
         let depth = Control::declare(
             &mut ports,
             self.depth.clone(),
-            Offset::Linear,
+            LinearLaw,
             Bipolar::MIN..=Bipolar::MAX,
         );
         let out = ports.audio_output(self.map);

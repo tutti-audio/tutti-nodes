@@ -655,3 +655,25 @@ fn a_gate_that_silence_opens_added_late_is_open() {
     assert_alike(&silent, &[0.001; BLOCK]);
     assert_alike(&added, &silent);
 }
+
+/// The first block of a 2:1 expander that silence leaves part open, first called at frame `at`,
+/// after silence from frame `first`. Its threshold of -130 dB is 14 dB over silence.
+fn block_of_an_expander_resting_part_open(first: u64, at: u64) -> Vec<f32> {
+    let (mut node, controls) = Expander::<f32>::new(ChannelMap::MONO, Key::Own);
+    controls.threshold.store(Db::new(-130.0));
+    controls.range.store(Db::new(-30.0));
+    block_after_silence::<7>(&mut node, first, at, &[0.001; BLOCK])
+}
+
+#[test]
+fn an_expander_that_rests_part_open_added_late_is_part_open() {
+    let added = block_of_an_expander_resting_part_open(48_000, 48_000);
+    let silent = block_of_an_expander_resting_part_open(0, 48_000);
+    // Between closed, 30 dB down, and open: about 14 dB down.
+    assert!(
+        silent[0] > 0.000_1 && silent[0] < 0.000_4,
+        "not part open: {}",
+        silent[0]
+    );
+    assert_alike(&added, &silent);
+}

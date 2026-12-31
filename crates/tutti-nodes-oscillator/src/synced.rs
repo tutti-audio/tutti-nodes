@@ -5,9 +5,8 @@ use crate::source::amplitude_control;
 use core::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator as dsp;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, RenderConfig,
 };
@@ -54,13 +53,8 @@ impl SyncedControls {
     ) -> (Declaration, Box<dyn Processor<F>>) {
         let mut ports = Ports::new();
         let every = Hz::new(f64::NEG_INFINITY)..=Hz::new(f64::INFINITY);
-        let master = Control::declare(
-            &mut ports,
-            self.master.clone(),
-            Offset::Octaves,
-            every.clone(),
-        );
-        let slave = Control::declare(&mut ports, self.slave.clone(), Offset::Octaves, every);
+        let master = Control::declare(&mut ports, self.master.clone(), OctaveLaw, every.clone());
+        let slave = Control::declare(&mut ports, self.slave.clone(), OctaveLaw, every);
         let amplitude = amplitude_control(&mut ports, self.amplitude.clone());
         let out = ports.audio_output(ChannelMap::MONO);
         let processor = SyncedProcessor {

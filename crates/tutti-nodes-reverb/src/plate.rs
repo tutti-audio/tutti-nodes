@@ -3,9 +3,9 @@
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_reverb::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
-use tutti_graph_controls::{Choice, Control, DesignedValues, Ports};
+use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -220,43 +220,49 @@ impl<F: Float> Node<F> for Plate<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let config = cx.config();
+        // The dsp plate has no input filter where the highest bandwidth is under the lowest.
+        let top = Hz::new(0.45 * config.sample_rate().get());
+        if top.get() < BANDWIDTH_MIN.get() {
+            return Err(PrepareError::failed(
+                "the sample rate is too low for a plate's bandwidth",
+            ));
+        }
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let decay = Control::declare(
             &mut ports,
             self.decay.clone(),
-            Offset::Linear,
+            LinearLaw,
             MaxDecay::MIN..=self.max_decay.get(),
         );
         let damping = Control::declare(
             &mut ports,
             self.damping.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
-        let top = Hz::new(0.45 * config.sample_rate().get());
         let bandwidth = Control::declare(
             &mut ports,
             self.bandwidth.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             BANDWIDTH_MIN..=top,
         );
         let diffusion = Control::declare(
             &mut ports,
             self.diffusion.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
         let depth = Control::declare(
             &mut ports,
             self.depth.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
         let rate = Control::declare(
             &mut ports,
             self.rate.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             RATE_MIN..=RATE_MAX,
         );
         let stage = Stage::declare(
@@ -352,6 +358,10 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
 
     fn advance(&mut self, frames: Samples) {
         self.reverb.advance(frames);
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.reverb)
     }
 
     fn reset(&mut self) {

@@ -92,7 +92,7 @@ impl EventInletWriter {
     ///
     /// Call it when the source goes away, such as a keyboard that is unplugged. The node sends a
     /// *Note Off* (the key released) for each note this writer's events left sounding, then lifts
-    /// each holding pedal (damper, Sostenuto, Hold 2) they left down. The notes of the other
+    /// each pedal and switch (CC 64 to 69) they left down. The notes of the other
     /// writers go on.
     ///
     /// It cannot fail: the queue keeps one slot for it, so it works with the queue full. With
@@ -237,8 +237,8 @@ impl Drop for EventInletWriter {
 /// [`end_notes`](EventInletWriter::end_notes)).
 ///
 /// When the node is removed, its final call has room for what ends the notes and pedals of every
-/// writer: for each, its note capacity and 768 pedal lifts. Both numbers stop growing at
-/// [`FixedRate::MAX`](tutti_graph_node::FixedRate::MAX).
+/// writer: for each, its note capacity and 1536 pedal and switch lifts. Both numbers stop growing
+/// at [`FixedRate::MAX`](tutti_graph_node::FixedRate::MAX).
 ///
 /// # Latency, tail and idle
 ///
@@ -247,8 +247,8 @@ impl Drop for EventInletWriter {
 /// # Removal
 ///
 /// The node remembers the notes each writer has started. When it is removed, or a wire from it
-/// is, it sends a *Note Off* (the key released) for each, and then lifts any of the three holding
-/// pedals (damper, Sostenuto, Hold 2) left down. So no note sticks. Events still in a queue are not
+/// is, it sends a *Note Off* (the key released) for each, and then lifts every pedal and switch
+/// (CC 64 to 69) left down. So no note sticks. Events still in a queue are not
 /// played.
 ///
 /// For each writer it remembers [`NOTES`](EventInlet::NOTES) notes, or the number given to
@@ -349,14 +349,14 @@ impl EventInlet {
     /// The writers are yours, so you know when all are in use: then tell your user, or let two
     /// sources share a writer, whose `end_notes` ends the notes of both.
     ///
-    /// One more writer costs, with the default [`NOTES`](Self::NOTES), about 58 kB at a
+    /// One more writer costs, with the default [`NOTES`](Self::NOTES), about 82 kB at a
     /// capacity of 256:
     ///
     /// - its queue, 32 bytes for each of `capacity + 1` slots (8 kB);
     /// - its record of notes, about 4.5 kB;
-    /// - its share of the output, `2 * capacity` events of rate (16 kB) and 896 of the final
-    ///   call (128 notes and 768 pedal lifts, 29 kB), for which the graph sets room aside at 32
-    ///   bytes an event.
+    /// - its share of the output, `2 * capacity` events of rate (16 kB) and 1664 of the final call
+    ///   (128 notes and 1536 pedal and switch lifts, 53 kB), for which the graph sets room aside at
+    ///   32 bytes an event.
     ///
     /// The nodes after the inlet are sized by its rate, so they grow by the writer's
     /// `2 * capacity` events too.

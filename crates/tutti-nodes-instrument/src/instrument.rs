@@ -6,10 +6,10 @@ use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use core::ops::Range;
 use tutti_buffers::{ChannelCount, ChannelMap, Float, Planes, PlanesMut};
-use tutti_dsp_interpolation::{Offset, Ramp, RampBlock};
+use tutti_dsp_interpolation::{Ramp, RampBlock};
 use tutti_dsp_splice::{Entry, Splice};
 use tutti_general_midi::master;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, DecibelLaw, Ports};
 use tutti_graph_node::{
     AudioOutput, BackgroundWork, Declaration, EventInput, EventOutput, FixedRate, Io, Node,
     PrepareContext, PrepareError, Processor, RelativeRate,
@@ -495,7 +495,7 @@ impl<F: Float, V: InstrumentVoice, P: InstrumentPatch<V>> Node<F> for Instrument
         let level = Control::declare(
             &mut ports,
             self.level.clone(),
-            Offset::Decibels,
+            DecibelLaw,
             Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
         );
         let outs = core::array::from_fn(|_| ports.audio_output(ChannelMap::STEREO));

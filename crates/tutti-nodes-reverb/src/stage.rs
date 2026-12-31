@@ -3,12 +3,13 @@
 
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
+use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_delay_line::{
     DELAY_SLEW, Delay, DelayControls, DelayLayout, DelaySignals, DelayTime,
 };
 use tutti_dsp_interpolation::{Modulation, Offset, Ramp};
 use tutti_dsp_spatial::StereoWidening;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Io, PrepareError, Processor, RenderConfig,
@@ -101,6 +102,8 @@ pub(crate) trait Engine<F: Float>: Send {
     /// (the phase of its modulation, its counts, the ramps of its controls) is where those frames
     /// would leave it.
     fn advance(&mut self, frames: Samples);
+    /// Whether the reverb is still moving to the values it was last given.
+    fn is_ramping(&self) -> bool;
     /// Clears the state.
     fn reset(&mut self);
 }
@@ -182,18 +185,18 @@ impl<F: Float> Stage<F> {
         let pre_delay = Control::declare(
             ports,
             cells.pre_delay.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=MAX_PRE_DELAY,
         );
         let width = cells.stereo.then(|| {
             Control::declare(
                 ports,
                 cells.width.clone(),
-                Offset::Linear,
+                LinearLaw,
                 StereoWidth::MONO..=WIDTH_MAX,
             )
         });
-        let wet = Control::declare(ports, cells.wet.clone(), Offset::Linear, WET_MIN..=WET_MAX);
+        let wet = Control::declare(ports, cells.wet.clone(), LinearLaw, WET_MIN..=WET_MAX);
         let out = ports.audio_output(out_map);
         let channels = input.channels();
         let rate = config.sample_rate();
@@ -377,9 +380,11 @@ impl<F: Float> Stage<F> {
         self.pre.is_at_rest()
     }
 
-    /// Clears the pre-delay's line.
+    /// Clears the pre-delay's line, unless the pre-delay glides: a reset would end the glide.
     pub(crate) fn reset(&mut self) {
-        self.pre.reset();
+        if !StatefulProcessor::is_ramping(&self.pre) {
+            self.pre.reset();
+        }
     }
 }
 
@@ -458,8 +463,11 @@ impl<F: Float, E: Engine<F> + 'static> Processor<F> for Reverb<F, E> {
             frames,
             &mut self.parts,
             |(engine, stage)| engine.is_at_rest() && stage.is_at_rest(),
+            // A reset would end a glide.
             |(engine, stage)| {
-                engine.reset();
+                if !engine.is_ramping() {
+                    engine.reset();
+                }
                 stage.reset();
             },
         ) {

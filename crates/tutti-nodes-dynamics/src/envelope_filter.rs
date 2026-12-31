@@ -2,13 +2,13 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     EnvelopeFilter as Runner, EnvelopeFilterControls as RunnerControls, EnvelopeFilterSignals,
     FilterResponse,
 };
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::Svf;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -181,28 +181,23 @@ impl<F: Float> Node<F> for EnvelopeFilter<F> {
         let base = Control::declare(
             &mut ports,
             cells.base.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Svf::<F>::cutoff_range(rate),
         );
         let depth = Control::declare(
             &mut ports,
             cells.depth.clone(),
-            Offset::Linear,
+            LinearLaw,
             -RunnerControls::MAX_DEPTH..=RunnerControls::MAX_DEPTH,
         );
         let quality = Control::declare(
             &mut ports,
             cells.quality.clone(),
-            Offset::Linear,
+            LinearLaw,
             Svf::<F>::MIN_Q..=Svf::<F>::MAX_Q,
         );
-        let attack = Control::declare(
-            &mut ports,
-            cells.attack.clone(),
-            Offset::Octaves,
-            seconds.clone(),
-        );
-        let release = Control::declare(&mut ports, cells.release.clone(), Offset::Octaves, seconds);
+        let attack = Control::declare(&mut ports, cells.attack.clone(), OctaveLaw, seconds.clone());
+        let release = Control::declare(&mut ports, cells.release.clone(), OctaveLaw, seconds);
         let out = ports.audio_output(self.map);
         let designed = [
             base.value(),
@@ -298,10 +293,18 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
             self.idle.set_tail(self.filter.tail(Idle::FLOOR));
         }
         // Cleared once: `advance` moves a filter on that has not run since it was cleared.
-        if self
-            .idle
-            .rest_runner(quiet, frames, &mut self.filter, |_| false, Runner::reset)
-        {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.filter,
+            |_| false,
+            // A reset would end a glide.
+            |filter| {
+                if !StatefulProcessor::is_ramping(filter) {
+                    filter.reset();
+                }
+            },
+        ) {
             io.report_idle();
         }
         if !quiet {
