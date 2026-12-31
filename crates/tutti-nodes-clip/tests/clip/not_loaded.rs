@@ -674,8 +674,7 @@ fn a_seek_from_a_missing_place_counts_the_fade_that_is_not_there_by_any_block() 
 }
 
 /// Seeks under a gain of zero with no page in, and the gain back while one of them still waits:
-/// the splice is made where the loaded clip makes one, so every frame that differs from what
-/// that clip puts out is counted.
+/// every frame that differs from what the loaded clip puts out is counted.
 #[test]
 fn a_change_under_a_gain_of_zero_splices_as_the_loaded_clip_does() {
     let repeat = Loop::new(Samples::new(1_000)..Samples::new(9_276)).unwrap();
@@ -737,6 +736,58 @@ fn a_change_under_a_gain_of_zero_splices_as_the_loaded_clip_does() {
             differ <= counted,
             "block at {at}: {counted} counted of {differ} that differ"
         );
+    }
+}
+
+/// Seeks before and after the first pages arrive: an old side that is silent only for its pages
+/// is spliced as the loaded clip splices its own, so that the two put out the same in the fade
+/// that a later seek goes on from.
+#[test]
+fn an_old_side_silent_for_its_pages_is_spliced_as_the_loaded_one() {
+    let repeat = Loop::new(Samples::new(1_000)..Samples::new(5_724)).unwrap();
+    let layout = SampleLayout::new(Samples::new(LONG))
+        .unwrap()
+        .with_loop(LoopMode::Continuous(repeat))
+        .unwrap();
+    let audio = ClipAudio::Float(ramps(LONG, 1));
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), playing(0, 0.0));
+    let value = ClipValue::streamed(layout, Beat::new(0.3));
+    streamed.handle.set(value).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let transport = Publisher::new(playing(0, 0.0));
+    let (mut memory, memory_handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
+    memory_handle
+        .set(ClipValue::new(audio, layout, Beat::new(0.3)))
+        .unwrap();
+    let mut machine = Machine::new(playing(0, 0.0));
+    let mut whole_out = Rendering::over(&mut memory);
+
+    while out.frame() < 2_600 {
+        let at = out.frame();
+        if at == 2_343 {
+            load(&mut streamed.feeder);
+        }
+        let seek = match at {
+            2_315 => Some((2_402, 1.5)),
+            2_343 => Some((2_454, 2.25)),
+            2_417 => Some((2_417, 2.0)),
+            _ => None,
+        };
+        if let Some((sounds, beat)) = seek {
+            streamed.roll_at(sounds, beat);
+            roll_at(&mut machine, &transport, beat, Frame::new(sounds as u64));
+        }
+        let next = [2_315, 2_343, 2_417, 2_600]
+            .into_iter()
+            .find(|&n| n > at)
+            .unwrap();
+        out.block(16.min(next - at));
+        whole_out.block(16.min(next - at));
+    }
+    for n in 2_481..2_518 {
+        let (got, want) = (out.out[0][n], whole_out.out[0][n]);
+        assert!((got - want).abs() < 1e-6, "frame {n}: {got} for {want}");
     }
 }
 
