@@ -286,8 +286,9 @@ sounding. These are `Transpose`, `MidiFilter`, `ChannelMap`, `Arpeggiator`, `Not
 `MidiClip`, `VelocityCurve`, `ToMidi1`, `ToMidi2` and the `EventInlet` of `tutti-nodes-inlet`.
 
 **The final call.** Such a node shall ask the graph for a final call with room for the most it can have to send:
-a Note Off for each note its senders (`tutti_ump::sender`, which keep the notes sent) keep, and the pedals of
-M92, three for each Channel of each Group and sender.
+a Note Off for each note its senders (`tutti_ump::sender`, which keep the notes sent) keep, and the pedals and
+switches of M92 for each Channel of each Group and sender: six for a node whose record is of a source that is
+gone, and three for one that passes on a stream that goes on.
 
 **A removed wire.** When a wire out of the node is removed, it shall send over that wire, and over no other, one
 Note Off for each note sounding, in the protocol of its Note On, and go on as it was. On that wire they come
