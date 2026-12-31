@@ -423,8 +423,13 @@ impl<F: Float> SplicedOutput<F> {
             self.missing_tail |= u64::MAX.checked_shl(past).unwrap_or(0);
         }
         // An old side that is silent only for its pages is spliced as the loaded one is: the
-        // fade it starts is what a jump met within it goes on from.
-        if new.sounds || !silent || self.missing_tail != 0 {
+        // fade it starts is what a jump met within it goes on from. At a gain of zero, and under
+        // no tail, the loaded one is silent too.
+        let lacks = kept > 0
+            || self.ahead_states[..len].iter().any(|state| {
+                state.counts_as_not_loaded && (state.gain != 0.0 || !state.is_clear_of_tails)
+            });
+        if new.sounds || !silent || lacks {
             self.splice_old_side(starts);
         }
         self.is_next_joined = true;
@@ -580,7 +585,11 @@ impl<F: Float> SplicedOutput<F> {
             if !joined && self.last_state.is_not_loaded && state.has_nothing() {
                 self.missing_tail = u64::MAX;
             }
-            let before = if joined { self.last_put_out } else { self.last_state };
+            let before = if joined {
+                self.last_put_out
+            } else {
+                self.last_state
+            };
             self.last_state = state;
             if state.sounds || self.tail_frames > 0 {
                 self.silent_frames = 0;
@@ -807,13 +816,24 @@ impl<F: Float> SplicedOutput<F> {
 struct SilencedFrames {
     speed_refused: usize,
     not_loaded: usize,
+    /// Those of `not_loaded` after the last frame that sounded: silent ones at the end.
+    not_loaded_at_end: usize,
 }
 
 impl SilencedFrames {
     /// Adds those of `states`, the states of frames emitted.
     fn count(&mut self, states: &[FrameState]) {
         self.speed_refused += states.iter().filter(|s| s.is_speed_refused).count();
-        self.not_loaded += states.iter().filter(|s| s.counts_as_not_loaded).count();
+        for state in states {
+            if state.counts_as_not_loaded {
+                self.not_loaded += 1;
+            }
+            if state.counts_as_not_loaded && !state.sounds {
+                self.not_loaded_at_end += 1;
+            } else {
+                self.not_loaded_at_end = 0;
+            }
+        }
     }
 }
 
@@ -1031,8 +1051,17 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         if silenced.speed_refused > 0 {
             self.out_of_range.add(Samples::new(silenced.speed_refused));
         }
-        if silenced.not_loaded > 0 {
-            self.frame_source.count_not_loaded(silenced.not_loaded);
+        let mut not_loaded = silenced.not_loaded;
+        // A failed stream that has been silent this long sleeps from this block on. The silence
+        // is the failure's from where the sound ended: counted on, it would reach the end of the
+        // block, whatever its size.
+        if self.frame_source.is_silent_until_retry()
+            && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES
+        {
+            not_loaded -= silenced.not_loaded_at_end;
+        }
+        if not_loaded > 0 {
+            self.frame_source.count_not_loaded(not_loaded);
         }
         // Read before the block looks at what it has: a retry asked for later is another request.
         self.seen_retry_count = self.frame_source.retry_count();
@@ -1120,6 +1149,10 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
         let spliced_output = &self.playback.spliced_output;
         let frames = out.frames().get();
         let faded = frames.min(spliced_output.ahead_len);
+        let not_loaded = spliced_output.ahead_states[..faded]
+            .iter()
+            .filter(|state| state.counts_as_not_loaded)
+            .count();
         for c in 0..out.channels().count() {
             let ready = &spliced_output.ahead[c * COMPOSE_AHEAD_FRAMES..];
             let plane = out.plane_mut(c);
@@ -1131,6 +1164,9 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
                     F::ZERO
                 };
             }
+        }
+        if not_loaded > 0 {
+            self.playback.frame_source.count_not_loaded(not_loaded);
         }
     }
 

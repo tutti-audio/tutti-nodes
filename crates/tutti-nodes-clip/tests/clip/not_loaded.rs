@@ -2,19 +2,20 @@
 //! fails, and the forks and notices that go with it.
 
 use crate::clip_test_setup::*;
-use crate::drive::{ClipValue, Streamed};
+use crate::drive::{Built, ClipValue, Streamed, memory_clip};
 use crate::streamed::*;
 use arc_lend::Publisher;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::{ChannelMap, InterleavedMut, SignalSpec};
-use tutti_dsp_sample::{Direction, SampleLayout};
-use tutti_nodes_clip::StreamCapacity;
+use tutti_dsp_sample::{Direction, Loop, LoopMode, SampleLayout};
+use tutti_graph_node::{Alignment, Arrival, OutputFrame};
 use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
+use tutti_nodes_clip::{ClipAudio, StreamCapacity};
 use tutti_stream::{FeedError, FillProgress};
 use tutti_timeline::{At, Command, Machine, Transport};
-use tutti_units::{Beat, BeatDuration, Frame, Samples, Seconds};
+use tutti_units::{Beat, BeatDuration, Frame, Gain, Samples, Seconds};
 
 /// The most one frame of a mono ramp of [`LONG`] frames moves to the next, jumps and gaps
 /// included: the tallest of its values, faded over 64 frames, and a little for the two ramps
@@ -609,12 +610,16 @@ fn script(
             load(&mut streamed.feeder);
         }
         // Blocks are cut at the frames where something is done, whatever their length.
-        let next = [play.map(|(published, _)| published), Some(12_000), Some(14_000)]
-            .into_iter()
-            .flatten()
-            .filter(|&n| n > at)
-            .min()
-            .unwrap();
+        let next = [
+            play.map(|(published, _)| published),
+            Some(12_000),
+            Some(14_000),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|&n| n > at)
+        .min()
+        .unwrap();
         out.block(block.min(next - at));
     }
     let lost = streamed.handle.readings.missing.get().lost;
@@ -658,4 +663,103 @@ fn a_seek_from_a_missing_place_counts_the_fade_that_is_not_there_by_any_block() 
         (before, lost)
     });
     assert!(counts.iter().all(|c| *c == counts[0]), "{counts:?}");
+}
+
+/// Seeks under a gain of zero with no page in, and the gain back while one of them still waits:
+/// the splice is made where the loaded clip makes one, so every frame that differs from what
+/// that clip puts out is counted.
+#[test]
+fn a_change_under_a_gain_of_zero_splices_as_the_loaded_clip_does() {
+    let repeat = Loop::new(Samples::new(1_000)..Samples::new(9_276)).unwrap();
+    let layout = SampleLayout::new(Samples::new(LONG))
+        .unwrap()
+        .with_loop(LoopMode::Continuous(repeat))
+        .unwrap();
+    let value = ClipValue::streamed(layout, Beat::new(0.0));
+    let audio = ClipAudio::Float(ramps(LONG, 1));
+    let loaded = ClipValue::new(audio, layout, Beat::new(0.0));
+
+    let source = MemorySource::new(ramps(LONG, 1));
+    let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), playing(0, 0.0));
+    streamed.handle.set(value.clone()).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let transport = Publisher::new(playing(0, 0.0));
+    let (mut memory, memory_handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
+    memory_handle.set(loaded.clone()).unwrap();
+    let mut machine = Machine::new(playing(0, 0.0));
+    let mut whole_out = Rendering::over(&mut memory);
+
+    let mut lost = 0;
+    while out.frame() < 5_000 {
+        let at = out.frame();
+        let gain = match at {
+            3_636 => Some(Gain::new(0.0)),
+            4_705 => Some(Gain::UNITY),
+            _ => None,
+        };
+        if let Some(gain) = gain {
+            streamed.handle.set(value.clone().with_gain(gain)).unwrap();
+            memory_handle.set(loaded.clone().with_gain(gain)).unwrap();
+        }
+        if at == 4_565 {
+            load(&mut streamed.feeder);
+        }
+        let seek = match at {
+            4_565 => Some((4_583, 1.75)),
+            4_672 => Some((4_753, 2.0)),
+            _ => None,
+        };
+        if let Some((sounds, beat)) = seek {
+            streamed.roll_at(sounds, beat);
+            roll_at(&mut machine, &transport, beat, Frame::new(sounds as u64));
+        }
+        let next = [3_636, 4_565, 4_672, 4_705, 5_000]
+            .into_iter()
+            .find(|&n| n > at)
+            .unwrap();
+        let block = 16.min(next - at);
+        out.block(block);
+        whole_out.block(block);
+        let counted = streamed.handle.readings.missing.get().lost - lost;
+        lost += counted;
+        let differ = (at..at + block)
+            .filter(|&n| (out.out[0][n] - whole_out.out[0][n]).abs() > 1e-6)
+            .count() as u64;
+        assert!(
+            differ <= counted,
+            "block at {at}: {counted} counted of {differ} that differ"
+        );
+    }
+}
+
+/// A stream that fails is counted up to where its sound ends, whatever the length of the blocks
+/// in which the clip then falls asleep.
+#[test]
+fn a_failed_stream_is_counted_alike_by_any_block() {
+    let counts = [16, 64, 256, 500].map(|block| {
+        let (source, _from) = Flaky::new(0, Failure::Error);
+        let mut streamed =
+            streaming_with(ChannelMap::MONO, source, short_sighted(), playing(0, 0.0));
+        streamed.handle.set(whole(LONG)).unwrap();
+        let mut out = Rendering::over(&mut streamed.node);
+        assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
+        while out.frame() < 4_000 {
+            out.block(block);
+        }
+        streamed.handle.readings.missing.get().lost
+    });
+    assert_eq!(counts, [0; 4]);
+}
+
+/// The last block of a removed clip counts the frames it fades that are not the song's.
+#[test]
+fn a_removed_clip_counts_the_frames_it_fades_without_their_pages() {
+    let mut streamed = clip_of_ramp(playing(0, 0.0));
+    let mut out = Rendering::over(&mut streamed.node);
+    run(&mut out, &mut streamed, 4_096, true);
+    run(&mut out, &mut streamed, 8_192, false);
+    let before = streamed.handle.readings.missing.get().lost;
+    let output = OutputFrame::new(Frame::new(8_192), Alignment::ZERO, Arrival::ZERO);
+    out.setup.end(Samples::new(512), output).unwrap();
+    assert_eq!(streamed.handle.readings.missing.get().lost - before, 64);
 }
