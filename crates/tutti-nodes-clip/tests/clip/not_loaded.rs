@@ -623,12 +623,36 @@ fn a_page_in_time_at_a_change_is_spliced_from_what_was_put_out() {
     let changes = [
         (true, Command::Loop { region, at }),
         (true, Command::Loop { region: None, at }),
-        (true, Command::Seek { to: Beat::new(20.0), at: later }),
+        (
+            true,
+            Command::Seek {
+                to: Beat::new(20.0),
+                at: later,
+            },
+        ),
         (true, Command::Play { at }),
         (false, Command::Tempo { map: tempo, at }),
-        (false, Command::Stop { at, mode: StopMode::Stop }),
-        (false, Command::Stop { at, mode: StopMode::Pause }),
-        (false, Command::Seek { to: Beat::new(1.0), at }),
+        (
+            false,
+            Command::Stop {
+                at,
+                mode: StopMode::Stop,
+            },
+        ),
+        (
+            false,
+            Command::Stop {
+                at,
+                mode: StopMode::Pause,
+            },
+        ),
+        (
+            false,
+            Command::Seek {
+                to: Beat::new(1.0),
+                at,
+            },
+        ),
     ];
     for (moves_nothing, change) in changes {
         for arrives in [fade - 64, fade - 1, fade, fade + 1, fade + 20] {
@@ -651,7 +675,12 @@ fn a_page_in_time_at_a_change_is_spliced_from_what_was_put_out() {
             }
             load(&mut late.feeder);
             late.command(arrives, change.clone());
-            give(&mut machine, &transport, change.clone(), Frame::new(arrives as u64));
+            give(
+                &mut machine,
+                &transport,
+                change.clone(),
+                Frame::new(arrives as u64),
+            );
             run(&mut out, &mut late, 16_000, true);
             while loaded.frame() < out.frame() {
                 loaded.block(64);
