@@ -9,7 +9,7 @@ use crate::common::{
     gain_at, idle_reports_are_honest_after, samples,
 };
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
-use tutti_buffers::{ChannelCount, ChannelMap, Float};
+use tutti_buffers::{Block, ChannelCount, ChannelMap, Float, Planes, PlanesMut};
 use tutti_dsp_section::SeriesFilter;
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::RenderConfig;
@@ -365,19 +365,17 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
 
 #[test]
 fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
-    // A low-pass at 20 Hz rings for longer than the 2000 silent frames here, and one at 5 kHz for
-    // fewer than the 996 silent frames before the write. The cutoff is written at frame 1000, taken
-    // at the grid point 1008 and reached 16 frames later, at 1024: until then the dsp states no
-    // tail, and the block of frames 1020 to 1024, the 256th of the 501, is the first that states
-    // the 5 kHz filter's. That figure is shorter than the 20 Hz one, so its count starts at the
-    // block after it.
-    let design = CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
-        .unwrap()
-        .design_clamped(Hz::new(5_000.0), SampleRate::HZ_48000);
-    let series = design.to_svf::<f64>();
-    let filter = SeriesFilter::new(ChannelCount::MONO, &series, Samples::new(16));
-    let Tail::Finite(tail) = filter.tail(Db::new(-120.0)) else {
-        panic!("the 5 kHz filter's tail is not finite");
+    // A low-pass at 20 Hz rings for longer than the 4000 silent frames here. The cutoff is written
+    // to 200 Hz at frame 1000, taken at the grid point 1008 and reached 16 frames later, at 1024:
+    // until then the dsp states no tail, and the block of frames 1020 to 1024, the 256th of the
+    // 1001, is the first that states one. The dsp counts it from the last sound, for what the 20 Hz
+    // design left in the states, and the node counts it from the block after that one. The figure
+    // is over before the states of the 200 Hz design are exactly 0, so it is what ends the calls.
+    let series = |cutoff| {
+        CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
+            .unwrap()
+            .design_clamped(Hz::new(cutoff), SampleRate::HZ_48000)
+            .to_svf::<f64>()
     };
     let called = |write: bool| {
         let (node, controls) = cut::<f64>(
@@ -388,17 +386,40 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
         );
         let instance = Instance::new(node).with_tweak_at(1_000, move || {
             if write {
-                controls.cutoff.store(Hz::new(5_000.0));
+                controls.cutoff.store(Hz::new(200.0));
             }
         });
-        let mut script = vec![InputBlock::new(4, Source::Noise(0.5), Source::Silence)];
+        let mut script = vec![InputBlock::new(4, Source::Constant(0.5), Source::Silence)];
         script.extend(vec![
             InputBlock::new(4, Source::Silence, Source::Silence);
-            500
+            1_000
         ]);
         let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
         script.len() - rendered.skipped
     };
-    assert_eq!(called(false), 501, "the 20 Hz filter is still ringing");
-    assert_eq!(called(true), 256 + tail.get().div_ceil(4));
+
+    // The dsp filter over the same frames: what it says once the cutoff has arrived.
+    let mut dsp = SeriesFilter::new(ChannelCount::MONO, &series(20.0), Samples::new(16));
+    let run = |dsp: &mut SeriesFilter<_>, level: f64| {
+        let (input, mut output) = ([level; 4], [0.0; 4]);
+        let mut block = Block::new(Planes::mono(&input), PlanesMut::mono(&mut output)).unwrap();
+        dsp.process(&mut block).unwrap();
+    };
+    run(&mut dsp, 0.5);
+    for block in 1..256 {
+        if block == 1_008 / 4 {
+            dsp.retarget(&series(200.0)).unwrap();
+        }
+        run(&mut dsp, 0.0);
+    }
+    let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
+        panic!("the 200 Hz filter's tail is not finite");
+    };
+    let expected = 256 + tail.get().div_ceil(4);
+    for _ in 256..expected {
+        assert!(!dsp.is_at_rest(), "the figure ends the calls");
+        run(&mut dsp, 0.0);
+    }
+    assert_eq!(called(false), 1_001, "the 20 Hz filter is still ringing");
+    assert_eq!(called(true), expected);
 }

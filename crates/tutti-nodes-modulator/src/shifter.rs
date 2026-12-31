@@ -2,9 +2,9 @@
 
 use crate::{GRID, nyquist};
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_modulator as dsp;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_dsp_modulator::tutti_dsp_processor::StatefulProcessor;
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -145,7 +145,7 @@ impl<F: Float> Node<F> for FrequencyShifter<F> {
         let top = nyquist(config.sample_rate());
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
-        let shift = Control::declare(&mut ports, self.shift.clone(), Offset::Linear, -top..=top);
+        let shift = Control::declare(&mut ports, self.shift.clone(), LinearLaw, -top..=top);
         let out = ports.audio_output(self.map);
         let designed = shift.value();
         let shifter = dsp::FrequencyShifter::<F>::new(
@@ -222,7 +222,12 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
         if quiet {
             self.idle.set_tail(self.shifter.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.shifter.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.shifter) {
+                self.shifter.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

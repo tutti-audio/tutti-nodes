@@ -4,8 +4,7 @@ use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_dynamics::PeakDetector;
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -142,13 +141,8 @@ impl<F: Float> Node<F> for EnvelopeFollower<F> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let longest = Seconds::ZERO..=Seconds::new(f64::MAX);
-        let attack = Control::declare(
-            &mut ports,
-            self.attack.clone(),
-            Offset::Linear,
-            longest.clone(),
-        );
-        let release = Control::declare(&mut ports, self.release.clone(), Offset::Linear, longest);
+        let attack = Control::declare(&mut ports, self.attack.clone(), LinearLaw, longest.clone());
+        let release = Control::declare(&mut ports, self.release.clone(), LinearLaw, longest);
         let out = ports.audio_output(ChannelMap::MONO);
         let designed = [attack.value(), release.value()];
         let detector = PeakDetector::<F>::new(times(designed), sample_rate);

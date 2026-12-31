@@ -5,8 +5,7 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float, Planes};
 use tutti_dsp_dynamics::{Detector, MeanSquare, Measure, Peak};
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_node::{
     AudioInput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -230,7 +229,7 @@ impl<F: Float> Node<F> for LevelMeter<F> {
         let time = Control::declare(
             &mut ports,
             self.time.clone(),
-            Offset::Linear,
+            LinearLaw,
             Seconds::ZERO..=MAX_TIME,
         );
         let rate = cx.config().sample_rate();

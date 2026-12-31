@@ -4,11 +4,11 @@ use crate::GRID;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_time_varying_delay::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -302,7 +302,7 @@ impl<F: Float> Node<F> for Phaser<F> {
             Rate::Hertz(cell) => Source::Cell(Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 Hz::ZERO..=MAX_RATE,
             )),
             Rate::Beats(transport, division, transport_losses) => Source::Song(
@@ -313,13 +313,13 @@ impl<F: Float> Node<F> for Phaser<F> {
         let depth = Control::declare(
             &mut ports,
             self.depth.clone(),
-            Offset::Linear,
+            LinearLaw,
             Normalized::NEUTRAL..=Normalized::MAX,
         );
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
-            Offset::Linear,
+            LinearLaw,
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
@@ -490,7 +490,12 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             frames,
             &mut self.phaser,
             Design::is_at_rest,
-            Design::reset,
+            // A reset would end a glide.
+            |phaser| {
+                if !StatefulProcessor::is_ramping(phaser) {
+                    phaser.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

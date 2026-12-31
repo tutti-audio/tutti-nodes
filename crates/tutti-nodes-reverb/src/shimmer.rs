@@ -1,13 +1,13 @@
 //! The shimmer node.
 
-use crate::fdn::{Network, NetworkCells, aim, layout, line_count};
+use crate::fdn::{Network, NetworkCells, SizeMove, aim, layout, line_count};
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_reverb::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_reverb::{MaxDecay, Shimmer as Dsp};
 use tutti_dsp_stft::{ColaGeometry, FftFloat, HopSize, PitchShift, StftGeometry, WindowLength};
-use tutti_graph_controls::{Control, DesignedValues, Ports};
+use tutti_graph_controls::{Control, DesignedValues, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, Mix, Samples, Seconds, StereoWidth, Tail};
@@ -251,7 +251,7 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
         let amount = Control::declare(
             &mut ports,
             self.amount.clone(),
-            Offset::Linear,
+            LinearLaw,
             Mix::DRY..=Mix::WET,
         );
         let stage = Stage::declare(
@@ -277,6 +277,7 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
         let engine = ShimmerEngine {
             shimmer,
             designed: DesignedValues::new(values),
+            size: SizeMove::new(values[3]),
             network,
             share: DesignedValues::new([share]),
             amount,
@@ -289,6 +290,7 @@ struct ShimmerEngine<F: Float + FftFloat> {
     shimmer: Dsp<F>,
     designed: DesignedValues<8>,
     network: Network,
+    size: SizeMove,
     share: DesignedValues<1>,
     amount: Control<Mix>,
 }
@@ -296,6 +298,7 @@ struct ShimmerEngine<F: Float + FftFloat> {
 impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
     fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let values = self.network.values(reading);
+        self.size.aim(values[3]);
         if self.designed.update(values) {
             self.shimmer.retarget_clamped(&aim(values));
             self.shimmer.set_frozen(self.network.frozen.value());
@@ -308,6 +311,7 @@ impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
 
     fn jump(&mut self) {
         self.shimmer.jump_to_target();
+        self.size.jump();
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -330,6 +334,10 @@ impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
 
     fn advance(&mut self, frames: Samples) {
         self.shimmer.advance(frames);
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.shimmer) || self.size.has_moved()
     }
 
     fn reset(&mut self) {

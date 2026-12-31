@@ -4,9 +4,9 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_nonlinear::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -133,7 +133,7 @@ impl<F: Float> Node<F> for Waveshaper<F> {
         let drive = Control::declare(
             &mut ports,
             self.drive.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             Aim::MIN_DRIVE..=Aim::MAX_DRIVE,
         );
         let out = ports.audio_output(self.map);
@@ -148,7 +148,7 @@ impl<F: Float> Node<F> for Waveshaper<F> {
         let adaa = antialiasing.latency(stage.factor());
         let latency = stage.latency_with(adaa);
         ports.set_latency(latency);
-        let tail = stage.graph_rate_tail(shaper.tail());
+        let tail = stage.graph_rate_tail(shaper.tail(Idle::FLOOR));
         let drives = vec![F::ZERO; max_frames(config.max_block(), stage.times())];
         let processor = WaveshaperProcessor {
             shaper,
@@ -206,7 +206,10 @@ impl<F: Float> Processor<F> for WaveshaperProcessor<F> {
                 });
         }
         if self.idle.rest(quiet, frames, || {
-            self.shaper.reset();
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.shaper) {
+                self.shaper.reset();
+            }
             self.stage.reset();
         }) {
             io.report_idle();

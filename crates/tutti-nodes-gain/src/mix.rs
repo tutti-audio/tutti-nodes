@@ -3,9 +3,8 @@
 use crate::weigh::{GRID, accumulate, clear};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_interpolation::Ramp;
-use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -141,7 +140,7 @@ impl<F: Float> Node<F> for Mix<F> {
                 Control::declare(
                     &mut ports,
                     cell.clone(),
-                    Offset::Linear,
+                    LinearLaw,
                     MixControls::MIN..=MixControls::MAX,
                 )
             })

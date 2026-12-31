@@ -5,9 +5,9 @@ use crate::shaper::{self, Circuit};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_nonlinear::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_nonlinear::{ClipperDrive, DiodeClipper as Dsp, DiodeClipperControls as Aim};
-use tutti_graph_controls::Control;
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -141,7 +141,9 @@ impl<F: Float> Circuit<F, 2> for Dsp<F> {
     }
 
     fn reset(&mut self) {
-        Dsp::reset(self);
+        if !self.is_ramping() {
+            Dsp::reset(self);
+        }
     }
 
     fn tail(&self) -> Tail {
@@ -159,6 +161,14 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let map = self.map;
+        // The dsp clipper has no filter where the highest cutoff is under the lowest.
+        let times = self.oversampling.map_or(1, OversamplingFactor::get);
+        let top = Aim::MAX_CUTOFF_FRACTION * cx.config().sample_rate().get() * times as f64;
+        if top < Aim::MIN_CUTOFF.get() {
+            return Err(PrepareError::failed(
+                "the sample rate is too low for a diode clipper's cutoff",
+            ));
+        }
         shaper::prepare(
             cx,
             map,
@@ -167,13 +177,13 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
                 let cutoff = Control::declare(
                     ports,
                     self.cutoff.clone(),
-                    Offset::Octaves,
+                    OctaveLaw,
                     Aim::MIN_CUTOFF..=Hz::new(Aim::MAX_CUTOFF_FRACTION * stage.sample_rate().get()),
                 );
                 let drive = Control::declare(
                     ports,
                     self.drive.clone(),
-                    Offset::Linear,
+                    LinearLaw,
                     ClipperDrive::MIN..=ClipperDrive::MAX,
                 );
                 (cutoff, drive)

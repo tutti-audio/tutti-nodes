@@ -1,0 +1,4 @@
+# The slowest entries of the table first, so that none of them starts as the run ends.
+[[profile.default.overrides]]
+filter = 'binary(table) & test(/shimmer|plate|freeverb_and_spring|multiband_and_upward/)'
+priority = 100

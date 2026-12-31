@@ -7,9 +7,9 @@ use core::num::NonZeroUsize;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_section::OnePole;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -164,14 +164,14 @@ impl<F: Float> Node<F> for Comb<F> {
         let gain = Control::declare(
             &mut ports,
             self.cells.gain.clone(),
-            Offset::Linear,
+            LinearLaw,
             self.form.clamp(Bipolar::MIN)..=self.form.clamp(Bipolar::MAX),
         );
         let damping = self.cells.damping.as_ref().map(|cell| {
             Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Normalized::MIN..=Normalized::MAX,
             )
         });
@@ -267,6 +267,10 @@ impl<F: Float> Engine<F> for CombEngine<F> {
 
     fn jump_to_target(&mut self) {
         self.comb.jump_to_target();
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.comb)
     }
 
     fn reset(&mut self) {

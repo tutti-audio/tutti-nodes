@@ -4,12 +4,12 @@ use crate::GRID;
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Law, Offset};
+use tutti_dsp_interpolation::Law;
 use tutti_dsp_synthesis as dsp;
 use tutti_dsp_synthesis::{
     EnvelopeCurve, EnvelopeDesign, EnvelopePace, EnvelopeSignals, EnvelopeStages,
 };
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError,
@@ -285,7 +285,7 @@ impl Stages {
             Control::declare(
                 ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Seconds::ZERO..=MAX_STAGE_TIME,
             )
         };
@@ -296,7 +296,7 @@ impl Stages {
         let sustain = Control::declare(
             ports,
             cells.sustain.clone(),
-            Offset::Linear,
+            LinearLaw,
             Normalized::MIN..=Normalized::MAX,
         );
         let release = time(ports, &cells.release);

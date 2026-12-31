@@ -21,7 +21,9 @@ pub const MIN_CUTOFF: Hz = Hz::new(20.0);
 /// The range of a cutoff or centre control at `rate`: [`MIN_CUTOFF`] up to the highest the dsp's
 /// state-variable design takes, 0.499 of the rate.
 pub(crate) fn cutoff_range(rate: SampleRate) -> RangeInclusive<Hz> {
-    MIN_CUTOFF..=Hz::new(Svf::<f64>::MAX_CUTOFF_OF_RATE * rate.get())
+    let top = Svf::<f64>::MAX_CUTOFF_OF_RATE * rate.get();
+    // At a tiny rate the top is under the lowest cutoff, and the range is the top alone.
+    Hz::new(MIN_CUTOFF.get().min(top))..=Hz::new(top)
 }
 
 /// The range of a drive control: the dsp's [`MIN_DRIVE`] up to [`MAX_DRIVE`].

@@ -3,8 +3,7 @@
 use crate::source::{amplitude_control, scaled_by_amplitude};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_chaos as dsp;
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports};
 use tutti_graph_node::{
     AudioInputs, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -329,21 +328,21 @@ impl<F: Float> Built<F> {
 /// range of its type.
 fn rate_input(ports: &mut Ports, cell: &Param<dsp::LogisticRate>) -> Control<dsp::LogisticRate> {
     let range = dsp::LogisticRate::MIN..=dsp::LogisticRate::MAX;
-    Control::declare(ports, cell.clone(), Offset::Linear, range)
+    Control::declare(ports, cell.clone(), LinearLaw, range)
 }
 
 /// Adds the control input of the Henon map's `a` to `ports`: `cell` moved linearly and kept in the
 /// range of its type.
 fn henon_a_input(ports: &mut Ports, cell: &Param<dsp::HenonA>) -> Control<dsp::HenonA> {
     let range = dsp::HenonA::MIN..=dsp::HenonA::MAX;
-    Control::declare(ports, cell.clone(), Offset::Linear, range)
+    Control::declare(ports, cell.clone(), LinearLaw, range)
 }
 
 /// Adds the control input of the Henon map's `b` to `ports`: `cell` moved linearly and kept in the
 /// range of its type.
 fn henon_b_input(ports: &mut Ports, cell: &Param<dsp::HenonB>) -> Control<dsp::HenonB> {
     let range = dsp::HenonB::MIN..=dsp::HenonB::MAX;
-    Control::declare(ports, cell.clone(), Offset::Linear, range)
+    Control::declare(ports, cell.clone(), LinearLaw, range)
 }
 
 /// Adds the control input of a coefficient of a flow to `ports`: `cell` moved linearly and kept in
@@ -353,14 +352,14 @@ fn coefficient_input(
     cell: &Param<dsp::Coefficient>,
 ) -> Control<dsp::Coefficient> {
     let range = dsp::Coefficient::MIN..=dsp::Coefficient::MAX;
-    Control::declare(ports, cell.clone(), Offset::Linear, range)
+    Control::declare(ports, cell.clone(), LinearLaw, range)
 }
 
 /// Adds the control input of the step of a flow to `ports`: `cell` moved linearly and kept in the
 /// range of its type.
 fn step_input(ports: &mut Ports, cell: &Param<dsp::StepSize>) -> Control<dsp::StepSize> {
     let range = dsp::StepSize::MIN..=dsp::StepSize::MAX;
-    Control::declare(ports, cell.clone(), Offset::Linear, range)
+    Control::declare(ports, cell.clone(), LinearLaw, range)
 }
 
 /// The runner of a system and the control inputs of its coefficients.

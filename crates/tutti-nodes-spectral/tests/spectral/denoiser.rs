@@ -22,9 +22,12 @@ use tutti_nodes_spectral::{
     TunedRule, Wiener, WindowLength,
 };
 use tutti_param::Controls;
-use tutti_units::{Latency, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Db, Latency, SampleRate, Samples, Seconds, Tail};
 
 const SHAPE: Shape = Shape::new(1, 2);
+
+/// How far down the dsp's tail is asked for, as the nodes ask: 120 dB.
+const FLOOR: Db = Db::new(-120.0);
 
 /// 64 cycles in 4096 frames: 750 Hz at 48 kHz, bin 16 of a window of 1024.
 const PITCH: f64 = 64.0 / 4_096.0;
@@ -280,7 +283,7 @@ fn the_denoiser_reports_after_the_latency_and_the_dsps_tail() {
         flat(256, 0.0),
     )
     .unwrap();
-    assert_eq!(dsp.tail(), Tail::Finite(Samples::new(255)));
+    assert_eq!(dsp.tail(FLOOR), Tail::Finite(Samples::new(255)));
     let mut steps = script(8, 64, Source::Noise(0.5), Source::Silence);
     steps.extend(script(100, 64, Source::Silence, Source::Silence));
     let (node, _) = subtraction::<f64>(ChannelMap::MONO, 256, 0.0);

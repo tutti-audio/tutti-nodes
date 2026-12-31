@@ -121,6 +121,9 @@ fn every_cell_of_the_modal_and_formant_resonators_wakes_them() {
     });
     wakes(shape(1), 3, || {
         let (node, controls) = formant::<f64>();
+        // A vowel to move toward, part of the way there: each of the two knobs needs the other.
+        controls.toward.store(Vowel::O);
+        controls.mix.store(Mix::new(0.25).unwrap());
         let FormantFilterControls {
             voice,
             vowel,

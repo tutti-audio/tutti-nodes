@@ -332,10 +332,30 @@ fn polys() -> [PolyToCv; 2] {
     })
 }
 
+/// Each of the phrase's two notes pushed harder once it is down, for the outputs that give a
+/// note's own pressure.
+fn pushed() -> Vec<Timed<Ump>> {
+    (0..30)
+        .flat_map(|k| {
+            [60, 67].map(|key| {
+                let pressure = ChannelVoice::PolyPressure {
+                    note: note_number(key),
+                    value: ControlValue::MAX,
+                };
+                sent(k * 700 + 210, pressure)
+            })
+        })
+        .collect()
+}
+
 fn every_width_of_a_poly<F: Float>() {
     let config = RenderConfig::default();
     for node in polys() {
-        let make = || Instance::<F>::new(node).with_events(0, phrase());
+        let make = || {
+            Instance::<F>::new(node)
+                .with_events(0, phrase())
+                .with_events(0, pushed())
+        };
         writes_every_output_sample(make, EVENTS_ONLY, config).unwrap();
         output_does_not_depend_on_the_cut(make, EVENTS_ONLY, config).unwrap();
         first_call_equals_silence_before(make, EVENTS_ONLY, config, tutti_units::Frame::new(1_003))

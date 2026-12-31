@@ -4,10 +4,9 @@ use crate::design::{cutoff_range, series, write_series};
 use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::Tilt as Design;
 use tutti_dsp_section::{MAX_GAIN, Series, SeriesFilter, SvfCoefficients};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Hz, SampleRate};
@@ -124,13 +123,13 @@ impl<F: Float> Node<F> for Tilt<F> {
             centre: Control::declare(
                 &mut ports,
                 self.cells.centre.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 cutoff_range(rate),
             ),
             gain: Control::declare(
                 &mut ports,
                 self.cells.gain.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Db::new(-MAX_GAIN.get())..=MAX_GAIN,
             ),
         };

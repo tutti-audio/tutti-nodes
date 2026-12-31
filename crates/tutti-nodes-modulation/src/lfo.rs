@@ -3,9 +3,8 @@
 use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_oscillator::{self as dsp, LfoWave};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports};
+use tutti_graph_controls::{Control, DesignedValues, Grid, OctaveLaw, Ports};
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
 };
@@ -255,7 +254,7 @@ impl<F: Float> Node<F> for Lfo<F> {
                 return Ok(ports.finish(processor));
             }
         };
-        let rate = Control::declare(&mut ports, cell.clone(), Offset::Octaves, -top..=top);
+        let rate = Control::declare(&mut ports, cell.clone(), OctaveLaw, -top..=top);
         let out = ports.audio_output(ChannelMap::MONO);
         let designed = rate.value();
         let processor = LfoProcessor {

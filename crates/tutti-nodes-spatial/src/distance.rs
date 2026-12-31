@@ -3,9 +3,9 @@
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_spatial::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_spatial::{Distance as Dsp, DistanceDesign};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
@@ -140,7 +140,7 @@ impl<F: Float> Node<F> for Distance<F> {
         let distance = Control::declare(
             &mut ports,
             self.distance.clone(),
-            Offset::Linear,
+            LinearLaw,
             Metres::MIN..=self.design.max_distance,
         );
         let out = ports.audio_output(self.map);
@@ -188,7 +188,11 @@ impl<F: Float> Steer<F, 1> for DistanceSteer<F> {
     }
 
     fn clear(&mut self) {
-        self.dsp.reset();
+        // A reset would end the glide: the source would be at its new distance when the sound
+        // comes back. `advance` forgets the lines of a node that is skipped meanwhile.
+        if !self.dsp.is_ramping() {
+            self.dsp.reset();
+        }
     }
 
     fn advance(&mut self, frames: Samples) {

@@ -3,8 +3,7 @@
 
 use core::ops::Range;
 use tutti_buffers::{Float, PlanesMut};
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, Grid, Ports};
+use tutti_graph_controls::{Control, DecibelLaw, Grid, Ports};
 use tutti_graph_node::{AudioInputs, AudioOutput, Io, Processor};
 use tutti_param::Param;
 use tutti_units::Amplitude;
@@ -27,7 +26,7 @@ pub(crate) fn amplitude_control(ports: &mut Ports, cell: &Param<Amplitude>) -> C
     Control::declare(
         ports,
         cell.clone(),
-        Offset::Decibels,
+        DecibelLaw,
         Amplitude::MIN..=Amplitude::clamped(MAX_AMPLITUDE),
     )
 }

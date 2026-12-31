@@ -5,11 +5,10 @@ use core::num::NonZeroUsize;
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_sample::SamplePoint;
 use tutti_general_midi::receiver::{InitializedMode, Modes};
 use tutti_graph_controls::{
-    Control, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, control_label,
+    Control, DecibelLaw, PlaceSource, Ports, ReaderInUse, Replacer, ReplacerWork, control_label,
 };
 use tutti_graph_node::{
     AudioInput, BackgroundWork, Declaration, Node, PrepareContext, PrepareError, Processor,
@@ -960,7 +959,7 @@ impl<F: Float + SamplePoint<F>> Node<F> for SfzNode<F> {
         let level = Control::declare(
             &mut ports,
             self.level.clone(),
-            Offset::Decibels,
+            DecibelLaw,
             Amplitude::MIN..=Amplitude::clamped(MAX_LEVEL),
         );
         let inputs = (self.config.control_inputs.iter())

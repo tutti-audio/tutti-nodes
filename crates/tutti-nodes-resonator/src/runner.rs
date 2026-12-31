@@ -45,6 +45,9 @@ pub(crate) trait Resonator<F: Float>: Send + 'static {
         false
     }
 
+    /// Whether it is still moving to the values it was last given.
+    fn is_ramping(&self) -> bool;
+
     /// Returns the state to silence.
     fn reset(&mut self);
 }
@@ -100,10 +103,18 @@ impl<F: Float, R: Resonator<F>> Processor<F> for Runner<R> {
         if quiet {
             self.idle.set_tail(self.resonator.tail());
         }
-        if self
-            .idle
-            .rest_runner(quiet, frames, &mut self.resonator, R::is_at_rest, R::reset)
-        {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.resonator,
+            R::is_at_rest,
+            // A reset would end a glide.
+            |resonator| {
+                if !resonator.is_ramping() {
+                    resonator.reset();
+                }
+            },
+        ) {
             io.report_idle();
         }
     }

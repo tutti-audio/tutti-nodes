@@ -4,9 +4,12 @@ use crate::beats::clicks;
 use crate::count_in::CountIn;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::{Offset, Ramp};
+use tutti_dsp_interpolation::Ramp;
+use tutti_dsp_synthesis::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_synthesis::{Click, ClickControls};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, PublishedValueReader, Setting};
+use tutti_graph_controls::{
+    Control, DesignedValues, Grid, LinearLaw, Ports, PublishedValueReader, Setting,
+};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -233,13 +236,13 @@ impl<F: Float> Node<F> for Metronome<F> {
         let level = Control::declare(
             &mut ports,
             self.level.clone(),
-            Offset::Linear,
+            LinearLaw,
             MetronomeControls::MIN..=MetronomeControls::MAX,
         );
         let out = ports.audio_output(ChannelMap::MONO);
         let click = Click::new(cx.config().sample_rate(), self.clicks);
         let mut idle = Idle::new(Latency::ZERO, Tail::None);
-        idle.set_tail(click.tail());
+        idle.set_tail(click.tail(Idle::FLOOR));
         let designed = level.value();
         let processor = MetronomeProcessor {
             click,
@@ -350,7 +353,12 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         }
         let quiet = !coming && self.level.is_silent(&inputs);
         let click = &mut self.click;
-        if self.idle.rest(quiet, frames, || click.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(click) {
+                click.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

@@ -4,9 +4,8 @@ use crate::design::cutoff_range;
 use crate::runner::{Aim, Runner, section_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_section::{Filter, FirstOrder};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate};
@@ -121,7 +120,7 @@ impl<F: Float> Node<F> for DcBlocker<F> {
         let corner = Control::declare(
             &mut ports,
             self.corner.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             cutoff_range(rate),
         );
         let out = ports.audio_output(self.map);

@@ -6,9 +6,8 @@ use crate::fan::Fan;
 use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_spatial::{SpeakerLayout, SpreadAngle, VbapGains};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Azimuth, Direction, Elevation, Latency, Samples};
@@ -161,18 +160,17 @@ impl<F: Float> Node<F> for Vbap<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(ChannelMap::MONO);
-        let azimuth =
-            Control::declare(&mut ports, self.azimuth.clone(), Offset::Linear, bearings());
+        let azimuth = Control::declare(&mut ports, self.azimuth.clone(), LinearLaw, bearings());
         let elevation = Control::declare(
             &mut ports,
             self.elevation.clone(),
-            Offset::Linear,
+            LinearLaw,
             Elevation::DOWN..=Elevation::UP,
         );
         let spread = Control::declare(
             &mut ports,
             self.spread.clone(),
-            Offset::Linear,
+            LinearLaw,
             SpreadAngle::MIN..=SpreadAngle::MAX,
         );
         let out = ports.audio_output(self.speakers);

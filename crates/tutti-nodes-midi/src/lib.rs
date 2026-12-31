@@ -91,6 +91,8 @@
 //! a wire out of it is removed, what was on that wire gets a Note Off for each note sounding; a
 //! removed node does the same for all. The Note Off uses the version of MIDI its Note On used.
 //! Then the node lifts the sustain, sostenuto and Hold 2 pedals it sent and left down.
+//! [`VelocityCurve`], [`ToMidi1`] and [`ToMidi2`] lift the other pedals and switches too (CC 64
+//! to 69).
 //! [`VelocityCurve`], [`ToMidi1`] and [`ToMidi2`] keep at most [`NOTES`] notes for this, unless
 //! made `with_capacity`; a Note On past that is not sent, and counted. [`ClockOut`] sends a Stop
 //! instead, and [`MtcOut`] the message that says time has stopped.

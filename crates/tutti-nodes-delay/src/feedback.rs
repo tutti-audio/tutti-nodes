@@ -2,12 +2,15 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_delay_line::{
     Delay, DelayControls, DelayLayout, DelayLayoutError, DelaySignals, DelaySync, DelayTime,
     NoteTimes,
 };
 use tutti_dsp_interpolation::{Modulation, Offset};
-use tutti_graph_controls::{Control, ControlInputs, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{
+    Control, ControlInputs, DesignedValues, Grid, LinearLaw, Ports, run_range,
+};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -360,7 +363,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
             Time::Seconds(cell) => TimeRead::Seconds(Control::declare(
                 &mut ports,
                 cell.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Seconds::ZERO..=self.max_delay.get(),
             )),
             Time::Notes(notes, transport, transport_losses) => {
@@ -374,7 +377,7 @@ impl<F: Float> Node<F> for FeedbackDelay<F> {
         let feedback = Control::declare(
             &mut ports,
             self.feedback.clone(),
-            Offset::Linear,
+            LinearLaw,
             Feedback::NEUTRAL..=Feedback::MAX_STABLE,
         );
         let out = ports.audio_output(self.map);
@@ -541,7 +544,13 @@ impl<F: Float> Core<F> {
             frames,
             &mut self.delay,
             Delay::is_at_rest,
-            Delay::reset,
+            // A reset would end the glide of the delay; `advance` forgets the lines of a node
+            // that is skipped meanwhile.
+            |delay| {
+                if !delay.is_ramping() {
+                    delay.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

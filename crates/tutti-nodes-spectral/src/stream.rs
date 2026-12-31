@@ -12,8 +12,8 @@ pub(crate) const GRID: usize = 16;
 /// A spectral processor that gives `n` frames out for `n` frames in, its latency ahead of the
 /// stream.
 pub(crate) trait Engine<F: Float>: Send + 'static {
-    /// Starts the stream again from silence.
-    fn reset(&mut self);
+    /// Starts a new stream from silence: its first frame is the next one given.
+    fn restart(&mut self);
 
     /// Reads the controls, at `at` (the inputs and a frame of the block) or, with `None`, from the
     /// cells alone, and moves the dsp to them if they changed. The dsp takes a change at its next
@@ -33,7 +33,7 @@ pub(crate) trait Engine<F: Float>: Send + 'static {
 /// The ports of a streaming node and the run of its engine over a block.
 ///
 /// The engine runs from the first nonzero input to `ring` frames after the last one; outside that
-/// the outputs are zeros and the node reports idle. The next nonzero input resets the engine, so
+/// the outputs are zeros and the node reports idle. The next nonzero input restarts the engine, so
 /// the output is the same bits whatever the renderer's blocks are and whether or not it skipped.
 pub(crate) struct Streamed<F: Float, E> {
     engine: E,
@@ -138,7 +138,7 @@ impl<F: Float, E: Engine<F>> Processor<F> for Streamed<F, E> {
                     let frame = first.get() + i as u64;
                     if (0..self.in_width.count()).any(|c| self.clean[c * frames + i] != F::ZERO) {
                         if self.resting {
-                            self.engine.reset();
+                            self.engine.restart();
                             self.resting = false;
                             from = i;
                         }

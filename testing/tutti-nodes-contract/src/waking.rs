@@ -15,8 +15,9 @@ const WAKING_LEADS: [usize; 4] = [1, 2, 3, 100];
 
 /// A write made while the node is skipped changes what it plays as `figure` states.
 ///
-/// `make` gives a fresh node, with no event output, and its write. `figure` is the sample at frame `frame` of the sound
-/// that comes back, of output plane `plane`, for a write made at frame `write`.
+/// `make` gives a fresh node, with no event output, and its write. `figure` is the sample at frame
+/// `frame` of the sound that comes back, of output plane `plane`, for a write made at frame
+/// `write`.
 ///
 /// # Panics
 ///

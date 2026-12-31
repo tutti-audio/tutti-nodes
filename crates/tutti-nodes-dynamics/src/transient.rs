@@ -6,8 +6,7 @@ use tutti_dsp_dynamics::{
     GAIN_RAMP, TransientControls as RunnerControls, TransientShaper as Runner, TransientSignals,
     TransientTimes,
 };
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -144,13 +143,8 @@ impl<F: Float> Node<F> for TransientShaper<F> {
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let amount = -RunnerControls::MAX_AMOUNT..=RunnerControls::MAX_AMOUNT;
-        let attack = Control::declare(
-            &mut ports,
-            self.attack.clone(),
-            Offset::Linear,
-            amount.clone(),
-        );
-        let sustain = Control::declare(&mut ports, self.sustain.clone(), Offset::Linear, amount);
+        let attack = Control::declare(&mut ports, self.attack.clone(), LinearLaw, amount.clone());
+        let sustain = Control::declare(&mut ports, self.sustain.clone(), LinearLaw, amount);
         let out = ports.audio_output(self.map);
         let designed = [attack.value(), sustain.value()];
         let mut shaper = Runner::new(
@@ -228,10 +222,18 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
         // The clear takes a ramp to its aim at once: it waits for the ramp.
         self.idle.set_ramping(self.shaper.is_ramping());
         // Cleared once: `advance` moves the amounts of a cleared shaper on.
-        if self
-            .idle
-            .rest_runner(quiet, frames, &mut self.shaper, |_| false, Runner::reset)
-        {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.shaper,
+            |_| false,
+            // A reset would end a glide.
+            |shaper| {
+                if !shaper.is_ramping() {
+                    shaper.reset();
+                }
+            },
+        ) {
             io.report_idle();
         }
     }

@@ -11,7 +11,7 @@ use tutti_dsp_dynamics::{
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_controls::{
-    Choice, Control, ControlInputs, DesignedValues, Grid, Ports, run_range,
+    Choice, Control, ControlInputs, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range,
 };
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
@@ -239,26 +239,21 @@ impl BandPorts {
             threshold: Control::declare(
                 ports,
                 cells.threshold.clone(),
-                Offset::Linear,
+                LinearLaw,
                 Db::FLOOR..=MAX_THRESHOLD,
             ),
             ratio: Control::declare(
                 ports,
                 cells.ratio.clone(),
-                Offset::Octaves,
+                OctaveLaw,
                 CompressionRatio::MIN..=CompressionRatio::MAX,
             ),
-            attack: Control::declare(
-                ports,
-                cells.attack.clone(),
-                Offset::Octaves,
-                seconds.clone(),
-            ),
-            release: Control::declare(ports, cells.release.clone(), Offset::Octaves, seconds),
+            attack: Control::declare(ports, cells.attack.clone(), OctaveLaw, seconds.clone()),
+            release: Control::declare(ports, cells.release.clone(), OctaveLaw, seconds),
             makeup: Control::declare(
                 ports,
                 cells.makeup.clone(),
-                Offset::Linear,
+                LinearLaw,
                 -MAX_MAKEUP..=MAX_MAKEUP,
             ),
             bypass: ports.choice(cells.bypass.clone()),
@@ -362,8 +357,9 @@ impl<F: Float> Node<F> for Multiband<F> {
                 Control::declare(
                     &mut ports,
                     cell.clone(),
-                    Offset::Octaves,
-                    Hz::new(1.0)..=Hz::new(rate.get() / 2.0 * 0.998),
+                    OctaveLaw,
+                    Hz::new((rate.get() / 2.0 * 0.998).min(1.0))
+                        ..=Hz::new(rate.get() / 2.0 * 0.998),
                 )
             })
             .collect();
@@ -532,7 +528,12 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
             frames,
             &mut self.multiband,
             Runner::is_at_rest,
-            Runner::reset,
+            // A reset would end a glide.
+            |multiband| {
+                if !multiband.is_ramping() {
+                    multiband.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

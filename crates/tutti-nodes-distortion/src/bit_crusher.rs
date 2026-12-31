@@ -3,9 +3,9 @@
 use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
+use tutti_dsp_quantization::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_quantization::{BitCrusher as Crusher, BitCrusherControls as Aim};
-use tutti_graph_controls::{Control, DesignedValues, Grid, Ports, run_range};
+use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
     AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
@@ -128,13 +128,13 @@ impl<F: Float> Node<F> for BitCrusher<F> {
         let bits = Control::declare(
             &mut ports,
             self.bits.clone(),
-            Offset::Linear,
+            LinearLaw,
             BitDepth::MIN..=BitDepth::MAX,
         );
         let hold = Control::declare(
             &mut ports,
             self.hold.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             HoldFactor::MIN..=HoldFactor::MAX,
         );
         let out = ports.audio_output(self.map);
@@ -205,9 +205,14 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
             }
         }
         if quiet {
-            self.idle.set_tail(self.crusher.tail());
+            self.idle.set_tail(self.crusher.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.crusher.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.crusher) {
+                self.crusher.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

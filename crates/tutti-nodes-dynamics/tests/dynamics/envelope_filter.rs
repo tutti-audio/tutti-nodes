@@ -395,7 +395,7 @@ fn a_shorter_design_written_in_a_silence_is_counted_from_the_write() {
             })
         },
         SHAPE,
-        &script(8, 600, Source::Silence),
+        &script(8, 800, Source::Silence),
     );
     assert!(skipped > 100, "{skipped} blocks skipped");
 }

@@ -4,10 +4,9 @@ use crate::design::{cutoff_range, series, write_series};
 use crate::runner::{Aim, Runner, series_engine};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelCount, ChannelMap, Float};
-use tutti_dsp_interpolation::Offset;
 use tutti_dsp_recursive_design::CutDesign;
 use tutti_dsp_section::{Series, SeriesFilter, SvfCoefficients};
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, SampleRate};
@@ -138,7 +137,7 @@ impl<F: Float> Node<F> for Cut<F> {
         let cutoff = Control::declare(
             &mut ports,
             self.cutoff.clone(),
-            Offset::Octaves,
+            OctaveLaw,
             cutoff_range(rate),
         );
         let out = ports.audio_output(self.map);

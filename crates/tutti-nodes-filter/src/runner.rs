@@ -22,6 +22,9 @@ pub(crate) trait Engine<F: Float>: Send {
     /// Arrives at the design being moved to at once.
     fn jump_to_target(&mut self);
 
+    /// Whether it is still moving to the design it was last given.
+    fn is_ramping(&self) -> bool;
+
     /// Returns the state to silence.
     fn reset(&mut self);
 
@@ -62,6 +65,10 @@ impl<F: Float, S: Section<Sample = F, State: Send + PartialEq> + Send> Engine<F>
 
     fn jump_to_target(&mut self) {
         Filter::jump_to_target(self);
+    }
+
+    fn is_ramping(&self) -> bool {
+        Filter::is_ramping(self)
     }
 
     fn reset(&mut self) {
@@ -108,6 +115,10 @@ impl<F: Float, S: Section<Sample = F, State: Send + PartialEq> + Send> Engine<F>
 
     fn jump_to_target(&mut self) {
         SeriesFilter::jump_to_target(self);
+    }
+
+    fn is_ramping(&self) -> bool {
+        SeriesFilter::is_ramping(self)
     }
 
     fn reset(&mut self) {
@@ -275,7 +286,12 @@ impl<F: Float, A: Aim<F, N>, const N: usize> Processor<F> for Runner<F, A, N> {
             frames,
             &mut self.engine,
             A::Engine::is_at_rest,
-            A::Engine::reset,
+            // A reset would end a glide.
+            |engine| {
+                if !engine.is_ramping() {
+                    engine.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

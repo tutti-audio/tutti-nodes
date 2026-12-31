@@ -234,7 +234,7 @@ pub(crate) fn pressure(frame: u64, value: u8) -> Timed<Ump> {
     timed(frame, midi1_ump(first_address(), message))
 }
 
-fn system_exclusive(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
+pub(crate) fn system_exclusive(frame: u64, bytes: &[u8]) -> Vec<Timed<Ump>> {
     let message = sysex7::Message::try_from(bytes).expect("a System Exclusive message");
     message
         .packets(Group::MIN)
