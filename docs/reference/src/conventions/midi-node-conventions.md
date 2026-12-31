@@ -339,7 +339,9 @@ sent that is still down and keeps a note sounding past its Note Off:
 - and Hold 2 (CC 69), whose effect is the receiver's.
 
 Legato Footswitch (CC 68, p. 14) has a Channel play one note at a time and keeps none, and the Soft pedal (CC 67)
-keeps none.
+keeps none. A node whose record is of a source that is gone (`EventInlet`, a plugin's event port, `ToMidi1`,
+`ToMidi2`, `VelocityCurve`) shall lift these two and every other switch of CC 64 to 69 as well, since nobody else
+will. A node that passes on a stream that goes on need not.
 
 It shall send a Control Change of value 0 on each Group and Channel it sent the pedal on, in the protocol it last
 pressed it in, and none for a pedal that never went through it. A System Reset it sends, and Reset All
@@ -349,7 +351,7 @@ The Note Offs shall come first: a player lets the keys go before the foot, and t
 the pedals kept, the notes of earlier Note Offs too. The final call's room shall cover both.
 
 *Test* (`tutti-midi-effects`): `a_pedal_left_down_is_lifted_after_the_note_offs_in_its_protocol`;
-`only_a_pedal_that_went_out_down_and_keeps_a_note_is_lifted`; `reset_all_controllers_and_system_reset_leave_the_pedals_up`;
+`only_a_pedal_that_went_out_down_is_lifted`; `a_record_lifts_the_soft_pedal_and_the_legato_footswitch_too`; `reset_all_controllers_and_system_reset_leave_the_pedals_up`;
 `a_ledger_lifts_the_pedals_it_passed_on`; `releases_lift_a_pedal_only_a_chase_pressed`; (`tutti-nodes-midi`): `a_note_keeping_node_lifts_the_pedals_it_passed_on`;
 `a_velocity_curve_lifts_the_pedals_it_passed_on`; `a_channel_map_lifts_the_pedals_on_the_channels_it_sent_them`;
 `a_midi_clip_releases_its_notes_and_lifts_the_pedals_its_clip_pressed`; (`tutti-nodes-inlet`):
