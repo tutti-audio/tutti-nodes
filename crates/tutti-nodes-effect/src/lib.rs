@@ -138,8 +138,8 @@ mod effect;
 mod runner;
 
 pub use controls::{
-    ChoiceValue, EffectControls, GroupModulations, ModulationList, ModulationSource, PortList,
-    ValuesInOrder, choice_cell,
+    ChoiceValue, EffectControls, GroupModulations, ModulationList, ModulationSource, NumberValue,
+    PortList, ValuesInOrder, choice_cell, number_cell,
 };
 pub use effect::{AudioEffect, AudioEffectNode, NoState, Stretch};
 pub use runner::prepare_effect;

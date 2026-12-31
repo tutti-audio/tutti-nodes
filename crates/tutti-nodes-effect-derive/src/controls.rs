@@ -27,6 +27,8 @@ const SKIP_IS_CONTROLS: &str =
 const LAW_IS_CONTROL: &str = "`#[controls(..)]` takes `skip` alone: the law and range of a control \
                               go in `#[control(..)]`";
 const SKIPPED_HAS_NONE: &str = "a field left out by `#[controls(skip)]` has no `#[control(..)]`";
+const IS_BARE_FLOAT: &str = "a control has a unit: use a `Param<U>` with a unit of `tutti-units`, \
+     such as `Gain`, `Db` or `Normalized`, and say its law and its range";
 const NOT_A_NUMBER: &str = "`#[control(..)]` goes on a `Param<U>` or a `Vec<Param<U>>`";
 
 fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
@@ -101,6 +103,11 @@ fn constant_range_check(range: &Expr) -> Option<TokenStream> {
             const _: () = assert!((#low).get() <= (#high).get(), #RANGE_IS_REVERSED);
         )
     })
+}
+
+/// Whether `ty` is written `f32` or `f64`.
+fn is_bare_float(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.path.is_ident("f32") || path.path.is_ident("f64"))
 }
 
 /// Whether the field has `#[controls(skip)]`, the attribute `Controls` reads.
@@ -191,7 +198,15 @@ impl GeneratedFields {
         let optional = type_argument(ty, "Option").and_then(|ty| type_argument(&ty, "Param"));
         let is_list = element.is_some();
         let is_optional = optional.is_some();
-        let Some(value) = element.or(single).or(optional) else {
+        let value = element.or(single).or(optional);
+        // Said here once: left to the bounds of the generated code, it is one error for each use,
+        // none of which names a unit.
+        if let Some(value) = &value
+            && is_bare_float(value)
+        {
+            return Err(syn::Error::new(value.span(), IS_BARE_FLOAT));
+        }
+        let Some(value) = value else {
             if control.is_some() {
                 return Err(syn::Error::new(ty.span(), NOT_A_NUMBER));
             }
@@ -228,7 +243,7 @@ impl GeneratedFields {
                 // The law is named, so that one that does not fit is refused by its own name.
             }) => quote_spanned!(law.span()=> #effect::PortList::number::<#effect::#law, _>(
                 list,
-                #cell,
+                #effect::number_cell(#cell),
                 #effect::#law,
                 #range,
                 #is_per_frame,

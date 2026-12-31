@@ -166,3 +166,24 @@ fn a_type_that_is_not_a_struct_with_named_fields() {
         );
     }
 }
+
+#[test]
+fn a_parameter_of_a_bare_float() {
+    let fields = [
+        quote!(gain: Param<f32>),
+        quote!(
+            #[control(Linear, LOW..=HIGH)]
+            gain: Param<f64>
+        ),
+        quote!(gains: Vec<Param<f32>>),
+        quote!(gain: Option<Param<f64>>),
+    ];
+    for field in fields {
+        let input = quote!(
+            struct C {
+                #field,
+            }
+        );
+        assert_eq!(refusal(input), IS_BARE_FLOAT);
+    }
+}

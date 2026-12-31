@@ -36,6 +36,20 @@ use crate::runner::ControlPort;
 /// compile, so those ends need a `const` `new` and `get`, as the units of `tutti-units` have. Any
 /// other range is checked when the node is prepared, which then fails.
 ///
+/// The `new` of a unit that refuses some numbers, such as
+/// [`Amplitude`](crate::tutti_units::Amplitude), gives an `Option`. Write its ends with `clamped`:
+///
+/// ```
+/// use tutti_nodes_effect::{EffectControls, tutti_units::Amplitude};
+/// use tutti_param::{Controls, Param};
+///
+/// #[derive(Clone, Controls, EffectControls)]
+/// struct LevelControls {
+///     #[control(Decibels, Amplitude::clamped(0.0)..=Amplitude::clamped(4.0))]
+///     level: Param<Amplitude>,
+/// }
+/// ```
+///
 /// A new value arrives at once. A state that ramps to it must say so in
 /// [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
 ///
@@ -221,11 +235,30 @@ pub trait PortList {
 )]
 pub trait ChoiceValue: Stepped + Send + Sync + 'static {}
 
+// Not recommended, so that the message of the trait is the one given.
+#[diagnostic::do_not_recommend]
 impl<S: Stepped + Send + Sync + 'static> ChoiceValue for S {}
 
 /// What the derive calls for a field with no `#[control]`.
 #[doc(hidden)]
 pub fn choice_cell<S: ChoiceValue>(cell: &Param<S>) -> &Param<S> {
+    cell
+}
+
+/// A value with a unit, so a control with a law and a range. A choice is not one.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a number with a unit, so it takes no law",
+    label = "a choice has no `#[control(..)]`; a number is a `Param` of a unit of `tutti-units`"
+)]
+pub trait NumberValue: ParamValue + Quantity + Send + Sync + 'static {}
+
+#[diagnostic::do_not_recommend]
+impl<U: ParamValue + Quantity + Send + Sync + 'static> NumberValue for U {}
+
+/// What the derive calls for a field with `#[control]`.
+#[doc(hidden)]
+pub fn number_cell<U: NumberValue>(cell: &Param<U>) -> &Param<U> {
     cell
 }
 
