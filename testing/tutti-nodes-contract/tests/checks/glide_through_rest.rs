@@ -12,7 +12,7 @@ use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig};
-use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{render_honouring_idle, rendered_every_block};
 use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
 use tutti_nodes_distortion::{DiodeClipper, TubeDrive, TubeStage, Waveshaper};
 use tutti_nodes_filter::Response;
@@ -44,6 +44,17 @@ fn script(block: usize, silent: usize, after: usize, quiet: Source) -> Vec<Input
     blocks
 }
 
+/// One input of signal, the ones after it of control.
+fn signal_and_controls(node: impl Node<f64> + 'static) -> Shape {
+    let mut probe: Box<dyn Node<f64>> = Box::new(node);
+    let inputs = NodeRig::<f64>::prepare(&mut probe, RenderConfig::default())
+        .expect("the node prepares")
+        .declaration()
+        .audio_inputs()
+        .len();
+    Shape::new(1, inputs - 1)
+}
+
 /// Writes the knob before each of the last silent blocks before the node rests, brings the sound
 /// back one and two blocks later, and compares with the node that never rests.
 fn glides_on<N, W>(block: usize, longest: usize, mut make: impl FnMut() -> (N, W))
@@ -51,13 +62,7 @@ where
     N: Node<f64> + 'static,
     W: FnOnce() + 'static,
 {
-    let mut probe: Box<dyn Node<f64>> = Box::new(make().0);
-    let inputs = NodeRig::<f64>::prepare(&mut probe, RenderConfig::default())
-        .expect("the node prepares")
-        .declaration()
-        .audio_inputs()
-        .len();
-    let shape = Shape::new(1, inputs - 1);
+    let shape = signal_and_controls(make().0);
     let config = RenderConfig::default();
     let blocks = script(block, longest, 0, Source::Silence);
     let skipped =
@@ -88,6 +93,70 @@ where
             }
         }
     }
+}
+
+/// Writes the knob `offset` blocks from the block a node with no write is first skipped at, brings
+/// the sound back one block after the written node is skipped too, and compares with the same node
+/// called on every block. A write can put the rest off, so the sound of [`glides_on`] can be back
+/// before the written node has rested.
+fn glides_after_its_own_rest<N, W>(
+    block: usize,
+    longest: usize,
+    offset: isize,
+    mut make: impl FnMut() -> (N, W),
+) where
+    N: Node<f64> + 'static,
+    W: FnOnce() + 'static,
+{
+    let config = RenderConfig::default();
+    let shape = signal_and_controls(make().0);
+    let silence = script(block, longest, 0, Source::Silence);
+    let skipped =
+        render_honouring_idle::<f64>(Instance::new(make().0), shape, config, &silence).skipped;
+    assert!(skipped > 0, "the node does not rest in {longest} blocks");
+    let rest = longest - skipped;
+    let write = rest
+        .checked_add_signed(offset)
+        .expect("a write in the silence");
+    let mut tweaked = || {
+        let (node, store) = make();
+        Instance::new(node).with_tweak_at(((LOUD + write) * block) as u64, store)
+    };
+    let skipped = render_honouring_idle::<f64>(tweaked(), shape, config, &silence).skipped;
+    let again = longest - (skipped - write.saturating_sub(rest));
+    let silent = again.max(write) + 1;
+    let blocks = script(block, silent, AFTER, Source::Silence);
+    let awake = rendered_every_block::<f64>(tweaked(), shape, config, &blocks);
+    let rested = render_honouring_idle::<f64>(tweaked(), shape, config, &blocks).blocks;
+    for (n, (rested, awake)) in rested.iter().zip(&awake).enumerate().skip(LOUD + silent) {
+        for (frame, (x, y)) in rested.iter().zip(awake).enumerate() {
+            assert!(
+                (x - y).abs() <= APART,
+                "written {offset} blocks from the rest: block {n}, sample {frame}: {x} against \
+                 {y} in the node that was called on every block"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_flanger_centre_written_well_before_a_rest_it_puts_off_goes_on_gliding() {
+    glides_after_its_own_rest(4, 6_000, -16, || {
+        let (node, controls) = SweptDelay::flanger(ChannelMap::MONO);
+        let half = Seconds::new(controls.centre.load().get() / 2.0);
+        (node, move || controls.centre.store(half))
+    });
+}
+
+#[test]
+fn a_distance_written_just_after_the_rest_it_would_have_had_goes_on_gliding() {
+    glides_after_its_own_rest(64, 3_000, 1, || {
+        let design = DistanceDesign::new(Metres::new(50.0).unwrap());
+        let (node, controls) = Distance::new(ChannelMap::MONO, design, Metres::new(10.0).unwrap());
+        (node, move || {
+            controls.distance.store(Metres::new(5.0).unwrap())
+        })
+    });
 }
 
 #[test]
