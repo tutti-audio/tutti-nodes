@@ -365,12 +365,12 @@ fn a_cutoff_above_the_highest_reads_as_the_highest_not_as_the_last_design_that_w
 
 #[test]
 fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
-    // A low-pass at 20 Hz rings for longer than the 2000 silent frames here. The cutoff is written
-    // to 5 kHz at frame 1000, taken at the grid point 1008 and reached 16 frames later, at 1024:
+    // A low-pass at 20 Hz rings for longer than the 4000 silent frames here. The cutoff is written
+    // to 200 Hz at frame 1000, taken at the grid point 1008 and reached 16 frames later, at 1024:
     // until then the dsp states no tail, and the block of frames 1020 to 1024, the 256th of the
-    // 501, is the first that states one. The dsp counts it from the last sound, for what the 20 Hz
-    // design left in the states, and the node counts it from the block after that one, unless the
-    // filter comes to rest first.
+    // 1001, is the first that states one. The dsp counts it from the last sound, for what the 20 Hz
+    // design left in the states, and the node counts it from the block after that one. The figure
+    // is over before the states of the 200 Hz design are exactly 0, so it is what ends the calls.
     let series = |cutoff| {
         CutDesign::new(FilterType::LowPass, linkwitz_riley(2))
             .unwrap()
@@ -386,13 +386,13 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
         );
         let instance = Instance::new(node).with_tweak_at(1_000, move || {
             if write {
-                controls.cutoff.store(Hz::new(5_000.0));
+                controls.cutoff.store(Hz::new(200.0));
             }
         });
         let mut script = vec![InputBlock::new(4, Source::Constant(0.5), Source::Silence)];
         script.extend(vec![
             InputBlock::new(4, Source::Silence, Source::Silence);
-            500
+            1_000
         ]);
         let rendered = render_honouring_idle(instance, SHAPE, RenderConfig::default(), &script);
         script.len() - rendered.skipped
@@ -408,18 +408,18 @@ fn a_cutoff_written_in_the_silence_reports_no_idle_while_the_filter_ramps() {
     run(&mut dsp, 0.5);
     for block in 1..256 {
         if block == 1_008 / 4 {
-            dsp.retarget(&series(5_000.0)).unwrap();
+            dsp.retarget(&series(200.0)).unwrap();
         }
         run(&mut dsp, 0.0);
     }
     let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
-        panic!("the 5 kHz filter's tail is not finite");
+        panic!("the 200 Hz filter's tail is not finite");
     };
-    let mut expected = 256;
-    while expected < 256 + tail.get().div_ceil(4) && !dsp.is_at_rest() {
+    let expected = 256 + tail.get().div_ceil(4);
+    for _ in 256..expected {
+        assert!(!dsp.is_at_rest(), "the figure ends the calls");
         run(&mut dsp, 0.0);
-        expected += 1;
     }
-    assert_eq!(called(false), 501, "the 20 Hz filter is still ringing");
+    assert_eq!(called(false), 1_001, "the 20 Hz filter is still ringing");
     assert_eq!(called(true), expected);
 }

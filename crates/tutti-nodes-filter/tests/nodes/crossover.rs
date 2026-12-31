@@ -371,20 +371,20 @@ fn the_output_is_the_dsp_crossovers_until_the_ring_out_is_over_and_exact_zero_af
 
 #[test]
 fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
-    // A split at 20 Hz rings for longer than the 2000 silent frames here. It is written to 5 kHz at
+    // A split at 20 Hz rings for longer than the 4000 silent frames here. It is written to 200 Hz at
     // frame 1000, taken at the grid point 1008 and reached 16 frames later, at 1024: until then the
-    // dsp states no tail, and the block of frames 1020 to 1024, the 256th of the 501, is the first
+    // dsp states no tail, and the block of frames 1020 to 1024, the 256th of the 1001, is the first
     // that states one. The dsp counts it from the last sound, for what the old splits left in the
     // states, and the node counts it from the block after that one.
     use tutti_buffers::{Block, ChannelCount, Planes, PlanesMut};
     let (node, controls) = crossover::<f64>(ChannelMap::MONO, &[20.0]);
     let instance = Instance::new(node).with_tweak_at(1_000, move || {
-        controls.splits[0].store(Hz::new(5_000.0));
+        controls.splits[0].store(Hz::new(200.0));
     });
     let mut script = vec![InputBlock::new(4, Source::Constant(0.5), Source::Silence)];
     script.extend(vec![
         InputBlock::new(4, Source::Silence, Source::Silence);
-        500
+        1_000
     ]);
     let rendered = render_honouring_idle(instance, shape(1), RenderConfig::default(), &script);
 
@@ -414,17 +414,17 @@ fn a_split_written_in_the_silence_reports_no_idle_while_the_splits_move() {
     run(&mut dsp, 0.5);
     for block in 1..256 {
         if block == 1_008 / 4 {
-            dsp.retarget(design(5_000.0)).unwrap();
+            dsp.retarget(design(200.0)).unwrap();
         }
         run(&mut dsp, 0.0);
     }
     let Tail::Finite(tail) = dsp.tail(Db::new(-120.0)) else {
-        panic!("the 5 kHz design's tail is not finite");
+        panic!("the 200 Hz design's tail is not finite");
     };
-    let mut called = 256;
-    while called < 256 + tail.get().div_ceil(4) && !dsp.is_at_rest() {
+    let called = 256 + tail.get().div_ceil(4);
+    for _ in 256..called {
+        assert!(!dsp.is_at_rest(), "the figure ends the calls");
         run(&mut dsp, 0.0);
-        called += 1;
     }
     assert_eq!(script.len() - rendered.skipped, called);
 }
