@@ -7,7 +7,7 @@ use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
 use tutti_dsp_section::OnePole;
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Bipolar, Normalized, Samples};
 
@@ -173,8 +173,8 @@ impl<F: Float> AudioEffect<F> for CombEffect {
         comb.retarget_damping(OnePole::from_coefficient(1.0 - damping));
     }
 
-    fn process(&mut self, comb: &mut Dsp<F>, now: Stretch<'_, '_, '_, F, CombControls>) {
-        now.run(|block, _| comb.process(block));
+    fn process(&mut self, comb: &mut Dsp<F>, part: BlockPart<'_, '_, '_, F, CombControls>) {
+        part.run(|block, _| comb.process(block));
     }
 }
 

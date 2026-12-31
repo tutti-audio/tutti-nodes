@@ -22,10 +22,10 @@ use crate::runner::ControlPort;
 /// # Examples
 ///
 /// The modulation of a control that the node applies cannot be asked for: only `per_frame` controls
-/// are in [`Stretch::modulation`].
+/// are in [`BlockPart::modulation`].
 ///
 /// ```compile_fail
-/// use tutti_nodes_effect::{EffectControls, Stretch, tutti_buffers::Float, tutti_units::Db};
+/// use tutti_nodes_effect::{EffectControls, BlockPart, tutti_buffers::Float, tutti_units::Db};
 /// use tutti_param::{Controls, Param};
 ///
 /// #[derive(Clone, Controls, EffectControls)]
@@ -34,8 +34,8 @@ use crate::runner::ControlPort;
 ///     volume: Param<Db>,
 /// }
 ///
-/// fn process<F: Float>(now: Stretch<'_, '_, '_, F, VolumeControls>) {
-///     let volume = now.modulation().volume;
+/// fn process<F: Float>(part: BlockPart<'_, '_, '_, F, VolumeControls>) {
+///     let volume = part.modulation().volume;
 /// }
 /// ```
 pub trait AudioEffect<F: Float>: Send + 'static {
@@ -57,13 +57,13 @@ pub trait AudioEffect<F: Float>: Send + 'static {
         values: &<Self::Controls as EffectControls>::Values,
     );
 
-    /// Writes the output of one stretch of a block.
+    /// Writes the output of one part of a block.
     ///
     /// While a value moves (a modulation input is driven, a control was written, or the state is
-    /// ramping), a stretch is at most 16 frames and ends where the controls are read next.
+    /// ramping), a part is at most 16 frames and ends where the controls are read next.
     /// Otherwise it is the whole block. It is never longer than
     /// [`max_block`](RenderConfig::max_block): size a buffer of your own by that.
-    fn process(&mut self, state: &mut Self::State, now: Stretch<'_, '_, '_, F, Self::Controls>);
+    fn process(&mut self, state: &mut Self::State, part: BlockPart<'_, '_, '_, F, Self::Controls>);
 }
 
 /// An effect node as the app has it and puts it in the graph: its controls, its channels and how
@@ -86,7 +86,7 @@ pub trait AudioEffectNode<F: Float> {
         self.input_channels()
     }
 
-    /// Returns whether the node has a second audio input, which [`Stretch::run`] hands over.
+    /// Returns whether the node has a second audio input, which [`BlockPart::run`] hands over.
     fn has_side_chain(&self) -> bool {
         false
     }
@@ -139,34 +139,34 @@ impl StatefulProcessor for NoState {
     fn reset(&mut self) {}
 }
 
-/// One stretch of a block: the whole of it while nothing moves, else at most 16 frames, up to the
+/// One part of a block: the whole of it while nothing moves, else at most 16 frames, up to the
 /// next point where the controls are read.
 ///
 /// See the [crate page](crate#examples) for an example.
-pub struct Stretch<'s, 'a, 'b, F: Float, C: EffectControls> {
+pub struct BlockPart<'s, 'a, 'b, F: Float, C: EffectControls> {
     pub(crate) input: &'s Planes<'b, F>,
     pub(crate) output: &'s mut PlanesMut<'a, F>,
     pub(crate) range: Range<usize>,
     pub(crate) side_chain: Option<AudioInput>,
-    pub(crate) places: &'s C::Places,
+    pub(crate) port_indices: &'s C::PortIndices,
     pub(crate) ports: &'s [Box<dyn ControlPort<F>>],
     pub(crate) inputs: &'s AudioInputs<'s, 'b, F>,
 }
 
-impl<F: Float, C: EffectControls> core::fmt::Debug for Stretch<'_, '_, '_, F, C> {
+impl<F: Float, C: EffectControls> core::fmt::Debug for BlockPart<'_, '_, '_, F, C> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Stretch")
+        f.debug_struct("BlockPart")
             .field("range", &self.range)
             .finish_non_exhaustive()
     }
 }
 
-impl<'s, F: Float, C: EffectControls> Stretch<'s, '_, '_, F, C> {
-    /// Returns the modulation inputs of the `per_frame` controls over the stretch.
+impl<'s, F: Float, C: EffectControls> BlockPart<'s, '_, '_, F, C> {
+    /// Returns the modulation inputs of the `per_frame` controls over the part.
     #[must_use]
     pub fn modulation(&self) -> C::Modulations<'s, F> {
         C::modulations(
-            self.places,
+            self.port_indices,
             ModulationSource {
                 ports: self.ports,
                 inputs: self.inputs,
@@ -176,7 +176,7 @@ impl<'s, F: Float, C: EffectControls> Stretch<'s, '_, '_, F, C> {
         )
     }
 
-    /// Runs `process` on the stretch: a block of the signal and the output, and the side chain.
+    /// Runs `process` on the part: a block of the signal and the output, and the side chain.
     /// A node without a side chain gets the signal in its place.
     ///
     /// If `process` answers that the widths do not fit, the output is silence.

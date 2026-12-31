@@ -106,7 +106,6 @@ impl KeyFilterCells {
         (filter, cells)
     }
 
-    /// Adds the control inputs of the cutoff and the quality to `ports`.
     /// The clones of the knobs, for a node that lists them.
     pub(crate) fn controls(&self) -> KeyFilterControls {
         self.cells.clone()
@@ -116,6 +115,7 @@ impl KeyFilterCells {
         self.kind
     }
 
+    /// Adds the control inputs of the cutoff and the quality to `ports`.
     pub(crate) fn declare<F: Float>(&self, ports: &mut Ports, rate: SampleRate) -> KeyFilterPorts {
         KeyFilterPorts {
             kind: self.kind,

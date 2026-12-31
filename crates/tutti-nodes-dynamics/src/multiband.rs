@@ -11,7 +11,7 @@ use tutti_dsp_dynamics::{
 use tutti_dsp_interpolation::{Modulation, Offset};
 use tutti_dsp_recursive_design::{CrossoverDesign, MAX_SPLITS};
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Hz, SampleRate, Samples, Seconds};
 
@@ -259,12 +259,12 @@ impl<F: Float> AudioEffect<F> for MultibandEffect {
     fn process(
         &mut self,
         multiband: &mut Runner<F>,
-        now: Stretch<'_, '_, '_, F, MultibandControls>,
+        part: BlockPart<'_, '_, '_, F, MultibandControls>,
     ) {
-        let modulation = now.modulation();
+        let modulation = part.modulation();
         // A band the multiband was not built with is not read: the first band's signals stand in
         // for it. A split it has not takes a signal of zeros, which is not read and so may be
-        // shorter than the stretch.
+        // shorter than the part.
         let zeros = [F::ZERO; GRID];
         let mut splits = [Modulation {
             law: Offset::Linear,
@@ -290,7 +290,7 @@ impl<F: Float> AudioEffect<F> for MultibandEffect {
                 }
             }),
         };
-        now.run(|block, _| multiband.process(signals, block));
+        part.run(|block, _| multiband.process(signals, block));
     }
 }
 

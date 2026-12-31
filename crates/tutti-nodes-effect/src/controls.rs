@@ -54,7 +54,7 @@ use crate::runner::ControlPort;
 /// [`is_ramping`](crate::StatefulProcessor::is_ramping) until it arrives.
 ///
 /// `per_frame` after the range means that the effect applies the modulation itself, frame by frame,
-/// from [`Stretch::modulation`](crate::Stretch::modulation). The value handed to
+/// from [`BlockPart::modulation`](crate::BlockPart::modulation). The value handed to
 /// [`set_controls`](crate::AudioEffect::set_controls) then has no modulation in it. **The range is
 /// not applied to the sum of that value and the modulation**: the effect keeps the sum in its own
 /// limits.
@@ -159,7 +159,7 @@ pub trait EffectControls: Controls {
     type Values: Send + 'static;
     /// Which port each control is.
     #[doc(hidden)]
-    type Places: Send + 'static;
+    type PortIndices: Send + 'static;
     /// The modulation inputs of the `per_frame` controls, under their names.
     type Modulations<'s, F: Float>;
 
@@ -174,11 +174,11 @@ pub trait EffectControls: Controls {
     fn read_values(values: &mut Self::Values, from: &mut ValuesInOrder<'_>);
 
     #[doc(hidden)]
-    fn places(&self, next: &mut usize) -> Self::Places;
+    fn port_indices(&self, next: &mut usize) -> Self::PortIndices;
 
     #[doc(hidden)]
     fn modulations<'s, F: Float>(
-        places: &'s Self::Places,
+        port_indices: &'s Self::PortIndices,
         source: ModulationSource<'s, F>,
     ) -> Self::Modulations<'s, F>;
 }
@@ -241,8 +241,8 @@ impl<S: Stepped + Send + Sync + 'static> ChoiceValue for S {}
 
 /// What the derive calls for a field with no `#[control]`.
 #[doc(hidden)]
-pub fn choice_cell<S: ChoiceValue>(cell: &Param<S>) -> &Param<S> {
-    cell
+pub fn require_choice_param<S: ChoiceValue>(param: &Param<S>) -> &Param<S> {
+    param
 }
 
 /// A value with a unit, so a control with a law and a range. A choice is not one.
@@ -258,11 +258,11 @@ impl<U: ParamValue + Quantity + Send + Sync + 'static> NumberValue for U {}
 
 /// What the derive calls for a field with `#[control]`.
 #[doc(hidden)]
-pub fn number_cell<U: NumberValue>(cell: &Param<U>) -> &Param<U> {
-    cell
+pub fn require_number_param<U: NumberValue>(param: &Param<U>) -> &Param<U> {
+    param
 }
 
-/// The modulation inputs over one stretch of a block.
+/// The modulation inputs over one part of a block.
 #[doc(hidden)]
 pub struct ModulationSource<'s, F: Float> {
     pub(crate) ports: &'s [Box<dyn ControlPort<F>>],
@@ -289,8 +289,8 @@ impl<F: Float> core::fmt::Debug for ModulationSource<'_, F> {
 }
 
 impl<'s, F: Float> ModulationSource<'s, F> {
-    pub fn at_place(self, place: usize) -> Modulation<'s, F> {
-        self.ports[place].modulation(self.inputs, self.start..self.end)
+    pub fn modulation_at_port(self, port_index: usize) -> Modulation<'s, F> {
+        self.ports[port_index].modulation(self.inputs, self.start..self.end)
     }
 }
 
@@ -301,7 +301,7 @@ impl<'s, F: Float> ModulationSource<'s, F> {
 /// ```
 /// use tutti_nodes_effect::{ModulationList, tutti_buffers::Float};
 ///
-/// /// The sum of the offsets of every input at `frame` of the stretch.
+/// /// The sum of the offsets of every input at `frame` of the part.
 /// fn total<F: Float>(list: &ModulationList<'_, F>, frame: usize) -> f64 {
 ///     (0..list.len())
 ///         .map(|index| Into::<f64>::into(list.get(index).frames[frame]))
@@ -311,36 +311,39 @@ impl<'s, F: Float> ModulationSource<'s, F> {
 /// ```
 #[derive(Debug)]
 pub struct ModulationList<'s, F: Float> {
-    places: &'s [usize],
+    port_indices: &'s [usize],
     source: ModulationSource<'s, F>,
 }
 
 impl<'s, F: Float> ModulationList<'s, F> {
     #[doc(hidden)]
-    pub fn new(places: &'s [usize], source: ModulationSource<'s, F>) -> Self {
-        Self { places, source }
+    pub fn new(port_indices: &'s [usize], source: ModulationSource<'s, F>) -> Self {
+        Self {
+            port_indices,
+            source,
+        }
     }
 
     /// Returns how many controls the `Vec` has.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.places.len()
+        self.port_indices.len()
     }
 
     /// Returns whether the `Vec` has none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.port_indices.is_empty()
     }
 
-    /// Returns the modulation of control `index` over the stretch.
+    /// Returns the modulation of control `index` over the part.
     ///
     /// # Panics
     ///
     /// If `index` is not below [`len`](Self::len).
     #[must_use]
     pub fn get(&self, index: usize) -> Modulation<'s, F> {
-        self.source.at_place(self.places[index])
+        self.source.modulation_at_port(self.port_indices[index])
     }
 }
 
@@ -360,14 +363,14 @@ impl<'s, F: Float> ModulationList<'s, F> {
 /// }
 /// ```
 pub struct GroupModulations<'s, C: EffectControls, F: Float> {
-    places: &'s [C::Places],
+    port_indices: &'s [C::PortIndices],
     source: ModulationSource<'s, F>,
 }
 
 impl<C: EffectControls, F: Float> core::fmt::Debug for GroupModulations<'_, C, F> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("GroupModulations")
-            .field("len", &self.places.len())
+            .field("len", &self.port_indices.len())
             .finish_non_exhaustive()
     }
 }
@@ -376,13 +379,13 @@ impl<'s, C: EffectControls, F: Float> GroupModulations<'s, C, F> {
     /// Returns how many groups the `Vec` has.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.places.len()
+        self.port_indices.len()
     }
 
     /// Returns whether the `Vec` has none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.port_indices.is_empty()
     }
 
     /// Returns the modulation inputs of group `index`.
@@ -392,13 +395,13 @@ impl<'s, C: EffectControls, F: Float> GroupModulations<'s, C, F> {
     /// If `index` is not below [`len`](Self::len).
     #[must_use]
     pub fn get(&self, index: usize) -> C::Modulations<'s, F> {
-        C::modulations(&self.places[index], self.source)
+        C::modulations(&self.port_indices[index], self.source)
     }
 }
 
 impl<C: EffectControls> EffectControls for Option<C> {
     type Values = Option<C::Values>;
-    type Places = Option<C::Places>;
+    type PortIndices = Option<C::PortIndices>;
     type Modulations<'s, F: Float> = Option<C::Modulations<'s, F>>;
 
     fn list_ports<L: PortList>(&self, rate: SampleRate, list: &mut L) {
@@ -417,21 +420,23 @@ impl<C: EffectControls> EffectControls for Option<C> {
         }
     }
 
-    fn places(&self, next: &mut usize) -> Self::Places {
-        self.as_ref().map(|controls| controls.places(next))
+    fn port_indices(&self, next: &mut usize) -> Self::PortIndices {
+        self.as_ref().map(|controls| controls.port_indices(next))
     }
 
     fn modulations<'s, F: Float>(
-        places: &'s Self::Places,
+        port_indices: &'s Self::PortIndices,
         source: ModulationSource<'s, F>,
     ) -> Self::Modulations<'s, F> {
-        places.as_ref().map(|places| C::modulations(places, source))
+        port_indices
+            .as_ref()
+            .map(|port_indices| C::modulations(port_indices, source))
     }
 }
 
 impl<C: EffectControls> EffectControls for Vec<C> {
     type Values = Vec<C::Values>;
-    type Places = Vec<C::Places>;
+    type PortIndices = Vec<C::PortIndices>;
     type Modulations<'s, F: Float> = GroupModulations<'s, C, F>;
 
     fn list_ports<L: PortList>(&self, rate: SampleRate, list: &mut L) {
@@ -450,14 +455,19 @@ impl<C: EffectControls> EffectControls for Vec<C> {
         }
     }
 
-    fn places(&self, next: &mut usize) -> Self::Places {
-        self.iter().map(|controls| controls.places(next)).collect()
+    fn port_indices(&self, next: &mut usize) -> Self::PortIndices {
+        self.iter()
+            .map(|controls| controls.port_indices(next))
+            .collect()
     }
 
     fn modulations<'s, F: Float>(
-        places: &'s Self::Places,
+        port_indices: &'s Self::PortIndices,
         source: ModulationSource<'s, F>,
     ) -> Self::Modulations<'s, F> {
-        GroupModulations { places, source }
+        GroupModulations {
+            port_indices,
+            source,
+        }
     }
 }

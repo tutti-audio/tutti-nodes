@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Ramp;
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Samples};
 
@@ -138,8 +138,8 @@ impl<F: Float> AudioEffect<F> for GainEffect {
         gain.retarget(amplitude(values.gain.get()));
     }
 
-    fn process(&mut self, gain: &mut Ramp<f64>, now: Stretch<'_, '_, '_, F, GainControls>) {
-        now.run(|block, _| {
+    fn process(&mut self, gain: &mut Ramp<f64>, part: BlockPart<'_, '_, '_, F, GainControls>) {
+        part.run(|block, _| {
             let frames = block.frames();
             let (input, mut output) = block.split();
             output.silence();

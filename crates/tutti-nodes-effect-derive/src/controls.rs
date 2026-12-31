@@ -17,24 +17,25 @@ struct Control {
     is_per_frame: bool,
 }
 
-const EXPECTED_FORM: &str = "write #[control(Linear, LOW..=HIGH)]";
+const EXPECTED_CONTROL_SYNTAX: &str = "write #[control(Linear, LOW..=HIGH)]";
 const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH)]";
-const UNKNOWN_WORD: &str = "expected `per_frame` or nothing after the range";
+const UNKNOWN_WORD_AFTER_RANGE: &str = "expected `per_frame` or nothing after the range";
 const UNKNOWN_LAW: &str = "expected `Linear`, `Octaves` or `Decibels`";
 const RANGE_IS_REVERSED: &str = "the low end of this range is above its high end";
-const SKIP_IS_CONTROLS: &str =
+const SKIP_BELONGS_IN_CONTROLS: &str =
     "`skip` goes in `#[controls(skip)]`, which `Controls` and `EffectControls` both read";
-const LAW_IS_CONTROL: &str = "`#[controls(..)]` takes `skip` alone: the law and range of a control \
-                              go in `#[control(..)]`";
-const SKIPPED_HAS_NONE: &str = "a field left out by `#[controls(skip)]` has no `#[control(..)]`";
-const IS_BARE_FLOAT: &str = "a control has a unit: use a `Param<U>` with a unit of `tutti-units`, \
+const LAW_BELONGS_IN_CONTROL: &str =
+    "`#[controls(..)]` takes `skip` alone: the law and range of a control go in `#[control(..)]`";
+const SKIPPED_FIELD_HAS_CONTROL: &str =
+    "a field left out by `#[controls(skip)]` has no `#[control(..)]`";
+const BARE_FLOAT_CONTROL: &str = "a control has a unit: use a `Param<U>` with a unit of `tutti-units`, \
      such as `Gain`, `Db` or `Normalized`, and say its law and its range";
-const NOT_A_NUMBER: &str = "`#[control(..)]` goes on a `Param<U>` or a `Vec<Param<U>>`";
+const CONTROL_ON_NON_NUMBER: &str = "`#[control(..)]` goes on a `Param<U>` or a `Vec<Param<U>>`";
 
 fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
     let law: Ident = input.parse()?;
     if law == "skip" {
-        return Err(syn::Error::new(law.span(), SKIP_IS_CONTROLS));
+        return Err(syn::Error::new(law.span(), SKIP_BELONGS_IN_CONTROLS));
     }
     if input.is_empty() {
         return Err(input.error(NEEDS_RANGE));
@@ -49,7 +50,7 @@ fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
     let mut is_per_frame = false;
     for word in rest {
         if !matches!(&word, Expr::Path(path) if path.path.is_ident("per_frame")) || is_per_frame {
-            return Err(syn::Error::new(word.span(), UNKNOWN_WORD));
+            return Err(syn::Error::new(word.span(), UNKNOWN_WORD_AFTER_RANGE));
         }
         is_per_frame = true;
     }
@@ -117,7 +118,7 @@ fn is_skipped(field: &Field) -> syn::Result<bool> {
         if attribute.path().is_ident("controls") {
             let word = attribute.parse_args::<Ident>();
             if !word.is_ok_and(|word| word == "skip") {
-                return Err(syn::Error::new_spanned(attribute, LAW_IS_CONTROL));
+                return Err(syn::Error::new_spanned(attribute, LAW_BELONGS_IN_CONTROL));
             }
             is_skipped = true;
         }
@@ -136,7 +137,7 @@ fn control_attribute(field: &Field) -> syn::Result<Option<Control>> {
                 ));
             }
             if !matches!(attribute.meta, syn::Meta::List(_)) {
-                return Err(syn::Error::new_spanned(attribute, EXPECTED_FORM));
+                return Err(syn::Error::new_spanned(attribute, EXPECTED_CONTROL_SYNTAX));
             }
             found = Some(attribute.parse_args_with(parse)?);
         }
@@ -163,12 +164,12 @@ fn type_argument(ty: &Type, name: &str) -> Option<Type> {
 /// The pieces of the generated code, one entry a field.
 #[derive(Default)]
 struct GeneratedFields {
-    list: Vec<TokenStream>,
+    port_listing: Vec<TokenStream>,
     value_fields: Vec<TokenStream>,
     values: Vec<TokenStream>,
     read: Vec<TokenStream>,
-    place_fields: Vec<TokenStream>,
-    places: Vec<TokenStream>,
+    port_index_fields: Vec<TokenStream>,
+    port_indices: Vec<TokenStream>,
     modulation_fields: Vec<TokenStream>,
     modulations: Vec<TokenStream>,
     range_checks: Vec<TokenStream>,
@@ -180,7 +181,7 @@ impl GeneratedFields {
         let control = control_attribute(field)?;
         if is_skipped {
             return match control {
-                Some(_) => Err(syn::Error::new(field.span(), SKIPPED_HAS_NONE)),
+                Some(_) => Err(syn::Error::new(field.span(), SKIPPED_FIELD_HAS_CONTROL)),
                 None => Ok(()),
             };
         }
@@ -189,9 +190,9 @@ impl GeneratedFields {
         let ty = &field.ty;
         let effect = quote!(::tutti_nodes_effect);
         let next = quote!({
-            let place = *next;
+            let index = *next;
             *next += 1;
-            place
+            index
         });
         let element = type_argument(ty, "Vec").and_then(|ty| type_argument(&ty, "Param"));
         let single = type_argument(ty, "Param");
@@ -204,28 +205,28 @@ impl GeneratedFields {
         if let Some(value) = &value
             && is_bare_float(value)
         {
-            return Err(syn::Error::new(value.span(), IS_BARE_FLOAT));
+            return Err(syn::Error::new(value.span(), BARE_FLOAT_CONTROL));
         }
         let Some(value) = value else {
             if control.is_some() {
-                return Err(syn::Error::new(ty.span(), NOT_A_NUMBER));
+                return Err(syn::Error::new(ty.span(), CONTROL_ON_NON_NUMBER));
             }
             let group = quote_spanned!(ty.span()=> <#ty as #effect::EffectControls>);
-            self.list
+            self.port_listing
                 .push(quote!(#group::list_ports(&self.#name, rate, list);));
             self.value_fields
                 .push(quote_spanned!(name.span()=> #visibility #name: #group::Values));
             self.values.push(quote!(#name: #group::values(&self.#name)));
             self.read
                 .push(quote!(#group::read_values(&mut values.#name, from);));
-            self.place_fields
-                .push(quote!(#visibility #name: #group::Places));
-            self.places
-                .push(quote!(#name: #group::places(&self.#name, next)));
+            self.port_index_fields
+                .push(quote!(#visibility #name: #group::PortIndices));
+            self.port_indices
+                .push(quote!(#name: #group::port_indices(&self.#name, next)));
             self.modulation_fields
                 .push(quote_spanned!(name.span()=> #[allow(dead_code)] #visibility #name: #group::Modulations<'s, F>));
             self.modulations
-                .push(quote!(#name: #group::modulations(&places.#name, source)));
+                .push(quote!(#name: #group::modulations(&port_indices.#name, source)));
             return Ok(());
         };
 
@@ -234,8 +235,8 @@ impl GeneratedFields {
                 .as_ref()
                 .and_then(|control| constant_range_check(&control.range)),
         );
-        // One port, for the parameter `cell`.
-        let port = |cell: TokenStream| match &control {
+        // One port, for the parameter `param`.
+        let port = |param: TokenStream| match &control {
             Some(Control {
                 law,
                 range,
@@ -243,7 +244,7 @@ impl GeneratedFields {
                 // The law is named, so that one that does not fit is refused by its own name.
             }) => quote_spanned!(law.span()=> #effect::PortList::number::<#effect::#law, _>(
                 list,
-                #effect::number_cell(#cell),
+                #effect::require_number_param(#param),
                 #effect::#law,
                 #range,
                 #is_per_frame,
@@ -251,7 +252,7 @@ impl GeneratedFields {
             // No attribute: a choice, which has no input. A number without one does not compile.
             None => quote_spanned!(value.span()=> #effect::PortList::choice(
                 list,
-                #effect::choice_cell(#cell),
+                #effect::require_choice_param(#param),
             );),
         };
         let read = match &control {
@@ -260,62 +261,65 @@ impl GeneratedFields {
         };
         let is_per_frame = control.as_ref().is_some_and(|control| control.is_per_frame);
         if is_list {
-            let port = port(quote!(cell));
-            self.list.push(quote!(for cell in &self.#name { #port }));
+            let port = port(quote!(param));
+            self.port_listing
+                .push(quote!(for param in &self.#name { #port }));
             self.value_fields
                 .push(quote_spanned!(name.span()=> #visibility #name: ::std::vec::Vec<#value>));
             self.values
-                .push(quote!(#name: self.#name.iter().map(|cell| cell.load()).collect()));
+                .push(quote!(#name: self.#name.iter().map(|param| param.load()).collect()));
             self.read
                 .push(quote!(for value in &mut values.#name { *value = #read; }));
-            self.place_fields
+            self.port_index_fields
                 .push(quote!(#visibility #name: ::std::vec::Vec<usize>));
-            self.places
+            self.port_indices
                 .push(quote!(#name: self.#name.iter().map(|_| #next).collect()));
             if is_per_frame {
                 self.modulation_fields.push(
                     quote_spanned!(name.span()=> #visibility #name: #effect::ModulationList<'s, F>),
                 );
                 self.modulations
-                    .push(quote!(#name: #effect::ModulationList::new(&places.#name, source)));
+                    .push(quote!(#name: #effect::ModulationList::new(&port_indices.#name, source)));
             }
         } else if is_optional {
-            let port = port(quote!(cell));
-            self.list
-                .push(quote!(if let ::core::option::Option::Some(cell) = &self.#name { #port }));
+            let port = port(quote!(param));
+            self.port_listing
+                .push(quote!(if let ::core::option::Option::Some(param) = &self.#name { #port }));
             self.value_fields.push(
                 quote_spanned!(name.span()=> #visibility #name: ::core::option::Option<#value>),
             );
             self.values
-                .push(quote!(#name: self.#name.as_ref().map(|cell| cell.load())));
+                .push(quote!(#name: self.#name.as_ref().map(|param| param.load())));
             self.read.push(
                 quote!(if let ::core::option::Option::Some(value) = &mut values.#name { *value = #read; }),
             );
-            self.place_fields
+            self.port_index_fields
                 .push(quote!(#visibility #name: ::core::option::Option<usize>));
-            self.places
+            self.port_indices
                 .push(quote!(#name: self.#name.as_ref().map(|_| #next)));
             if is_per_frame {
                 self.modulation_fields.push(
                     quote!(#visibility #name: ::core::option::Option<#effect::Modulation<'s, F>>),
                 );
-                self.modulations
-                    .push(quote!(#name: places.#name.map(|place| source.at_place(place))));
+                self.modulations.push(
+                    quote!(#name: port_indices.#name.map(|index| source.modulation_at_port(index))),
+                );
             }
         } else {
-            self.list.push(port(quote!(&self.#name)));
+            self.port_listing.push(port(quote!(&self.#name)));
             self.value_fields
                 .push(quote_spanned!(name.span()=> #visibility #name: #value));
             self.values.push(quote!(#name: self.#name.load()));
             self.read.push(quote!(values.#name = #read;));
-            self.place_fields.push(quote!(#visibility #name: usize));
-            self.places.push(quote!(#name: #next));
+            self.port_index_fields
+                .push(quote!(#visibility #name: usize));
+            self.port_indices.push(quote!(#name: #next));
             if is_per_frame {
                 self.modulation_fields.push(
                     quote_spanned!(name.span()=> #visibility #name: #effect::Modulation<'s, F>),
                 );
                 self.modulations
-                    .push(quote!(#name: source.at_place(places.#name)));
+                    .push(quote!(#name: source.modulation_at_port(port_indices.#name)));
             }
         }
         Ok(())
@@ -345,26 +349,26 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         .iter()
         .find(|attribute| attribute.path().is_ident("control"))
     {
-        return Err(syn::Error::new_spanned(attribute, NOT_A_NUMBER));
+        return Err(syn::Error::new_spanned(attribute, CONTROL_ON_NON_NUMBER));
     }
     let mut generated = GeneratedFields::default();
     for field in &fields.named {
         generated.add(field)?;
     }
     let GeneratedFields {
-        list,
+        port_listing,
         value_fields,
         values,
         read,
-        place_fields,
-        places,
+        port_index_fields,
+        port_indices,
         modulation_fields,
         modulations,
         range_checks,
     } = generated;
     let visibility = &input.vis;
     let values_name = format_ident!("{name}Values");
-    let places_name = format_ident!("{name}Places");
+    let port_indices_name = format_ident!("{name}PortIndices");
     let modulations_name = format_ident!("{name}Modulations");
     let values_doc = format!("The values of [`{name}`], under its names.");
     let places_doc = format!("Which port each control of [`{name}`] is.");
@@ -383,7 +387,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         #[doc = #places_doc]
         #[doc(hidden)]
         #[allow(missing_docs, missing_debug_implementations, dead_code)]
-        #visibility struct #places_name { #(#place_fields,)* }
+        #visibility struct #port_indices_name { #(#port_index_fields,)* }
 
         #[doc = #modulations_doc]
         #[allow(missing_docs, missing_debug_implementations)]
@@ -396,7 +400,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #effect::EffectControls for #name {
             type Values = #values_name;
-            type Places = #places_name;
+            type PortIndices = #port_indices_name;
             type Modulations<'s, F: #effect::tutti_buffers::Float> = #modulations_name<'s, F>;
 
             #[allow(unused_variables)]
@@ -405,7 +409,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 rate: #effect::tutti_units::SampleRate,
                 list: &mut L,
             ) {
-                #(#list)*
+                #(#port_listing)*
             }
 
             fn values(&self) -> #values_name {
@@ -418,13 +422,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
 
             #[allow(unused_variables)]
-            fn places(&self, next: &mut usize) -> #places_name {
-                #places_name { #(#places,)* }
+            fn port_indices(&self, next: &mut usize) -> #port_indices_name {
+                #port_indices_name { #(#port_indices,)* }
             }
 
             #[allow(unused_variables)]
             fn modulations<'s, F: #effect::tutti_buffers::Float>(
-                places: &'s #places_name,
+                port_indices: &'s #port_indices_name,
                 source: #effect::ModulationSource<'s, F>,
             ) -> #modulations_name<'s, F> {
                 #modulations_name {

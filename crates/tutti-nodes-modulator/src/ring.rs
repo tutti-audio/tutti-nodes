@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_modulator as dsp;
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::Hz;
 
@@ -135,10 +135,10 @@ impl<F: Float> AudioEffect<F> for RingEffect {
     fn process(
         &mut self,
         ring: &mut dsp::RingModulator,
-        now: Stretch<'_, '_, '_, F, RingModulatorControls>,
+        part: BlockPart<'_, '_, '_, F, RingModulatorControls>,
     ) {
-        let frequency = now.modulation().frequency;
-        now.run(|block, _| ring.process(dsp::RingModulatorSignals { frequency }, block));
+        let frequency = part.modulation().frequency;
+        part.run(|block, _| ring.process(dsp::RingModulatorSignals { frequency }, block));
     }
 }
 

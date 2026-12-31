@@ -7,7 +7,7 @@ use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
 use tutti_graph_node::{PrepareError, RenderConfig};
 use tutti_nodes_effect::{
-    AudioEffect, AudioEffectNode, EffectControls, StatefulProcessor, Stretch,
+    AudioEffect, AudioEffectNode, BlockPart, EffectControls, StatefulProcessor,
 };
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Drive, Latency, Samples, Tail};
@@ -185,11 +185,11 @@ impl<F: Float> AudioEffect<F> for WaveshaperEffect<F> {
     fn process(
         &mut self,
         state: &mut OversampledShaper<F>,
-        now: Stretch<'_, '_, '_, F, WaveshaperControls>,
+        part: BlockPart<'_, '_, '_, F, WaveshaperControls>,
     ) {
-        let modulation = now.modulation().drive;
+        let modulation = part.modulation().drive;
         let Self { drive, drives } = self;
-        now.run(|block, _| {
+        part.run(|block, _| {
             let frames = block.frames().get();
             let times = state.stage.times();
             let high = &mut drives[..frames * times];

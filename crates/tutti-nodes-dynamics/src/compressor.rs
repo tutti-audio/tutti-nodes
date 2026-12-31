@@ -9,12 +9,10 @@ use tutti_dsp_dynamics::{
     MAX_THRESHOLD,
 };
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Ballistics, CompressionRatio, Db, Seconds};
 
-/// The frames between two reads of the cells and the ratio's control input, at every frame that is
-/// a multiple of it.
 /// The knobs of a [`Compressor`].
 ///
 /// Clones are the same knobs, so any thread can have them.
@@ -223,16 +221,16 @@ impl<F: Float> AudioEffect<F> for CompressorEffect {
     fn process(
         &mut self,
         dynamics: &mut Self::State,
-        now: Stretch<'_, '_, '_, F, CompressorAndKeyControls>,
+        part: BlockPart<'_, '_, '_, F, CompressorAndKeyControls>,
     ) {
-        let modulation = now.modulation().compressor;
+        let modulation = part.modulation().compressor;
         let signals = DynamicsSignals {
             threshold: modulation.threshold,
             makeup: modulation.makeup,
             attack: modulation.attack,
             release: modulation.release,
         };
-        now.run(|block, key| dynamics.process(signals, key, block));
+        part.run(|block, key| dynamics.process(signals, key, block));
     }
 }
 

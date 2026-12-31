@@ -20,7 +20,7 @@
 //!
 //! ```
 //! use tutti_nodes_effect::{
-//!     AudioEffect, AudioEffectNode, EffectControls, NoState, Stretch,
+//!     AudioEffect, AudioEffectNode, EffectControls, NoState, BlockPart,
 //!     tutti_buffers::{ChannelMap, Float},
 //!     tutti_graph_node::{PrepareError, RenderConfig},
 //! };
@@ -54,9 +54,9 @@
 //!         self.drive = values.drive.to_amplitude().get();
 //!     }
 //!
-//!     fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, ClipperControls>) {
+//!     fn process(&mut self, _: &mut NoState, part: BlockPart<'_, '_, '_, F, ClipperControls>) {
 //!         let drive = F::from_design(self.drive);
-//!         now.run(|block, _side_chain| {
+//!         part.run(|block, _side_chain| {
 //!             let (input, mut output) = block.split();
 //!             for channel in 0..output.channels().count() {
 //!                 let Some(source) = input.get_plane(channel) else {
@@ -120,9 +120,9 @@
 //! - **Reading.** The controls and their modulation are read on every 16th output frame.
 //!   [`AudioEffect::set_controls`] is called when a value differs from the one it last had. A value
 //!   the app writes is heard from the next of those frames, not from the start of the block.
-//! - **Stretches.** [`AudioEffect::process`] is given the whole block while nothing moves. While a
-//!   modulation input is driven, a control was written or the state is ramping, it is given at most
-//!   16 frames at a time. Size a buffer of your own by
+//! - **Parts of a block.** [`AudioEffect::process`] is given the whole block while nothing moves.
+//!   While a modulation input is driven, a control was written or the state is ramping, it is given
+//!   at most 16 frames at a time. Size a buffer of your own by
 //!   [`max_block`](tutti_graph_node::RenderConfig::max_block).
 //! - **A node added while the graph plays** takes the controls as they are, at once; modulation
 //!   moves them from the next point of the 16-frame grid on.
@@ -139,9 +139,9 @@ mod runner;
 
 pub use controls::{
     ChoiceValue, EffectControls, GroupModulations, ModulationList, ModulationSource, NumberValue,
-    PortList, ValuesInOrder, choice_cell, number_cell,
+    PortList, ValuesInOrder, require_choice_param, require_number_param,
 };
-pub use effect::{AudioEffect, AudioEffectNode, NoState, Stretch};
+pub use effect::{AudioEffect, AudioEffectNode, BlockPart, NoState};
 pub use runner::prepare_effect;
 pub use tutti_buffers;
 pub use tutti_dsp_interpolation::{Modulation, Offset};

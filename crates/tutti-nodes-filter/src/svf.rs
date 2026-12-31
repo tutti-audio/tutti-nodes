@@ -7,7 +7,7 @@ use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Hz, Q, Samples};
 
@@ -162,13 +162,17 @@ impl<F: Float> AudioEffect<F> for SvfEffect {
         filter.retarget(svf_controls(values));
     }
 
-    fn process(&mut self, filter: &mut ModulatedSvf<F>, now: Stretch<'_, '_, '_, F, SvfControls>) {
-        let modulation = now.modulation();
+    fn process(
+        &mut self,
+        filter: &mut ModulatedSvf<F>,
+        part: BlockPart<'_, '_, '_, F, SvfControls>,
+    ) {
+        let modulation = part.modulation();
         let signals = ModulatedSvfSignals {
             cutoff: modulation.cutoff,
             q: modulation.resonance,
         };
-        now.run(|block, _| filter.process(signals, block));
+        part.run(|block, _| filter.process(signals, block));
     }
 }
 

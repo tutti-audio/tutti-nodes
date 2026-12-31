@@ -14,7 +14,7 @@ use tutti_param::{Param, ParamValue, Stepped};
 use tutti_units::{Latency, Quantity, Samples, Tail};
 
 use crate::controls::{EffectControls, PortList, ValuesInOrder};
-use crate::effect::{AudioEffect, AudioEffectNode, Stretch};
+use crate::effect::{AudioEffect, AudioEffectNode, BlockPart};
 
 /// Every how many output frames the controls are read.
 const GRID_FRAMES: usize = 16;
@@ -92,14 +92,14 @@ struct PreparedControls<F: Float, C: EffectControls> {
     /// What the effect last had, in the order of the ports.
     applied_values: Vec<f64>,
     values: C::Values,
-    places: C::Places,
+    port_indices: C::PortIndices,
 }
 
 /// Fills the ports as the controls are listed.
 struct DeclaredPorts<'p, F: Float> {
     declaration: &'p mut Ports,
     ports: Vec<Box<dyn ControlPort<F>>>,
-    /// The first control whose range is reversed or has a NaN: its place and its ends.
+    /// The first control whose range is reversed or has a NaN: its port index and its ends.
     refused_range: Option<(usize, f64, f64)>,
 }
 
@@ -191,7 +191,7 @@ pub fn prepare_effect<F: Float, N: AudioEffectNode<F>>(
 ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
     let rate = context.config().sample_rate();
     let (mut effect, mut state) = node.new_effect(context.config())?;
-    let handles = node.controls();
+    let control_params = node.controls();
     let channels: ChannelMap = node.input_channels();
     let mut declaration = Ports::new();
     let signal = declaration.audio_input(channels);
@@ -203,23 +203,23 @@ pub fn prepare_effect<F: Float, N: AudioEffectNode<F>>(
         ports: Vec::new(),
         refused_range: None,
     };
-    handles.list_ports(rate, &mut list);
+    control_params.list_ports(rate, &mut list);
     let DeclaredPorts {
         ports,
         refused_range,
         ..
     } = list;
-    if let Some((place, low, high)) = refused_range {
+    if let Some((port_index, low, high)) = refused_range {
         return Err(PrepareError::failed(format!(
-            "control {place} has no range from {low} up to {high}"
+            "control {port_index} has no range from {low} up to {high}"
         )));
     }
     let output = declaration.audio_output(node.output_channels());
 
     let applied_values: Vec<f64> = ports.iter().map(|port| port.value()).collect();
     let mut controls = PreparedControls::<F, <N::Effect as AudioEffect<F>>::Controls> {
-        values: handles.values(),
-        places: handles.places(&mut 0),
+        values: control_params.values(),
+        port_indices: control_params.port_indices(&mut 0),
         ports,
         applied_values,
     };
@@ -289,12 +289,12 @@ impl<F: Float, E: AudioEffect<F>> Processor<F> for EffectProcessor<F, E> {
                 if !has_new_values && !state.is_ramping() && frames != Samples::ZERO {
                     effect.process(
                         state,
-                        Stretch {
+                        BlockPart {
                             input: &input,
                             output: &mut output,
                             range: 0..frames.get(),
                             side_chain: *side_chain,
-                            places: &controls.places,
+                            port_indices: &controls.port_indices,
                             ports: &controls.ports,
                             inputs: &inputs,
                         },
@@ -312,12 +312,12 @@ impl<F: Float, E: AudioEffect<F>> Processor<F> for EffectProcessor<F, E> {
                     }
                     effect.process(
                         state,
-                        Stretch {
+                        BlockPart {
                             input: &input,
                             output: &mut output,
                             range: cell.range,
                             side_chain: *side_chain,
-                            places: &controls.places,
+                            port_indices: &controls.port_indices,
                             ports: &controls.ports,
                             inputs: &inputs,
                         },

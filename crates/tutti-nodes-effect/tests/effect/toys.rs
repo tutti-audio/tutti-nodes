@@ -7,7 +7,7 @@ use tutti_dsp_interpolation::Ramp;
 use tutti_nodes_effect::tutti_buffers::{ChannelMap, Float};
 use tutti_nodes_effect::tutti_graph_node::{PrepareError, RenderConfig};
 use tutti_nodes_effect::{
-    AudioEffect, AudioEffectNode, EffectControls, NoState, StatefulProcessor, Stretch,
+    AudioEffect, AudioEffectNode, BlockPart, EffectControls, NoState, StatefulProcessor,
 };
 use tutti_param::{Controls, Param, Stepped};
 use tutti_units::{Azimuth, Db, Hz, Latency, Samples, Tail};
@@ -35,7 +35,7 @@ pub(crate) struct Probe {
     lengths: Arc<Lengths>,
 }
 
-/// The stretches a node's effect was given since they were last taken.
+/// The parts a node's effect was given since they were last taken.
 #[derive(Debug, Default)]
 pub(crate) struct Lengths {
     count: AtomicUsize,
@@ -48,7 +48,7 @@ impl Lengths {
         self.longest.fetch_max(length, Ordering::Relaxed);
     }
 
-    /// Returns how many stretches there were and the length of the longest.
+    /// Returns how many parts there were and the length of the longest.
     pub(crate) fn take(&self) -> (usize, usize) {
         (
             self.count.swap(0, Ordering::Relaxed),
@@ -93,10 +93,10 @@ impl<F: Float> AudioEffect<F> for Probing {
         self.values = [sign * values.level.get(), values.angle.get()];
     }
 
-    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, ProbeControls>) {
+    fn process(&mut self, _: &mut NoState, part: BlockPart<'_, '_, '_, F, ProbeControls>) {
         let values = self.values;
         let lengths = &self.lengths;
-        now.run(|block, _| {
+        part.run(|block, _| {
             let (input, mut output) = block.split();
             lengths.add(input.get_plane(0).expect("a mono signal").len());
             let signal = input.get_plane(0).expect("a mono signal");
@@ -218,8 +218,8 @@ impl<F: Float> AudioEffect<F> for Echoing {
 
     fn set_controls(&mut self, _: &mut Line, _: &NoControlsValues) {}
 
-    fn process(&mut self, line: &mut Line, now: Stretch<'_, '_, '_, F, NoControls>) {
-        now.run(|block, _| {
+    fn process(&mut self, line: &mut Line, part: BlockPart<'_, '_, '_, F, NoControls>) {
+        part.run(|block, _| {
             let (input, mut output) = block.split();
             let signal = input.get_plane(0).expect("a mono signal");
             for (out, &sample) in output.plane_mut(0).iter_mut().zip(signal) {
@@ -311,8 +311,8 @@ impl<F: Float> AudioEffect<F> for Summing {
         }
     }
 
-    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, SumControls>) {
-        let modulation = now.modulation();
+    fn process(&mut self, _: &mut NoState, part: BlockPart<'_, '_, '_, F, SumControls>) {
+        let modulation = part.modulation();
         let weights = self.weights;
         let mut moved = 0.0_f64;
         for (band, &weight) in weights.iter().enumerate().take(modulation.bands.len()) {
@@ -323,7 +323,7 @@ impl<F: Float> AudioEffect<F> for Summing {
                 }
             }
         }
-        now.run(|block, side| {
+        part.run(|block, side| {
             let (input, mut output) = block.split();
             let signal = input.get_plane(0).expect("a mono signal");
             let side = side.get_plane(0).expect("a mono side chain");
@@ -389,8 +389,8 @@ impl<F: Float> AudioEffect<F> for CappedEffect {
         let _ = values.pitch;
     }
 
-    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, CappedControls>) {
-        now.run(|block, _| {
+    fn process(&mut self, _: &mut NoState, part: BlockPart<'_, '_, '_, F, CappedControls>) {
+        part.run(|block, _| {
             let (_, mut output) = block.split();
             output.silence();
             Ok(())
@@ -447,9 +447,9 @@ impl<F: Float> AudioEffect<F> for Glide {
         level.retarget(values.level.get());
     }
 
-    fn process(&mut self, level: &mut Ramp<f64>, now: Stretch<'_, '_, '_, F, ProbeControls>) {
+    fn process(&mut self, level: &mut Ramp<f64>, part: BlockPart<'_, '_, '_, F, ProbeControls>) {
         let lengths = &self.lengths;
-        now.run(|block, _| {
+        part.run(|block, _| {
             let frames = block.frames();
             lengths.add(frames.get());
             let _ = level.block(frames);
@@ -515,10 +515,10 @@ impl<F: Float> AudioEffect<F> for Deepening {
         self.depth = values.depth.get();
     }
 
-    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, DepthControls>) {
-        let modulation = self.applies_modulation.then(|| now.modulation().depth);
+    fn process(&mut self, _: &mut NoState, part: BlockPart<'_, '_, '_, F, DepthControls>) {
+        let modulation = self.applies_modulation.then(|| part.modulation().depth);
         let depth = self.depth;
-        now.run(|block, _| {
+        part.run(|block, _| {
             let (input, mut output) = block.split();
             let signal = input.get_plane(0).expect("a mono signal");
             for (frame, (out, &sample)) in output.plane_mut(0).iter_mut().zip(signal).enumerate() {

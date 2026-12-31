@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_graph_node::{PrepareError, RenderConfig};
-use tutti_nodes_effect::{AudioEffect, AudioEffectNode, EffectControls, Stretch};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::Pan;
 
@@ -136,8 +136,8 @@ impl<F: Float> AudioEffect<F> for PannerEffect {
         fan.aim(&gains(self.law, values.pan));
     }
 
-    fn process(&mut self, fan: &mut Fan, now: Stretch<'_, '_, '_, F, PannerControls>) {
-        now.run(|block, _| fan.process(block));
+    fn process(&mut self, fan: &mut Fan, part: BlockPart<'_, '_, '_, F, PannerControls>) {
+        part.run(|block, _| fan.process(block));
     }
 }
 

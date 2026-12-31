@@ -40,7 +40,7 @@ fn an_unknown_word() {
                 gain: Param<Db>,
             }
         );
-        assert_eq!(refusal(input), UNKNOWN_WORD);
+        assert_eq!(refusal(input), UNKNOWN_WORD_AFTER_RANGE);
     }
 }
 
@@ -97,8 +97,8 @@ fn a_law_in_the_attribute_of_controls() {
             gain: Param<Db>,
         }
     );
-    assert_eq!(refusal(input), LAW_IS_CONTROL);
-    assert!(LAW_IS_CONTROL.contains("`#[control(..)]`"));
+    assert_eq!(refusal(input), LAW_BELONGS_IN_CONTROL);
+    assert!(LAW_BELONGS_IN_CONTROL.contains("`#[control(..)]`"));
 }
 
 #[test]
@@ -109,8 +109,8 @@ fn a_skip_in_the_attribute_of_one_control() {
             gain: Param<Db>,
         }
     );
-    assert_eq!(refusal(input), SKIP_IS_CONTROLS);
-    assert!(SKIP_IS_CONTROLS.contains("`#[controls(skip)]`"));
+    assert_eq!(refusal(input), SKIP_BELONGS_IN_CONTROLS);
+    assert!(SKIP_BELONGS_IN_CONTROLS.contains("`#[controls(skip)]`"));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn a_skipped_field_with_a_law() {
             gain: Param<Db>,
         }
     );
-    assert_eq!(refusal(input), SKIPPED_HAS_NONE);
+    assert_eq!(refusal(input), SKIPPED_FIELD_HAS_CONTROL);
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn a_law_on_a_field_that_is_no_parameter() {
             band: Band,
         }
     );
-    assert_eq!(refusal(input), NOT_A_NUMBER);
+    assert_eq!(refusal(input), CONTROL_ON_NON_NUMBER);
 }
 
 #[test]
@@ -184,6 +184,6 @@ fn a_parameter_of_a_bare_float() {
                 #field,
             }
         );
-        assert_eq!(refusal(input), IS_BARE_FLOAT);
+        assert_eq!(refusal(input), BARE_FLOAT_CONTROL);
     }
 }
