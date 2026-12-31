@@ -45,9 +45,10 @@ pub(crate) struct FrameState {
     pub(crate) is_speed_refused: bool,
     /// Whether it is silent because the pages it reads, or runs on to, are not in.
     pub(crate) is_not_loaded: bool,
-    /// Whether it is a frame to count as missing: not what the song has there, as pages were not
-    /// in.
-    pub(crate) counts_as_not_loaded: bool,
+    /// Whether a splice starts here.
+    pub(crate) starts_splice: bool,
+    /// Whether the old side of that splice lacked pages.
+    pub(crate) splice_lacks_pages: bool,
     /// Whether no tail from before this frame reaches it, so that it and those after it can be
     /// composed anew.
     pub(crate) is_clear_of_tails: bool,
@@ -96,14 +97,9 @@ impl FrameState {
                     && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
     }
 
-    /// Whether the song is on its material's first frame here, whether or not its page is in.
-    pub(crate) fn is_on_sample_start(&self) -> bool {
-        (self.sounds || self.is_not_loaded) && self.position <= SAME_POSITION_COUNTS as i128
-    }
-
-    /// Whether the song has nothing here: the clip does not sound, and not for a missing page.
-    pub(crate) fn has_nothing(&self) -> bool {
-        !self.sounds && !self.is_not_loaded && self.gain == 0.0
+    /// Whether a page that it, or the old side of a splice starting here, reads was not in.
+    pub(crate) fn lacks_pages(&self) -> bool {
+        self.is_not_loaded || self.splice_lacks_pages
     }
 
     /// Whether `other` sounds as this does with every page in.

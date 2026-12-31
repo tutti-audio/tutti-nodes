@@ -66,10 +66,11 @@ pub(crate) fn on_time(out: &[f32], frames: std::ops::Range<usize>, back: usize) 
     }
 }
 
-/// Frames of the fade to silence that are not the song's: all but the first.
-const FADE_OUT: u64 = 63;
+/// Frames counted for the fade to silence: all of it, though its first is still the song's, as
+/// the page of each was missing.
+const FADE_OUT: u64 = 64;
 
-/// Frames of the fade back that are not the song's.
+/// Frames counted after the last whose page was missing: a fade back's length.
 const FADE_IN: u64 = 64;
 
 /// With no one filling, the clip plays what is loaded, fades out ahead of the gap, and fades in
@@ -468,9 +469,13 @@ fn a_gap_between_two_loaded_pages_is_found() {
     let (slow, lost) = across_a_seek_back(false);
     let (kept_up, none) = across_a_seek_back(true);
     assert_eq!(none, 0);
-    let changed = slow.iter().zip(&kept_up).filter(|(a, b)| a != b).count();
+    let changed = slow.iter().zip(&kept_up).filter(|(a, b)| a != b).count() as u64;
     assert!(changed > 0);
-    assert_eq!(lost, changed as u64);
+    // Every frame that changed, and one at each end of them.
+    assert!(
+        (changed..=changed + 2).contains(&lost),
+        "{lost} counted of {changed} that differ"
+    );
     no_step(&slow);
 }
 
@@ -543,9 +548,9 @@ fn late_page(arrives: usize) -> (Vec<f32>, u64) {
 
 /// A page that comes after the frames ahead were composed without it, at each frame about the
 /// start of their fade: with none of the fade put out there is no dip and nothing is lost, and
-/// from then on the frames lost are those that are not the song's.
+/// from then on the frames lost are at least those that are not the song's.
 #[test]
-fn a_late_page_counts_the_frames_it_changes_and_no_other() {
+fn a_late_page_counts_nothing_in_time_and_every_changed_frame_after() {
     let (never, _) = late_page(12_032);
     let fade = (4_096..12_032).find(|n| never[*n] != ramp(*n, 0) as f32);
     // The fade's first frame is the song's own.
@@ -557,14 +562,17 @@ fn a_late_page_counts_the_frames_it_changes_and_no_other() {
             .enumerate()
             .filter(|(n, sample)| **sample != ramp(*n, 0) as f32)
             .count();
-        assert_eq!(
-            lost, changed as u64,
-            "arriving at {arrives}, fade at {fade}"
-        );
+        let changed = changed as u64;
         if arrives <= fade {
             assert_eq!(changed, 0, "arriving at {arrives}, fade at {fade}");
+            assert_eq!(lost, 0, "arriving at {arrives}, fade at {fade}");
         } else {
             assert!(changed > 0, "arriving at {arrives}, fade at {fade}");
+            // Every frame that changed, and one at each end of them.
+            assert!(
+                (changed..=changed + 2).contains(&lost),
+                "arriving at {arrives}, fade at {fade}: {lost} counted of {changed}"
+            );
         }
         no_step(&out);
     }
