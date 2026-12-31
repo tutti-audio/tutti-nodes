@@ -12,7 +12,7 @@ use tutti_nodes_effect::EffectControls;
 use tutti_param::Controls;
 use tutti_units::{Azimuth, Db, Frame, Samples};
 
-use toys::{Capped, Echo, Mode, Probe};
+use toys::{Capped, Depth, Echo, Gliding, Mode, Probe};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -105,6 +105,58 @@ fn a_value_written_is_heard_from_the_next_point_of_the_grid() {
     // The block starts at frame 100 of the output, and frame 112 is the next point.
     assert_eq!(level[..12], [-12.0; 12]);
     assert_eq!(level[12..], [-3.0; 52]);
+}
+
+#[test]
+fn a_block_in_which_nothing_moves_is_one_stretch() {
+    let (mut node, controls) = Probe::new();
+    let lengths = node.lengths();
+    let mut run = Run::new::<3>(&mut node, 0);
+    run.block(100, &[SIGNAL]);
+    assert_eq!(lengths.take(), (1, 100));
+    // A written value and a driven input are read every 16 frames.
+    controls.level.store(Db::new(-3.0));
+    run.block(64, &[SIGNAL]);
+    assert_eq!(lengths.take(), (5, 16));
+    run.block(64, &[SIGNAL, (1, 3.0)]);
+    assert_eq!(lengths.take(), (5, 16));
+    // The block after the input lets go reads the bare value again, and the one after is still.
+    run.block(64, &[SIGNAL]);
+    lengths.take();
+    run.block(64, &[SIGNAL]);
+    assert_eq!(lengths.take(), (1, 64));
+}
+
+#[test]
+fn a_block_in_which_the_state_ramps_is_cut() {
+    let (mut node, controls) = Gliding::new();
+    let lengths = node.lengths();
+    let mut run = Run::new::<3>(&mut node, 0);
+    run.block(64, &[SIGNAL]);
+    assert_eq!(lengths.take(), (1, 64));
+    // The ramp takes 200 frames: the block of the write and the three after it are cut.
+    controls.level.store(Db::new(-3.0));
+    for _ in 0..4 {
+        run.block(64, &[SIGNAL]);
+        assert_eq!(lengths.take(), (4, 16));
+    }
+    run.block(64, &[SIGNAL]);
+    assert_eq!(lengths.take(), (1, 64));
+}
+
+#[test]
+fn a_control_input_the_effect_never_reads_is_refused_by_the_checks_of_a_node() {
+    let check = |applies_modulation| {
+        check_node(Shape::new(1, 1), LatencyBy::Onset, move || {
+            Instance::<f32>::new(Depth::new(applies_modulation))
+        })
+        .run()
+        .map(|_| ())
+        .map_err(|failure| failure.to_string())
+    };
+    check(true).unwrap_or_else(|failure| panic!("{failure}"));
+    let refusal = check(false).expect_err("a dead control input");
+    assert!(refusal.contains("moves nothing"), "{refusal}");
 }
 
 #[test]

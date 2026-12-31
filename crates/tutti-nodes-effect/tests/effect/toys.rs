@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use tutti_dsp_interpolation::Ramp;
 use tutti_nodes_effect::tutti_buffers::{ChannelMap, Float};
 use tutti_nodes_effect::tutti_graph_node::{PrepareError, RenderConfig};
 use tutti_nodes_effect::{
@@ -31,6 +32,29 @@ pub(crate) struct ProbeControls {
 #[derive(Debug, AudioEffectNode)]
 pub(crate) struct Probe {
     controls: ProbeControls,
+    lengths: Arc<Lengths>,
+}
+
+/// The stretches a node's effect was given since they were last taken.
+#[derive(Debug, Default)]
+pub(crate) struct Lengths {
+    count: AtomicUsize,
+    longest: AtomicUsize,
+}
+
+impl Lengths {
+    fn add(&self, length: usize) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.longest.fetch_max(length, Ordering::Relaxed);
+    }
+
+    /// Returns how many stretches there were and the length of the longest.
+    pub(crate) fn take(&self) -> (usize, usize) {
+        (
+            self.count.swap(0, Ordering::Relaxed),
+            self.longest.swap(0, Ordering::Relaxed),
+        )
+    }
 }
 
 impl Probe {
@@ -42,13 +66,19 @@ impl Probe {
         };
         let node = Self {
             controls: controls.clone(),
+            lengths: Arc::default(),
         };
         (node, controls)
+    }
+
+    pub(crate) fn lengths(&self) -> Arc<Lengths> {
+        Arc::clone(&self.lengths)
     }
 }
 
 pub(crate) struct Probing {
     values: [f64; 2],
+    lengths: Arc<Lengths>,
 }
 
 impl<F: Float> AudioEffect<F> for Probing {
@@ -65,10 +95,10 @@ impl<F: Float> AudioEffect<F> for Probing {
 
     fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, ProbeControls>) {
         let values = self.values;
+        let lengths = &self.lengths;
         now.run(|block, _| {
             let (input, mut output) = block.split();
-            let length = input.get_plane(0).expect("a mono signal").len();
-            assert!(length <= 16, "a stretch of {length} frames");
+            lengths.add(input.get_plane(0).expect("a mono signal").len());
             let signal = input.get_plane(0).expect("a mono signal");
             for (channel, value) in values.into_iter().enumerate() {
                 for (out, &sample) in output.plane_mut(channel).iter_mut().zip(signal) {
@@ -98,7 +128,11 @@ impl<F: Float> AudioEffectNode<F> for Probe {
         ChannelMap::STEREO
     }
     fn new_effect(&self, _: &RenderConfig) -> Result<(Probing, NoState), PrepareError> {
-        Ok((Probing { values: [0.0; 2] }, NoState))
+        let effect = Probing {
+            values: [0.0; 2],
+            lengths: self.lengths(),
+        };
+        Ok((effect, NoState))
     }
 }
 
@@ -375,5 +409,141 @@ impl<F: Float> AudioEffectNode<F> for Capped {
     }
     fn new_effect(&self, _: &RenderConfig) -> Result<(CappedEffect, NoState), PrepareError> {
         Ok((CappedEffect, NoState))
+    }
+}
+
+/// A state that takes 200 frames to reach a level.
+#[derive(Debug, AudioEffectNode)]
+pub(crate) struct Gliding {
+    controls: ProbeControls,
+    lengths: Arc<Lengths>,
+}
+
+impl Gliding {
+    pub(crate) fn new() -> (Self, ProbeControls) {
+        let controls = Probe::new().1;
+        let node = Self {
+            controls: controls.clone(),
+            lengths: Arc::default(),
+        };
+        (node, controls)
+    }
+
+    pub(crate) fn lengths(&self) -> Arc<Lengths> {
+        Arc::clone(&self.lengths)
+    }
+}
+
+pub(crate) struct Glide {
+    lengths: Arc<Lengths>,
+}
+
+impl<F: Float> AudioEffect<F> for Glide {
+    type Controls = ProbeControls;
+    type State = Ramp<f64>;
+
+    fn set_controls(&mut self, level: &mut Ramp<f64>, values: &ProbeControlsValues) {
+        let _ = (values.angle, values.mode);
+        level.retarget(values.level.get());
+    }
+
+    fn process(&mut self, level: &mut Ramp<f64>, now: Stretch<'_, '_, '_, F, ProbeControls>) {
+        let lengths = &self.lengths;
+        now.run(|block, _| {
+            let frames = block.frames();
+            lengths.add(frames.get());
+            let _ = level.block(frames);
+            let (_, mut output) = block.split();
+            output.silence();
+            Ok(())
+        });
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Gliding {
+    type Effect = Glide;
+
+    fn controls(&self) -> ProbeControls {
+        self.controls.clone()
+    }
+    fn input_channels(&self) -> ChannelMap {
+        ChannelMap::MONO
+    }
+    fn new_effect(&self, _: &RenderConfig) -> Result<(Glide, Ramp<f64>), PrepareError> {
+        let lengths = self.lengths();
+        Ok((
+            Glide { lengths },
+            Ramp::new(0.0).with_steps(Samples::new(200)),
+        ))
+    }
+}
+
+#[derive(Clone, Debug, Controls, EffectControls)]
+pub(crate) struct DepthControls {
+    #[control(Linear, Db::new(-24.0)..=Db::new(24.0), per_frame)]
+    pub(crate) depth: Param<Db>,
+}
+
+/// The signal times its depth, which `applies_modulation` says whether the effect moves with the
+/// control input, as `per_frame` asks of it.
+#[derive(Debug, AudioEffectNode)]
+pub(crate) struct Depth {
+    controls: DepthControls,
+    applies_modulation: bool,
+}
+
+impl Depth {
+    pub(crate) fn new(applies_modulation: bool) -> Self {
+        let depth = Param::new(Db::new(3.0));
+        Self {
+            controls: DepthControls { depth },
+            applies_modulation,
+        }
+    }
+}
+
+pub(crate) struct Deepening {
+    depth: f64,
+    applies_modulation: bool,
+}
+
+impl<F: Float> AudioEffect<F> for Deepening {
+    type Controls = DepthControls;
+    type State = NoState;
+
+    fn set_controls(&mut self, _: &mut NoState, values: &DepthControlsValues) {
+        self.depth = values.depth.get();
+    }
+
+    fn process(&mut self, _: &mut NoState, now: Stretch<'_, '_, '_, F, DepthControls>) {
+        let modulation = self.applies_modulation.then(|| now.modulation().depth);
+        let depth = self.depth;
+        now.run(|block, _| {
+            let (input, mut output) = block.split();
+            let signal = input.get_plane(0).expect("a mono signal");
+            for (frame, (out, &sample)) in output.plane_mut(0).iter_mut().zip(signal).enumerate() {
+                let moved = modulation.map_or(depth, |input| input.apply(depth, frame));
+                *out = sample * F::from_design(moved);
+            }
+            Ok(())
+        });
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Depth {
+    type Effect = Deepening;
+
+    fn controls(&self) -> DepthControls {
+        self.controls.clone()
+    }
+    fn input_channels(&self) -> ChannelMap {
+        ChannelMap::MONO
+    }
+    fn new_effect(&self, _: &RenderConfig) -> Result<(Deepening, NoState), PrepareError> {
+        let effect = Deepening {
+            depth: 0.0,
+            applies_modulation: self.applies_modulation,
+        };
+        Ok((effect, NoState))
     }
 }

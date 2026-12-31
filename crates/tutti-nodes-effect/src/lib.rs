@@ -120,8 +120,10 @@
 //! - **Reading.** The controls and their modulation are read on every 16th output frame.
 //!   [`AudioEffect::set_controls`] is called when a value differs from the one it last had. A value
 //!   the app writes is heard from the next of those frames, not from the start of the block.
-//! - **Stretches.** [`AudioEffect::process`] is given at most 16 frames at a time, whatever the
-//!   block, so a scratch buffer of 16 is enough.
+//! - **Stretches.** [`AudioEffect::process`] is given the whole block while nothing moves. While a
+//!   modulation input is driven, a control was written or the state is ramping, it is given at most
+//!   16 frames at a time. Size a buffer of your own by
+//!   [`max_block`](tutti_graph_node::RenderConfig::max_block).
 //! - **A node added while the graph plays** takes the controls as they are, at once; modulation
 //!   moves them from the next point of the 16-frame grid on.
 //! - **Rest.** A block is skipped while the signal, the side chain and every modulation input are

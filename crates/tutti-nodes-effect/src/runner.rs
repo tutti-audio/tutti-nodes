@@ -284,6 +284,23 @@ impl<F: Float, E: AudioEffect<F>> Processor<F> for EffectProcessor<F, E> {
             let input = inputs.get(*signal);
             let mut output = outputs.get_mut(*output);
             let block = |state: &mut E::State| {
+                // With no input driven, no new value and no ramp under way, nothing moves in this
+                // block: there is nothing to read, and the effect takes the block whole.
+                if !has_new_values && !state.is_ramping() && frames != Samples::ZERO {
+                    effect.process(
+                        state,
+                        Stretch {
+                            input: &input,
+                            output: &mut output,
+                            range: 0..frames.get(),
+                            side_chain: *side_chain,
+                            places: &controls.places,
+                            ports: &controls.ports,
+                            inputs: &inputs,
+                        },
+                    );
+                    return;
+                }
                 let mut has_read = false;
                 for cell in Grid::new(GRID_FRAMES).cells(first, frames) {
                     // With no input driven, nothing moves after the first read of the block.

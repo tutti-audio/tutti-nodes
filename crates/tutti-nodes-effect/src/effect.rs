@@ -57,8 +57,12 @@ pub trait AudioEffect<F: Float>: Send + 'static {
         values: &<Self::Controls as EffectControls>::Values,
     );
 
-    /// Writes the output of one stretch of a block: at most 16 frames, and no further than the next
-    /// point where the controls are read.
+    /// Writes the output of one stretch of a block.
+    ///
+    /// While a value moves (a modulation input is driven, a control was written, or the state is
+    /// ramping), a stretch is at most 16 frames and ends where the controls are read next.
+    /// Otherwise it is the whole block. It is never longer than
+    /// [`max_block`](RenderConfig::max_block): size a buffer of your own by that.
     fn process(&mut self, state: &mut Self::State, now: Stretch<'_, '_, '_, F, Self::Controls>);
 }
 
@@ -135,7 +139,8 @@ impl StatefulProcessor for NoState {
     fn reset(&mut self) {}
 }
 
-/// One stretch of a block: at most 16 frames, up to the next point where the controls are read.
+/// One stretch of a block: the whole of it while nothing moves, else at most 16 frames, up to the
+/// next point where the controls are read.
 ///
 /// See the [crate page](crate#examples) for an example.
 pub struct Stretch<'s, 'a, 'b, F: Float, C: EffectControls> {
