@@ -11,6 +11,9 @@ use tutti_param::{Controls, Param};
 use tutti_rt_metrics::{Counter, CounterWriter, counter};
 use tutti_units::{Cents, Hz, Losses, Normalized, Seconds};
 
+/// The lowest density that can be asked for.
+const LOWEST_DENSITY: Hz = Hz::new(0.01);
+
 /// What a [`Grains`] node reports. Clones read the same count.
 #[derive(Clone, Debug)]
 pub struct GrainReadings {
@@ -165,12 +168,18 @@ impl<F: Float> Node<F> for Grains<F> {
         let Some(losses) = self.cells.readings.losses.reopen() else {
             return Err(PrepareError::failed(AlreadyPrepared));
         };
+        // The density runs from the lowest one up to a grain on every frame.
+        if rate.get() < LOWEST_DENSITY.get() {
+            return Err(PrepareError::failed(
+                "the sample rate is too low for the density of grains",
+            ));
+        }
         let mut ports = Ports::new();
         let density = Control::declare(
             &mut ports,
             self.cells.density.clone(),
             OctaveLaw,
-            Hz::new(0.01)..=Hz::new(rate.get()),
+            LOWEST_DENSITY..=Hz::new(rate.get()),
         );
         let length = Control::declare(
             &mut ports,

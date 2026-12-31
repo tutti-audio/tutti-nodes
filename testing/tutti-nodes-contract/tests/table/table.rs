@@ -997,7 +997,7 @@ fn modulation() {
     }
     row! {
         node: Player<F>,
-        spec: no_impulse("player", 3, 0, "its inputs are a trigger, a release and a speed").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "one added after its trigger has not been started"),
+        spec: onset("player", 3, 0).leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "one added after its trigger has not been started"),
         make: {
             let (node, mut handle) =
                 Player::<F>::new(&tutti_graph_node::RenderConfig::default(), STEREO);
