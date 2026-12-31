@@ -1,22 +1,26 @@
 //! What an entry states and the checks it runs.
 
 use crate::sinks::Sink;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use tutti_buffers::{AtomicSample, Float};
 use tutti_dsp_fir::FftFloat;
 use tutti_dsp_sample::SamplePoint;
 use tutti_graph_contract::{
-    Change, Check, Instance, LatencyBy, Release as Ending, Shape, Source, check_node,
+    Change, Check, InputBlock, Instance, LatencyBy, Release as Ending, Shape, Source, check_node,
     f32_agrees_with_f64, first_call_equals_silence_before, idle_is_honest, latency_is_as_declared,
     non_finite_input_does_not_latch, output_does_not_depend_on_the_cut, process_does_not_allocate,
     removal_ends_what_it_started, sound_between_silences, writes_every_output_sample,
 };
 use tutti_graph_node::testing::NodeRig;
-use tutti_graph_node::{AudioSink, Declaration, Node, RenderConfig};
+use tutti_graph_node::{
+    Alignment, Arrival, AudioSink, Declaration, Node, OutputFrame, RenderConfig,
+};
 use tutti_nodes_contract::midi::{naks_the_time_it_sent, stops_what_it_started};
+use tutti_nodes_contract::render_honouring_idle;
 use tutti_param::Controls;
 use tutti_ump::Ump;
-use tutti_units::{Frame, Samples};
+use tutti_units::{Frame, SampleRate, Samples};
 
 /// A width every node of the repository is built at.
 pub(crate) trait Width:
@@ -225,6 +229,28 @@ struct Ports {
     events: bool,
 }
 
+/// Rates far under any a sound card has, and the lowest one that leaves 30 Hz below itself.
+const TINY_RATES: [f64; 2] = [1.0, 30.0];
+
+/// Prepares the node at each of the [`TINY_RATES`] and runs a block of it. A node may refuse such a
+/// rate, and one that accepts it runs: neither panics.
+pub(crate) fn takes_tiny_rates<F: Width>(spec: &Spec, node: impl Fn() -> Box<dyn Node<F>>) {
+    let label = spec.label;
+    for hz in TINY_RATES {
+        let rate = SampleRate::new(hz).expect("a rate over 0 Hz");
+        let usual = RenderConfig::default();
+        let config = RenderConfig::new(rate, usual.max_block(), usual.mode());
+        let ran = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut node = node();
+            if let Ok(mut rig) = NodeRig::prepare(&mut node, config) {
+                let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
+                rig.run(Samples::new(64), start).expect("a block");
+            }
+        }));
+        assert!(ran.is_ok(), "{label} panics at {hz} Hz");
+    }
+}
+
 /// What `node` declares, prepared for the default configuration.
 pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
     let rig = NodeRig::prepare(&mut node, RenderConfig::default()).expect("the node prepares");
@@ -232,6 +258,9 @@ pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
 }
 
 /// A change of each knob and setting of `controls`, to a value its unit takes.
+type Write = (&'static str, Box<dyn FnOnce()>);
+thread_local!(static KEPT: std::cell::RefCell<Vec<Write>> = Default::default());
+
 pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
     controls
         .params()
@@ -256,6 +285,13 @@ pub(crate) fn writes(controls: &(impl Controls + ?Sized)) -> Vec<Change> {
             // Named for the whole run of the tests.
             let name: &'static str = Box::leak(param.name().to_owned().into_boxed_str());
             let cell = param.cell().clone();
+            let again = cell.clone();
+            KEPT.with_borrow_mut(|kept| {
+                kept.push((
+                    name,
+                    Box::new(move || again.store(value, Ordering::Relaxed)),
+                ));
+            });
             let change = Change::new(name, move || cell.store(value, Ordering::Relaxed));
             // A frozen reverb never rests again.
             if name == "frozen" {
@@ -600,6 +636,11 @@ macro_rules! row {
             let (node, _): ($node, _) = row!(@build $how $make);
             $crate::row::declared::<F>(Box::new(node))
         }
+        fn boxed<F: $crate::row::Width>() -> Box<dyn tutti_graph_node::Node<F>> {
+            let (node, _): ($node, _) = row!(@build $how $make);
+            Box::new(node)
+        }
+        $crate::row::takes_tiny_rates::<f32>(&$spec, boxed::<f32>);
         $crate::row::check(
             &$spec,
             (make::<f32>, make::<f64>, turned::<f32>),
@@ -607,6 +648,94 @@ macro_rules! row {
             row!(@release $($release)?),
             (declared::<f32>(), declared::<f64>()),
         );
+        fn turned_wide() -> (
+            tutti_graph_contract::Instance<f64>,
+            Vec<tutti_graph_contract::Change>,
+        ) {
+            turned::<f64>()
+        }
+        $crate::row::glides_through_rest(&$spec, declared::<f64>(), turned_wide);
     }};
 }
 pub(crate) use row;
+
+/// The blocks of sound before the silence, and after it.
+const LOUD: usize = 4;
+const AFTER: usize = 24;
+
+/// How far a node that rested may be from one that did not.
+const APART: f64 = 1e-4;
+
+/// Writes each knob of the node on each of the last blocks before it rests, brings the sound back
+/// one and two blocks later, and compares with the node that never rests: a rest may not end the
+/// glide of any knob. A node that does not rest within the script passes.
+pub(crate) fn glides_through_rest(
+    spec: &Spec,
+    declared: Declaration,
+    turned: fn() -> (Instance<f64>, Vec<Change>),
+) {
+    let (label, signals) = (spec.label, spec.signals);
+    let inputs = declared.audio_inputs();
+    // The script of a case gives one plane to each input.
+    let is_mono = inputs
+        .iter()
+        .all(|(_, input)| input.channels().count() == 1);
+    let built = || {
+        KEPT.with_borrow_mut(Vec::clear);
+        let node = turned().0;
+        (node, KEPT.take())
+    };
+    let count = built().1.len();
+    if signals == 0 || count == 0 || !is_mono {
+        return;
+    }
+    let config = RenderConfig::default();
+    let shape = Shape::new(1, inputs.len() - 1);
+    // Short blocks find a short glide, long ones a long tail.
+    for (block, longest) in [(4, 6_000), (64, 3_000)] {
+        let script = |silent: usize, after: usize, quiet: Source| {
+            let sound = InputBlock::new(block, Source::Noise(0.5), Source::Silence);
+            let mut blocks = vec![sound; LOUD];
+            blocks.extend(vec![InputBlock::new(block, quiet, Source::Silence); silent]);
+            blocks.extend(vec![sound; after]);
+            blocks
+        };
+        let render = |instance, blocks: &[InputBlock]| {
+            render_honouring_idle::<f64>(instance, shape, config, blocks)
+        };
+        let skipped = render(turned().0, &script(longest, 0, Source::Silence)).skipped;
+        if skipped == 0 {
+            continue;
+        }
+        let rest = longest - skipped;
+        for index in 0..count {
+            for before in 1..=6.min(rest) {
+                for gap in [1, 2] {
+                    let write = rest - before;
+                    let silent = write + gap;
+                    let mut name = "";
+                    let mut play = |quiet| {
+                        let (node, mut writes) = built();
+                        let (knob, store) = writes.swap_remove(index);
+                        name = knob;
+                        let node = node.with_tweak_at(((LOUD + write) * block) as u64, store);
+                        render(node, &script(silent, AFTER, quiet)).blocks
+                    };
+                    // Not marked silent, and 600 dB down: the node never rests on it.
+                    let awake = play(Source::Constant(1e-30));
+                    let rested = play(Source::Silence);
+                    for (rested, awake) in rested.iter().zip(&awake).skip(LOUD + silent) {
+                        for (x, y) in rested.iter().zip(awake) {
+                            assert!(
+                                (x - y).abs() <= APART,
+                                "{label}: `{name}` written {before} blocks of {block} before \
+                                 the rest, sound back {gap} later: {x} against {y} in the node \
+                                 that never rested"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
