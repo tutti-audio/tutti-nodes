@@ -124,13 +124,13 @@ impl<F: Float> Node<F> for Vosim<F> {
             &mut ports,
             self.cells.fundamental.clone(),
             OctaveLaw,
-            Hz::new(1.0)..=Hz::new(rate.get() / 2.0),
+            Hz::new((rate.get() / 2.0).min(1.0))..=Hz::new(rate.get() / 2.0),
         );
         let formant = Control::declare(
             &mut ports,
             self.cells.formant.clone(),
             OctaveLaw,
-            Hz::new(1.0)..=Hz::new(0.499 * rate.get()),
+            Hz::new((0.499 * rate.get()).min(1.0))..=Hz::new(0.499 * rate.get()),
         );
         let decay = Control::declare(
             &mut ports,

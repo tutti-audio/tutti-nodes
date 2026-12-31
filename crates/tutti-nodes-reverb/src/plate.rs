@@ -220,6 +220,13 @@ impl<F: Float> Node<F> for Plate<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let config = cx.config();
+        // The dsp plate has no input filter where the highest bandwidth is under the lowest.
+        let top = Hz::new(0.45 * config.sample_rate().get());
+        if top.get() < BANDWIDTH_MIN.get() {
+            return Err(PrepareError::failed(
+                "the sample rate is too low for a plate's bandwidth",
+            ));
+        }
         let mut ports = Ports::new();
         let signal = ports.audio_input(self.map);
         let decay = Control::declare(
@@ -234,7 +241,6 @@ impl<F: Float> Node<F> for Plate<F> {
             LinearLaw,
             Mix::DRY..=Mix::WET,
         );
-        let top = Hz::new(0.45 * config.sample_rate().get());
         let bandwidth = Control::declare(
             &mut ports,
             self.bandwidth.clone(),

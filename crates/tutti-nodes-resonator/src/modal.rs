@@ -136,7 +136,7 @@ impl<F: Float> Node<F> for ModalResonator<F> {
             &mut ports,
             self.cells.frequency.clone(),
             OctaveLaw,
-            LOWEST..=Hz::new(0.499 * rate.get()),
+            Hz::new(LOWEST.get().min(0.499 * rate.get()))..=Hz::new(0.499 * rate.get()),
         );
         let decay = Control::declare(
             &mut ports,

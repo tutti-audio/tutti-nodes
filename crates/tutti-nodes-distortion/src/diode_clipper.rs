@@ -161,6 +161,14 @@ impl<F: Float> Node<F> for DiodeClipper<F> {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let map = self.map;
+        // The dsp clipper has no filter where the highest cutoff is under the lowest.
+        let times = self.oversampling.map_or(1, OversamplingFactor::get);
+        let top = Aim::MAX_CUTOFF_FRACTION * cx.config().sample_rate().get() * times as f64;
+        if top < Aim::MIN_CUTOFF.get() {
+            return Err(PrepareError::failed(
+                "the sample rate is too low for a diode clipper's cutoff",
+            ));
+        }
         shaper::prepare(
             cx,
             map,

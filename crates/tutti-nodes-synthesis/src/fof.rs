@@ -153,7 +153,9 @@ impl<F: Float> Node<F> for Fof<F> {
         let mut ports = Ports::new();
         let half = Hz::new(rate.get() / 2.0);
         let mut hz = |cell: &Param<Hz>, high: Hz| {
-            Control::declare(&mut ports, cell.clone(), OctaveLaw, Hz::new(1.0)..=high)
+            // At a tiny rate the top is under 1 Hz, and the range is the top alone.
+            let low = Hz::new(high.get().min(1.0));
+            Control::declare(&mut ports, cell.clone(), OctaveLaw, low..=high)
         };
         let fundamental = hz(&self.cells.fundamental, half);
         let formant = hz(&self.cells.formant, Hz::new(0.499 * rate.get()));

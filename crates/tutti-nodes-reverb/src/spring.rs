@@ -186,7 +186,8 @@ impl<F: Float> Node<F> for Spring<F> {
             &mut ports,
             self.tone.clone(),
             OctaveLaw,
-            TONE_MIN..=Hz::new(0.5 * config.sample_rate().get()),
+            Hz::new(TONE_MIN.get().min(0.5 * config.sample_rate().get()))
+                ..=Hz::new(0.5 * config.sample_rate().get()),
         );
         let dispersion = Control::declare(
             &mut ports,

@@ -358,7 +358,8 @@ impl<F: Float> Node<F> for Multiband<F> {
                     &mut ports,
                     cell.clone(),
                     OctaveLaw,
-                    Hz::new(1.0)..=Hz::new(rate.get() / 2.0 * 0.998),
+                    Hz::new((rate.get() / 2.0 * 0.998).min(1.0))
+                        ..=Hz::new(rate.get() / 2.0 * 0.998),
                 )
             })
             .collect();
