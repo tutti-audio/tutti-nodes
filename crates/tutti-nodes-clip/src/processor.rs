@@ -470,17 +470,7 @@ impl<F: Float> SplicedOutput<F> {
         let prior = match start.checked_sub(1) {
             Some(before) => self.ahead_states[before],
             // It has been put out.
-            None => {
-                let mut prior = [FrameState::default()];
-                states_along_transport(
-                    transport,
-                    clip,
-                    Frame::new(first.get().saturating_sub(1)),
-                    &mut prior,
-                    &mut self.segment_hint,
-                );
-                prior[0]
-            }
+            None => self.last_put_out,
         };
         clip_renderer.discard_composed_from(first);
         self.splice.clear();

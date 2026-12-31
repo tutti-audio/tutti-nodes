@@ -14,8 +14,9 @@ use tutti_graph_node::{Alignment, Arrival, OutputFrame};
 use tutti_nodes_clip::tutti_stream::{AudioSource, MemorySource};
 use tutti_nodes_clip::{ClipAudio, StreamCapacity};
 use tutti_stream::{FeedError, FillProgress};
-use tutti_timeline::{At, Command, Machine, Transport};
-use tutti_units::{Beat, BeatDuration, Frame, Gain, Samples, Seconds};
+use tutti_tempo::TempoMap;
+use tutti_timeline::{At, Command, LoopRegion, Machine, StopMode, Transport};
+use tutti_units::{Beat, BeatDuration, Bpm, Frame, Gain, Samples, Seconds};
 
 /// The most one frame of a mono ramp of [`LONG`] frames moves to the next, jumps and gaps
 /// included: the tallest of its values, faded over 64 frames, and a little for the two ramps
@@ -74,7 +75,8 @@ const FADE_OUT: u64 = 64;
 const FADE_IN: u64 = 64;
 
 /// With no one filling, the clip plays what is loaded, fades out ahead of the gap, and fades in
-/// again on time once its pages arrive, counting each frame of the three that is not the song's.
+/// again on time once its pages arrive. The gap and both fades are counted, the first frame of
+/// the fade out too, though it is still the song's.
 #[test]
 fn without_its_pages_it_fades_to_silence_counts_it_and_comes_back_on_time() {
     let mut streamed = clip_of_ramp(playing(0, 0.0));
@@ -574,8 +576,9 @@ fn late_page(arrives: usize) -> (Vec<f32>, u64) {
 }
 
 /// A page that comes after the frames ahead were composed without it, at each frame about the
-/// start of their fade: with none of the fade put out there is no dip and nothing is lost, and
-/// from then on the frames lost are at least those that are not the song's.
+/// start of their fade, with no splice under way there: with none of the fade put out there is no
+/// dip and nothing is lost, and from then on the frames lost are at least those that are not the
+/// song's.
 #[test]
 fn a_late_page_counts_nothing_in_time_and_every_changed_frame_after() {
     let (never, _) = late_page(12_032);
@@ -602,6 +605,68 @@ fn a_late_page_counts_nothing_in_time_and_every_changed_frame_after() {
             );
         }
         no_step(&out);
+    }
+}
+
+/// A page that arrives on the frame its fade would begin on, in the block a change is heard of:
+/// one that moves nothing leaves the loaded clip's output and counts nothing, and after any other,
+/// every frame that is not the loaded clip's is counted.
+#[test]
+fn a_page_in_time_at_a_change_is_spliced_from_what_was_put_out() {
+    let (never, _) = late_page(12_032);
+    let fade = (4_096..12_032).find(|n| never[*n] != ramp(*n, 0) as f32);
+    let fade = fade.unwrap() - 1;
+    let region = Some(LoopRegion::new(Beat::new(20.0), Beat::new(21.0)).unwrap());
+    let at = At::NextBlock;
+    let tempo = TempoMap::constant(Bpm::new(90.0).unwrap());
+    let later = At::Frame(Frame::new(200_000));
+    let changes = [
+        (true, Command::Loop { region, at }),
+        (true, Command::Loop { region: None, at }),
+        (true, Command::Seek { to: Beat::new(20.0), at: later }),
+        (true, Command::Play { at }),
+        (false, Command::Tempo { map: tempo, at }),
+        (false, Command::Stop { at, mode: StopMode::Stop }),
+        (false, Command::Stop { at, mode: StopMode::Pause }),
+        (false, Command::Seek { to: Beat::new(1.0), at }),
+    ];
+    for (moves_nothing, change) in changes {
+        for arrives in [fade - 64, fade - 1, fade, fade + 1, fade + 20] {
+            let mut late = clip_of_ramp(playing(0, 0.0));
+            let mut out = Rendering::over(&mut late.node);
+            run(&mut out, &mut late, 4_096, true);
+            let layout = SampleLayout::new(Samples::new(LONG)).unwrap();
+            let audio = ClipAudio::Float(ramps(LONG, 1));
+            let transport = Publisher::new(playing(0, 0.0));
+            let (mut memory, handle) = memory_clip(ChannelMap::MONO, &transport, Built::Direct);
+            let value = ClipValue::new(audio, layout, Beat::new(0.0));
+            handle.set(value).unwrap();
+            let mut loaded = Rendering::over(&mut memory);
+            let mut machine = Machine::new(playing(0, 0.0));
+            while out.frame() < arrives {
+                out.block(64.min(arrives - out.frame()));
+            }
+            while loaded.frame() < arrives {
+                loaded.block(64.min(arrives - loaded.frame()));
+            }
+            load(&mut late.feeder);
+            late.command(arrives, change.clone());
+            give(&mut machine, &transport, change.clone(), Frame::new(arrives as u64));
+            run(&mut out, &mut late, 16_000, true);
+            while loaded.frame() < out.frame() {
+                loaded.block(64);
+            }
+            let differ = (0..16_000).filter(|&n| out.out[0][n] != loaded.out[0][n]);
+            let differ = differ.count() as u64;
+            let lost = late.handle.readings.missing.get().lost;
+            let what = format!("{change:?}, arriving at {arrives}, fade at {fade}");
+            if moves_nothing && arrives <= fade {
+                assert_eq!((differ, lost), (0, 0), "{what}");
+            } else {
+                assert!(lost >= differ, "{what}: {lost} counted of {differ}");
+            }
+            no_step(&out.out[0]);
+        }
     }
 }
 

@@ -242,7 +242,8 @@ fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
 }
 
 /// A page that comes after the frames ahead were composed without it, and before any of their
-/// fade is put out, leaves a kept pitch too as a page that came before they were composed: the
+/// fade is put out, with no splice under way there, leaves a kept pitch too as a page that came
+/// before they were composed: the
 /// vocoder renders those frames a second time, and nothing is lost.
 #[test]
 fn a_late_page_that_comes_before_its_fade_leaves_no_trace() {

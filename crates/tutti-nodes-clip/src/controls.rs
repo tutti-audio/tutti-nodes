@@ -353,6 +353,9 @@ pub struct ClipLosses {
     /// within a fade's length of it. This is an upper bound, as some of them may sound as they
     /// would have.
     ///
+    /// It is not yet a bound for a clip that keeps its pitch: its time stretcher reads ahead of
+    /// what it plays, so a late page can change frames long after those counted.
+    ///
     /// A clip whose sound cannot be read counts nothing once it has failed and what it had has
     /// faded out, however long it stays silent: [`ClipControls::fault`] tells of that.
     pub not_loaded: Samples,
