@@ -348,9 +348,8 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
                 });
             }
         }
-        // A gain a programme cut stays cut through silence, where the cleared leveller would start
-        // from 0 dB: a leveller at 0 dB is cleared when its tail has run, and one that is not
-        // reports when the runner says it is at rest, and is not cleared.
+        // A gain a programme cut stays cut through silence: a leveller at 0 dB rests once its
+        // tail has run, and one that is not reports when the runner says it is at rest.
         if quiet {
             let tail = if self.leveller.gain().get() == 0.0 {
                 self.leveller.gain_tail(Idle::FLOOR)
@@ -364,7 +363,10 @@ impl<F: Float> Processor<F> for LevellerProcessor<F> {
             frames,
             &mut self.leveller,
             Runner::is_at_rest,
-            Runner::reset,
+            // Not cleared. The window now holds 3 s of silence, and the next reading averages the
+            // sound that comes back with it. A cleared window would hold the new sound alone, and
+            // a quiet programme would be boosted at once where a leveller called all along waits.
+            |_| {},
         ) {
             io.report_idle();
         }
