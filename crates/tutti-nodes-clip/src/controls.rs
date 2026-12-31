@@ -349,7 +349,15 @@ impl<F: ClipFloat> Readiness for ClipReadiness<F> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClipLosses {
-    /// Frames silent because a streamed sound had not been read yet.
+    /// Frames put out that a sound not read in time can have changed: each silent one, and those
+    /// within a fade's length of it. This is an upper bound, as some of them may sound as they
+    /// would have.
+    ///
+    /// It is not yet a bound for a clip that keeps its pitch: its time stretcher reads ahead of
+    /// what it plays, so a late page can change frames long after those counted.
+    ///
+    /// A clip whose sound cannot be read counts nothing once it has failed and what it had has
+    /// faded out, however long it stays silent: [`ClipControls::fault`] tells of that.
     pub not_loaded: Samples,
     /// Frames silent because the tempo gives a segment of the time map a speed the clip does not
     /// read at, or too few frames.
@@ -679,7 +687,12 @@ impl<F: ClipFloat> ClipControls<F> {
     ///
     /// A clip that has failed plays what it had loaded, then silence, and costs the graph no work
     /// until [`retry`](Self::retry). One that failed before it had loaded anything is not called
-    /// by the graph either, and counts no frame as not loaded.
+    /// by the graph either.
+    ///
+    /// This, and not [`ClipLosses::not_loaded`](crate::ClipLosses::not_loaded), is what tells of
+    /// the silence of a clip whose sound cannot be read: that count takes in the fade out of
+    /// what the clip had, and nothing after it. A clip that is tried again, and works, counts as
+    /// any other from then on.
     ///
     /// What the clip itself found wrong with its source is a
     /// [`ClipSourceError`](crate::ClipSourceError), which `get_ref().downcast_ref()` of the error
@@ -699,6 +712,9 @@ impl<F: ClipFloat> ClipControls<F> {
     }
 
     /// Returns what the clip has been short of.
+    ///
+    /// A clip that is silent because its sound cannot be read is not short of anything counted
+    /// here once the fade out of what it had is over: ask [`fault`](Self::fault) too.
     #[must_use]
     pub fn losses(&self) -> ClipLosses {
         let controls = &*self.controls;

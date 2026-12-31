@@ -84,8 +84,9 @@ use crate::work::{ClipWork, ClipWorkParts};
 /// runs it. It reads ahead of the playhead, keeps the loop's start, a queued jump and the
 /// [cues](ClipControls::set_cues) loaded, and reads what a stopped song would play, so that the
 /// clip is [ready](ClipControls::is_ready) for it. A frame that has not been read in time is
-/// silent, and counted in [`ClipLosses::not_loaded`](crate::ClipLosses::not_loaded). In an offline
-/// render the node reads for itself, and nothing is lost.
+/// silent, with a fade out before it and a fade in after it, and is counted with the frames of
+/// those fades in [`ClipLosses::not_loaded`](crate::ClipLosses::not_loaded). In an offline render
+/// the node reads for itself, and nothing is lost.
 ///
 /// A source that fails or panics stops its clip alone: see [`ClipControls::fault`].
 ///
