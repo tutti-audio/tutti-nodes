@@ -343,8 +343,8 @@ impl AudioSource<f32> for Flaky {
     }
 }
 
-/// A source that fails: what it gave before is played, then silence that is counted, and every
-/// fill says so until a retry.
+/// A source that fails: what it gave before is played and faded out, which is counted, then
+/// silence, and every fill says so until a retry.
 #[test]
 fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     let (source, from) = Flaky::new(4_096, Failure::Error);
@@ -362,10 +362,8 @@ fn a_failed_source_plays_what_it_gave_and_faults_until_retried() {
     }
     on_time(&out.out[0], 0..4_032, 0);
     assert_eq!(silent(&out.out[0], 4_096..8_192), 4_096);
-    assert_eq!(
-        streamed.handle.readings.missing.get().lost,
-        silent(&out.out[0], 0..8_192) as u64 + FADE_OUT
-    );
+    // The fade out of what it gave, and nothing of the silence: the fault tells of that.
+    assert_eq!(streamed.handle.readings.missing.get().lost, FADE_OUT);
     assert!(streamed.feeder.fault().is_some());
     for _ in 0..2 {
         assert_eq!(streamed.feeder.fill(), Err(FeedError::SourceFailed));
@@ -440,6 +438,35 @@ fn a_miss_makes_the_work_due() {
     assert!(!streamed.feeder.is_due(), "nothing was missing");
     run(&mut out, &mut streamed, 12_000, false);
     assert!(streamed.feeder.is_due());
+}
+
+/// A failed clip that is tried again, and works, counts from then on as any other: the frames
+/// it has no page for are counted again.
+#[test]
+fn a_clip_tried_again_counts_as_any_other() {
+    let (source, from) = Flaky::new(4_096, Failure::Error);
+    let mut streamed = streaming_with(ChannelMap::MONO, source, short_sighted(), playing(0, 0.0));
+    streamed.handle.set(whole(LONG)).unwrap();
+    let mut out = Rendering::over(&mut streamed.node);
+    let lost = |streamed: &Streaming| streamed.handle.readings.missing.get().lost;
+    while out.frame() < 8_192 {
+        let _ = streamed.feeder.fill();
+        out.block(64);
+    }
+    assert!(streamed.feeder.fault().is_some());
+    assert_eq!(lost(&streamed), FADE_OUT);
+
+    from.store(usize::MAX, Ordering::Relaxed);
+    streamed.feeder.retry();
+    run(&mut out, &mut streamed, 16_384, true);
+    assert!(streamed.feeder.fault().is_none());
+    on_time(&out.out[0], 12_288..16_384, 0);
+    let before = lost(&streamed);
+
+    run(&mut out, &mut streamed, 24_576, false);
+    let gap = (16_384..24_576).find(|n| out.out[0][*n] == 0.0).unwrap();
+    let silent = silent(&out.out[0], gap..24_576) as u64;
+    assert_eq!(lost(&streamed) - before, silent + FADE_OUT);
 }
 
 /// A page shorter than what is checked at once is found missing all the same.

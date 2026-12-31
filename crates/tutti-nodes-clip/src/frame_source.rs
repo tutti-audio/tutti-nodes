@@ -69,6 +69,11 @@ pub(crate) trait FrameSource<F: Float>: DrainArrivals + Send + 'static {
         false
     }
 
+    /// Whether what is not loaded will not come: the source failed, and no retry waits.
+    fn has_failed(&self) -> bool {
+        false
+    }
+
     /// Says that `frames` frames of a block were changed because pages were not loaded.
     fn count_not_loaded(&mut self, _frames: usize) {}
 
@@ -301,6 +306,10 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
 
     fn is_silent_until_retry(&self) -> bool {
         self.stream_state.is_silent_until_retry()
+    }
+
+    fn has_failed(&self) -> bool {
+        self.stream_state.is_failed() && !self.stream_state.is_retrying()
     }
 
     fn is_prepared_for(
