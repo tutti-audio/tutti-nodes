@@ -398,6 +398,10 @@ fn dynamics() {
             ("hold", ANOTHER_ROW),
             ("range", ANOTHER_ROW),
         ],
+        unread: [
+            ("release", "The threshold is at the level of silence, so the gate never closes and has no release."),
+            ("hold", "The threshold is at the level of silence, so the level never falls under it and nothing is held."),
+        ],
     }
     row! {
         node: Gate<F>,
@@ -417,6 +421,11 @@ fn leveller_and_limiters() {
         knobs: set(Leveller::new(STEREO), |c| c.max_cut.store(Db::new(14.0))),
         // Loud noise is turned down, which asks for neither a boost nor the gate under it.
         writes: [("max_boost", ANOTHER_ROW), ("gate", ANOTHER_ROW), ("release", ANOTHER_ROW)],
+        unread: [
+            ("max_boost", "Loud noise is only turned down, so no limit on the boost is reached."),
+            ("gate", "The gate only stops a rise, and loud noise is never turned up."),
+            ("release", "The release is the time of a rise, and the gain only falls."),
+        ],
     }
     row! {
         node: Leveller<F>,
@@ -430,6 +439,12 @@ fn leveller_and_limiters() {
             ("attack", ANOTHER_ROW),
             ("gate", ANOTHER_ROW),
             ("gate", -50.5),
+        ],
+        unread: [
+            ("target", "The noise is further under the target than the boost reaches, so a decibel of target changes nothing."),
+            ("max_cut", "Quiet noise is only turned up, so no limit on the cut is reached."),
+            ("gate", "The noise is well over the gate, so a decibel of gate either way leaves it open."),
+            ("attack", "The attack is the time of a fall, and the gain only rises."),
         ],
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Noise(0.01)),
     }
@@ -446,6 +461,11 @@ fn leveller_and_limiters() {
             ("max_cut", ANOTHER_ROW),
             ("attack", ANOTHER_ROW),
             ("release", ANOTHER_ROW),
+        ],
+        unread: [
+            ("target", "The noise is further under the target than the boost reaches, so a decibel of target changes nothing."),
+            ("max_cut", "The gain only rises or stays, so no limit on the cut is reached."),
+            ("attack", "The attack is the time of a fall, and the gain never falls."),
         ],
         with: |instance: tutti_graph_contract::Instance<_>| instance.with_sound(0, Source::Noise(0.01)),
     }
@@ -878,6 +898,7 @@ fn spectral() {
         knobs: Hpss::new(STEREO, window(), hop(), HpssConfig::default()).expect("a separation"),
         // A soft mask reads no margin: the row below does.
         writes: [("margin", ANOTHER_ROW)],
+        unread: [("margin", "A soft mask shares each frequency by the power and reads no margin.")],
     }
     row! {
         node: Hpss<F>,
@@ -888,6 +909,7 @@ fn spectral() {
         },
         // A binary mask reads no power: the row above does.
         writes: [("power", ANOTHER_ROW), ("margin", 4.0)],
+        unread: [("power", "A binary mask gives each frequency to one side by the margin and reads no power.")],
     }
     // The window and the stream's lead: 2 * 256 / 64 frames of lookahead, 2, and 16 of rounding.
     row! {

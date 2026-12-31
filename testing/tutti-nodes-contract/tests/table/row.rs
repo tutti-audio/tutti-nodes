@@ -347,6 +347,28 @@ pub(crate) fn writes(controls: &(impl Controls + ?Sized), values: &[(&str, f64)]
         .collect()
 }
 
+/// The control inputs the row names as unread, each by the name of its knob, as the places
+/// [`Instance::with_unread_control_input`] takes. The knobs with a control input are listed in the
+/// order of the inputs.
+pub(crate) fn unread_inputs(
+    controls: &(impl Controls + ?Sized),
+    unread: &[(&str, &'static str)],
+) -> Vec<(usize, &'static str)> {
+    let mut params = controls.params();
+    // The separation lists its mask, which has no input, ahead of its knobs that have one.
+    params.sort_by_key(|param| param.name() == "mask");
+    unread
+        .iter()
+        .map(|&(name, reason)| {
+            let input = params.iter().position(|param| param.name() == name);
+            (
+                input.unwrap_or_else(|| panic!("`{name}`: no such knob")),
+                reason,
+            )
+        })
+        .collect()
+}
+
 /// The node of `built` with `write` made to its knobs, so that it rests within the checks'
 /// silences.
 pub(crate) fn set<N, C>((node, controls): (N, C), write: impl FnOnce(&C)) -> (N, C) {
@@ -643,7 +665,8 @@ fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64
 }
 
 /// One entry of the table: the node's type, its figures and how it is built at the width `F`, with
-/// an optional `with` that gives the instance its events or sounds. A sink's entry names its
+/// an optional `unread` that names the control inputs the row cannot show to be read, and an
+/// optional `with` that gives the instance its events or sounds. A sink's entry names its
 /// `sink` as well, what builds it with its readings.
 macro_rules! row {
     (@release) => {
@@ -664,18 +687,30 @@ macro_rules! row {
     (@values $values:expr) => {
         &$values
     };
-    (@build [$($values:expr)?] make $make:expr) => {
-        ($make, Vec::<tutti_graph_contract::Change>::new())
+    (@build [$($values:expr)?] [$($unread:expr)?] make $make:expr) => {
+        (
+            $make,
+            Vec::<tutti_graph_contract::Change>::new(),
+            Vec::<(usize, &'static str)>::new(),
+        )
     };
-    (@build [$($values:expr)?] knobs $built:expr) => {{
+    (@build [$($values:expr)?] [$($unread:expr)?] knobs $built:expr) => {{
         let (node, controls) = $built;
-        (node, $crate::row::writes(&controls, row!(@values $($values)?)))
+        (
+            node,
+            $crate::row::writes(&controls, row!(@values $($values)?)),
+            $crate::row::unread_inputs(&controls, row!(@values $($unread)?)),
+        )
     }};
-    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
+    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, unread: $unread:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
         fn turned<F: $crate::row::Width>()
         -> (tutti_graph_contract::Instance<F>, Vec<tutti_graph_contract::Change>) {
-            let (node, changes): ($node, _) = row!(@build [$($values)?] $how $make);
-            let instance = tutti_graph_contract::Instance::new(node);
+            let (node, changes, unread): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
+            let instance = unread.into_iter().fold(
+                tutti_graph_contract::Instance::new(node),
+                |instance, (input, reason)| instance.with_unread_control_input(input, reason),
+            );
             $(let instance = ($with)(instance);)?
             (instance, changes)
         }
@@ -683,7 +718,8 @@ macro_rules! row {
             turned::<F>().0
         }
         fn declared<F: $crate::row::Width>() -> tutti_graph_node::Declaration {
-            let (node, _): ($node, _) = row!(@build [$($values)?] $how $make);
+            let (node, ..): ($node, _, _) =
+                row!(@build [$($values)?] [$($unread)?] $how $make);
             $crate::row::declared::<F>(Box::new(node))
         }
         fn boxed<F: $crate::row::Width>() -> Box<dyn tutti_graph_node::Node<F>> {
