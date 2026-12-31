@@ -56,8 +56,8 @@ fn played<N: Node<f64> + 'static>(node: N, shape: Shape) -> Vec<f64> {
 /// each of the writes of its cells wakes it.
 ///
 /// Nothing is heard from a source at an amplitude of zero, so the write of each cell but the
-/// amplitude's sets the amplitude as well. That such a cell is heard itself is checked beside it,
-/// against the amplitude set alone.
+/// amplitude's is marked as unheard: it has to wake the source and leave it able to rest again. That
+/// such a cell is heard itself is checked beside it, against the amplitude set alone.
 fn wakes<N: Node<f64> + 'static, C>(
     controls: usize,
     mut make: impl FnMut() -> (N, C),
@@ -86,14 +86,7 @@ fn wakes<N: Node<f64> + 'static, C>(
             let level = amplitude(&cells);
             let mut writes: Vec<Change> = knobs(cells)
                 .into_iter()
-                .map(|(name, set)| {
-                    let level = level.clone();
-                    Change::new(name, move || {
-                        set();
-                        level.store(full_amplitude());
-                    })
-                    .with_sound()
-                })
+                .map(|(name, set)| Change::new(name, set).cannot_be_heard("the source is off"))
                 .collect();
             writes.push(cell_write("amplitude", level, full_amplitude()).with_sound());
             (Instance::new(node), writes)

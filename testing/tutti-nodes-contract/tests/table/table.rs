@@ -429,7 +429,7 @@ fn leveller_and_limiters() {
     }
     row! {
         node: Leveller<F>,
-        spec: onset("leveller, quiet", 1, 0).leaves_out(Check::FirstCall, "joined 0.4 s or more into the stream, its gain differs from the fifth or sixth digit on from that of one that ran all along; joined at 0.2 s or earlier, it does not"),
+        spec: onset("leveller, quiet", 1, 0),
         knobs: Leveller::new(STEREO),
         // Quiet noise is raised, which asks for no cut.
         // The gate stays under the noise however it is written: the row below hears it.
