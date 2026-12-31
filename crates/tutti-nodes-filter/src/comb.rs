@@ -7,6 +7,7 @@ use core::num::NonZeroUsize;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
+use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_section::OnePole;
 use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
@@ -266,6 +267,10 @@ impl<F: Float> Engine<F> for CombEngine<F> {
 
     fn jump_to_target(&mut self) {
         self.comb.jump_to_target();
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.comb)
     }
 
     fn reset(&mut self) {

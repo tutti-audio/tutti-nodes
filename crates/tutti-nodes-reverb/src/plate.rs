@@ -3,6 +3,7 @@
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_reverb::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_reverb::{MaxDecay, PlateControls as Aim, PlateLayout, PlateReverb as Dsp};
 use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
@@ -351,6 +352,10 @@ impl<F: Float> Engine<F> for PlateEngine<F> {
 
     fn advance(&mut self, frames: Samples) {
         self.reverb.advance(frames);
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.reverb)
     }
 
     fn reset(&mut self) {

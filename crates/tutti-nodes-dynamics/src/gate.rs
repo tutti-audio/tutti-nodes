@@ -4,6 +4,7 @@ use crate::key::{KeyFilterCells, KeyFilterPorts, key_filter};
 use crate::{Key, KeyFilterControls, KeyFilterKind};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     GAIN_RAMP, Gate as Runner, GateControls as RunnerControls, GateSignals, MAX_RANGE,
     MAX_THRESHOLD,
@@ -512,7 +513,12 @@ impl<F: Float> Processor<F> for GateProcessor<F> {
             frames,
             &mut self.gate,
             Runner::is_at_rest,
-            Runner::reset,
+            // A reset would end a glide.
+            |gate| {
+                if !StatefulProcessor::is_ramping(gate) {
+                    gate.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

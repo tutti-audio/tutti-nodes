@@ -4,20 +4,24 @@
 use std::num::NonZeroUsize;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_delay_line::DelayTime;
+use tutti_dsp_fir::OversamplingFactor;
 use tutti_dsp_nonlinear::{Curve, Waveshape};
 use tutti_dsp_recursive_design::{CutAlignment, CutDesign, FilterType, Order};
+use tutti_dsp_spatial::DistanceDesign;
+use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_graph_contract::{InputBlock, Instance, Shape, Source};
 use tutti_graph_node::testing::NodeRig;
 use tutti_graph_node::{Node, RenderConfig};
 use tutti_nodes_contract::render_honouring_idle;
-use tutti_nodes_delay::{FeedbackDelay, SweptDelay, Vibrato};
-use tutti_nodes_distortion::Waveshaper;
+use tutti_nodes_delay::{FeedbackDelay, Phaser, SweptDelay, Vibrato};
+use tutti_nodes_distortion::{DiodeClipper, TubeDrive, TubeStage, Waveshaper};
 use tutti_nodes_filter::Response;
 use tutti_nodes_filter::{Comb, CombForm, Cut, Svf};
 use tutti_nodes_modulator::FrequencyShifter;
 use tutti_nodes_resonator::{FormantFilter, ModalResonator, Mode, Modes, Voice, Vowel};
-use tutti_nodes_reverb::{MaxDecay, Plate};
-use tutti_units::{Bipolar, Cents, Drive, Feedback, Gain, Hz, Q, Seconds};
+use tutti_nodes_reverb::{Fdn, MaxDecay, Plate};
+use tutti_nodes_spatial::Distance;
+use tutti_units::{Bipolar, Cents, Drive, Feedback, Gain, Hz, Metres, Mix, Normalized, Q, Seconds};
 
 /// The blocks of sound before the silence.
 const LOUD: usize = 4;
@@ -220,5 +224,130 @@ fn a_frequency_shift_written_before_a_rest_goes_on_gliding() {
     glides_on(4, 8_000, || {
         let (node, controls) = FrequencyShifter::new(ChannelMap::MONO, Hz::new(1_000.0));
         (node, move || controls.shift.store(Hz::new(-1_000.0)))
+    });
+}
+
+/// A plate that rests soon.
+fn short_plate() -> (Plate<f64>, tutti_nodes_reverb::PlateControls) {
+    let (node, controls) = Plate::new(ChannelMap::STEREO, MaxDecay::DEFAULT);
+    controls.decay.store(Seconds::new(0.1));
+    (node, controls)
+}
+
+#[test]
+fn a_plate_bandwidth_written_before_a_rest_goes_on_gliding() {
+    glides_on(64, 4_000, || {
+        let (node, controls) = short_plate();
+        (node, move || controls.bandwidth.store(Hz::new(300.0)))
+    });
+}
+
+#[test]
+fn a_plate_diffusion_written_before_a_rest_goes_on_gliding() {
+    glides_on(64, 4_000, || {
+        let (node, controls) = short_plate();
+        (node, move || controls.diffusion.store(Mix::DRY))
+    });
+}
+
+#[test]
+fn a_network_size_written_before_a_rest_goes_on_gliding() {
+    glides_on(64, 4_000, || {
+        let (node, controls) = Fdn::new(ChannelMap::STEREO, 8, MaxDecay::DEFAULT);
+        for time in [&controls.low, &controls.mid, &controls.high] {
+            time.store(Seconds::new(0.25));
+        }
+        (node, move || controls.size.store(Mix::DRY))
+    });
+}
+
+fn phaser() -> (Phaser<f64>, tutti_nodes_delay::PhaserControls) {
+    let stages = NonZeroUsize::new(4).unwrap();
+    Phaser::new(ChannelMap::STEREO, stages, SweepRange::DEFAULT)
+}
+
+#[test]
+fn a_phaser_depth_written_before_a_rest_goes_on_gliding() {
+    glides_on(4, 6_000, || {
+        let (node, controls) = phaser();
+        (node, move || controls.depth.store(Normalized::MIN))
+    });
+}
+
+#[test]
+fn a_phaser_feedback_written_before_a_rest_goes_on_gliding() {
+    glides_on(4, 6_000, || {
+        let (node, controls) = phaser();
+        (node, move || {
+            controls.feedback.store(Feedback::new(0.0).unwrap())
+        })
+    });
+}
+
+#[test]
+fn a_flanger_centre_written_before_a_rest_goes_on_gliding() {
+    glides_on(64, 3_000, || {
+        let (node, controls) = SweptDelay::flanger(ChannelMap::MONO);
+        (node, move || controls.centre.store(Seconds::new(0.004)))
+    });
+}
+
+#[test]
+fn a_distance_written_before_a_rest_goes_on_gliding() {
+    glides_on(4, 8_000, || {
+        let design = DistanceDesign::new(Metres::new(50.0).unwrap());
+        let (node, controls) = Distance::new(ChannelMap::MONO, design, Metres::new(10.0).unwrap());
+        (node, move || {
+            controls.distance.store(Metres::new(40.0).unwrap())
+        })
+    });
+}
+
+#[cfg(feature = "fft")]
+#[test]
+fn an_hrtf_direction_written_before_a_rest_goes_on_gliding() {
+    use std::sync::Arc;
+    use tutti_nodes_spatial::{Hrtf, HrtfMeasurement, HrtfSet};
+    use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples};
+
+    let at = |azimuth| Direction {
+        azimuth: Azimuth::new(azimuth),
+        elevation: Elevation::new(0.0).unwrap(),
+    };
+    glides_on(4, 4_000, || {
+        let ear = [1.0f32, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.25];
+        let other = [0.2f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let measurements = [
+            HrtfMeasurement {
+                direction: at(30.0),
+                left: &ear,
+                right: &other,
+            },
+            HrtfMeasurement {
+                direction: at(-30.0),
+                left: &other,
+                right: &ear,
+            },
+        ];
+        let rate = SampleRate::HZ_48000;
+        let set = HrtfSet::new(&measurements, rate, rate, Samples::new(8)).unwrap();
+        let (node, controls) = Hrtf::new(Arc::new(set), at(30.0));
+        (node, move || controls.azimuth.store(Azimuth::new(-30.0)))
+    });
+}
+
+#[test]
+fn a_diode_clipper_cutoff_written_before_a_rest_goes_on_gliding() {
+    glides_on(4, 8_000, || {
+        let (node, controls) = DiodeClipper::new(ChannelMap::MONO, None);
+        (node, move || controls.cutoff.store(Hz::new(200.0)))
+    });
+}
+
+#[test]
+fn a_tube_drive_written_before_a_rest_goes_on_gliding() {
+    glides_on(4, 8_000, || {
+        let (node, controls) = TubeStage::new(ChannelMap::MONO, Some(OversamplingFactor::X4));
+        (node, move || controls.drive.store(TubeDrive::MAX))
     });
 }

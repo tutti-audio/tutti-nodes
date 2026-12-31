@@ -222,10 +222,18 @@ impl<F: Float> Processor<F> for TransientProcessor<F> {
         // The clear takes a ramp to its aim at once: it waits for the ramp.
         self.idle.set_ramping(self.shaper.is_ramping());
         // Cleared once: `advance` moves the amounts of a cleared shaper on.
-        if self
-            .idle
-            .rest_runner(quiet, frames, &mut self.shaper, |_| false, Runner::reset)
-        {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.shaper,
+            |_| false,
+            // A reset would end a glide.
+            |shaper| {
+                if !shaper.is_ramping() {
+                    shaper.reset();
+                }
+            },
+        ) {
             io.report_idle();
         }
     }

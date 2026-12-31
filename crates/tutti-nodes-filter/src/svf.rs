@@ -5,6 +5,7 @@ use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
+use tutti_dsp_section::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
@@ -198,6 +199,10 @@ impl<F: Float> Engine<F> for SvfEngine<F> {
 
     fn jump_to_target(&mut self) {
         self.filter.jump_to_target();
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.filter)
     }
 
     fn reset(&mut self) {

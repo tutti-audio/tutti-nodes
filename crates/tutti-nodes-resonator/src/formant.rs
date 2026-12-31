@@ -5,6 +5,7 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
 use tutti_dsp_synthesis as dsp;
+use tutti_dsp_synthesis::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_synthesis::{FormantControls, Formants};
 use tutti_graph_controls::{Choice, Control, DesignedValues, LinearLaw, Ports};
 use tutti_graph_idle::Idle;
@@ -275,6 +276,10 @@ impl<F: Float> Resonator<F> for Tract<F> {
 
     fn is_at_rest(&self) -> bool {
         self.filter.is_at_rest()
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.filter)
     }
 
     fn reset(&mut self) {

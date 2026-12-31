@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     Limiter as Runner, LimiterControls as RunnerControls, LimiterSignals, Lookahead,
 };
@@ -278,7 +279,12 @@ impl<F: Float> Processor<F> for LimiterProcessor<F> {
             }
             self.idle.set_tail(self.limiter.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.limiter.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.limiter) {
+                self.limiter.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

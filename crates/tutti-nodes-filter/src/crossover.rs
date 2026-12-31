@@ -330,7 +330,12 @@ impl<F: Float> Processor<F> for CrossoverProcessor<F> {
             frames,
             &mut self.crossover,
             Dsp::is_at_rest,
-            Dsp::reset,
+            // A reset would end a glide.
+            |crossover| {
+                if !crossover.is_ramping() {
+                    crossover.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

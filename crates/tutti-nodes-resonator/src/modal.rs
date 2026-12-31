@@ -4,6 +4,7 @@ use crate::runner::{MAX_DECAY, Resonator, Runner};
 use core::marker::PhantomData;
 use core::ops::Range;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_dsp_synthesis::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_synthesis::{ModalBank, ModalControls, ModalSignals, Modes};
 use tutti_graph_controls::{Control, DesignedValues, LinearLaw, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
@@ -212,6 +213,10 @@ impl<F: Float> Resonator<F> for Modal<F> {
 
     fn is_at_rest(&self) -> bool {
         self.bank.is_at_rest()
+    }
+
+    fn is_ramping(&self) -> bool {
+        StatefulProcessor::is_ramping(&self.bank)
     }
 
     fn reset(&mut self) {

@@ -3,6 +3,7 @@
 use crate::Key;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     DynamicEq as Runner, DynamicEqControls as RunnerControls, DynamicEqSignals, DynamicMode,
     MAX_THRESHOLD,
@@ -359,7 +360,12 @@ impl<F: Float> Processor<F> for DynamicEqProcessor<F> {
             frames,
             &mut self.eq,
             Runner::is_at_rest,
-            Runner::reset,
+            // A reset would end a glide.
+            |eq| {
+                if !StatefulProcessor::is_ramping(eq) {
+                    eq.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

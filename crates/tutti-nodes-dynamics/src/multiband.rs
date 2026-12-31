@@ -527,7 +527,12 @@ impl<F: Float> Processor<F> for MultibandProcessor<F> {
             frames,
             &mut self.multiband,
             Runner::is_at_rest,
-            Runner::reset,
+            // A reset would end a glide.
+            |multiband| {
+                if !multiband.is_ramping() {
+                    multiband.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

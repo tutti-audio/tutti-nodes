@@ -2,6 +2,7 @@
 
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     EnvelopeFilter as Runner, EnvelopeFilterControls as RunnerControls, EnvelopeFilterSignals,
     FilterResponse,
@@ -292,10 +293,18 @@ impl<F: Float> Processor<F> for EnvelopeFilterProcessor<F> {
             self.idle.set_tail(self.filter.tail(Idle::FLOOR));
         }
         // Cleared once: `advance` moves a filter on that has not run since it was cleared.
-        if self
-            .idle
-            .rest_runner(quiet, frames, &mut self.filter, |_| false, Runner::reset)
-        {
+        if self.idle.rest_runner(
+            quiet,
+            frames,
+            &mut self.filter,
+            |_| false,
+            // A reset would end a glide.
+            |filter| {
+                if !StatefulProcessor::is_ramping(filter) {
+                    filter.reset();
+                }
+            },
+        ) {
             io.report_idle();
         }
         if !quiet {

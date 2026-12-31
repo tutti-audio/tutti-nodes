@@ -4,6 +4,7 @@ use crate::GRID;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_time_varying_delay::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_time_varying_delay::{
     Phaser as Design, PhaserControls as DesignControls, PhaserLayout, SweepRange,
 };
@@ -489,7 +490,12 @@ impl<F: Float> Processor<F> for PhaserProcessor<F> {
             frames,
             &mut self.phaser,
             Design::is_at_rest,
-            Design::reset,
+            // A reset would end a glide.
+            |phaser| {
+                if !StatefulProcessor::is_ramping(phaser) {
+                    phaser.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

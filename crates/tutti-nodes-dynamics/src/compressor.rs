@@ -4,6 +4,7 @@ use crate::key::{KeyFilterCells, KeyFilterPorts, key_filter};
 use crate::{Key, KeyFilterControls, KeyFilterKind};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_dynamics::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_dynamics::{
     CompressorCurve, Dynamics, DynamicsControls, DynamicsSignals, GAIN_RAMP, MAX_MAKEUP,
     MAX_THRESHOLD,
@@ -374,7 +375,12 @@ impl<F: Float> Processor<F> for CompressorProcessor<F> {
             frames,
             &mut self.dynamics,
             Dynamics::is_at_rest,
-            Dynamics::reset,
+            // A reset would end a glide.
+            |dynamics| {
+                if !StatefulProcessor::is_ramping(dynamics) {
+                    dynamics.reset();
+                }
+            },
         ) {
             io.report_idle();
         }

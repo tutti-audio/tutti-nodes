@@ -4,6 +4,7 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
+use tutti_dsp_nonlinear::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
 use tutti_graph_controls::{Control, OctaveLaw, Ports};
 use tutti_graph_idle::Idle;
@@ -205,7 +206,10 @@ impl<F: Float> Processor<F> for WaveshaperProcessor<F> {
                 });
         }
         if self.idle.rest(quiet, frames, || {
-            self.shaper.reset();
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.shaper) {
+                self.shaper.reset();
+            }
             self.stage.reset();
         }) {
             io.report_idle();

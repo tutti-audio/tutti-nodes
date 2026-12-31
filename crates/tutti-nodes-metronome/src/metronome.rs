@@ -5,6 +5,7 @@ use crate::count_in::CountIn;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_interpolation::Ramp;
+use tutti_dsp_synthesis::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_synthesis::{Click, ClickControls};
 use tutti_graph_controls::{
     Control, DesignedValues, Grid, LinearLaw, Ports, PublishedValueReader, Setting,
@@ -352,7 +353,12 @@ impl<F: Float> Processor<F> for MetronomeProcessor {
         }
         let quiet = !coming && self.level.is_silent(&inputs);
         let click = &mut self.click;
-        if self.idle.rest(quiet, frames, || click.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(click) {
+                click.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

@@ -3,6 +3,7 @@
 use crate::GRID;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
+use tutti_dsp_quantization::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_quantization::{BitCrusher as Crusher, BitCrusherControls as Aim};
 use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, OctaveLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
@@ -206,7 +207,12 @@ impl<F: Float> Processor<F> for BitCrusherProcessor<F> {
         if quiet {
             self.idle.set_tail(self.crusher.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.crusher.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.crusher) {
+                self.crusher.reset();
+            }
+        }) {
             io.report_idle();
         }
     }

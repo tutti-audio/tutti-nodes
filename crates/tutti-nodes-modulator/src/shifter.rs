@@ -3,6 +3,7 @@
 use crate::{GRID, nyquist};
 use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_modulator as dsp;
+use tutti_dsp_modulator::tutti_dsp_processor::StatefulProcessor;
 use tutti_graph_controls::{Control, DesignedValues, Grid, LinearLaw, Ports, run_range};
 use tutti_graph_idle::Idle;
 use tutti_graph_node::{
@@ -221,7 +222,12 @@ impl<F: Float> Processor<F> for ShifterProcessor<F> {
         if quiet {
             self.idle.set_tail(self.shifter.tail(Idle::FLOOR));
         }
-        if self.idle.rest(quiet, frames, || self.shifter.reset()) {
+        if self.idle.rest(quiet, frames, || {
+            // A reset would end a glide.
+            if !StatefulProcessor::is_ramping(&self.shifter) {
+                self.shifter.reset();
+            }
+        }) {
             io.report_idle();
         }
     }
