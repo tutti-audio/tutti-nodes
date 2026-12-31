@@ -370,6 +370,7 @@ impl<F: Float> SplicedOutput<F> {
                 now.starts_splice = then.starts_splice;
                 now.splice_lacks_pages = then.splice_lacks_pages;
                 now.is_clear_of_tails = then.is_clear_of_tails;
+                now.is_affected = then.is_affected;
                 now.sounds = then.sounds;
             }
             self.last_state = self.states[len - 1];
@@ -624,6 +625,12 @@ impl<F: Float> SplicedOutput<F> {
                     positions: &self.positions[..=len],
                 };
                 clip_renderer.render(frame_source, side, &mut self.side_buffer, &mut self.missing);
+                if E::TIED_TO_TRANSPORT_ROLL {
+                    let marks = self.missing[..len].iter();
+                    for (state, &is_affected) in self.states[span.clone()].iter_mut().zip(marks) {
+                        state.is_affected = is_affected;
+                    }
+                }
                 let states = &self.states[span.clone()];
                 for plane in self.side_buffer.chunks_exact_mut(len).take(width) {
                     for (sample, state) in plane.iter_mut().zip(states) {
@@ -711,6 +718,11 @@ impl<F: Float> SplicedOutput<F> {
             self.last_put_out = self.ahead_states[last];
         }
         let has_failed = frame_source.has_failed();
+        // A splice's length, or how far a vocoder reads ahead and rings on.
+        self.reach.after = clip
+            .and_then(|clip| clip.vocoder_read_range)
+            .map_or(0, |read_range| read_range.reach_frames())
+            .max(COMPOSE_AHEAD_FRAMES);
         let mut silenced = SilencedFrames::default();
         silenced.count(&self.ahead_states[..taken], &mut self.reach, has_failed);
         for c in 0..width {
@@ -776,6 +788,9 @@ struct MissingReach {
     frames: usize,
     /// Whether the last frame put out sounded.
     was_sounding: bool,
+    /// How far what a missing page changes reaches in the clip composed last: a splice's length,
+    /// or how far a vocoder reads ahead and rings on.
+    after: usize,
 }
 
 /// The frames of a block that are not the song's for a cause the node counts.
@@ -797,15 +812,25 @@ impl SilencedFrames {
         for state in states {
             let was_sounding = std::mem::replace(&mut reach.was_sounding, state.sounds);
             let begins = !has_failed || was_sounding;
-            if state.is_not_loaded && begins {
-                // This frame and a splice's length after it, as a splice that the loaded clip
-                // starts on the next frame reaches that far. A failed clip is held to none, and
-                // ends with its fade.
-                reach.frames = COMPOSE_AHEAD_FRAMES + usize::from(!has_failed);
+            if (state.is_not_loaded || state.is_affected) && begins {
+                // This frame and a splice's length after it, or a vocoder's reach, as a splice
+                // that the loaded clip starts on the next frame reaches that far. A failed clip
+                // is held to none, and ends with its fade.
+                let after = if has_failed {
+                    COMPOSE_AHEAD_FRAMES
+                } else {
+                    reach.after.max(COMPOSE_AHEAD_FRAMES) + 1
+                };
+                reach.frames = after.max(reach.frames);
             } else if state.starts_splice
                 && (state.splice_lacks_pages && begins || reach.frames > 0)
             {
-                reach.frames = COMPOSE_AHEAD_FRAMES.max(reach.frames);
+                let after = if has_failed {
+                    COMPOSE_AHEAD_FRAMES
+                } else {
+                    reach.after.max(COMPOSE_AHEAD_FRAMES)
+                };
+                reach.frames = after.max(reach.frames);
             }
             if reach.frames > 0 {
                 self.not_loaded += 1;

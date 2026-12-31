@@ -49,6 +49,8 @@ pub(crate) struct FrameState {
     pub(crate) starts_splice: bool,
     /// Whether the old side of that splice lacked pages.
     pub(crate) splice_lacks_pages: bool,
+    /// Whether what renders it says that pages it did not have changed it, though its own are in.
+    pub(crate) is_affected: bool,
     /// Whether no tail from before this frame reaches it, so that it and those after it can be
     /// composed anew.
     pub(crate) is_clear_of_tails: bool,

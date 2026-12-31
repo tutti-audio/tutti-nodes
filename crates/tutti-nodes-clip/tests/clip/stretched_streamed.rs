@@ -220,19 +220,14 @@ fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max);
         let silent = out[at + 64..].iter().filter(|&&x| x == 0.0).count() as u64;
-        // The source is there for the first two. Without the last one, nothing here would be late.
-        assert_eq!(silent > 0, late == 2_500, "{late}: {silent}");
+        // The source is there for the first. Without the others, nothing here would be late.
+        assert_eq!(silent > 0, late > 800, "{late}: {silent}");
         let counted = streamed.setup.handle.readings.missing.get().lost - before;
-        // The count is of what is heard: with a gap, 63 frames fading out and 64 back in, one of
-        // them silent.
-        let fades = if silent > 0 { 63 + 64 - 1 } else { 0 };
-        // Every one of them, and at most one more at each end, the count being an upper bound.
-        let least = silent + fades;
-        let most = if silent > 0 { least + 2 } else { 0 };
-        assert!(
-            (least..=most).contains(&counted),
-            "{late}: {counted} counted of {least}"
-        );
+        // The stretched frames ask for what the vocoder reads ahead, so a source late enough
+        // for that leaves a gap, which is counted with its fades and what the vocoder reads ahead
+        // and rings on after it.
+        assert!(counted >= silent, "{late}: {counted} counted of {silent}");
+        assert_eq!(counted > 0, late > 800, "{late}: {counted} counted");
         // The tone's own step and a fade's.
         assert!(
             largest < 0.0295 + 0.6 / 64.0,
@@ -304,4 +299,238 @@ fn a_streamed_fork_plays_the_value_that_is_set() {
     first.to(4_096);
     second.to(4_096);
     same(&first.setup.out, &second.setup.out);
+}
+
+fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let angle = -std::f64::consts::TAU / len as f64;
+        for start in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let (s, c) = (angle * k as f64).sin_cos();
+                let (a, b) = (start + k, start + k + len / 2);
+                let (r, i) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
+                (re[b], im[b]) = (re[a] - r, im[a] - i);
+                re[a] += r;
+                im[a] += i;
+            }
+        }
+        len *= 2;
+    }
+}
+
+const WINDOW_F: usize = 4096;
+
+fn magnitudes(out: &[f64]) -> Vec<f64> {
+    let mut re: Vec<f64> = out[..WINDOW_F]
+        .iter()
+        .enumerate()
+        .map(|(n, x)| x * (0.5 - 0.5 * (std::f64::consts::TAU * n as f64 / WINDOW_F as f64).cos()))
+        .collect();
+    let mut im = vec![0.0; WINDOW_F];
+    fft(&mut re, &mut im);
+    (0..WINDOW_F / 2).map(|k| re[k].hypot(im[k])).collect()
+}
+
+/// Mean and worst spectral distance, and the ratio of the levels, over windows from `from`.
+fn distance(a: &[f64], b: &[f64], from: usize) -> (f64, f64, f64) {
+    let (mut sum, mut worst, mut count) = (0.0, 0.0f64, 0);
+    let (mut ea, mut eb) = (0.0, 0.0);
+    for at in (from..a.len().min(b.len()) - WINDOW_F).step_by(1000) {
+        let (x, y) = (magnitudes(&a[at..]), magnitudes(&b[at..]));
+        let d = x.iter().zip(&y).map(|(p, q)| (p - q).abs()).sum::<f64>()
+            / y.iter().sum::<f64>().max(1e-9);
+        sum += d;
+        worst = worst.max(d);
+        count += 1;
+        ea += a[at..at + 1000].iter().map(|x| x * x).sum::<f64>();
+        eb += b[at..at + 1000].iter().map(|x| x * x).sum::<f64>();
+    }
+    (sum / count as f64, worst, (ea / eb.max(1e-12)).sqrt())
+}
+
+/// Over each burst of `b`, the share of the energy of 2048 frames about its peak that lies within
+/// 128 of it: the mean and the least, of the same places in `a`.
+fn sharpness(a: &[f64], b: &[f64], from: usize, apart: usize) -> (f64, f64) {
+    let (mut sum, mut least, mut count) = (0.0, f64::MAX, 0);
+    let mut at = from;
+    while at + apart + 2048 < a.len().min(b.len()) {
+        let peak = |x: &[f64], lo: usize, hi: usize| {
+            (lo..hi)
+                .max_by(|&i, &j| x[i].abs().total_cmp(&x[j].abs()))
+                .unwrap()
+        };
+        let p = peak(b, at + 1024, at + apart + 1024);
+        let q = peak(a, p - 512, p + 512);
+        let energy = |r: usize| a[q - r..q + r].iter().map(|x| x * x).sum::<f64>();
+        let share = energy(128) / energy(1024);
+        sum += share;
+        least = least.min(share);
+        count += 1;
+        at += apart;
+    }
+    (sum / count as f64, least)
+}
+
+fn memory_of(
+    audio: Arc<AudioBuf<f32>>,
+    at: Transport,
+    rate: f64,
+    start: f64,
+) -> ClipTestSetup<f32, ClipHandle> {
+    let transport = Publisher::new(at);
+    let (mut node, handle) = memory_clip(ChannelMap::STEREO, &transport, Built::Kept(settings()));
+    let value =
+        ClipValue::new(ClipAudio::Float(audio), layout(), Beat::new(start)).with_map(speed(rate));
+    handle.set(value).unwrap();
+    ClipTestSetup::over(&mut node, handle, transport)
+}
+
+/// A kept pitch that was late plays on with other phases than one that never was, which sounds
+/// the same: after the frames counted, its spectrum is as near that of the clip in memory as those
+/// of two clips in memory whose vocoders began on other frames are to each other, its level and its
+/// channels' are the same, and an attack is as sharp.
+#[test]
+fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
+    let signals: [(&str, fn(usize, usize) -> f32); 4] = [
+        ("noise", |n, c| {
+            let mixed = (((n * 2 + c) as u32) ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
+            let noise = f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5;
+            (0.3 * (n as f64 * 0.098).sin() + 0.25 * noise) as f32
+        }),
+        ("chord", |n, _| {
+            let t = n as f64 * std::f64::consts::TAU / 48_000.0;
+            (0.2 * ((t * 220.0).sin()
+                + (t * 277.18).sin()
+                + (t * 329.63).sin()
+                + (t * 1318.5).sin())) as f32
+        }),
+        ("bursts", |n, _| {
+            let t = n % 12_000;
+            let quiet = 0.02 * (n as f64 * 0.05).sin();
+            let mixed = (n as u32 ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
+            let noise = f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5;
+            (quiet
+                + if t < 200 {
+                    1.6 * noise * (1.0 - t as f64 / 200.0)
+                } else {
+                    0.0
+                }) as f32
+        }),
+        ("stereo", |n, c| {
+            let t = n as f64 * std::f64::consts::TAU / 48_000.0;
+            let own = if c == 0 {
+                (t * 523.0).sin()
+            } else {
+                (t * 659.0).sin()
+            };
+            (0.3 * (t * 196.0).sin() + 0.2 * own) as f32
+        }),
+    ];
+    for (name, signal) in signals {
+        for rate in [0.5, 1.25] {
+            let take = audio(FRAMES, 2, signal);
+            let mut late = Streaming::over(take.clone(), playing(0, 0.0), rate, 0.0);
+            late.to(20_032);
+            while late.setup.frame() < 40_000 {
+                late.setup.block(64);
+            }
+            let mut counted_to = 0;
+            let mut lost = 0;
+            while late.setup.frame() < 160_000 {
+                load(&mut late.feeder);
+                late.setup.block(64);
+                let now = late.setup.handle.readings.missing.get().lost;
+                if now != lost {
+                    (lost, counted_to) = (now, late.setup.frame());
+                }
+            }
+            let mut whole = memory_of(take.clone(), playing(0, 0.0), rate, 0.0);
+            whole.to(160_000);
+            let from = counted_to + 64;
+            let channels = 2;
+            let late_d: Vec<_> = (0..channels)
+                .map(|c| distance(&late.setup.out[c], &whole.out[c], from))
+                .collect();
+            let mut yard = vec![(0.0f64, 0.0f64, 1.0f64); channels];
+            let mut yard_sharp = (f64::MAX, f64::MAX);
+            for d in [96usize, 331, 1_003] {
+                let mut other = memory_of(take.clone(), playing(0, 0.0), rate, d as f64 / 24_000.0);
+                other.to(160_000 + d);
+                for c in 0..channels {
+                    let r = distance(&other.out[c][d..], &whole.out[c], from);
+                    yard[c] = (
+                        yard[c].0.max(r.0),
+                        yard[c].1.max(r.1),
+                        if (r.2 - 1.0).abs() > (yard[c].2 - 1.0).abs() {
+                            r.2
+                        } else {
+                            yard[c].2
+                        },
+                    );
+                }
+                if name == "bursts" {
+                    let s = sharpness(
+                        &other.out[0][d..],
+                        &whole.out[0],
+                        from,
+                        (12_000.0 / rate) as usize,
+                    );
+                    yard_sharp = (yard_sharp.0.min(s.0), yard_sharp.1.min(s.1));
+                }
+            }
+            let what = format!("{name} at {rate}, counted to {counted_to}");
+            assert!(lost > 0, "{what}");
+            for c in 0..channels {
+                let (mean, _, level) = late_d[c];
+                assert!(
+                    mean <= (yard[c].0 * 1.25).max(0.005),
+                    "{what}, channel {c}: {mean} against {}",
+                    yard[c].0
+                );
+                assert!(
+                    (level - 1.0).abs() < 0.005,
+                    "{what}, channel {c}: level {level}"
+                );
+            }
+            // The two channels against each other: their sum's level.
+            let sum = |o: &[Vec<f64>]| {
+                o[0].iter()
+                    .zip(&o[1])
+                    .map(|(a, b)| a + b)
+                    .collect::<Vec<f64>>()
+            };
+            let (_, _, level) = distance(&sum(&late.setup.out), &sum(&whole.out), from);
+            assert!(
+                (level - 1.0).abs() < 0.005,
+                "{what}: level of the sum {level}"
+            );
+            if name == "bursts" {
+                let late = sharpness(
+                    &late.setup.out[0],
+                    &whole.out[0],
+                    from,
+                    (12_000.0 / rate) as usize,
+                );
+                assert!(
+                    late.0 > yard_sharp.0 - 0.01 && late.1 > yard_sharp.1 - 0.01,
+                    "{what}: {late:?} against {yard_sharp:?}"
+                );
+            }
+        }
+    }
 }

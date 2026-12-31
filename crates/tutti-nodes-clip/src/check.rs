@@ -17,7 +17,6 @@ use crate::config::{ClipConfig, ClipPitch, ClipSound, SoundKind, rescale_layout}
 use crate::error::ClipError;
 use crate::gain_envelope::GainEnvelope;
 use crate::place::{MIN_SEGMENT_FRAMES, beat_segment_frames};
-use crate::processor::COMPOSE_AHEAD_FRAMES;
 use crate::value::{ClipAudio, ClipInterpolation, ClipMap};
 
 /// What a processor reads from: loaded audio, or `None` for the pages of a source.
@@ -39,12 +38,12 @@ pub(crate) struct PublishedConfig<F: Float, A = LoadedAudio<F>> {
     pub(crate) clip: Option<PreparedConfig<F, A>>,
 }
 
-/// The source a vocoder over a clip reads beside the clip's path: its windows, the frames that
-/// prime it and what its transient detector looks ahead at.
+/// The source a vocoder over a clip reads beside the clip's path, as the stretcher states it: its
+/// windows, the frames that prime it and what its transient detector looks ahead at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VocoderReadRange {
-    pub(crate) window: usize,
-    pub(crate) hop: usize,
+    #[cfg(feature = "fft")]
+    pub(crate) reads: tutti_dsp_stft::PlacedReads,
     /// Whether it looks for transients.
     pub(crate) has_transient_detector: bool,
     /// The output frames its priming takes, in blocks of one frame.
@@ -52,37 +51,43 @@ pub(crate) struct VocoderReadRange {
 }
 
 impl VocoderReadRange {
-    /// `frames` source frames as a count of `2^-32` of one.
-    fn to_fixed_point(frames: f64) -> i128 {
-        (frames.ceil() as i128) << 32
-    }
-
-    /// The source each side of the path of an output frame that the windows over it read, at
-    /// `rate` source frames a frame.
-    pub(crate) fn frames_each_side(self, rate: f64) -> i128 {
-        Self::to_fixed_point((rate + 1.0) * (self.window / 2) as f64)
-    }
-
-    /// The source behind the path of the first frame sounded that a priming reads.
-    pub(crate) fn frames_before(self, rate: f64) -> i128 {
-        let looks = if self.has_transient_detector {
-            self.window / 2 + self.hop
-        } else {
-            0
-        };
-        self.frames_each_side(rate)
-            + Self::to_fixed_point(rate * (self.window / 2) as f64 + looks as f64)
-    }
-
-    /// The source past the path of a frame that is read before it sounds.
-    pub(crate) fn frames_after(self, rate: f64) -> i128 {
-        if !self.has_transient_detector {
-            return self.frames_each_side(rate)
-                + Self::to_fixed_point(rate * COMPOSE_AHEAD_FRAMES as f64);
+    /// The source that may be read for the output frames that a path at `rate` source frames a
+    /// frame puts from `from` to `to`, both counts of `2^-32` of a frame, as is what is returned:
+    /// the first position read and the last.
+    pub(crate) fn around(self, from: i128, to: i128, rate: f64) -> (i128, i128) {
+        #[cfg(feature = "fft")]
+        {
+            let frame = |position: i128| {
+                i64::try_from(position >> 32).unwrap_or(if position < 0 {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                })
+            };
+            let read = self.reads.range(frame(from)..=frame(to), rate);
+            (
+                i128::from(read.start) << 32,
+                i128::from(read.end.saturating_sub(1)) << 32,
+            )
         }
-        let margin = self.window + 2 * self.hop;
-        let past = (COMPOSE_AHEAD_FRAMES + self.window / 2 + margin) as f64;
-        Self::to_fixed_point(rate * past + 2.0 * self.hop as f64)
+        #[cfg(not(feature = "fft"))]
+        {
+            let _ = rate;
+            (from, to)
+        }
+    }
+
+    /// The output frames over which what a missing page has changed is heard: how far the
+    /// stretcher reads ahead of a frame and rings on after it.
+    pub(crate) fn reach_frames(self) -> usize {
+        #[cfg(feature = "fft")]
+        {
+            self.reads.context().get()
+        }
+        #[cfg(not(feature = "fft"))]
+        {
+            0
+        }
     }
 }
 

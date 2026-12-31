@@ -3,7 +3,7 @@
 use crate::check::{ReadRequirements, VocoderReadRange};
 use crate::error::ClipError;
 use crate::processor::COMPOSE_AHEAD_FRAMES;
-use tutti_dsp_stft::{ColaGeometry, HopSize, StftGeometry, Transients, WindowLength};
+use tutti_dsp_stft::{ColaGeometry, HopSize, PlacedReads, StftGeometry, Transients, WindowLength};
 use tutti_units::{SampleRate, Samples};
 
 /// The default window and hop, in frames.
@@ -255,10 +255,14 @@ impl VocoderSettings {
 
     /// What a vocoder built so reads beside a clip's path, looking for transients or not.
     pub(crate) fn read_range(&self, detects: bool) -> VocoderReadRange {
-        let (window, hop) = self.shape();
+        let transients = if detects {
+            Transients::Preserve
+        } else {
+            Transients::Off
+        };
+        // The reads are counted in frames, whatever the rate.
         VocoderReadRange {
-            window,
-            hop,
+            reads: PlacedReads::new(self.geometry_at(SampleRate::HZ_48000), transients),
             has_transient_detector: detects,
             priming_frames: self.lead(Samples::ZERO).get(),
         }
