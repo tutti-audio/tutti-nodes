@@ -825,10 +825,7 @@ struct KnownDifference {
     reason: &'static str,
 }
 
-const KNOWN_DIFFERENCES: [KnownDifference; 4] = [
-    phaser("depth", 0.43),
-    phaser("feedback", 0.13),
-    phaser("rate", 0.0011),
+const KNOWN_DIFFERENCES: [KnownDifference; 1] = [
     // The bound is for the table's own write, of +0.25 dB on noise. A write of +24 dB on the same
     // noise differs by up to 0.1, and on a constant input by over 1.
     KnownDifference {
@@ -840,18 +837,6 @@ const KNOWN_DIFFERENCES: [KnownDifference; 4] = [
                  and the rest empties them; a gain written then would have brought them up",
     },
 ];
-
-const fn phaser(knob: &'static str, at_most: f64) -> KnownDifference {
-    KnownDifference {
-        label: "phaser",
-        knob,
-        block: Some(4),
-        at_most,
-        reason: "in a call shorter than 16 frames, a write off the grid to a resting node is \
-                 taken only when the sound comes back: `Idle::rest_runner` returns early and \
-                 drops that the runner now ramps",
-    }
-}
 
 /// The entries that rest at none of the [`BLOCK_LENGTHS`], each with why. Their knobs have no case.
 const NEVER_RESTS: [(&str, &str); 4] = [

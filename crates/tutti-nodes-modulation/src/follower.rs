@@ -185,7 +185,7 @@ impl<F: Float> FollowerProcessor<F> {
     /// Whether a cell was written since a level other than 0 was reported at rest.
     fn written(&self) -> bool {
         self.resting.is_some_and(|times| {
-            times.map(f64::to_bits) != [self.attack.value(), self.release.value()].map(f64::to_bits)
+            times.map(f64::to_bits) != [self.attack.peek(), self.release.peek()].map(f64::to_bits)
         })
     }
 

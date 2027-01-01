@@ -51,7 +51,7 @@ use tutti_nodes_distortion::{
 use tutti_nodes_dynamics::{
     Brickwall, Compressor, Detection, DynamicEq, DynamicMode, EnvelopeFilter, Expander,
     FilterResponse, Gate, Key, Leveller, Limiter, Lookahead, Multiband, TransientShaper,
-    TransientTimes, UpwardCompressor, UpwardExpander,
+    TransientTime, TransientTimes, UpwardCompressor, UpwardExpander,
 };
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_nodes_filter::{
@@ -500,7 +500,9 @@ fn multiband_and_upward() {
     row! {
         node: TransientShaper<F>,
         spec: onset("transient shaper", 1, 0),
-        knobs: TransientShaper::new(STEREO, TransientTimes::default()),
+        // A slow time shorter than the default's 30 ms: with that one the check of waking waits
+        // longer for a second rest than it allows.
+        knobs: TransientShaper::new(STEREO, short_transient_times()),
     }
     row! {
         node: UpwardCompressor<F>,
@@ -757,6 +759,12 @@ fn shimmer() {
         }),
         rest: short_shimmer,
     }
+}
+
+/// 1 ms fast and 10 ms slow.
+fn short_transient_times() -> TransientTimes {
+    let time = |seconds| TransientTime::new(Seconds::new(seconds)).expect("a time");
+    TransientTimes::new(time(0.001), time(0.01)).expect("the fast one shorter")
 }
 
 /// The direction at `azimuth` degrees on the horizon.

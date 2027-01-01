@@ -11,7 +11,7 @@ use tutti_nodes_dynamics::{
     DynamicEq, DynamicEqControls, DynamicMode, EnvelopeFilter, EnvelopeFilterControls, Expander,
     ExpanderControls, FilterResponse, Gate, GateControls, Key, Leveller, LevellerControls, Limiter,
     LimiterControls, Lookahead, Multiband, MultibandControls, TransientControls, TransientShaper,
-    TransientTimes, UpwardCompressor, UpwardControls, UpwardExpander,
+    TransientTime, TransientTimes, UpwardCompressor, UpwardControls, UpwardExpander,
 };
 use tutti_param::{Param, ParamValue};
 use tutti_units::{CompressionRatio, Db, Hz, Q, Samples, Seconds, Semitones};
@@ -492,7 +492,11 @@ fn every_cell_of_the_leveller_wakes_it() {
 #[test]
 fn every_cell_of_the_transient_shaper_wakes_it() {
     cells(2, 0, Gap::new(SILENT), || {
-        let (node, controls) = TransientShaper::new(ChannelMap::MONO, TransientTimes::default());
+        // A slow time shorter than the default's 30 ms, with which the node comes to rest again
+        // within the blocks the check allows.
+        let time = |seconds| TransientTime::new(Seconds::new(seconds)).expect("a time");
+        let times = TransientTimes::new(time(0.001), time(0.01)).expect("the fast one shorter");
+        let (node, controls) = TransientShaper::new(ChannelMap::MONO, times);
         let TransientControls { attack, sustain } = controls;
         let writes = vec![
             cell_write("attack", attack, Db::new(12.0)),
