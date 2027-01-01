@@ -184,13 +184,6 @@ impl<F: Float, M: FrameSource<F>> ClipRenderer<F, M> for DirectRenderer {
     }
 }
 
-/// Where the old side of a jump is read from.
-#[derive(Clone, Copy)]
-enum OldSideSource {
-    ComposedAhead,
-    RunOnPath,
-}
-
 /// The frames composed ahead, the splice they went through, and the buffers of a piece.
 ///
 /// Every buffer of samples is planar: one channel's frames after another's, at the stride of the
@@ -213,6 +206,12 @@ pub(crate) struct SplicedOutput<F: Float> {
     is_next_joined: bool,
     /// The frames from the next one to compose that a tail reaches.
     tail_frames: usize,
+    /// Whether the old side joined to the next frame composed lacked pages.
+    is_next_lacking: bool,
+    /// What a missing page can still change of the frames to be put out.
+    reach: MissingReach,
+    /// The state of the last frame put out.
+    last_put_out: FrameState,
     /// The frames composed last that are exact silence.
     silent_frames: usize,
     segment_hint: usize,
@@ -270,6 +269,9 @@ impl<F: Float> SplicedOutput<F> {
             last_state: FrameState::default(),
             is_next_joined: false,
             tail_frames: 0,
+            is_next_lacking: false,
+            reach: MissingReach::default(),
+            last_put_out: FrameState::default(),
             silent_frames: 0,
             segment_hint: 0,
             states: [FrameState::default(); COMPOSE_AHEAD_FRAMES + 1],
@@ -288,6 +290,9 @@ impl<F: Float> SplicedOutput<F> {
         self.last_state = FrameState::default();
         self.is_next_joined = false;
         self.tail_frames = 0;
+        self.is_next_lacking = false;
+        self.reach = MissingReach::default();
+        self.last_put_out = FrameState::default();
         self.silent_frames = 0;
     }
 
@@ -296,6 +301,14 @@ impl<F: Float> SplicedOutput<F> {
         self.ahead_states[..self.ahead_len]
             .iter()
             .any(|s| s.is_not_loaded)
+    }
+
+    /// Whether frames are still to be put out that a missing page can have changed.
+    fn has_affected_ahead(&self) -> bool {
+        self.reach.frames > 0
+            || self.ahead_states[..self.ahead_len]
+                .iter()
+                .any(FrameState::lacks_pages)
     }
 
     /// Compares the frames ahead with what `transport` and `clip` give them now. Where they
@@ -338,55 +351,149 @@ impl<F: Float> SplicedOutput<F> {
         let reseeks = E::TIED_TO_TRANSPORT_ROLL
             && self.ahead_last_roll != TransportRoll::of(transport.at(last));
         let broken = replaced || elsewhere || reseeks;
+        if !broken && self.compose_from_arrived(frame_source, clip_renderer, transport, clip, from)
+        {
+            return;
+        }
+        // Judged as with every page in, so that a clip is composed anew where the loaded one
+        // is, and besides only where a frame that lacked its pages can now be read.
         let same = !broken
             && self.states[..len]
                 .iter()
                 .zip(&self.ahead_states[..len])
-                .all(|(now, then)| now.sounds_same_as(then));
+                .all(|(now, then)| {
+                    now.sounds_same_when_loaded_as(then) && !(then.is_not_loaded && now.sounds)
+                });
         if same {
-            // What was composed is kept, and so is what it counts as. A frame that needs no
-            // pages now is not missing any: one composed past a queued seek, where the clip
-            // would have sounded, is silent like the frame the seek puts there.
+            // What was composed is kept, and so is what it lacked.
             for (now, then) in self.states[..len].iter_mut().zip(&self.ahead_states) {
-                now.counts_as_not_loaded = then.counts_as_not_loaded && now.is_not_loaded;
+                now.starts_splice = then.starts_splice;
+                now.splice_lacks_pages = then.splice_lacks_pages;
+                now.is_clear_of_tails = then.is_clear_of_tails;
+                now.sounds = then.sounds;
+            }
+            self.last_state = self.states[len - 1];
+            for (now, then) in self.states[..len].iter_mut().zip(&self.ahead_states) {
+                // As unmarked as it was: see `compose`.
+                now.is_not_loaded &= then.is_not_loaded;
             }
             self.ahead_states[..len].copy_from_slice(&self.states[..len]);
-            self.last_state = self.states[len - 1];
             return;
         }
-        clip_renderer.discard_composed_from(from);
+        // Where only pages have come, the frames before the first that lacked one are as they
+        // should be, and stay: the splice is from there.
+        let kept = if !broken
+            && self.states[..len]
+                .iter()
+                .zip(&self.ahead_states[..len])
+                .all(|(now, then)| now.differs_by_pages_alone(then))
+        {
+            self.ahead_states[..len]
+                .iter()
+                .position(|then| then.is_not_loaded)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        clip_renderer.discard_composed_from(from + Samples::new(kept));
         if elsewhere && self.ahead_states[0].sounds {
             clip_renderer.on_discontinuity();
         }
-        // Frames not composed are silence.
+        // The old side: the frames ahead from there on. Frames not composed are silence.
         for c in 0..self.channels.count() {
-            self.ahead[c * COMPOSE_AHEAD_FRAMES + len..(c + 1) * COMPOSE_AHEAD_FRAMES]
-                .fill(F::ZERO);
+            let plane = c * COMPOSE_AHEAD_FRAMES;
+            self.side_buffer[plane..plane + len - kept]
+                .copy_from_slice(&self.ahead[plane + kept..plane + len]);
+            self.side_buffer[plane + len - kept..plane + COMPOSE_AHEAD_FRAMES].fill(F::ZERO);
         }
-        let silent = self.ahead.iter().all(|sample| *sample == F::ZERO);
-        let new = self.states[0];
+        let silent = self.side_buffer.iter().all(|sample| *sample == F::ZERO);
+        let new = self.states[kept];
+        let then = self.ahead_states[kept];
         // A change that leaves the place read, such as of the gain, starts no new side.
-        let starts = !self.ahead_states[0].reads_same_position(&new) && new.is_at_sample_start();
+        let starts = !then.reads_same_position(&new) && new.is_at_sample_start();
         self.splice.clear();
         self.tail_frames = 0;
-        if new.sounds || !silent {
-            self.splice_old_side(OldSideSource::ComposedAhead, starts);
+        let old = &self.ahead_states[..len];
+        self.is_next_lacking = kept > 0 || old.iter().any(FrameState::lacks_pages);
+        // An old side that is silent only for its pages is spliced as the loaded one is: the
+        // fade it starts is what a jump met within it goes on from. At a gain of zero, and under
+        // no tail, the loaded one is silent too.
+        let lacks = kept > 0
+            || old.iter().any(|state| {
+                state.lacks_pages() && (state.gain != 0.0 || !state.is_clear_of_tails)
+            });
+        if new.sounds || !silent || lacks {
+            self.splice_old_side(starts);
         }
         self.is_next_joined = true;
-        self.ahead_len = 0;
+        self.ahead_len = kept;
     }
 
-    /// Hands an old side to the splice: the frames ahead for a jump found after they were
-    /// composed, or the path just run on in `side`. `starts` says that the new side starts on
-    /// its material's first frame, where it enters at full.
-    fn splice_old_side(&mut self, old: OldSideSource, starts: bool) {
-        let entry = if starts { Entry::Full } else { Entry::Faded };
-        let old = match old {
-            OldSideSource::ComposedAhead => &self.ahead,
-            OldSideSource::RunOnPath => &self.side_buffer,
+    /// Composes the frames ahead anew from the first one whose pages were not in, if they have
+    /// come and nothing that lacked them has been put out: no fade is owed to them. Returns
+    /// whether it has.
+    fn compose_from_arrived<M: FrameSource<F>, E: ClipRenderer<F, M>>(
+        &mut self,
+        frame_source: &mut M,
+        clip_renderer: &mut E,
+        transport: &Transport,
+        clip: Option<&PreparedConfig<F, M::Audio>>,
+        from: Frame,
+    ) -> bool {
+        let len = self.ahead_len;
+        let Some(start) = self.ahead_states[..len]
+            .iter()
+            .position(|then| then.is_not_loaded)
+        else {
+            return false;
         };
+        let put_out = &self.last_put_out;
+        // A tail reaching the frame from before it cannot be made again.
+        if !self.ahead_states[start].is_clear_of_tails || start == 0 && put_out.is_not_loaded {
+            return false;
+        }
+        let now = &self.states[..len];
+        // Nothing but the pages may have changed.
+        let is_kept = now[..start]
+            .iter()
+            .zip(&self.ahead_states)
+            .all(|(now, then)| now.sounds_same_as(then));
+        let is_arrived = !now[start].is_not_loaded
+            && now[start..]
+                .iter()
+                .zip(&self.ahead_states[start..len])
+                .all(|(now, then)| now.differs_by_pages_alone(then));
+        if !is_kept || !is_arrived {
+            return false;
+        }
+        let first = Frame::new(from.get() + start as u64);
+        let prior = match start.checked_sub(1) {
+            Some(before) => self.ahead_states[before],
+            // It has been put out.
+            None => self.last_put_out,
+        };
+        clip_renderer.discard_composed_from(first);
+        self.splice.clear();
+        self.tail_frames = 0;
+        self.is_next_joined = false;
+        self.is_next_lacking = false;
+        self.last_state = prior;
+        let frames = len - start;
+        self.compose(frame_source, clip_renderer, transport, clip, first, frames);
+        for c in 0..self.channels.count() {
+            self.ahead[c * COMPOSE_AHEAD_FRAMES + start..c * COMPOSE_AHEAD_FRAMES + len]
+                .copy_from_slice(&self.piece_buffer[c * frames..][..frames]);
+        }
+        self.ahead_states[start..len].copy_from_slice(&self.states[..frames]);
+        true
+    }
+
+    /// Hands the old side in `side_buffer` to the splice. `starts` says that the new side starts
+    /// on its material's first frame, where it enters at full.
+    fn splice_old_side(&mut self, starts: bool) {
+        let entry = if starts { Entry::Full } else { Entry::Faded };
         // The buffer is of the splice's width and of its length, which it refuses nothing of.
-        if let Ok(old) = Planes::new(old, self.channels) {
+        if let Ok(old) = Planes::new(&self.side_buffer, self.channels) {
             let _ = self.splice.jump(old, entry);
         }
         self.tail_frames = COMPOSE_AHEAD_FRAMES;
@@ -419,6 +526,9 @@ impl<F: Float> SplicedOutput<F> {
         for at in 0..frames {
             let state = self.states[at];
             let joined = std::mem::take(&mut self.is_next_joined);
+            let has_tail = !joined && self.tail_frames > 0;
+            let mut starts_splice = joined;
+            let mut splice_lacks_pages = std::mem::take(&mut self.is_next_lacking);
             if !joined
                 && clip_renderer.is_new_side(&self.last_state, &state, map, from + Samples::new(at))
             {
@@ -433,14 +543,15 @@ impl<F: Float> SplicedOutput<F> {
                     (spliced, true),
                 );
                 (done, spliced) = (at, true);
-                self.render_old_side(
+                splice_lacks_pages |= self.render_old_side(
                     frame_source,
                     clip_renderer,
                     transport,
                     clip,
                     from + Samples::new(at),
                 );
-                self.splice_old_side(OldSideSource::RunOnPath, state.is_at_sample_start());
+                self.splice_old_side(state.is_at_sample_start());
+                starts_splice = true;
             }
             self.last_state = state;
             if state.sounds || self.tail_frames > 0 {
@@ -448,7 +559,9 @@ impl<F: Float> SplicedOutput<F> {
             } else {
                 self.silent_frames = self.silent_frames.saturating_add(1);
             }
-            self.states[at].counts_as_not_loaded = state.is_not_loaded && self.tail_frames == 0;
+            self.states[at].starts_splice = starts_splice;
+            self.states[at].splice_lacks_pages = splice_lacks_pages;
+            self.states[at].is_clear_of_tails = !joined && !has_tail;
             self.tail_frames = self.tail_frames.saturating_sub(1);
         }
         let (last, next) = (&self.states[frames - 1], &self.states[frames]);
@@ -535,7 +648,7 @@ impl<F: Float> SplicedOutput<F> {
     /// Writes to `self.side_buffer` the path of the last frame composed run on for
     /// [`COMPOSE_AHEAD_FRAMES`] frames: past the clip's window and its region's end, and silence
     /// where it did not sound. `from` is the frame it runs on from: the one after the last
-    /// composed.
+    /// composed. Returns whether a page that it reads was not in.
     fn render_old_side<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
         frame_source: &mut M,
@@ -543,11 +656,11 @@ impl<F: Float> SplicedOutput<F> {
         transport: &Transport,
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
-    ) {
+    ) -> bool {
         let prior = self.last_state;
         let Some(clip) = clip.filter(|_| prior.sounds) else {
             self.side_buffer.fill(F::ZERO);
-            return;
+            return false;
         };
         for (k, position) in self.positions.iter_mut().enumerate() {
             *position = PlaybackPosition::new(prior.position_after(k + 1));
@@ -562,6 +675,7 @@ impl<F: Float> SplicedOutput<F> {
             first_frame: from,
             positions: &self.positions,
         };
+        self.missing.fill(false);
         clip_renderer.render(frame_source, side, &mut self.side_buffer, &mut self.missing);
         // The level goes on by the place in the window too.
         for plane in self.side_buffer.as_chunks_mut::<COMPOSE_AHEAD_FRAMES>().0 {
@@ -574,10 +688,12 @@ impl<F: Float> SplicedOutput<F> {
                 *sample *= F::from_design(level);
             }
         }
+        self.missing.contains(&true)
     }
 
     /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
-    /// block left silent because their segment was refused, and those because pages were not in.
+    /// block left silent because their segment was refused, and those a missing page can have
+    /// changed.
     fn render_block<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
         frame_source: &mut M,
@@ -591,8 +707,12 @@ impl<F: Float> SplicedOutput<F> {
         let width = self.channels.count();
         let from = from.get();
         let taken = frames.min(self.ahead_len);
+        if let Some(last) = taken.checked_sub(1) {
+            self.last_put_out = self.ahead_states[last];
+        }
+        let has_failed = frame_source.has_failed();
         let mut silenced = SilencedFrames::default();
-        silenced.count(&self.ahead_states[..taken]);
+        silenced.count(&self.ahead_states[..taken], &mut self.reach, has_failed);
         for c in 0..width {
             out.plane_mut(c)[..taken]
                 .copy_from_slice(&self.ahead[c * COMPOSE_AHEAD_FRAMES..][..taken]);
@@ -618,7 +738,8 @@ impl<F: Float> SplicedOutput<F> {
                 out.plane_mut(c)[done..done + len]
                     .copy_from_slice(&self.piece_buffer[c * len..][..len]);
             }
-            silenced.count(&self.states[..len]);
+            silenced.count(&self.states[..len], &mut self.reach, has_failed);
+            self.last_put_out = self.states[len - 1];
             done += len;
         }
         let next = Frame::new(from + frames as u64);
@@ -648,7 +769,16 @@ impl<F: Float> SplicedOutput<F> {
     }
 }
 
-/// The frames of a block left silent for a cause the node counts.
+/// How far what a missing page changes reaches, carried from frame to frame of the output.
+#[derive(Clone, Copy, Debug, Default)]
+struct MissingReach {
+    /// The frames from the next one put out that it can have changed.
+    frames: usize,
+    /// Whether the last frame put out sounded.
+    was_sounding: bool,
+}
+
+/// The frames of a block that are not the song's for a cause the node counts.
 #[derive(Clone, Copy, Debug, Default)]
 struct SilencedFrames {
     speed_refused: usize,
@@ -657,9 +787,31 @@ struct SilencedFrames {
 
 impl SilencedFrames {
     /// Adds those of `states`, the states of frames emitted.
-    fn count(&mut self, states: &[FrameState]) {
+    ///
+    /// A frame that lacked a page begins `reach` anew, as does a splice whose old side lacked
+    /// one, or that starts within it. Once the source has failed what is not loaded will not
+    /// come, so only what sounded up to there begins it: the fade out of that sound is counted,
+    /// and nothing after.
+    fn count(&mut self, states: &[FrameState], reach: &mut MissingReach, has_failed: bool) {
         self.speed_refused += states.iter().filter(|s| s.is_speed_refused).count();
-        self.not_loaded += states.iter().filter(|s| s.counts_as_not_loaded).count();
+        for state in states {
+            let was_sounding = std::mem::replace(&mut reach.was_sounding, state.sounds);
+            let begins = !has_failed || was_sounding;
+            if state.is_not_loaded && begins {
+                // This frame and a splice's length after it, as a splice that the loaded clip
+                // starts on the next frame reaches that far. A failed clip is held to none, and
+                // ends with its fade.
+                reach.frames = COMPOSE_AHEAD_FRAMES + usize::from(!has_failed);
+            } else if state.starts_splice
+                && (state.splice_lacks_pages && begins || reach.frames > 0)
+            {
+                reach.frames = COMPOSE_AHEAD_FRAMES.max(reach.frames);
+            }
+            if reach.frames > 0 {
+                self.not_loaded += 1;
+                reach.frames -= 1;
+            }
+        }
     }
 }
 
@@ -920,13 +1072,18 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         // looking for its pages.
         if self.frame_source.is_silent_until_retry()
             && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES
+            && self.spliced_output.reach.frames == 0
         {
             // A failed clip with nothing loaded costs nothing until a retry sends it pages, or
             // a new transport or config is heard of.
             self.sleep = WakeCondition::UNTIL_PUBLICATION;
             self.spliced_output.clear();
             io.report_idle();
-        } else if has_what_it_needs && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES {
+        } else if has_what_it_needs
+            && self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES
+            && !self.spliced_output.has_affected_ahead()
+        {
+            // Asleep, the frames composed are dropped: none is left that would be counted.
             let lead = self.frame_source.wake_lead_frames();
             let sleep = WakeCondition::after_silent_block(transport, clip, lead, from, frames);
             if let Some(sleep) = sleep {
@@ -962,6 +1119,13 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
         let spliced_output = &self.playback.spliced_output;
         let frames = out.frames().get();
         let faded = frames.min(spliced_output.ahead_len);
+        let mut silenced = SilencedFrames::default();
+        let mut reach = spliced_output.reach;
+        silenced.count(
+            &spliced_output.ahead_states[..faded],
+            &mut reach,
+            self.playback.frame_source.has_failed(),
+        );
         for c in 0..out.channels().count() {
             let ready = &spliced_output.ahead[c * COMPOSE_AHEAD_FRAMES..];
             let plane = out.plane_mut(c);
@@ -974,6 +1138,11 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
                 };
             }
         }
+        if silenced.not_loaded > 0 {
+            self.playback
+                .frame_source
+                .count_not_loaded(silenced.not_loaded);
+        }
     }
 
     fn wakes(&mut self, output_frame: Frame, block_frames: Samples) -> bool {
@@ -985,3 +1154,5 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> Processor<F> for ClipPr
             || self.playback.frame_source.retry_count() != self.playback.seen_retry_count
     }
 }
+
+const _: () = assert!(COMPOSE_AHEAD_FRAMES == u64::BITS as usize);

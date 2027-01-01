@@ -197,7 +197,7 @@ fn a_seek_past_the_pages_is_silent_until_they_arrive() {
 
 /// Pages that come only after the vocoder was to take over leave it primed for a frame further
 /// on: the source is played until then, and the two are joined there. The frames counted as
-/// missing are those heard as silent.
+/// missing are those heard as silent, and those of the fades about them.
 #[test]
 fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
     // A tone alone, whose largest step is small.
@@ -223,13 +223,57 @@ fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
         // The source is there for the first two. Without the last one, nothing here would be late.
         assert_eq!(silent > 0, late == 2_500, "{late}: {silent}");
         let counted = streamed.setup.handle.readings.missing.get().lost - before;
-        // The count is of what is heard: every silent frame but the one a fade starts from.
-        assert_eq!(counted, silent.saturating_sub(1), "{late}");
+        // The count is of what is heard: with a gap, 63 frames fading out and 64 back in, one of
+        // them silent.
+        let fades = if silent > 0 { 63 + 64 - 1 } else { 0 };
+        // Every one of them, and at most one more at each end, the count being an upper bound.
+        let least = silent + fades;
+        let most = if silent > 0 { least + 2 } else { 0 };
+        assert!(
+            (least..=most).contains(&counted),
+            "{late}: {counted} counted of {least}"
+        );
         // The tone's own step and a fade's.
         assert!(
             largest < 0.0295 + 0.6 / 64.0,
             "{late}: {largest} from {first}"
         );
+    }
+}
+
+/// A page that comes after the frames ahead were composed without it, and before any of their
+/// fade is put out, with no splice under way there, leaves a kept pitch too as a page that came
+/// before they were composed: the
+/// vocoder renders those frames a second time, and nothing is lost.
+#[test]
+fn a_late_page_that_comes_before_its_fade_leaves_no_trace() {
+    for rate in [0.25, 1.0, 4.0] {
+        let late = |arrives: usize| {
+            let mut streamed = Streaming::new(playing(0, 0.0), rate, 0.0);
+            streamed.to(10_000);
+            streamed.setup.to(arrives);
+            streamed.to(60_000);
+            let lost = streamed.setup.handle.readings.missing.get().lost;
+            (streamed.setup.out, lost)
+        };
+        let mut whole = memory(playing(0, 0.0), rate, 0.0);
+        whole.to(60_000);
+        let (never, _) = late(60_000);
+        let changed = never[0].iter().zip(&whole.out[0]).position(|(a, b)| a != b);
+        // The fade's first frame is the song's own.
+        let fade = changed.unwrap() - 1;
+        // Before the frames of the fade are composed.
+        let (in_time, _) = late(fade - 100);
+        for arrives in [fade - 64, fade - 63, fade - 32, fade - 1, fade] {
+            let (out, lost) = late(arrives);
+            same(&out, &in_time);
+            assert_eq!(
+                lost, 0,
+                "speed {rate}, arriving at {arrives}, fade at {fade}"
+            );
+        }
+        let (_, lost) = late(fade + 1);
+        assert!(lost > 0, "speed {rate}");
     }
 }
 

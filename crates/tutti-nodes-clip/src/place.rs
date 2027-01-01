@@ -45,8 +45,13 @@ pub(crate) struct FrameState {
     pub(crate) is_speed_refused: bool,
     /// Whether it is silent because the pages it reads, or runs on to, are not in.
     pub(crate) is_not_loaded: bool,
-    /// Whether it is a frame to count as missing: absent, with no old side fading over it.
-    pub(crate) counts_as_not_loaded: bool,
+    /// Whether a splice starts here.
+    pub(crate) starts_splice: bool,
+    /// Whether the old side of that splice lacked pages.
+    pub(crate) splice_lacks_pages: bool,
+    /// Whether no tail from before this frame reaches it, so that it and those after it can be
+    /// composed anew.
+    pub(crate) is_clear_of_tails: bool,
     /// Whether the transport's position jumps onto this frame.
     is_position_jump: bool,
     /// Whether a queued change of the transport takes effect on this frame.
@@ -90,6 +95,28 @@ impl FrameState {
             && (!self.sounds
                 || (self.reads_same_position(other)
                     && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
+    }
+
+    /// Whether a page that it, or the old side of a splice starting here, reads was not in.
+    pub(crate) fn lacks_pages(&self) -> bool {
+        self.is_not_loaded || self.splice_lacks_pages
+    }
+
+    /// Whether `other` sounds as this does with every page in.
+    pub(crate) fn sounds_same_when_loaded_as(&self, other: &Self) -> bool {
+        let sounds = self.sounds || self.is_not_loaded;
+        sounds == (other.sounds || other.is_not_loaded)
+            && (!sounds
+                || (self.position.abs_diff(other.position) <= SAME_POSITION_COUNTS
+                    && (self.gain - other.gain).abs() <= GAIN_TOLERANCE))
+    }
+
+    /// Whether both have the clip sound, or not, at the same place and level, whatever pages
+    /// were in for each.
+    pub(crate) fn differs_by_pages_alone(&self, other: &Self) -> bool {
+        (self.sounds || self.is_not_loaded) == (other.sounds || other.is_not_loaded)
+            && self.position.abs_diff(other.position) <= SAME_POSITION_COUNTS
+            && (self.gain - other.gain).abs() <= GAIN_TOLERANCE
     }
 
     /// Whether both read the same place of the source.

@@ -101,7 +101,8 @@ fn a_queued_jump_is_kept_before_it_is_near() {
         48_064..52_800,
         48_000_usize.wrapping_sub(96_000),
     );
-    assert_eq!(streamed.handle.readings.missing.get().lost, missed);
+    // The seek's fade has no old side to fade out, as the way there was missing.
+    assert_eq!(streamed.handle.readings.missing.get().lost, missed + 64);
     assert_eq!(streamed.handle.places_refused(), 0);
 }
 
