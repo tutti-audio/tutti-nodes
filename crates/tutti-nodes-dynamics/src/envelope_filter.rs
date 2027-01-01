@@ -117,7 +117,8 @@ pub struct EnvelopeFilterControls {
 /// There is no latency. The node rests after silence, once the filter has rung out and the measured
 /// level has fallen, which can take about 40 release times.
 ///
-/// Resting keeps the 16-sample count, so what follows a silence does not depend on the block length.
+/// Resting keeps the 16-sample count, so what follows a silence does not depend on the block
+/// length.
 ///
 /// # How the cutoff is found
 ///

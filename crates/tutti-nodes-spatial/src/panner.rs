@@ -1,21 +1,21 @@
 //! The panner node.
 
 use crate::fan::Fan;
-use crate::steer::{Steer, Steered};
 use core::marker::PhantomData;
-use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
+use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
-use tutti_graph_controls::{Control, LinearLaw, Ports};
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
-use tutti_units::{Latency, Pan, Samples};
+use tutti_units::Pan;
 
 /// The knob of a [`Panner`]. Clones are the same knob.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct PannerControls {
     /// The position, from -1 (hard left) through 0 to 1 (hard right). A control input adds to it.
     ///
     /// A value outside that range is limited when the node reads it.
+    #[control(Linear, Pan::LEFT..=Pan::RIGHT)]
     pub pan: Param<Pan>,
 }
 
@@ -59,6 +59,10 @@ pub struct PannerControls {
 /// | audio input 1 | the position control input, mono |
 /// | audio output 0 | the left and right speaker, stereo |
 ///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
+///
 /// # The pan laws
 ///
 /// With `p` the position, the two gains are:
@@ -75,12 +79,13 @@ pub struct PannerControls {
 ///
 /// # Latency, tail and idle
 ///
-/// The node has no latency and no tail. It rests once its inputs are silent. See
-/// [Resting and skipping](crate#resting-and-skipping).
-#[derive(Debug)]
+/// The node has no latency and no tail. It rests once its inputs are silent and its gains have
+/// arrived: a change of position glides over 16 frames, and the node reports idle after the block
+/// in which the glide ends. See [Resting and skipping](crate#resting-and-skipping).
+#[derive(Debug, AudioEffectNode)]
 pub struct Panner<F> {
     law: PanLaw,
-    pan: Param<Pan>,
+    controls: PannerControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -104,75 +109,59 @@ impl<F: Float> Panner<F> {
         };
         let node = Self {
             law,
-            pan: controls.pan.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 }
 
-impl<F: Float> Node<F> for Panner<F> {
-    fn prepare(
-        &mut self,
-        _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(ChannelMap::MONO);
-        let pan = Control::declare(
-            &mut ports,
-            self.pan.clone(),
-            LinearLaw,
-            Pan::LEFT..=Pan::RIGHT,
-        );
-        let out = ports.audio_output(ChannelMap::STEREO);
-        let gains = gains(self.law, pan.value());
-        let steer = PanSteer {
-            law: self.law,
-            fan: Fan::new(&gains),
-            pan,
-        };
-        Ok(ports.finish(Steered::new::<F>(steer, Latency::ZERO, signal, out)))
-    }
+/// The sound of a [`Panner`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PannerEffect {
+    law: PanLaw,
 }
 
-/// The left and right gains of the position `value` under `law`.
-fn gains(law: PanLaw, value: f64) -> [f64; 2] {
-    let (left, right) = pan_gains::<f64>(Pan::clamped(value), law);
+fn gains(law: PanLaw, pan: Pan) -> [f64; 2] {
+    let (left, right) = pan_gains::<f64>(pan, law);
     [left, right]
 }
 
-struct PanSteer {
-    law: PanLaw,
-    fan: Fan,
-    pan: Control<Pan>,
+impl<F: Float> AudioEffect<F> for PannerEffect {
+    type Controls = PannerControls;
+    type State = Fan;
+
+    fn set_controls(&mut self, fan: &mut Fan, values: &PannerControlsValues) {
+        fan.aim(&gains(self.law, values.pan));
+    }
+
+    fn process(&mut self, fan: &mut Fan, part: BlockPart<'_, '_, '_, F, PannerControls>) {
+        part.run(|block, _| fan.process(block));
+    }
 }
 
-impl<F: Float> Steer<F, 1> for PanSteer {
-    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.pan.is_silent(inputs)
+impl<F: Float> AudioEffectNode<F> for Panner<F> {
+    type Effect = PannerEffect;
+
+    fn controls(&self) -> PannerControls {
+        self.controls.clone()
     }
 
-    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 1] {
-        [self.pan.value_at(inputs, frame)]
+    fn input_channels(&self) -> ChannelMap {
+        ChannelMap::MONO
     }
 
-    fn values(&self) -> [f64; 1] {
-        [self.pan.value()]
+    fn output_channels(&self) -> ChannelMap {
+        ChannelMap::STEREO
     }
 
-    fn aim(&mut self, values: [f64; 1]) {
-        self.fan.aim(&gains(self.law, values[0]));
-    }
-
-    fn jump(&mut self) {
-        self.fan.jump();
-    }
-
-    fn process(&mut self, block: &mut Block<'_, F>) -> Result<(), BlockMismatch> {
-        self.fan.process(block)
-    }
-
-    fn advance(&mut self, frames: Samples) {
-        self.fan.advance(frames);
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(PannerEffect, Fan), PrepareError> {
+        let fan = Fan::new(&gains(self.law, self.controls.pan.load()));
+        Ok((PannerEffect { law: self.law }, fan))
     }
 }

@@ -1,6 +1,6 @@
 //! The shimmer node.
 
-use crate::fdn::{Network, NetworkCells, SizeMove, aim, layout, line_count};
+use crate::fdn::{Network, NetworkCells, aim, layout, line_count};
 use crate::stage::{Cells, Engine, Reading, Reverb, Stage, read};
 use core::marker::PhantomData;
 use tutti_buffers::{Block, BlockMismatch, ChannelMap, Float};
@@ -277,7 +277,6 @@ impl<F: Float + FftFloat> Node<F> for Shimmer<F> {
         let engine = ShimmerEngine {
             shimmer,
             designed: DesignedValues::new(values),
-            size: SizeMove::new(values[3]),
             network,
             share: DesignedValues::new([share]),
             amount,
@@ -290,7 +289,6 @@ struct ShimmerEngine<F: Float + FftFloat> {
     shimmer: Dsp<F>,
     designed: DesignedValues<8>,
     network: Network,
-    size: SizeMove,
     share: DesignedValues<1>,
     amount: Control<Mix>,
 }
@@ -298,7 +296,6 @@ struct ShimmerEngine<F: Float + FftFloat> {
 impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
     fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let values = self.network.values(reading);
-        self.size.aim(values[3]);
         if self.designed.update(values) {
             self.shimmer.retarget_clamped(&aim(values));
             self.shimmer.set_frozen(self.network.frozen.value());
@@ -311,7 +308,6 @@ impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
 
     fn jump(&mut self) {
         self.shimmer.jump_to_target();
-        self.size.jump();
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -337,7 +333,7 @@ impl<F: Float + FftFloat> Engine<F> for ShimmerEngine<F> {
     }
 
     fn is_ramping(&self) -> bool {
-        StatefulProcessor::is_ramping(&self.shimmer) || self.size.has_moved()
+        StatefulProcessor::is_ramping(&self.shimmer)
     }
 
     fn reset(&mut self) {

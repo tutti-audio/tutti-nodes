@@ -7,7 +7,7 @@
 
 #[cfg(feature = "fft")]
 use crate::row::centre_on;
-use crate::row::{ANOTHER_ROW, Release, centre, group_delay, no_impulse, onset, row, set};
+use crate::row::{ANOTHER_ROW, Release, centre, group_delay, no_impulse, onset, row, set, writes};
 use crate::sinks::{
     audio_tap, event_tap, feedback_send, level_meter, loudness_meter, stereo_meter, true_peak_meter,
 };
@@ -27,7 +27,7 @@ use tutti_dsp_sample::SampleLayout;
 use tutti_dsp_spatial::{DistanceDesign, SpeakerLayout, SpreadAngle};
 use tutti_dsp_time_varying_delay::SweepRange;
 use tutti_events::Timed;
-use tutti_graph_contract::{Check, Source};
+use tutti_graph_contract::{Change, Check, Instance, Source};
 use tutti_graph_node::{
     BackgroundWork, Declaration, Due, Node, PrepareContext, PrepareError, Processor, WorkContext,
 };
@@ -51,7 +51,7 @@ use tutti_nodes_distortion::{
 use tutti_nodes_dynamics::{
     Brickwall, Compressor, Detection, DynamicEq, DynamicMode, EnvelopeFilter, Expander,
     FilterResponse, Gate, Key, Leveller, Limiter, Lookahead, Multiband, TransientShaper,
-    TransientTimes, UpwardCompressor, UpwardExpander,
+    TransientTime, TransientTimes, UpwardCompressor, UpwardExpander,
 };
 use tutti_nodes_feedback::{FeedbackReturn, FeedbackSend, feedback};
 use tutti_nodes_filter::{
@@ -500,7 +500,9 @@ fn multiband_and_upward() {
     row! {
         node: TransientShaper<F>,
         spec: onset("transient shaper", 1, 0),
-        knobs: TransientShaper::new(STEREO, TransientTimes::default()),
+        // A slow time shorter than the default's 30 ms: with that one the check of waking waits
+        // longer for a second rest than it allows.
+        knobs: TransientShaper::new(STEREO, short_transient_times()),
     }
     row! {
         node: UpwardCompressor<F>,
@@ -712,7 +714,38 @@ fn plate() {
         // A decay long enough that a knob read wrong is heard: a loop of one near the shortest gives
         // back next to nothing.
         writes: [("decay", 1.0), ("damping", 0.9)],
+        rest: short_plate,
     }
+}
+
+/// The shimmer for the cases of a written rest, with four lines, a short reverberation and little of
+/// it through the shifter: with its own it comes to rest after 1.6 million frames, and they take
+/// five minutes.
+#[cfg(feature = "fft")]
+fn short_shimmer() -> (Instance<f64>, Vec<Change>) {
+    let shift = PitchShift::new(1_200.0).expect("an octave");
+    let (node, controls) = set(
+        Shimmer::<f64>::new(STEREO, 4, MaxDecay::DEFAULT, shift),
+        |c| {
+            c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
+            c.amount.store(tutti_units::Mix::new(0.1).expect("a share"));
+            for time in [&c.low, &c.mid, &c.high] {
+                time.store(Seconds::new(0.1));
+            }
+        },
+    );
+    let changes = writes(&controls, &[]);
+    (Instance::new(node), changes)
+}
+
+/// The plate for the cases of a written rest, with a short decay and its other knobs as in its row.
+fn short_plate() -> (Instance<f64>, Vec<Change>) {
+    let (node, controls) = set(Plate::<f64>::new(STEREO, MaxDecay::DEFAULT), |c| {
+        c.decay.store(Seconds::new(0.5));
+        c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
+    });
+    let changes = writes(&controls, &[]);
+    (Instance::new(node), changes)
 }
 
 #[cfg(feature = "fft")]
@@ -724,7 +757,14 @@ fn shimmer() {
         knobs: set(Shimmer::new(STEREO, 8, MaxDecay::DEFAULT, PitchShift::new(1_200.0).expect("an octave")), |c| {
             c.depth.store(tutti_units::Mix::new(1.0).expect("a depth"));
         }),
+        rest: short_shimmer,
     }
+}
+
+/// 1 ms fast and 10 ms slow.
+fn short_transient_times() -> TransientTimes {
+    let time = |seconds| TransientTime::new(Seconds::new(seconds)).expect("a time");
+    TransientTimes::new(time(0.001), time(0.01)).expect("the fast one shorter")
 }
 
 /// The direction at `azimuth` degrees on the horizon.
@@ -997,7 +1037,7 @@ fn modulation() {
     }
     row! {
         node: Player<F>,
-        spec: no_impulse("player", 3, 0, "its inputs are a trigger, a release and a speed").leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "one added after its trigger has not been started"),
+        spec: onset("player", 3, 0).leaves_out(Check::Release, "its final call sends no event").leaves_out(Check::FirstCall, "one added after its trigger has not been started"),
         make: {
             let (node, mut handle) =
                 Player::<F>::new(&tutti_graph_node::RenderConfig::default(), STEREO);

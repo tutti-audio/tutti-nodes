@@ -73,7 +73,8 @@
 //! [`Fade`].
 //!
 //! With nothing on a control input, the knob is read once in each block, so a value stored while a
-//! block is computed is heard from the next one on. A NaN or an infinity on a control input is
+//! block is computed is heard from the next one on; [`Gain`] takes it from that block's first point
+//! of the 16-frame grid. A NaN or an infinity on a control input is
 //! ignored.
 //!
 //! The points where a node looks are counted from the first frame the graph plays. So the output

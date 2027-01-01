@@ -105,7 +105,7 @@
 //! The node looks at its controls every [`GRID`] frames (16) and glides to a new value, so a change
 //! does not click. The glide lasts 16 frames, except for [`Distance`]. With nothing on its control
 //! inputs, a node may read its knobs only once a block, so a value stored then is heard from the
-//! next block on.
+//! next block on; [`Panner`] takes it from that block's first point of the 16-frame grid.
 //!
 //! The output does not depend on how long the graph's blocks are.
 //!
@@ -113,7 +113,7 @@
 //!
 //! A node reports idle once its signal and control inputs are silent, and the graph may skip it.
 //! [`Distance`] and `Hrtf` first wait for their *tail*, how long they keep sounding after the input
-//! stops; the others have none.
+//! stops; the others have none. [`Panner`] also waits until its gains have arrived.
 //!
 //! Skipping does not change the output. A woken node first moves its glide on by the frames it
 //! missed. Storing a knob wakes it.
