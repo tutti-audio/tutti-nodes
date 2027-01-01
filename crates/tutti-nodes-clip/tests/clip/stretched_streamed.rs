@@ -449,13 +449,16 @@ fn memory_of(
     ClipTestSetup::over(&mut node, handle, transport)
 }
 
+/// A name, and the sample of a frame and channel.
+type Signal = (&'static str, fn(usize, usize) -> f32);
+
 /// A kept pitch that was late plays on with other phases than one that never was, which sounds
 /// the same: after the frames counted, its spectrum is as near that of the clip in memory as those
 /// of two clips in memory whose vocoders began on other frames are to each other, so is the phase
 /// between its channels, its level is the same, and an attack is as sharp.
 #[test]
 fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
-    let signals: [(&str, fn(usize, usize) -> f32); 4] = [
+    let signals: [Signal; 4] = [
         ("noise", |n, c| {
             let mixed = (((n * 2 + c) as u32) ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
             let noise = f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5;
