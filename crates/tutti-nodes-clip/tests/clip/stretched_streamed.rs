@@ -407,7 +407,9 @@ fn partial_distance(a: &[f64], b: &[f64], from: usize, hertz: f64) -> f64 {
     };
     (from..a.len().min(b.len()) - window)
         .step_by(window / 4)
-        .map(|at| (20.0 * (partial(&a[at..at + window]) / partial(&b[at..at + window])).log10()).abs())
+        .map(|at| {
+            (20.0 * (partial(&a[at..at + window]) / partial(&b[at..at + window])).log10()).abs()
+        })
         .fold(0.0, f64::max)
 }
 

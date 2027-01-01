@@ -1,11 +1,11 @@
 //! The audio side: places the clip, reads it, and joins the two sides of every jump.
 
-use core::ops::Range;
 use crate::check::{PreparedConfig, PublishedConfig};
 use crate::controls::ReadinessRequest;
 use crate::frame_source::{DrainArrivals, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
+use core::ops::Range;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, Splice};
@@ -705,6 +705,10 @@ impl<F: Float> SplicedOutput<F> {
     /// composes the frames after them. Returns the frames of the
     /// block left silent because their segment was refused, and those a missing page can have
     /// changed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame source, the renderer and what they render are borrowed apart"
+    )]
     fn render_block<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
         frame_source: &mut M,

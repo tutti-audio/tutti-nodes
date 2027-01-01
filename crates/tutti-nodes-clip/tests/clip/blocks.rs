@@ -82,7 +82,9 @@ fn a_seek_after_a_start(ahead: usize, piece: usize) -> Vec<f64> {
 /// Where the vocoder has taken over from the source, the frames are its own, to the bit.
 #[test]
 fn past_a_takeover_the_output_is_the_vocoders_by_any_block() {
-    same_by_any_block("a seek 1 000 frames on", |piece| a_seek_after_a_start(1_000, piece));
+    same_by_any_block("a seek 1 000 frames on", |piece| {
+        a_seek_after_a_start(1_000, piece)
+    });
 }
 
 /// A start not primed for, in a loop that wraps `ahead` frames on and is off after that: no jump is
