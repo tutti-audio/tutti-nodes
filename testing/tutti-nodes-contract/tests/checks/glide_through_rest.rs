@@ -2,6 +2,7 @@
 //! soon hears the glide where a node that never rested has it.
 
 use std::num::NonZeroUsize;
+use std::ops::RangeInclusive;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_delay_line::DelayTime;
 use tutti_dsp_fir::OversamplingFactor;
@@ -37,8 +38,19 @@ const AWAKE: Source = Source::Constant(1e-30);
 
 /// Blocks of `block` frames: sound, `silent` blocks of `quiet`, then sound.
 fn script(block: usize, silent: usize, after: usize, quiet: Source) -> Vec<InputBlock> {
+    script_of(LOUD, block, silent, after, quiet)
+}
+
+/// [`script`], with `loud` blocks of sound before the silence.
+fn script_of(
+    loud: usize,
+    block: usize,
+    silent: usize,
+    after: usize,
+    quiet: Source,
+) -> Vec<InputBlock> {
     let sound = InputBlock::new(block, Source::Noise(0.5), Source::Silence);
-    let mut blocks = vec![sound; LOUD];
+    let mut blocks = vec![sound; loud];
     blocks.extend(vec![InputBlock::new(block, quiet, Source::Silence); silent]);
     blocks.extend(vec![sound; after]);
     blocks
@@ -57,32 +69,65 @@ fn signal_and_controls(node: impl Node<f64> + 'static) -> Shape {
 
 /// Writes the knob before each of the last silent blocks before the node rests, brings the sound
 /// back one and two blocks later, and compares with the node that never rests.
-fn glides_on<N, W>(block: usize, longest: usize, mut make: impl FnMut() -> (N, W))
+fn glides_on<N, W>(block: usize, longest: usize, make: impl FnMut() -> (N, W))
 where
+    N: Node<f64> + 'static,
+    W: FnOnce() + 'static,
+{
+    glides_on_written(LOUD, block, longest, 1..=6, SoundBack::AfterTheWrite, make);
+}
+
+/// What the one or two blocks before the sound comes back are counted from.
+#[derive(Clone, Copy)]
+enum SoundBack {
+    /// The write: the sound is back while a node that has not rested yet is still gliding.
+    AfterTheWrite,
+    /// The block a node with no write is first skipped at.
+    AfterTheRest,
+}
+
+/// [`glides_on`], after `loud` blocks of sound and with the knob written each of `blocks_before`
+/// blocks before the node rests.
+fn glides_on_written<N, W>(
+    loud: usize,
+    block: usize,
+    longest: usize,
+    blocks_before: RangeInclusive<usize>,
+    back: SoundBack,
+    mut make: impl FnMut() -> (N, W),
+) where
     N: Node<f64> + 'static,
     W: FnOnce() + 'static,
 {
     let shape = signal_and_controls(make().0);
     let config = RenderConfig::default();
-    let blocks = script(block, longest, 0, Source::Silence);
+    let blocks = script_of(loud, block, longest, 0, Source::Silence);
     let skipped =
         render_honouring_idle::<f64>(Instance::new(make().0), shape, config, &blocks).skipped;
     assert!(skipped > 0, "the node does not rest in {longest} blocks");
     // The node is skipped from this silent block on.
     let rest = longest - skipped;
-    for before in 1..=6.min(rest) {
+    assert!(
+        *blocks_before.start() <= rest,
+        "the node rests after {rest} blocks, before any write"
+    );
+    for before in blocks_before.take_while(|&before| before <= rest) {
         for gap in [1, 2] {
             let write = rest - before;
-            let silent = write + gap;
+            let silent = gap
+                + match back {
+                    SoundBack::AfterTheWrite => write,
+                    SoundBack::AfterTheRest => rest,
+                };
             let mut play = |quiet| {
                 let (node, store) = make();
                 let instance =
-                    Instance::new(node).with_tweak_at(((LOUD + write) * block) as u64, store);
-                let blocks = script(block, silent, AFTER, quiet);
+                    Instance::new(node).with_tweak_at(((loud + write) * block) as u64, store);
+                let blocks = script_of(loud, block, silent, AFTER, quiet);
                 render_honouring_idle::<f64>(instance, shape, config, &blocks).blocks
             };
             let (rested, awake) = (play(Source::Silence), play(AWAKE));
-            for (n, (rested, awake)) in rested.iter().zip(&awake).enumerate().skip(LOUD + silent) {
+            for (n, (rested, awake)) in rested.iter().zip(&awake).enumerate().skip(loud + silent) {
                 for (frame, (x, y)) in rested.iter().zip(awake).enumerate() {
                     assert!(
                         (x - y).abs() <= APART,
@@ -258,6 +303,23 @@ fn a_waveshaper_drive_written_before_a_rest_goes_on_gliding() {
 #[test]
 fn a_feedback_comb_gain_written_before_a_rest_goes_on_gliding() {
     glides_on(4, 4_000, || {
+        let (node, controls) = Comb::new(
+            ChannelMap::MONO,
+            CombForm::Feedback,
+            NonZeroUsize::new(8).unwrap(),
+            Bipolar::new(0.5).unwrap(),
+        );
+        (node, move || {
+            controls.gain.store(Bipolar::new(-0.5).unwrap())
+        })
+    });
+}
+
+/// A write some frames before the rest, in calls of one frame: the gain is still on its way when
+/// the tail is over. The eight frames of sound put the rest between two points of the grid.
+#[test]
+fn a_feedback_comb_gain_written_some_frames_before_a_rest_goes_on_gliding() {
+    glides_on_written(8, 1, 1_000, 4..=19, SoundBack::AfterTheRest, || {
         let (node, controls) = Comb::new(
             ChannelMap::MONO,
             CombForm::Feedback,
