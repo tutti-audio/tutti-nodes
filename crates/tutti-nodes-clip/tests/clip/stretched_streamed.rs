@@ -111,6 +111,17 @@ fn same(streamed: &[Vec<f64>], memory: &[Vec<f64>]) {
     }
 }
 
+#[track_caller]
+fn same_up_to(streamed: &[Vec<f64>], memory: &[Vec<f64>], end: usize) {
+    for (streamed, memory) in streamed.iter().zip(memory) {
+        let first = streamed[..end]
+            .iter()
+            .zip(memory)
+            .position(|(a, b)| a != b);
+        assert_eq!(first, None);
+    }
+}
+
 /// With little room beyond what the vocoder reads, and a feeder that keeps up, a streamed clip
 /// renders the bits of one in memory and misses nothing: at the slowest and fastest speeds, from
 /// its start and over a loop's wrap.
@@ -226,8 +237,14 @@ fn a_unit_step_fill_whose_pages_come_late_takes_over_further_on() {
         // The stretched frames ask for what the vocoder reads ahead, so a source late enough
         // for that leaves a gap, which is counted with its fades and what the vocoder reads ahead
         // and rings on after it.
-        assert!(counted >= silent, "{late}: {counted} counted of {silent}");
-        assert_eq!(counted > 0, late > 800, "{late}: {counted} counted");
+        // Past the gap, what the vocoder reads ahead and rings on (2 560 frames at these settings),
+        // and at most the fades and the longer unit-step fill on top.
+        let least = if silent > 0 { silent + 2_560 } else { 0 };
+        let most = if silent > 0 { least + 1_024 } else { 0 };
+        assert!(
+            (least..=most).contains(&counted),
+            "{late}: {counted} counted of {least}"
+        );
         // The tone's own step and a fade's.
         assert!(
             largest < 0.0295 + 0.6 / 64.0,
@@ -259,6 +276,8 @@ fn a_late_page_that_comes_before_its_fade_leaves_no_trace() {
         let fade = changed.unwrap() - 1;
         // Before the frames of the fade are composed.
         let (in_time, _) = late(fade - 100);
+        // The frames composed by then are the loaded clip's, sample for sample.
+        same_up_to(&in_time, &whole.out, fade);
         for arrives in [fade - 64, fade - 63, fade - 32, fade - 1, fade] {
             let (out, lost) = late(arrives);
             same(&out, &in_time);
@@ -363,6 +382,39 @@ fn distance(a: &[f64], b: &[f64], from: usize) -> (f64, f64, f64) {
     (sum / count as f64, worst, (ea / eb.max(1e-12)).sqrt())
 }
 
+/// How far the phase between the two channels of `a` is from that of `b`, in radians: the mean over
+/// the windows from `from` and their bins, each bin weighted by its energy in `b`.
+fn channel_phase_distance(a: &[Vec<f64>], b: &[Vec<f64>], from: usize) -> f64 {
+    let bins = |out: &[f64]| {
+        let mut re: Vec<f64> = out[..WINDOW_F]
+            .iter()
+            .enumerate()
+            .map(|(n, x)| {
+                x * (0.5 - 0.5 * (std::f64::consts::TAU * n as f64 / WINDOW_F as f64).cos())
+            })
+            .collect();
+        let mut im = vec![0.0; WINDOW_F];
+        fft(&mut re, &mut im);
+        (re, im)
+    };
+    // The first channel times the conjugate of the second: its angle is their phase difference.
+    let cross = |o: &[Vec<f64>], at: usize| {
+        let ((a, b), (c, d)) = (bins(&o[0][at..]), bins(&o[1][at..]));
+        (0..WINDOW_F / 2)
+            .map(|k| (a[k] * c[k] + b[k] * d[k], b[k] * c[k] - a[k] * d[k]))
+            .collect::<Vec<_>>()
+    };
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for at in (from..a[0].len().min(b[0].len()) - WINDOW_F).step_by(1000) {
+        for ((r, i), (p, q)) in cross(a, at).into_iter().zip(cross(b, at)) {
+            let energy = p.hypot(q);
+            sum += energy * (i * p - r * q).atan2(r * p + i * q).abs();
+            weight += energy;
+        }
+    }
+    sum / weight
+}
+
 /// Over each burst of `b`, the share of the energy of 2048 frames about its peak that lies within
 /// 128 of it: the mean and the least, of the same places in `a`.
 fn sharpness(a: &[f64], b: &[f64], from: usize, apart: usize) -> (f64, f64) {
@@ -402,8 +454,8 @@ fn memory_of(
 
 /// A kept pitch that was late plays on with other phases than one that never was, which sounds
 /// the same: after the frames counted, its spectrum is as near that of the clip in memory as those
-/// of two clips in memory whose vocoders began on other frames are to each other, its level and its
-/// channels' are the same, and an attack is as sharp.
+/// of two clips in memory whose vocoders began on other frames are to each other, so is the phase
+/// between its channels, its level is the same, and an attack is as sharp.
 #[test]
 fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
     let signals: [(&str, fn(usize, usize) -> f32); 4] = [
@@ -466,7 +518,14 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
             let late_d: Vec<_> = (0..channels)
                 .map(|c| distance(&late.setup.out[c], &whole.out[c], from))
                 .collect();
+            // The samples differ, or nothing would be compared.
+            let apart = late.setup.out[0][from..]
+                .iter()
+                .zip(&whole.out[0][from..])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max);
             let mut yard = vec![(0.0f64, 0.0f64, 1.0f64); channels];
+            let mut yard_phase = 0.0f64;
             let mut yard_sharp = (f64::MAX, f64::MAX);
             for d in [96usize, 331, 1_003] {
                 let mut other = memory_of(take.clone(), playing(0, 0.0), rate, d as f64 / 24_000.0);
@@ -483,6 +542,8 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
                         },
                     );
                 }
+                let from_d: Vec<_> = other.out.iter().map(|o| o[d..].to_vec()).collect();
+                yard_phase = yard_phase.max(channel_phase_distance(&from_d, &whole.out, from));
                 if name == "bursts" {
                     let s = sharpness(
                         &other.out[0][d..],
@@ -495,8 +556,16 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
             }
             let what = format!("{name} at {rate}, counted to {counted_to}");
             assert!(lost > 0, "{what}");
+            println!("{what}: samples {apart} apart");
+            let phase = channel_phase_distance(&late.setup.out, &whole.out, from);
+            println!("{what}: phase between the channels {phase} against {yard_phase}");
+            assert!(
+                phase <= (yard_phase * 1.25).max(0.01),
+                "{what}: phase between the channels {phase} against {yard_phase}"
+            );
             for c in 0..channels {
                 let (mean, _, level) = late_d[c];
+                println!("{what}, channel {c}: {mean} against {}, level {level}", yard[c].0);
                 assert!(
                     mean <= (yard[c].0 * 1.25).max(0.005),
                     "{what}, channel {c}: {mean} against {}",
@@ -526,6 +595,7 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
                     from,
                     (12_000.0 / rate) as usize,
                 );
+                println!("{what}: sharpness {late:?} against {yard_sharp:?}");
                 assert!(
                     late.0 > yard_sharp.0 - 0.01 && late.1 > yard_sharp.1 - 0.01,
                     "{what}: {late:?} against {yard_sharp:?}"
