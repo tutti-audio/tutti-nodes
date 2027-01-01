@@ -695,9 +695,10 @@ macro_rules! row {
     (@rest $own:ident) => {
         $own
     };
-    (@rest $own:ident, $rest:expr) => {
+    (@rest $own:ident, $rest:expr) => {{
+        let _ = $own;
         $rest
-    };
+    }};
     (@release) => {
         None
     };
