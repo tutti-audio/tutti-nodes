@@ -692,6 +692,12 @@ fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64
 /// `sink` as well, what builds it with its readings. A `rest` builds the node for
 /// [`glides_through_rest`] alone, where the entry's own takes too long to come to rest.
 macro_rules! row {
+    (@rest $own:ident) => {
+        $own
+    };
+    (@rest $own:ident, $rest:expr) => {
+        $rest
+    };
     (@release) => {
         None
     };
@@ -764,12 +770,11 @@ macro_rules! row {
         ) {
             turned::<f64>()
         }
-        let rest: fn() -> (
-            tutti_graph_contract::Instance<f64>,
-            Vec<tutti_graph_contract::Change>,
-        ) = turned_wide;
-        $(let rest = $rest;)?
-        $crate::row::glides_through_rest(&$spec, declared::<f64>(), rest);
+        $crate::row::glides_through_rest(
+            &$spec,
+            declared::<f64>(),
+            row!(@rest turned_wide $(, $rest)?),
+        );
     }};
 }
 pub(crate) use row;
