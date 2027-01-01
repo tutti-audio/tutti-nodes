@@ -109,3 +109,22 @@ fn a_takeover_put_off_by_a_wrap_is_at_the_same_frame_by_any_block() {
         });
     }
 }
+
+/// A queued seek, or a loop's wrap, is primed for as far as the frames composed have gone, not as
+/// far as the last call.
+#[test]
+fn a_jump_is_primed_for_by_the_same_frame_by_any_block() {
+    for ahead in [100, 700, 3_500, 5_000] {
+        same_by_any_block(&format!("a seek {ahead} frames on"), |piece| {
+            a_seek_after_a_start(ahead, piece)
+        });
+        same_by_any_block(&format!("a wrap {ahead} frames past a beat"), |piece| {
+            let mut setup = stretched(2.0);
+            render_to(&mut setup, 20_000, 64);
+            setup.roll_at(1.0);
+            setup.command(loop_of(Some((1.0, 2.0 + ahead as f64 / 24_000.0))));
+            render_to(&mut setup, 110_000, piece);
+            setup.out.swap_remove(0)
+        });
+    }
+}
