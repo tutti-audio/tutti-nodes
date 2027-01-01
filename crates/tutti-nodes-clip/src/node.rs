@@ -19,6 +19,7 @@ use crate::config::{ClipConfig, ClipFloat, ClipPitch, ClipSound, SoundKind};
 use crate::controls::{ClipControls, ClipControlsCell, ClipReadiness, new_controls_cell};
 use crate::error::ClipError;
 use crate::frame_source::{AudioInMemory, AudioInPages, FrameSource};
+use crate::processor::COMPOSE_AHEAD_FRAMES;
 use crate::processor::{
     ClipPlayback, ClipProcessor, ClipRenderer, DirectRenderer, ReadinessReport, SplicedOutput,
     WakeCondition,
@@ -328,7 +329,10 @@ impl StreamBufferSizes {
     ) -> Self {
         let vocoder_frames = read_range.map_or(0, |read_range| {
             let fastest = capacity.max_speed.get();
-            let counts = read_range.frames_before(fastest) + read_range.frames_after(fastest);
+            let ahead = fastest * COMPOSE_AHEAD_FRAMES as f64;
+            let (first, last) =
+                read_range.positions_read_about(0, (ahead.ceil() as i128) << 32, fastest);
+            let counts = last - first;
             usize::try_from(counts >> 32).unwrap_or(usize::MAX)
         });
         // A vocoder's priming waits for its pages, so they are planned as far ahead as it takes.

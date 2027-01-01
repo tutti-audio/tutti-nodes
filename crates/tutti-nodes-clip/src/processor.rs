@@ -5,6 +5,7 @@ use crate::controls::ReadinessRequest;
 use crate::frame_source::{DrainArrivals, FrameSource, drain_then_borrow};
 use crate::place::{FrameState, next_sounding_frame, states_along_transport};
 use crate::value::ClipMap;
+use core::ops::Range;
 use tutti_buffers::{ChannelCount, Float, Planes, PlanesMut};
 use tutti_dsp_sample::{PlaybackPosition, SampleReader};
 use tutti_dsp_splice::{Entry, Splice};
@@ -370,6 +371,7 @@ impl<F: Float> SplicedOutput<F> {
                 now.starts_splice = then.starts_splice;
                 now.splice_lacks_pages = then.splice_lacks_pages;
                 now.is_clear_of_tails = then.is_clear_of_tails;
+                now.is_changed_by_missing_pages = then.is_changed_by_missing_pages;
                 now.sounds = then.sounds;
             }
             self.last_state = self.states[len - 1];
@@ -624,6 +626,14 @@ impl<F: Float> SplicedOutput<F> {
                     positions: &self.positions[..=len],
                 };
                 clip_renderer.render(frame_source, side, &mut self.side_buffer, &mut self.missing);
+                if E::TIED_TO_TRANSPORT_ROLL {
+                    let marks = self.missing[..len].iter();
+                    for (state, &is_changed_by_missing_pages) in
+                        self.states[span.clone()].iter_mut().zip(marks)
+                    {
+                        state.is_changed_by_missing_pages = is_changed_by_missing_pages;
+                    }
+                }
                 let states = &self.states[span.clone()];
                 for plane in self.side_buffer.chunks_exact_mut(len).take(width) {
                     for (sample, state) in plane.iter_mut().zip(states) {
@@ -691,9 +701,14 @@ impl<F: Float> SplicedOutput<F> {
         self.missing.contains(&true)
     }
 
-    /// Writes the next block to `out` and composes the frames after it. Returns the frames of the
+    /// Writes the frames `range` of `out`, the first of them the output frame `from`, and
+    /// composes the frames after them. Returns the frames of the
     /// block left silent because their segment was refused, and those a missing page can have
     /// changed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the frame source, the renderer and what they render are borrowed apart"
+    )]
     fn render_block<M: FrameSource<F>, E: ClipRenderer<F, M>>(
         &mut self,
         frame_source: &mut M,
@@ -702,8 +717,9 @@ impl<F: Float> SplicedOutput<F> {
         clip: Option<&PreparedConfig<F, M::Audio>>,
         from: Frame,
         out: &mut PlanesMut<'_, F>,
+        range: Range<usize>,
     ) -> SilencedFrames {
-        let frames = out.frames().get();
+        let (start, frames) = (range.start, range.len());
         let width = self.channels.count();
         let from = from.get();
         let taken = frames.min(self.ahead_len);
@@ -711,10 +727,17 @@ impl<F: Float> SplicedOutput<F> {
             self.last_put_out = self.ahead_states[last];
         }
         let has_failed = frame_source.has_failed();
+        // A splice's length, or how far a vocoder reads ahead and rings on.
+        self.reach.frames_after_missing_page = clip
+            .and_then(|clip| clip.vocoder_read_range)
+            .map_or(0, |read_range| {
+                read_range.frames_changed_after_missing_page()
+            })
+            .max(COMPOSE_AHEAD_FRAMES);
         let mut silenced = SilencedFrames::default();
         silenced.count(&self.ahead_states[..taken], &mut self.reach, has_failed);
         for c in 0..width {
-            out.plane_mut(c)[..taken]
+            out.plane_mut(c)[start..start + taken]
                 .copy_from_slice(&self.ahead[c * COMPOSE_AHEAD_FRAMES..][..taken]);
             self.ahead.copy_within(
                 c * COMPOSE_AHEAD_FRAMES + taken..c * COMPOSE_AHEAD_FRAMES + self.ahead_len,
@@ -735,7 +758,7 @@ impl<F: Float> SplicedOutput<F> {
                 len,
             );
             for c in 0..width {
-                out.plane_mut(c)[done..done + len]
+                out.plane_mut(c)[start + done..start + done + len]
                     .copy_from_slice(&self.piece_buffer[c * len..][..len]);
             }
             silenced.count(&self.states[..len], &mut self.reach, has_failed);
@@ -776,6 +799,9 @@ struct MissingReach {
     frames: usize,
     /// Whether the last frame put out sounded.
     was_sounding: bool,
+    /// How far what a missing page changes reaches in the clip composed last: a splice's length,
+    /// or how far a vocoder reads ahead and rings on.
+    frames_after_missing_page: usize,
 }
 
 /// The frames of a block that are not the song's for a cause the node counts.
@@ -797,15 +823,25 @@ impl SilencedFrames {
         for state in states {
             let was_sounding = std::mem::replace(&mut reach.was_sounding, state.sounds);
             let begins = !has_failed || was_sounding;
-            if state.is_not_loaded && begins {
-                // This frame and a splice's length after it, as a splice that the loaded clip
-                // starts on the next frame reaches that far. A failed clip is held to none, and
-                // ends with its fade.
-                reach.frames = COMPOSE_AHEAD_FRAMES + usize::from(!has_failed);
+            if (state.is_not_loaded || state.is_changed_by_missing_pages) && begins {
+                // This frame and a splice's length after it, or a vocoder's reach, as a splice
+                // that the loaded clip starts on the next frame reaches that far. A failed clip
+                // is held to none, and ends with its fade.
+                let after = if has_failed {
+                    COMPOSE_AHEAD_FRAMES
+                } else {
+                    reach.frames_after_missing_page.max(COMPOSE_AHEAD_FRAMES) + 1
+                };
+                reach.frames = after.max(reach.frames);
             } else if state.starts_splice
                 && (state.splice_lacks_pages && begins || reach.frames > 0)
             {
-                reach.frames = COMPOSE_AHEAD_FRAMES.max(reach.frames);
+                let after = if has_failed {
+                    COMPOSE_AHEAD_FRAMES
+                } else {
+                    reach.frames_after_missing_page.max(COMPOSE_AHEAD_FRAMES)
+                };
+                reach.frames = after.max(reach.frames);
             }
             if reach.frames > 0 {
                 self.not_loaded += 1;
@@ -1018,34 +1054,50 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
                 replaced,
             );
         }
-        let silenced = self.spliced_output.render_block(
-            &mut self.frame_source,
-            &mut self.clip_renderer,
-            transport,
-            clip,
-            from,
-            &mut out,
-        );
+        // Read before the block looks at what it has: a retry asked for later is another request.
+        self.seen_retry_count = self.frame_source.retry_count();
+        // A block is composed and got ready for a piece at a time, each at most as long as what
+        // is composed ahead: what is primed for and by when does not depend on how the frames
+        // are asked for.
+        let mut silenced = SilencedFrames::default();
+        let mut done = 0;
+        let primed = loop {
+            let len = COMPOSE_AHEAD_FRAMES.min(frames.get() - done);
+            let first = from + Samples::new(done);
+            let piece = self.spliced_output.render_block(
+                &mut self.frame_source,
+                &mut self.clip_renderer,
+                transport,
+                clip,
+                first,
+                &mut out,
+                done..done + len,
+            );
+            silenced.speed_refused += piece.speed_refused;
+            silenced.not_loaded += piece.not_loaded;
+            let primed = self.clip_renderer.prepare_ahead(
+                &mut self.frame_source,
+                ComposedBlock {
+                    transport,
+                    clip,
+                    from: first,
+                    frames: Samples::new(len),
+                    is_silent_ahead: self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES,
+                    has_new_publication: published && done == 0,
+                },
+            );
+            done += len;
+            if done >= frames.get() {
+                break primed;
+            }
+        };
         if silenced.speed_refused > 0 {
             self.out_of_range.add(Samples::new(silenced.speed_refused));
         }
         if silenced.not_loaded > 0 {
             self.frame_source.count_not_loaded(silenced.not_loaded);
         }
-        // Read before the block looks at what it has: a retry asked for later is another request.
-        self.seen_retry_count = self.frame_source.retry_count();
         let waits_for_pages = self.spliced_output.waits_for_pages();
-        let primed = self.clip_renderer.prepare_ahead(
-            &mut self.frame_source,
-            ComposedBlock {
-                transport,
-                clip,
-                from,
-                frames,
-                is_silent_ahead: self.spliced_output.silent_frames >= COMPOSE_AHEAD_FRAMES,
-                has_new_publication: published,
-            },
-        );
         // Whether all that the clip needs from here has been made: what decides whether it goes on
         // priming and looking for pages, or may sleep.
         let has_what_it_needs = primed

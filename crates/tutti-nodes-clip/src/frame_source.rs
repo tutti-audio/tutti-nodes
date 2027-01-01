@@ -230,12 +230,13 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         let page = self.page_frames;
         let pages = &self.pages;
         let there = |from: i128, to: i128, step: f64| {
-            // The windows of a vocoder read about the path, not on it alone.
-            let about = clip.vocoder_read_range.map_or(0, |read_range| {
-                read_range.frames_each_side(step / ReadPosition::COUNTS_PER_FRAME)
-            });
-            let path = PlaybackPosition::new(from.min(to) - about)
-                ..=PlaybackPosition::new(from.max(to) + about);
+            // A vocoder reads about the path, not on it alone, and ahead of it.
+            let (mut first, mut last) = (from.min(to), from.max(to));
+            if let Some(read_range) = clip.vocoder_read_range {
+                let rate = step / ReadPosition::COUNTS_PER_FRAME;
+                (first, last) = read_range.positions_read_about(first, last, rate);
+            }
+            let path = PlaybackPosition::new(first)..=PlaybackPosition::new(last);
             let spans = clip.reader_to_file_end.touched(
                 path,
                 clip.interpolation(),
@@ -287,8 +288,10 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         let Some(read_range) = clip.vocoder_read_range else {
             return true;
         };
-        let path = PlaybackPosition::new(first - read_range.frames_before(rate))
-            ..=PlaybackPosition::new(first + read_range.frames_after(rate));
+        // The frames composed ahead, which the priming ends with.
+        let ahead = (rate * COMPOSE_AHEAD_FRAMES as f64 * ReadPosition::COUNTS_PER_FRAME) as i128;
+        let (from, to) = read_range.positions_read_about(first, first.saturating_add(ahead), rate);
+        let path = PlaybackPosition::new(from)..=PlaybackPosition::new(to);
         let step = read_rate_of_step(rate * ReadPosition::COUNTS_PER_FRAME);
         let spans = clip
             .reader_to_file_end

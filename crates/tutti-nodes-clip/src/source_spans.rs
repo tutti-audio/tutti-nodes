@@ -75,21 +75,16 @@ fn add_piece_spans<F: Float>(
     let at = |steps: f64| {
         PlaybackPosition::new(state.position.saturating_add((state.step * steps) as i128))
     };
-    // What a vocoder reads behind a frame and ahead of it.
-    let rate = state.step.abs() / ReadPosition::COUNTS_PER_FRAME;
-    let (behind, ahead) = clip.vocoder_read_range.map_or((0, 0), |read_range| {
-        (
-            read_range.frames_before(rate),
-            read_range.frames_after(rate),
-        )
-    });
-    let shifted = |position: PlaybackPosition, by: i128| {
-        PlaybackPosition::new(position.get().saturating_add(by))
-    };
-    // A step each side, for what rounding moves. The reader that runs on reads all that the
-    // clip's does, and on past the region's end.
-    let path = shifted(at(-1.0), -behind)
-        ..=shifted(at(frames as f64 + COMPOSE_AHEAD_FRAMES as f64), ahead);
+    // A step each side, for what rounding moves; and on past the last frame for the crossfade of a
+    // jump, which a vocoder reads along its old line.
+    let (mut from, mut to) = (at(-1.0), at(frames as f64 + COMPOSE_AHEAD_FRAMES as f64));
+    if let Some(read_range) = clip.vocoder_read_range {
+        let rate = state.step.abs() / ReadPosition::COUNTS_PER_FRAME;
+        let (first, last) = read_range.positions_read_about(from.get(), to.get(), rate);
+        (from, to) = (PlaybackPosition::new(first), PlaybackPosition::new(last));
+    }
+    // The reader that runs on reads all that the clip's does, and on past the region's end.
+    let path = from..=to;
     let touched =
         clip.reader_to_file_end
             .touched(path, clip.interpolation(), read_rate_of_step(state.step));
