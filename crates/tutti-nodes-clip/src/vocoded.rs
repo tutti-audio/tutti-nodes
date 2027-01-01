@@ -501,6 +501,8 @@ struct PrimableVocoder<F: Float + FftFloat> {
     priming_detector_target: i64,
     detector_checked_point: (i64, i64),
     keeps_transients: bool,
+    /// The steps the detector takes of the priming in hand.
+    priming_scan_steps: usize,
     /// Whether its priming has waited for pages.
     has_waited_for_pages: bool,
     window_buffer: Box<[F]>,
@@ -551,6 +553,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
             priming_detector_target: 0,
             detector_checked_point: (0, 0),
             keeps_transients: true,
+            priming_scan_steps: 0,
             has_waited_for_pages: false,
             window_buffer: zeros(length),
             positions: vec![PlaybackPosition::default(); length + 1].into_boxed_slice(),
@@ -624,7 +627,30 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
         // further than the fastest speed takes it.
         let furthest = self.detector_read_to + detector_span(self.length, self.hop, FASTEST) as i64;
         self.priming_detector_target = self.detector_target_for(path, last).min(furthest);
+        self.priming_scan_steps = if self.keeps_transients {
+            let span = (self.priming_detector_target - self.detector_read_to).max(0) as usize;
+            span.div_ceil(Self::hops_per_step(self.walked_path.step) * self.hop)
+        } else {
+            0
+        };
         true
+    }
+
+    /// Starts the priming under a unit-step fill, for a takeover at `index`, as
+    /// [`start_priming`](Self::start_priming) does. It looks for transients, if it may, below speed
+    /// 1 only: the detector reads source frames, so that at a higher speed a fill has too little
+    /// time for it without a call that takes far longer.
+    fn start_fill_priming<A>(
+        &mut self,
+        path: ClipPath<'_, F, A>,
+        index: i64,
+        may_look: bool,
+    ) -> bool {
+        let mut state = [FrameState::default()];
+        path.states_from(index, &mut state, &mut self.hint);
+        let [state] = state;
+        let speed = LinearPath::through(index, &state).step.abs();
+        self.start_priming(path, index, may_look && speed < 1.0)
     }
 
     /// Has the vocoder keep transients, or not.
@@ -1172,7 +1198,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         // the unit-step fill goes on instead.
         if self.jumps_soon_after(path, index) {
             self.no_takeover_before_jump(path.transport)
-        } else if self.active_vocoder().start_priming(path, index, false) {
+        } else if self.active_vocoder().start_fill_priming(path, index, true) {
             Takeover::At(index)
         } else {
             Takeover::Later
@@ -1504,8 +1530,24 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
     ) {
         let from = side.first_frame + Samples::new((indices.start - index) as usize);
         let frames = Samples::new((indices.end - indices.start).max(0) as usize);
-        let steps = FILL_PRIMING_STEPS_PER_HOP as u64 * self.hop_edges_crossed(from, frames);
+        let edges = self.hop_edges_crossed(from, frames);
+        // A priming that looks for transients has the detector's steps on top of the frames'.
+        // They are spread evenly over the fill, on quarters of the node's hops, so that none of
+        // them are in one call.
+        let quarter = (self.hop as u64 / 4).max(1);
+        let edge = |frame: u64| frame.saturating_add(self.hop_offset_frames) / quarter;
+        let per = self.fill_frames as u64 / quarter;
+        let first = edge(from.get());
+        let base = first - first % per;
         let primable = &mut self.vocoders[vocoder];
+        let steps = if primable.keeps_transients {
+            let total = (FILL_PRIMING_STEPS_PER_HOP * self.fill_frames as usize / self.hop
+                + primable.priming_scan_steps) as u64;
+            let taken = |edge: u64| (edge - base) * total / per;
+            taken(edge(from.get() + frames.get() as u64)) - taken(first)
+        } else {
+            FILL_PRIMING_STEPS_PER_HOP as u64 * edges
+        };
         if primable.stage == PrimingStage::Priming
             && primable.has_loaded_priming_pages(source.frame_source, source.path.clip)
         {
@@ -1808,7 +1850,7 @@ where
                     fill.move_to_path(asked, there, false);
                     primes_from = asked;
                     fill.takeover =
-                        if self.vocoders[now].start_priming(source.path, takeover, false) {
+                        if self.vocoders[now].start_fill_priming(source.path, takeover, true) {
                             Takeover::At(takeover)
                         } else {
                             Takeover::Later
@@ -1861,7 +1903,11 @@ where
                     fill.late_pages_from.get_or_insert(late);
                 }
                 let further = late + self.fill_frames;
-                fill.takeover = if self.vocoders[now].start_priming(source.path, further, false) {
+                // One that had its pages and is not ready had too little time to look for
+                // transients as well: it goes without, and takes them up where it takes over.
+                let may_look = self.vocoders[now].has_waited_for_pages;
+                let primed = &mut self.vocoders[now];
+                fill.takeover = if primed.start_fill_priming(source.path, further, may_look) {
                     Takeover::At(further)
                 } else {
                     Takeover::Later
@@ -1879,9 +1925,11 @@ where
                 .index()
                 .filter(|&takeover| primable.stage == PrimingStage::Primed && end > takeover);
             if let Some(takeover) = takes_over {
-                // From here the vocoder looks for transients again.
-                if !primable.keeps_transients && has_transient_detector(source.path.clip) {
-                    primable.set_transients(true);
+                // One primed without looking for transients, or for a clip that has since stopped
+                // or started asking for them, does as the clip asks from here.
+                let looks = has_transient_detector(source.path.clip);
+                if primable.keeps_transients != looks {
+                    primable.set_transients(looks);
                     let at = primable
                         .last_stated_position
                         .unwrap_or(fill.from_frame + takeover - fill.from_index);

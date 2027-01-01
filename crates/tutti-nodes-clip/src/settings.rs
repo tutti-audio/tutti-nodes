@@ -66,6 +66,20 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// the source at its target at once, so a dragged playhead is heard as the source in pieces at its
 /// own pitch. A clip that starts inside a unit-step fill starts on its own first sample.
 ///
+/// The unit-step fill goes through its source at its own pace, not the clip's, so an attack
+/// shortly after such a start can be heard twice, or be skipped. At the default window and hop
+/// that reaches about 3,300 frames past the start at speed 0.25, where the fill's 768 source
+/// frames are 3,072 frames of the clip, about 1,800 at speed 0.5 and 1,300 at 0.65. From there on a
+/// clip below speed 1 keeps sharp attacks, such as a click or a hit, as the vocoder that takes over
+/// has looked ahead for them. A faint step, as of a quiet sawtooth, can be spread there as often as
+/// anywhere else. Which faint attacks are found at all depends on where the time stretcher was
+/// primed, as after a late page, so one can be kept sharp after one start and smeared after
+/// another. At speeds over 1 it has not looked, as that reads more than a fill has time for, and it
+/// can smear some attacks up to about 3,200 frames past the start over a few hundred frames. An app
+/// avoids all of this by avoiding the unit-step fill: it starts the transport once
+/// [`is_ready`](crate::ClipControls::is_ready) says so, or queues a seek
+/// [`lead`](Self::lead) frames ahead.
+///
 /// A clip whose pages are not in after a seek is silent, its frames counted as missing, and is
 /// filled at unit step from the first frame whose pages are in, at the position of that frame.
 /// A queued seek primed for in time avoids the unit-step fill.
