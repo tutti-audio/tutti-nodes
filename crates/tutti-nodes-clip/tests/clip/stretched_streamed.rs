@@ -379,6 +379,38 @@ fn distance(a: &[f64], b: &[f64], from: usize) -> (f64, f64, f64) {
     (sum / count as f64, worst, (ea / eb.max(1e-12)).sqrt())
 }
 
+/// The furthest the level of `a` is from that of `b`, in decibels, over windows of 5 ms from
+/// `from`: a dip or a hole too short to move a mean.
+fn level_distance(a: &[f64], b: &[f64], from: usize) -> f64 {
+    // 5 ms at 48 kHz, and a level 60 dB down under which two windows are as quiet.
+    let (window, floor) = (240, 1e-3f64);
+    let level = |x: &[f64]| (x.iter().map(|x| x * x).sum::<f64>() / x.len() as f64).sqrt() + floor;
+    (from..a.len().min(b.len()) - window)
+        .step_by(window / 2)
+        .map(|at| (20.0 * (level(&a[at..at + window]) / level(&b[at..at + window])).log10()).abs())
+        .fold(0.0, f64::max)
+}
+
+/// The furthest a partial of `hertz` of `a` is from that of `b`, in decibels, over windows of
+/// 200 ms from `from`.
+fn partial_distance(a: &[f64], b: &[f64], from: usize, hertz: f64) -> f64 {
+    let window = 9_600;
+    let partial = |x: &[f64]| {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (n, x) in x.iter().enumerate() {
+            let turn = n as f64 / window as f64;
+            let shaped = x * (0.5 - 0.5 * (std::f64::consts::TAU * turn).cos());
+            let (sin, cos) = (std::f64::consts::TAU * hertz * n as f64 / 48_000.0).sin_cos();
+            (re, im) = (re + shaped * cos, im + shaped * sin);
+        }
+        re.hypot(im)
+    };
+    (from..a.len().min(b.len()) - window)
+        .step_by(window / 4)
+        .map(|at| (20.0 * (partial(&a[at..at + window]) / partial(&b[at..at + window])).log10()).abs())
+        .fold(0.0, f64::max)
+}
+
 /// How far the phase between the two channels of `a` is from that of `b`, in radians: the mean over
 /// the windows from `from` and their bins, each bin weighted by its energy in `b`.
 fn channel_phase_distance(a: &[Vec<f64>], b: &[Vec<f64>], from: usize) -> f64 {
@@ -453,9 +485,15 @@ fn memory_of(
 type Signal = (&'static str, fn(usize, usize) -> f32);
 
 /// A kept pitch that was late plays on with other phases than one that never was, which sounds
-/// the same: after the frames counted, its spectrum is as near that of the clip in memory as those
-/// of two clips in memory whose vocoders began on other frames are to each other, so is the phase
-/// between its channels, its level is the same, and an attack is as sharp.
+/// the same. Past the frames counted, measured against the clip in memory:
+///
+/// * the mean and the worst distance of the spectra, and the phase between the channels, are at
+///   most 1.25 times what they are between two clips in memory whose vocoders began on other
+///   frames, or a small floor where that is next to nothing;
+/// * the partials of a chord are within 0.05 dB, and its spectra within 0.002 in every window;
+/// * the level is within 0.5 % over all, and within 3 dB in every 5 ms, but for bursts;
+/// * each burst is no less sharp than between those two clips in memory, but for 0.01 of its
+///   energy.
 #[test]
 fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
     let signals: [Signal; 4] = [
@@ -557,6 +595,34 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
             let what = format!("{name} at {rate}, counted to {counted_to}");
             assert!(lost > 0, "{what}");
             println!("{what}: samples {apart} apart");
+            // The worst window, and short ones, for what is too short to move a mean.
+            for c in 0..channels {
+                let (late, whole) = (&late.setup.out[c], &whole.out[c]);
+                let (_, worst, _) = late_d[c];
+                if name == "chord" {
+                    // Its partials stand still, so the loaded clip's own are the yardstick.
+                    assert!(worst <= 0.002, "{what}, channel {c}: worst window {worst}");
+                    for hertz in [220.0, 277.18, 329.63, 1_318.5] {
+                        let apart = partial_distance(late, whole, from, hertz);
+                        assert!(
+                            apart <= 0.05,
+                            "{what}, channel {c}: {apart} dB at {hertz} Hz"
+                        );
+                    }
+                } else {
+                    assert!(
+                        worst <= (yard[c].1 * 1.25).max(0.005),
+                        "{what}, channel {c}: worst window {worst} against {}",
+                        yard[c].1
+                    );
+                }
+                // A burst moved by a few frames is far off in a window of 5 ms: how sharp the
+                // bursts are is what is asked of them, below.
+                if name != "bursts" {
+                    let level = level_distance(late, whole, from);
+                    assert!(level <= 3.0, "{what}, channel {c}: {level} dB in 5 ms");
+                }
+            }
             let phase = channel_phase_distance(&late.setup.out, &whole.out, from);
             println!("{what}: phase between the channels {phase} against {yard_phase}");
             assert!(
