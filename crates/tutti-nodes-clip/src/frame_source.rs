@@ -234,7 +234,7 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
             let (mut first, mut last) = (from.min(to), from.max(to));
             if let Some(read_range) = clip.vocoder_read_range {
                 let rate = step / ReadPosition::COUNTS_PER_FRAME;
-                (first, last) = read_range.around(first, last, rate);
+                (first, last) = read_range.positions_read_about(first, last, rate);
             }
             let path = PlaybackPosition::new(first)..=PlaybackPosition::new(last);
             let spans = clip.reader_to_file_end.touched(
@@ -290,7 +290,7 @@ impl<F: ClipFloat> FrameSource<F> for AudioInPages<F> {
         };
         // The frames composed ahead, which the priming ends with.
         let ahead = (rate * COMPOSE_AHEAD_FRAMES as f64 * ReadPosition::COUNTS_PER_FRAME) as i128;
-        let (from, to) = read_range.around(first, first.saturating_add(ahead), rate);
+        let (from, to) = read_range.positions_read_about(first, first.saturating_add(ahead), rate);
         let path = PlaybackPosition::new(from)..=PlaybackPosition::new(to);
         let step = read_rate_of_step(rate * ReadPosition::COUNTS_PER_FRAME);
         let spans = clip

@@ -114,10 +114,7 @@ fn same(streamed: &[Vec<f64>], memory: &[Vec<f64>]) {
 #[track_caller]
 fn same_up_to(streamed: &[Vec<f64>], memory: &[Vec<f64>], end: usize) {
     for (streamed, memory) in streamed.iter().zip(memory) {
-        let first = streamed[..end]
-            .iter()
-            .zip(memory)
-            .position(|(a, b)| a != b);
+        let first = streamed[..end].iter().zip(memory).position(|(a, b)| a != b);
         assert_eq!(first, None);
     }
 }
@@ -565,7 +562,10 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
             );
             for c in 0..channels {
                 let (mean, _, level) = late_d[c];
-                println!("{what}, channel {c}: {mean} against {}, level {level}", yard[c].0);
+                println!(
+                    "{what}, channel {c}: {mean} against {}, level {level}",
+                    yard[c].0
+                );
                 assert!(
                     mean <= (yard[c].0 * 1.25).max(0.005),
                     "{what}, channel {c}: {mean} against {}",

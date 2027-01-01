@@ -330,7 +330,8 @@ impl StreamBufferSizes {
         let vocoder_frames = read_range.map_or(0, |read_range| {
             let fastest = capacity.max_speed.get();
             let ahead = fastest * COMPOSE_AHEAD_FRAMES as f64;
-            let (first, last) = read_range.around(0, (ahead.ceil() as i128) << 32, fastest);
+            let (first, last) =
+                read_range.positions_read_about(0, (ahead.ceil() as i128) << 32, fastest);
             let counts = last - first;
             usize::try_from(counts >> 32).unwrap_or(usize::MAX)
         });

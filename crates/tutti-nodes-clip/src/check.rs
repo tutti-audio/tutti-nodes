@@ -54,7 +54,7 @@ impl VocoderReadRange {
     /// The source that may be read for the output frames that a path at `rate` source frames a
     /// frame puts from `from` to `to`, both counts of `2^-32` of a frame, as is what is returned:
     /// the first position read and the last.
-    pub(crate) fn around(self, from: i128, to: i128, rate: f64) -> (i128, i128) {
+    pub(crate) fn positions_read_about(self, from: i128, to: i128, rate: f64) -> (i128, i128) {
         #[cfg(feature = "fft")]
         {
             let frame = |position: i128| {
@@ -79,7 +79,7 @@ impl VocoderReadRange {
 
     /// The output frames over which what a missing page has changed is heard: how far the
     /// stretcher reads ahead of a frame and rings on after it.
-    pub(crate) fn reach_frames(self) -> usize {
+    pub(crate) fn frames_changed_after_missing_page(self) -> usize {
         #[cfg(feature = "fft")]
         {
             self.reads.context().get()

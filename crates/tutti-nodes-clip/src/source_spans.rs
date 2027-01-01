@@ -80,7 +80,7 @@ fn add_piece_spans<F: Float>(
     let (mut from, mut to) = (at(-1.0), at(frames as f64 + COMPOSE_AHEAD_FRAMES as f64));
     if let Some(read_range) = clip.vocoder_read_range {
         let rate = state.step.abs() / ReadPosition::COUNTS_PER_FRAME;
-        let (first, last) = read_range.around(from.get(), to.get(), rate);
+        let (first, last) = read_range.positions_read_about(from.get(), to.get(), rate);
         (from, to) = (PlaybackPosition::new(first), PlaybackPosition::new(last));
     }
     // The reader that runs on reads all that the clip's does, and on past the region's end.
