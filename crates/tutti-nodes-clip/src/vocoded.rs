@@ -945,7 +945,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
     }
 
     /// Whether the pages of the priming in hand are in, noting where they are not.
-    fn has_pages<M: FrameSource<F>>(
+    fn has_loaded_priming_pages<M: FrameSource<F>>(
         &mut self,
         frame_source: &mut M,
         clip: &PreparedConfig<F, M::Audio>,
