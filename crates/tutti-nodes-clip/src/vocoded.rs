@@ -428,8 +428,8 @@ struct PathReader<'a, 'm, F: Float, M: FrameSource<F>> {
     path: ClipPath<'a, F, M::Audio>,
 }
 
-/// Reads the source frames from `from` on into `out`, `frames` a channel. Returns whether every
-/// page of them was in.
+/// Reads the source frames from `from` on into `out`, `frames` a channel. Every page of them is
+/// in: the clip waits for all that its vocoder reads before it has it read.
 fn read_window<F: Float, M: FrameSource<F>>(
     source: &mut PathReader<'_, '_, F, M>,
     from: i64,
@@ -437,14 +437,13 @@ fn read_window<F: Float, M: FrameSource<F>>(
     missing: &mut [bool],
     channels: ChannelCount,
     out: &mut [F],
-) -> bool {
+) {
     let frames = out.len() / channels.count();
     let positions = &mut positions[..=frames];
     for (i, position) in positions.iter_mut().enumerate() {
         *position = PlaybackPosition::new(i128::from(from.saturating_add(i as i64)) << 32);
     }
     let clip = source.path.clip;
-    missing[..frames].fill(false);
     let done = PlanesMut::new(out, channels).is_ok_and(|mut planes| {
         source.frame_source.read_along(
             &clip.audio,
@@ -458,7 +457,7 @@ fn read_window<F: Float, M: FrameSource<F>>(
     if !done {
         out.fill(F::ZERO);
     }
-    done && !missing[..frames].contains(&true)
+    debug_assert!(done, "a vocoder read from {from} without its pages");
 }
 
 /// One vocoder and what it has made. A clip has two, so that the one is primed for where the
@@ -499,10 +498,6 @@ struct PrimableVocoder<F: Float + FftFloat> {
     priming_detector_target: i64,
     detector_checked_point: (i64, i64),
     keeps_transients: bool,
-    /// The indices that a read of pages which were not in can have changed: empty where all
-    /// were. A vocoder reads no further than [`PlacedReads`](tutti_dsp_stft::PlacedReads) states,
-    /// which is what the clip waits for, so this holds what that leaves out.
-    missing_page_indices: (i64, i64),
     /// Whether its priming has waited for pages.
     has_waited_for_pages: bool,
     window_buffer: Box<[F]>,
@@ -553,7 +548,6 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
             priming_detector_target: 0,
             detector_checked_point: (0, 0),
             keeps_transients: true,
-            missing_page_indices: (0, 0),
             has_waited_for_pages: false,
             window_buffer: zeros(length),
             positions: vec![PlaybackPosition::default(); length + 1].into_boxed_slice(),
@@ -615,7 +609,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
             self.next_jump,
             self.unplaced_drift,
         ) = (None, None, 0.0);
-        (self.missing_page_indices, self.has_waited_for_pages) = ((0, 0), false);
+        self.has_waited_for_pages = false;
         self.vocoder.start(index);
         self.set_transients(looks && has_transient_detector(path.clip));
         // The detector reads to what the last frame of the priming asks for before any runs.
@@ -683,7 +677,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
                 break;
             }
             let block = &mut self.window_buffer[..width * hop];
-            let is_all_there = read_window(
+            read_window(
                 source,
                 self.detector_read_to,
                 &mut self.positions,
@@ -691,14 +685,6 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
                 self.channels,
                 block,
             );
-            if !is_all_there {
-                // An attack in it is not found, which may be one as far ahead as it looks. Counted
-                // from this frame's output on, which no block has composed yet.
-                self.note_missing_pages(
-                    centre - (self.length / 2) as i64,
-                    centre + self.transient_margin(),
-                );
-            }
             self.detector_read_to += hop as i64;
             let mut done = 0;
             // A call reads at least a frame of what it is given, so a hop of calls reads it all.
@@ -876,7 +862,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
             return;
         };
         let from = placed.position() - half;
-        let is_all_there = read_window(
+        read_window(
             source,
             from,
             &mut self.positions,
@@ -888,30 +874,7 @@ impl<F: Float + FftFloat> PrimableVocoder<F> {
             // The window is of the vocoder's width and length.
             let _ = placed.analyse(planes);
         }
-        if !is_all_there {
-            self.note_missing_pages(centre - half, centre + half);
-        }
         self.collect_output();
-    }
-
-    /// Notes that the frames from index `from` to `to` can have been changed by a page that was
-    /// not in.
-    fn note_missing_pages(&mut self, from: i64, to: i64) {
-        self.missing_page_indices = if self.missing_page_indices.0 < self.missing_page_indices.1 {
-            (
-                self.missing_page_indices.0.min(from),
-                self.missing_page_indices.1.max(to),
-            )
-        } else {
-            (from, to)
-        };
-    }
-
-    /// Marks in `missing`, whose first is of `index`, the frames that such a page has changed.
-    fn mark_missing_page_frames(&self, index: i64, missing: &mut [bool]) {
-        for (at, missing) in (index..).zip(missing) {
-            *missing |= (self.missing_page_indices.0..self.missing_page_indices.1).contains(&at);
-        }
     }
 
     /// Takes the finished output into the ring.
@@ -1269,9 +1232,9 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         missing: &mut [bool],
     ) {
         let len = out.len() / self.channels.count();
-        // The flags of `missing` count nothing. A frame is counted as missing where the pages
-        // about its path are not in, and is then silent; a unit-step fill is read within those, its
-        // frames being no further from the path than the windows of a vocoder reach.
+        // A frame read where its page is not in is silent and marked in `missing`. A unit-step
+        // fill is no further from the path than the windows of a vocoder reach, so its pages are
+        // mostly those the path's own frames ask for.
         for (i, position) in self.fill_positions[..=len].iter_mut().enumerate() {
             let frame = from.1 + (index - from.0) + i as i64;
             *position = PlaybackPosition::new(i128::from(frame) << 32);
@@ -1880,9 +1843,6 @@ where
                     *missing |= at < to;
                 }
             }
-            if takes_over.is_some() {
-                self.vocoders[now].mark_missing_page_frames(index, &mut missing[..len]);
-            }
             if let Some(from) = fill.fade_out_from {
                 let begun = usize::try_from(index - from)
                     .unwrap_or(COMPOSE_AHEAD_FRAMES)
@@ -1903,7 +1863,6 @@ where
         }
         let primable = &mut self.vocoders[now];
         primable.synthesize_until(&mut source, end);
-        primable.mark_missing_page_frames(index, &mut missing[..len]);
         let stride = primable.capacity;
         for c in 0..width {
             let ring = &primable.output_ring[c * stride..(c + 1) * stride];
