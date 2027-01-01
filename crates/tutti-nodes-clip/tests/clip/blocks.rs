@@ -84,3 +84,28 @@ fn a_seek_after_a_start(ahead: usize, piece: usize) -> Vec<f64> {
 fn past_a_takeover_the_output_is_the_vocoders_by_any_block() {
     same_by_any_block("a seek 1 000 frames on", |piece| a_seek_after_a_start(1_000, piece));
 }
+
+/// A start not primed for, in a loop that wraps `ahead` frames on and is off after that: no jump is
+/// soon once the wrap is behind, and the vocoder takes over from a frame that follows from the
+/// start and the loop.
+fn a_wrap_after_a_start(ahead: usize, piece: usize) -> Vec<f64> {
+    let mut setup = stretched(2.0);
+    render_to(&mut setup, 20_000, 64);
+    setup.roll_at(1.0);
+    setup.command(loop_of(Some((0.0, 1.0 + ahead as f64 / 24_000.0))));
+    setup.command(Command::Loop {
+        region: None,
+        at: At::Frame(Frame::new((20_000 + ahead + 500) as u64)),
+    });
+    render_to(&mut setup, 34_000, piece);
+    setup.out.swap_remove(0)
+}
+
+#[test]
+fn a_takeover_put_off_by_a_wrap_is_at_the_same_frame_by_any_block() {
+    for ahead in [1_000, 1_500, 2_345, 3_000] {
+        same_by_any_block(&format!("a wrap {ahead} frames on"), |piece| {
+            a_wrap_after_a_start(ahead, piece)
+        });
+    }
+}
