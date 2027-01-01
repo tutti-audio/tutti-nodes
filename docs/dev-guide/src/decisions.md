@@ -81,7 +81,7 @@ wire, and a modulator that output 0 would read as 0 Hz.
 
 ### A control declares itself
 
-`Control::declare(&mut ports, cell, offset, range)` adds the control input to the graph's `Declaration` and keeps the
+`Control::declare(&mut ports, cell, law, range)` adds the control input to the graph's `Declaration` and keeps the
 port it returns, so a port is named once and there is no second pass to bind a table of ports.
 
 `Control::declare` and `Ports::choice` are the only ways to a cell that a processor reads, and both take a `Ports`.
@@ -153,7 +153,7 @@ was prototyped and rejected, because it puts a graph type in the app's write pat
 
 - **Old values first, then the cells.** A woken call moves the state on by the skipped frames on the values the node
   had, and only then reads, which is what a node called all along did.
-- **A report stands through a woken call** unless the node says `end_report`. Most values are covered by the dsp's
+- **A report stands through a woken call** unless the node says `end_report` or `set_ramping`. Most values are covered by the dsp's
   `advance`; a runner that must come to rest again, or whose ramp has no closed form, is asked again. A clear waits
   for a ramp it would cut short (`set_ramping`).
 - **The sources report idle at an amplitude of 0**, since a write can now end their skip (N45).
@@ -197,11 +197,12 @@ clearing on every silent call left a called filter and a skipped one at differen
 
 ### Silence counts only against a figure that covers it
 
-`RingOut` starts the count again when a finite tail follows an unknown or unbounded one and when a figure is shorter,
-and keeps it when a figure grows. Keeping the count across a shorter figure was rejected: nothing proves that the state
-a longer design left is under the floor after the shorter design's ring-out. The price is that a cell written more
-often than the ring-out keeps a node from reporting until its runner is at rest (see the open points). A node whose
-state moves with its signal (the envelope filter, the dynamic equalizer) states an unknown tail in a call with sound.
+`RingOut` starts the count again when a figure differs from the one before it, and keeps it when the figure is stated
+again. Keeping the count across another figure was rejected: a figure describes the design in force, and nothing
+proves that the state an earlier design left is under the floor after this one's ring-out. The price is that a cell
+written more often than the ring-out keeps a node from reporting until its runner is at rest (see the open points). A
+node whose state moves with its signal (the envelope filter, the dynamic equalizer) states an unknown tail in a call with
+sound.
 
 ### A report is checked against the loudest output
 

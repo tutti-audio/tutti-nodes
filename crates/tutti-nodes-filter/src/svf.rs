@@ -1,19 +1,15 @@
 //! The state-variable filter node.
 
 use crate::design::{GRID, Response, cutoff_range, shape};
-use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
-use core::ops::Range;
-use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
-use tutti_dsp_section::tutti_dsp_processor::StatefulProcessor;
+use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_section::{
     ModulatedSvf, ModulatedSvfSignals, Svf as Design, SvfControls as DspControls,
 };
-use tutti_graph_controls::{Choice, Control, LinearLaw, OctaveLaw, Ports};
-use tutti_graph_idle::Idle;
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_param::{Controls, Param, Stepped};
-use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
+use tutti_param::{Controls, Param};
+use tutti_units::{Hz, Q, Samples};
 
 /// The knobs of a [`Svf`]: its cutoff, resonance and response.
 ///
@@ -22,11 +18,13 @@ use tutti_units::{Hz, Latency, Q, SampleRate, Samples, Tail};
 /// The node limits the cutoff to [`MIN_CUTOFF`](crate::MIN_CUTOFF) up to 0.499 of the sample rate,
 /// and the resonance to 0.01 up to 1000, when it reads them; a knob keeps what you wrote. A control
 /// input is limited to the same ranges, except that it may take the cutoff down to 1 Hz.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct SvfControls {
     /// The cutoff, or the centre of a band. A control input moves it in octaves.
+    #[control(Octaves, cutoff_range(rate), per_frame)]
     pub cutoff: Param<Hz>,
     /// The quality factor, `Q`. A control input adds to it.
+    #[control(Linear, Design::<f32>::MIN_Q..=Design::<f32>::MAX_Q, per_frame)]
     pub resonance: Param<Q>,
     /// What the filter keeps. No control input moves it.
     ///
@@ -66,6 +64,10 @@ pub struct SvfControls {
 /// outputs: the value of that frame applies up to the next one. They are added to the gliding
 /// value, so they can sweep fast.
 ///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
+///
 /// # Examples
 ///
 /// A constant signal is at 0 Hz, so a low-pass keeps it and a high-pass removes it:
@@ -91,12 +93,10 @@ pub struct SvfControls {
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct Svf<F> {
     map: ChannelMap,
-    response: Param<Response>,
-    cutoff: Param<Hz>,
-    resonance: Param<Q>,
+    controls: SvfControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -134,146 +134,70 @@ impl<F: Float> Svf<F> {
         };
         let node = Self {
             map,
-            response: controls.response.clone(),
-            cutoff: controls.cutoff.clone(),
-            resonance: controls.resonance.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 }
 
-impl<F: Float> Node<F> for Svf<F> {
-    fn prepare(
-        &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = cx.config().sample_rate();
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let cutoff = Control::declare(
-            &mut ports,
-            self.cutoff.clone(),
-            OctaveLaw,
-            cutoff_range(rate),
-        );
-        let resonance = Control::declare(
-            &mut ports,
-            self.resonance.clone(),
-            LinearLaw,
-            Design::<F>::MIN_Q..=Design::<F>::MAX_Q,
-        );
-        let out = ports.audio_output(self.map);
-        let aim = SvfAim {
-            response: ports.choice(self.response.clone()),
-            cutoff,
-            resonance,
-            rate,
-        };
-        let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
-        ports.set_latency(runner.latency());
-        Ok(ports.finish(runner))
+/// The sound of an [`Svf`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct SvfEffect;
+
+fn svf_controls(values: &SvfControlsValues) -> DspControls {
+    DspControls {
+        shape: shape(values.response),
+        cutoff: values.cutoff,
+        q: values.resonance,
     }
 }
 
-struct SvfAim {
-    response: Choice<Response>,
-    cutoff: Control<Hz>,
-    resonance: Control<Q>,
-    rate: SampleRate,
-}
+impl<F: Float> AudioEffect<F> for SvfEffect {
+    type Controls = SvfControls;
+    type State = ModulatedSvf<F>;
 
-/// The dsp filter and the two controls whose inputs it reads frame by frame.
-struct SvfEngine<F: Float> {
-    filter: ModulatedSvf<F>,
-    cutoff: Control<Hz>,
-    resonance: Control<Q>,
-}
-
-impl<F: Float> Engine<F> for SvfEngine<F> {
-    type Design = DspControls;
-
-    fn retarget(&mut self, design: &DspControls) {
-        self.filter.retarget(*design);
-    }
-
-    fn jump_to_target(&mut self) {
-        self.filter.jump_to_target();
-    }
-
-    fn is_ramping(&self) -> bool {
-        StatefulProcessor::is_ramping(&self.filter)
-    }
-
-    fn reset(&mut self) {
-        self.filter.reset();
-    }
-
-    fn tail(&self) -> Tail {
-        self.filter.tail(Idle::FLOOR)
-    }
-
-    fn is_at_rest(&self) -> bool {
-        self.filter.is_at_rest()
-    }
-
-    fn latency(&self) -> Latency {
-        self.filter.latency()
-    }
-
-    fn advance(&mut self, frames: Samples) {
-        self.filter.advance(frames);
+    fn set_controls(&mut self, filter: &mut ModulatedSvf<F>, values: &SvfControlsValues) {
+        filter.retarget(svf_controls(values));
     }
 
     fn process(
         &mut self,
-        inputs: &AudioInputs<'_, '_, F>,
-        frames: Range<usize>,
-        block: &mut Block<'_, F>,
-    ) -> Result<(), BlockMismatch> {
+        filter: &mut ModulatedSvf<F>,
+        part: BlockPart<'_, '_, '_, F, SvfControls>,
+    ) {
+        let modulation = part.modulation();
         let signals = ModulatedSvfSignals {
-            cutoff: self.cutoff.modulation(inputs, frames.clone()),
-            q: self.resonance.modulation(inputs, frames),
+            cutoff: modulation.cutoff,
+            q: modulation.resonance,
         };
-        self.filter.process(signals, block)
+        part.run(|block, _| filter.process(signals, block));
     }
 }
 
-impl<F: Float> Aim<F, 3> for SvfAim {
-    type Design = DspControls;
-    type Engine = SvfEngine<F>;
+impl<F: Float> AudioEffectNode<F> for Svf<F> {
+    type Effect = SvfEffect;
 
-    fn engine(&self, initial: &DspControls, width: ChannelCount) -> SvfEngine<F> {
-        SvfEngine {
-            filter: ModulatedSvf::new(width, *initial, self.rate, Samples::new(GRID)),
-            cutoff: self.cutoff.clone(),
-            resonance: self.resonance.clone(),
-        }
+    fn controls(&self) -> SvfControls {
+        self.controls.clone()
     }
 
-    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.cutoff.is_silent(inputs) && self.resonance.is_silent(inputs)
+    fn input_channels(&self) -> ChannelMap {
+        self.map
     }
 
-    fn values_at(&self, _inputs: &AudioInputs<'_, '_, F>, _frame: usize) -> [f64; 3] {
-        // The engine adds the control inputs itself, frame by frame.
-        <Self as Aim<F, 3>>::values(self)
-    }
-
-    fn values(&self) -> [f64; 3] {
-        [
-            self.cutoff.value(),
-            self.resonance.value(),
-            self.response.step(),
-        ]
-    }
-
-    fn design(&self, values: [f64; 3], _rate: SampleRate) -> DspControls {
-        DspControls {
-            // The step is a whole number below the count, which `from_step` reads exactly.
-            shape: shape(Response::from_step(values[2] as u32)),
-            cutoff: Hz::new(values[0]),
-            q: Q::clamped(values[1]),
-        }
+    fn new_effect(
+        &self,
+        config: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(SvfEffect, ModulatedSvf<F>), PrepareError> {
+        let filter = ModulatedSvf::new(
+            self.map.channels(),
+            svf_controls(&self.controls.values()),
+            config.sample_rate(),
+            Samples::new(GRID),
+        );
+        Ok((SvfEffect, filter))
     }
 }

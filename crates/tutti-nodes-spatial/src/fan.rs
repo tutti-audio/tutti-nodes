@@ -2,12 +2,15 @@
 
 use tutti_buffers::{Block, BlockMismatch, ChannelCount, Float};
 use tutti_dsp_interpolation::Ramp;
-use tutti_units::Samples;
+use tutti_nodes_effect::StatefulProcessor;
+use tutti_units::{Db, Latency, Samples, Tail};
 
 use crate::steer::GRID;
 
 /// One gain for each output, each moving in a straight line to its target in [`GRID`] frames.
-pub(crate) struct Fan {
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Fan {
     ramps: Vec<Ramp<f64>>,
 }
 
@@ -65,5 +68,36 @@ impl Fan {
             }
         }
         Ok(())
+    }
+}
+
+/// Gains remember nothing but their ramps.
+impl StatefulProcessor for Fan {
+    fn latency(&self) -> Latency {
+        Latency::ZERO
+    }
+
+    fn tail(&self, _: Db) -> Tail {
+        Tail::None
+    }
+
+    fn is_ramping(&self) -> bool {
+        self.ramps.iter().any(StatefulProcessor::is_ramping)
+    }
+
+    fn jump_to_target(&mut self) {
+        self.jump();
+    }
+
+    fn is_at_rest(&self) -> bool {
+        true
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        Fan::advance(self, frames);
+    }
+
+    fn reset(&mut self) {
+        self.jump();
     }
 }

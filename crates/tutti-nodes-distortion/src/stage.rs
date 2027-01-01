@@ -9,6 +9,7 @@ use tutti_graph_node::PrepareError;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 /// How a runner is fed: at the graph's rate, or at a multiple of it.
+#[derive(Debug)]
 pub(crate) struct Stage<F: Float> {
     oversampler: Option<Oversampler<F>>,
     factor: Option<OversamplingFactor>,

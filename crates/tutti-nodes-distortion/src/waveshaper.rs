@@ -4,25 +4,24 @@ use crate::stage::Stage;
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float, MaxBlock};
 use tutti_dsp_fir::OversamplingFactor;
-use tutti_dsp_nonlinear::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_nonlinear::{Waveshape, Waveshaper as Shaper, WaveshaperControls as Aim};
-use tutti_graph_controls::{Control, OctaveLaw, Ports};
-use tutti_graph_idle::Idle;
-use tutti_graph_node::{
-    AudioInput, AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor,
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{
+    AudioEffect, AudioEffectNode, BlockPart, EffectControls, StatefulProcessor,
 };
 use tutti_param::{Controls, Param};
-use tutti_units::{Drive, Samples};
+use tutti_units::{Db, Drive, Latency, Samples, Tail};
 
 /// The knob of a [`Waveshaper`].
 ///
 /// Clones are the same knob, so any thread can have one.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct WaveshaperControls {
     /// The gain into the curve: 1 is no extra gain. For a staircase curve it is the steps per unit.
     ///
     /// A control input moves it in octaves: +1 doubles it. The node keeps it from 0 to a very large
     /// limit (the drive `WaveshaperControls::MAX_DRIVE` of `tutti-dsp-nonlinear`).
+    #[control(Octaves, Aim::MIN_DRIVE..=Aim::MAX_DRIVE, per_frame)]
     pub drive: Param<Drive>,
 }
 
@@ -71,8 +70,12 @@ pub struct WaveshaperControls {
 /// | audio input 1 | the drive control input, mono: octaves |
 /// | audio output 0 | the result, with the signal's channels |
 ///
-/// The drive is read at every sample, so an input can move it at audio speed. A stored value is
-/// heard from the start of the next block, with no glide.
+/// The drive is read at every sample, so an input can move it at audio speed. A stored value has no
+/// glide.
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Oversampling
 ///
@@ -88,12 +91,12 @@ pub struct WaveshaperControls {
 ///
 /// The tail (how long it sounds after the input stops) comes from the same two. A waveshaper with
 /// neither rests at the first silent block.
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct Waveshaper<F> {
     map: ChannelMap,
     shape: Waveshape,
     oversampling: Option<OversamplingFactor>,
-    drive: Param<Drive>,
+    controls: WaveshaperControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -115,28 +118,117 @@ impl<F: Float> Waveshaper<F> {
             map,
             shape,
             oversampling,
-            drive: controls.drive.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 }
 
-impl<F: Float> Node<F> for Waveshaper<F> {
-    fn prepare(
+/// The sound of a [`Waveshaper`]: the drive of every frame at the rate the shaper runs at.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct WaveshaperEffect<F> {
+    drive: Drive,
+    drives: Vec<F>,
+}
+
+/// The shaper and the oversampling around it.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct OversampledShaper<F: Float> {
+    shaper: Shaper<F>,
+    stage: Stage<F>,
+    latency: Latency,
+}
+
+impl<F: Float> StatefulProcessor for OversampledShaper<F> {
+    fn latency(&self) -> Latency {
+        self.latency
+    }
+
+    fn tail(&self, floor: Db) -> Tail {
+        self.stage.graph_rate_tail(self.shaper.tail(floor))
+    }
+
+    fn is_ramping(&self) -> bool {
+        self.shaper.is_ramping()
+    }
+
+    fn jump_to_target(&mut self) {
+        self.shaper.jump_to_target();
+    }
+
+    fn is_at_rest(&self) -> bool {
+        // The oversampler cannot say whether its filters are empty: its tail has to pass.
+        self.stage.factor().is_none() && self.shaper.is_at_rest()
+    }
+
+    fn advance(&mut self, frames: Samples) {
+        self.shaper.advance(self.stage.runner_frames(frames));
+    }
+
+    fn reset(&mut self) {
+        self.shaper.reset();
+        self.stage.reset();
+    }
+}
+
+impl<F: Float> AudioEffect<F> for WaveshaperEffect<F> {
+    type Controls = WaveshaperControls;
+    type State = OversampledShaper<F>;
+
+    fn set_controls(&mut self, _: &mut OversampledShaper<F>, values: &WaveshaperControlsValues) {
+        self.drive = values.drive;
+    }
+
+    fn process(
         &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let config = cx.config();
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let drive = Control::declare(
-            &mut ports,
-            self.drive.clone(),
-            OctaveLaw,
-            Aim::MIN_DRIVE..=Aim::MAX_DRIVE,
-        );
-        let out = ports.audio_output(self.map);
+        state: &mut OversampledShaper<F>,
+        part: BlockPart<'_, '_, '_, F, WaveshaperControls>,
+    ) {
+        let modulation = part.modulation().drive;
+        let Self { drive, drives } = self;
+        part.run(|block, _| {
+            let frames = block.frames().get();
+            let times = state.stage.times();
+            let high = &mut drives[..frames * times];
+            if modulation.is_zero(Samples::new(frames)) {
+                // The value alone: one reading is every frame's drive.
+                high.fill(F::from_design(drive.get()));
+            } else {
+                for (frame, slot) in high.chunks_exact_mut(times).enumerate() {
+                    let value = modulation.apply(drive.get(), frame);
+                    let value = value.clamp(Aim::MIN_DRIVE.get(), Aim::MAX_DRIVE.get());
+                    slot.fill(F::from_design(value));
+                }
+            }
+            let (input, mut output) = block.split();
+            let OversampledShaper { shaper, stage, .. } = state;
+            stage.run(&input, &mut output, 0..frames, |block| {
+                shaper.process(Some(high), block)
+            });
+            Ok(())
+        });
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Waveshaper<F> {
+    type Effect = WaveshaperEffect<F>;
+
+    fn controls(&self) -> WaveshaperControls {
+        self.controls.clone()
+    }
+
+    fn input_channels(&self) -> ChannelMap {
+        self.map
+    }
+
+    fn new_effect(
+        &self,
+        config: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(WaveshaperEffect<F>, OversampledShaper<F>), PrepareError> {
         let stage = Stage::new(
             self.oversampling,
             config.sample_rate(),
@@ -144,75 +236,23 @@ impl<F: Float> Node<F> for Waveshaper<F> {
             config.max_block(),
         )?;
         let shaper = Shaper::new(self.map.channels(), self.shape, Samples::new(1));
-        let antialiasing = self.shape.antialiasing();
-        let adaa = antialiasing.latency(stage.factor());
+        let adaa = self.shape.antialiasing().latency(stage.factor());
         let latency = stage.latency_with(adaa);
-        ports.set_latency(latency);
-        let tail = stage.graph_rate_tail(shaper.tail(Idle::FLOOR));
-        let drives = vec![F::ZERO; max_frames(config.max_block(), stage.times())];
-        let processor = WaveshaperProcessor {
-            shaper,
-            stage,
-            drives,
-            idle: Idle::new(latency, tail),
-            signal,
-            drive,
-            out,
+        let effect = WaveshaperEffect {
+            drive: self.controls.drive.load(),
+            drives: vec![F::ZERO; max_frames(config.max_block(), stage.times())],
         };
-        Ok(ports.finish(processor))
+        Ok((
+            effect,
+            OversampledShaper {
+                shaper,
+                stage,
+                latency,
+            },
+        ))
     }
 }
 
-/// The frames of the runner's rate in the longest block.
 fn max_frames(max_block: MaxBlock, times: usize) -> usize {
     max_block.get().saturating_mul(times)
-}
-
-struct WaveshaperProcessor<F: Float> {
-    shaper: Shaper<F>,
-    stage: Stage<F>,
-    /// The drive at each frame of the runner's rate.
-    drives: Vec<F>,
-    idle: Idle,
-    signal: AudioInput,
-    drive: Control<Drive>,
-    out: AudioOutput,
-}
-
-impl<F: Float> Processor<F> for WaveshaperProcessor<F> {
-    fn process(&mut self, io: &mut Io<'_, '_, F>) {
-        let frames = io.block_frames();
-        let quiet;
-        {
-            let (inputs, mut outputs) = io.audio();
-            quiet = inputs.is_silent(self.signal) && self.drive.is_silent(&inputs);
-            let input = inputs.get(self.signal);
-            let mut output = outputs.get_mut(self.out);
-            let times = self.stage.times();
-            let high = frames.get() * times;
-            let drives = &mut self.drives[..high];
-            if self.drive.is_silent(&inputs) {
-                // The cell alone: one reading is every frame's drive.
-                drives.fill(F::from_design(self.drive.value()));
-            } else {
-                for (frame, slot) in drives.chunks_exact_mut(times).enumerate() {
-                    slot.fill(F::from_design(self.drive.value_at(&inputs, frame)));
-                }
-            }
-            let (shaper, drives) = (&mut self.shaper, &self.drives[..high]);
-            self.stage
-                .run(&input, &mut output, 0..frames.get(), |block| {
-                    shaper.process(Some(drives), block)
-                });
-        }
-        if self.idle.rest(quiet, frames, || {
-            // A reset would end a glide.
-            if !StatefulProcessor::is_ramping(&self.shaper) {
-                self.shaper.reset();
-            }
-            self.stage.reset();
-        }) {
-            io.report_idle();
-        }
-    }
 }
