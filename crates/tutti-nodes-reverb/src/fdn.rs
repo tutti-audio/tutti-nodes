@@ -352,43 +352,9 @@ impl<F: Float> Node<F> for Fdn<F> {
         let engine = FdnEngine {
             reverb,
             designed: DesignedValues::new(designed),
-            size: SizeMove::new(designed[3]),
             network,
         };
         Ok(ports.finish(Reverb::new(engine, stage, Latency::ZERO, signal)))
-    }
-}
-
-/// Whether the size a network is asked for was moved since it last took one at once. The dsp does
-/// not say whether its lines are still on their way to a new size, and they can be for seconds.
-pub(crate) struct SizeMove {
-    asked: f64,
-    has_moved: bool,
-}
-
-impl SizeMove {
-    /// A network that stands at `size`.
-    pub(crate) const fn new(size: f64) -> Self {
-        Self {
-            asked: size,
-            has_moved: false,
-        }
-    }
-
-    /// Takes note that the network is asked for `size`.
-    pub(crate) fn aim(&mut self, size: f64) {
-        self.has_moved |= size != self.asked;
-        self.asked = size;
-    }
-
-    /// Takes note that the network took the size it was asked for at once.
-    pub(crate) fn jump(&mut self) {
-        self.has_moved = false;
-    }
-
-    /// Whether the lines may still be moving.
-    pub(crate) const fn has_moved(&self) -> bool {
-        self.has_moved
     }
 }
 
@@ -396,13 +362,11 @@ struct FdnEngine<F: Float> {
     reverb: Dsp<F>,
     designed: DesignedValues<8>,
     network: Network,
-    size: SizeMove,
 }
 
 impl<F: Float> Engine<F> for FdnEngine<F> {
     fn aim(&mut self, reading: Reading<'_, '_, '_, F>) {
         let values = self.network.values(reading);
-        self.size.aim(values[3]);
         if self.designed.update(values) {
             self.reverb.retarget_clamped(&aim(values));
             self.reverb.set_frozen(self.network.frozen.value());
@@ -411,7 +375,6 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
 
     fn jump(&mut self) {
         self.reverb.jump_to_target();
-        self.size.jump();
     }
 
     fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
@@ -435,7 +398,7 @@ impl<F: Float> Engine<F> for FdnEngine<F> {
     }
 
     fn is_ramping(&self) -> bool {
-        StatefulProcessor::is_ramping(&self.reverb) || self.size.has_moved()
+        StatefulProcessor::is_ramping(&self.reverb)
     }
 
     fn reset(&mut self) {

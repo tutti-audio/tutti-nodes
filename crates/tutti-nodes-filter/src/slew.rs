@@ -179,7 +179,7 @@ impl<F: Float> SlewProcessor<F> {
     /// Whether a cell was written since a value other than 0 was reported at rest.
     fn written(&self) -> bool {
         self.resting.is_some_and(|cells| {
-            cells.map(f64::to_bits) != [self.rise.value(), self.fall.value()].map(f64::to_bits)
+            cells.map(f64::to_bits) != [self.rise.peek(), self.fall.peek()].map(f64::to_bits)
         })
     }
 }
