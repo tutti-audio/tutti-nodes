@@ -210,6 +210,15 @@ fn crossfade_gain(at: i64, from: i64) -> f64 {
     ((at - from) as f64 / COMPOSE_AHEAD_FRAMES as f64).clamp(0.0, 1.0)
 }
 
+/// `old` crossfaded to `new`, whose share `gain` is. Past the crossfade it is `new` to the bit: the
+/// sum over the difference would round, and by where a call ends it would be made or not.
+fn crossfade<F: Float>(old: F, new: F, gain: f64) -> F {
+    if gain >= 1.0 {
+        return new;
+    }
+    old + (new - old) * F::from_design(gain)
+}
+
 /// The place of one frame of the path, as the clip and the transport give it.
 struct ClipPath<'a, F: Float, A> {
     transport: &'a Transport,
@@ -1813,7 +1822,7 @@ where
                 for (old, new) in old.chunks_exact(len).zip(out.chunks_exact_mut(len)) {
                     for (k, (old, new)) in old.iter().zip(new).enumerate() {
                         let gain = crossfade_gain(index + k as i64, moved);
-                        *new = *old + (*new - *old) * F::from_design(gain);
+                        *new = crossfade(*old, *new, gain);
                     }
                 }
                 self.previous_place_buffer = left;
@@ -1829,7 +1838,7 @@ where
                         {
                             let gain = crossfade_gain(at, takeover);
                             let new = ring[at.rem_euclid(stride as i64) as usize];
-                            *sample += (new - *sample) * F::from_design(gain);
+                            *sample = crossfade(*sample, new, gain);
                         }
                     }
                 }
@@ -1855,7 +1864,7 @@ where
                 for (old, new) in old.zip(out.chunks_exact_mut(len)) {
                     for (k, (old, new)) in old[begun..].iter().zip(new).enumerate() {
                         let gain = crossfade_gain(index + k as i64, from);
-                        *new = *old + (*new - *old) * F::from_design(gain);
+                        *new = crossfade(*old, *new, gain);
                     }
                 }
             }
