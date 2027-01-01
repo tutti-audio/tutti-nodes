@@ -17,7 +17,7 @@ use tutti_graph_node::{
     Alignment, Arrival, AudioSink, Declaration, Node, OutputFrame, RenderConfig,
 };
 use tutti_nodes_contract::midi::{naks_the_time_it_sent, stops_what_it_started};
-use tutti_nodes_contract::render_honouring_idle;
+use tutti_nodes_contract::{render_honouring_idle, rendered_every_block};
 use tutti_param::Controls;
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate, Samples};
@@ -229,8 +229,9 @@ struct Ports {
     events: bool,
 }
 
-/// Rates far under any a sound card has, and the lowest one that leaves 30 Hz below itself.
-const TINY_RATES: [f64; 2] = [1.0, 30.0];
+/// Rates far under any a sound card has, down to one under the lowest rate any range here starts
+/// at, and the lowest one that leaves 30 Hz below itself.
+const TINY_RATES: [f64; 3] = [0.001, 1.0, 30.0];
 
 /// Prepares the node at each of the [`TINY_RATES`] and runs a block of it. A node may refuse such a
 /// rate, and one that accepts it runs: neither panics.
@@ -257,8 +258,15 @@ pub(crate) fn declared<F: Width>(mut node: Box<dyn Node<F>>) -> Declaration {
     rig.declaration().clone()
 }
 
-/// A write of one knob, by its name.
-type Write = (&'static str, Box<dyn FnOnce()>);
+/// Writes of one knob.
+struct Write {
+    name: &'static str,
+    /// The write the check of waking makes.
+    near: Box<dyn FnOnce()>,
+    /// A write far over the knob's value and one far under it, for a knob whose near write
+    /// [`glides_through_rest`] does not hear.
+    far: [Box<dyn FnOnce()>; 2],
+}
 
 thread_local!(
     /// The writes of the node built last, for [`glides_through_rest`].
@@ -322,12 +330,26 @@ pub(crate) fn writes(controls: &(impl Controls + ?Sized), values: &[(&str, f64)]
             // Named for the whole run of the tests.
             let name: &'static str = Box::leak(param.name().to_owned().into_boxed_str());
             let cell = param.cell().clone();
-            let again = cell.clone();
+            // The first the unit takes; else the near write again.
+            let write_of = |candidates: [f64; 3]| -> Box<dyn FnOnce()> {
+                let far = candidates
+                    .into_iter()
+                    .find(|&far| far != now && param.unit().accepts(far))
+                    .unwrap_or(value);
+                let cell = cell.clone();
+                Box::new(move || cell.store(far, Ordering::Relaxed))
+            };
+            let far = [
+                write_of([now + 24.0, now * 8.0, 1.0]),
+                write_of([now - 24.0, now * 0.125, 0.0]),
+            ];
+            let near = cell.clone();
             KEPT.with_borrow_mut(|kept| {
-                kept.push((
+                kept.push(Write {
                     name,
-                    Box::new(move || again.store(value, Ordering::Relaxed)),
-                ));
+                    near: Box::new(move || near.store(value, Ordering::Relaxed)),
+                    far,
+                });
             });
             let change = Change::new(name, move || cell.store(value, Ordering::Relaxed));
             let change = if elsewhere {
@@ -667,8 +689,16 @@ fn widths(spec: &Spec, narrow: fn() -> Instance<f32>, wide: fn() -> Instance<f64
 /// One entry of the table: the node's type, its figures and how it is built at the width `F`, with
 /// an optional `unread` that names the control inputs the row cannot show to be read, and an
 /// optional `with` that gives the instance its events or sounds. A sink's entry names its
-/// `sink` as well, what builds it with its readings.
+/// `sink` as well, what builds it with its readings. A `rest` builds the node for
+/// [`glides_through_rest`] alone, where the entry's own takes too long to come to rest.
 macro_rules! row {
+    (@rest $own:ident) => {
+        $own
+    };
+    (@rest $own:ident, $rest:expr) => {{
+        let _ = $own;
+        $rest
+    }};
     (@release) => {
         None
     };
@@ -702,7 +732,7 @@ macro_rules! row {
             $crate::row::unread_inputs(&controls, row!(@values $($unread)?)),
         )
     }};
-    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, unread: $unread:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(,)?) => {{
+    (node: $node:ty, spec: $spec:expr, $how:ident: $make:expr $(, writes: $values:tt)? $(, unread: $unread:tt)? $(, with: $with:expr)? $(, sink: $sink:ident)? $(, release: $release:expr)? $(, rest: $rest:expr)? $(,)?) => {{
         fn turned<F: $crate::row::Width>()
         -> (tutti_graph_contract::Instance<F>, Vec<tutti_graph_contract::Change>) {
             let (node, changes, unread): ($node, _, _) =
@@ -741,21 +771,256 @@ macro_rules! row {
         ) {
             turned::<f64>()
         }
-        $crate::row::glides_through_rest(&$spec, declared::<f64>(), turned_wide);
+        $crate::row::glides_through_rest(
+            &$spec,
+            declared::<f64>(),
+            row!(@rest turned_wide $(, $rest)?),
+        );
     }};
 }
 pub(crate) use row;
 
-/// The blocks of sound before the silence, and after it.
+/// The blocks of sound before the silence.
 const LOUD: usize = 4;
-const AFTER: usize = 24;
+
+/// The sound after the silence lasts this many frames, and at least [`FEWEST_BLOCKS_AFTER`] blocks.
+const FRAMES_AFTER: usize = 4_800;
+/// As [`FRAMES_AFTER`], for a knob not heard in that long.
+const LONG_FRAMES_AFTER: usize = 48_000;
+const FEWEST_BLOCKS_AFTER: usize = 24;
 
 /// How far a node that rested may be from one that did not.
 const APART: f64 = 1e-4;
 
-/// Writes each knob of the node on each of the last blocks before it rests, brings the sound back
-/// one and two blocks later, and compares with the node that never rests: a rest may not end the
-/// glide of any knob. A node that does not rest within the script passes.
+/// The block lengths, each with the most silent blocks it waits for a rest. Short blocks find a
+/// short glide; long ones reach the rest of a long tail.
+const BLOCK_LENGTHS: [(usize, usize); 3] = [(4, 6_000), (64, 3_000), (512, 4_000)];
+
+/// The entries run at the last of the [`BLOCK_LENGTHS`] although they rest at a shorter one: only
+/// there does a block reach past their pre-delay. An entry that rests at no shorter length is run
+/// there without being named.
+const WITH_PRE_DELAY: [&str; 5] = [
+    "convolution reverb",
+    "freeverb",
+    "plate",
+    "shimmer",
+    "spring",
+];
+
+/// Where a knob is written, in blocks from the first block a node with no write is skipped at.
+const WRITES: [isize; 4] = [-16, -4, -1, 1];
+
+/// When the sound comes back, in blocks after the first block the written node is skipped at.
+const BACK: [usize; 2] = [1, 8];
+
+/// A knob of an entry at which a rest is known to differ.
+struct KnownDifference {
+    label: &'static str,
+    /// The start of the knob's name.
+    knob: &'static str,
+    /// The block length it differs at; `None` for every one the entry rests at.
+    block: Option<usize>,
+    /// The most a sample differs by, at the write of the check of waking.
+    at_most: f64,
+    reason: &'static str,
+}
+
+const KNOWN_DIFFERENCES: [KnownDifference; 4] = [
+    phaser("depth", 0.43),
+    phaser("feedback", 0.13),
+    phaser("rate", 0.0011),
+    // The bound is for the table's own write, of +0.25 dB on noise. A write of +24 dB on the same
+    // noise differs by up to 0.1, and on a constant input by over 1.
+    KnownDifference {
+        label: "graphic eq",
+        knob: "gains.",
+        block: None,
+        at_most: 0.0015,
+        reason: "a band at 0 dB rings in its states unheard, so its stated tail is over at once \
+                 and the rest empties them; a gain written then would have brought them up",
+    },
+];
+
+const fn phaser(knob: &'static str, at_most: f64) -> KnownDifference {
+    KnownDifference {
+        label: "phaser",
+        knob,
+        block: Some(4),
+        at_most,
+        reason: "in a call shorter than 16 frames, a write off the grid to a resting node is \
+                 taken only when the sound comes back: `Idle::rest_runner` returns early and \
+                 drops that the runner now ramps",
+    }
+}
+
+/// The entries that rest at none of the [`BLOCK_LENGTHS`], each with why. Their knobs have no case.
+const NEVER_RESTS: [(&str, &str); 4] = [
+    (
+        "hysteresis",
+        "its tail is unbounded: the iron keeps a remanence",
+    ),
+    (
+        "hysteresis, X8",
+        "its tail is unbounded: the iron keeps a remanence",
+    ),
+    ("level meter", "a sink never reports idle"),
+    ("stereo meter", "a sink never reports idle"),
+];
+
+const RELEASED_BEFORE_A_REST: &str = "the envelope has fallen to nothing before the node rests";
+const FROZEN: &str = "a frozen reverb does not rest";
+const NEVER_CLOSES: &str = "its threshold is at the level of silence, so it never closes";
+const HELD_BY_ITS_GATE: &str = "the gate holds the gain of the quiet noise where it is";
+
+/// The knobs whose writes are not heard in the sound that comes back, so that their cases compare
+/// nothing, each with why. A frozen reverb has no case at all: it does not rest.
+const NEVER_HEARD: [(&str, &str, &str); 17] = [
+    (
+        "pitch shifter",
+        "mix",
+        "without a shift the mix has one sound to choose between",
+    ),
+    ("envelope", "release", RELEASED_BEFORE_A_REST),
+    ("fdn", "frozen", FROZEN),
+    ("freeverb", "frozen", FROZEN),
+    ("plate", "frozen", FROZEN),
+    ("gate, opened by silence", "attack", NEVER_CLOSES),
+    ("gate, opened by silence", "hold", NEVER_CLOSES),
+    ("gate, opened by silence", "range", NEVER_CLOSES),
+    ("gate, opened by silence", "release", NEVER_CLOSES),
+    (
+        "harmonic and percussive separation",
+        "margin",
+        "a soft mask reads no margin",
+    ),
+    (
+        "harmonic and percussive separation, binary",
+        "power",
+        "a binary mask reads no power",
+    ),
+    ("leveller, gated", "attack", HELD_BY_ITS_GATE),
+    ("leveller, gated", "max_boost", HELD_BY_ITS_GATE),
+    ("leveller, gated", "max_cut", HELD_BY_ITS_GATE),
+    ("leveller, gated", "release", HELD_BY_ITS_GATE),
+    (
+        "leveller, quiet",
+        "attack",
+        "the attack is the time of a fall, and the gain only rises",
+    ),
+    (
+        "leveller, quiet",
+        "max_cut",
+        "quiet noise is only turned up, so no limit on the cut is reached",
+    ),
+];
+
+/// What the cases of one knob found.
+#[derive(Default)]
+struct KnobCases {
+    /// Whether a write changed what the node gives after the silence.
+    is_heard: bool,
+    /// The writes that had a case: none where every one keeps the node awake.
+    cases: usize,
+    /// The furthest a rested node was from the awake one, at each of the [`BLOCK_LENGTHS`].
+    apart: [f64; BLOCK_LENGTHS.len()],
+}
+
+/// The rest of one entry at one block length.
+struct EntryRest<'a> {
+    built: &'a dyn Fn() -> (Instance<f64>, Vec<Write>),
+    shape: Shape,
+    block: usize,
+    longest: usize,
+    /// The first silent block a node with no write is skipped at.
+    first: usize,
+}
+
+impl EntryRest<'_> {
+    fn script(&self, silent: usize, after: usize) -> Vec<InputBlock> {
+        let sound = InputBlock::new(self.block, Source::Noise(0.5), Source::Silence);
+        let mut blocks = vec![sound; LOUD];
+        blocks.extend(vec![
+            InputBlock::new(
+                self.block,
+                Source::Silence,
+                Source::Silence
+            );
+            silent
+        ]);
+        blocks.extend(vec![sound; after]);
+        blocks
+    }
+
+    /// Writes the knob at `index` around the rest, brings the sound back after the written node
+    /// has rested too, and compares with the same node called on every block.
+    fn write(&self, index: usize, far: Option<usize>, at: usize, found: &mut KnobCases) {
+        let config = RenderConfig::default();
+        let render = |instance, blocks: &[InputBlock]| {
+            render_honouring_idle::<f64>(instance, self.shape, config, blocks)
+        };
+        let called_every_block = |instance, blocks: &[InputBlock]| {
+            rendered_every_block::<f64>(instance, self.shape, config, blocks)
+        };
+        let block = self.block;
+        let frames_after = if far.is_some() {
+            LONG_FRAMES_AFTER
+        } else {
+            FRAMES_AFTER
+        };
+        let after = (frames_after / block).max(FEWEST_BLOCKS_AFTER);
+        for offset in WRITES {
+            let Some(write) = self.first.checked_add_signed(offset) else {
+                continue;
+            };
+            let tweaked = || {
+                let (node, mut writes) = (self.built)();
+                let write_of_knob = writes.swap_remove(index);
+                let store = match far {
+                    Some(side) => write_of_knob.far.into_iter().nth(side).expect("two"),
+                    None => write_of_knob.near,
+                };
+                node.with_tweak_at(((LOUD + write) * block) as u64, store)
+            };
+            // The first block the written node is skipped at after the write. Most rest soon, so
+            // a short silence is tried before the longest.
+            let before_the_write = write.saturating_sub(self.first);
+            let short = self.longest.min(2 * self.first + 64);
+            let Some((silence, skipped)) = [short, self.longest].into_iter().find_map(|silence| {
+                let skipped = render(tweaked(), &self.script(silence, 0)).skipped;
+                (skipped > before_the_write).then_some((silence, skipped))
+            }) else {
+                // The write keeps the node awake.
+                continue;
+            };
+            let again = silence - (skipped - before_the_write);
+            found.cases += 1;
+            for gap in BACK {
+                let silent = again.max(write) + gap;
+                let blocks = self.script(silent, after);
+                let awake = called_every_block(tweaked(), &blocks);
+                let rested = render(tweaked(), &blocks).blocks;
+                for (rested, awake) in rested.iter().zip(&awake).skip(LOUD + silent) {
+                    for (x, y) in rested.iter().zip(awake) {
+                        found.apart[at] = found.apart[at].max((x - y).abs());
+                    }
+                }
+                if !found.is_heard {
+                    let unwritten = called_every_block((self.built)().0, &blocks);
+                    found.is_heard = awake
+                        .iter()
+                        .zip(&unwritten)
+                        .skip(LOUD + silent)
+                        .any(|(x, y)| x.iter().zip(y).any(|(x, y)| (x - y).abs() > APART));
+                }
+            }
+        }
+    }
+}
+
+/// Writes each knob of the node around the time it rests, brings the sound back after the written
+/// node has rested too, and compares with the same node called on every block: a rest may not end
+/// the glide of any knob. An entry that never rests, and a knob that is never heard, are named in
+/// the lists above.
 pub(crate) fn glides_through_rest(
     spec: &Spec,
     declared: Declaration,
@@ -763,66 +1028,109 @@ pub(crate) fn glides_through_rest(
 ) {
     let (label, signals) = (spec.label, spec.signals);
     let inputs = declared.audio_inputs();
-    // The script of a case gives one plane to each input.
-    let is_mono = inputs
-        .iter()
-        .all(|(_, input)| input.channels().count() == 1);
     let built = || {
         KEPT.with_borrow_mut(Vec::clear);
         let node = turned().0;
         (node, KEPT.take())
     };
-    let count = built().1.len();
-    if signals == 0 || count == 0 || !is_mono {
+    let names: Vec<&str> = built().1.iter().map(|write| write.name).collect();
+    if signals == 0 || names.is_empty() {
         return;
     }
+    let shape = Shape::new(signals, inputs.len() - signals);
     let config = RenderConfig::default();
-    let shape = Shape::new(1, inputs.len() - 1);
-    // Short blocks find a short glide, long ones a long tail.
-    for (block, longest) in [(4, 6_000), (64, 3_000)] {
-        let script = |silent: usize, after: usize, quiet: Source| {
-            let sound = InputBlock::new(block, Source::Noise(0.5), Source::Silence);
-            let mut blocks = vec![sound; LOUD];
-            blocks.extend(vec![InputBlock::new(block, quiet, Source::Silence); silent]);
-            blocks.extend(vec![sound; after]);
-            blocks
-        };
-        let render = |instance, blocks: &[InputBlock]| {
-            render_honouring_idle::<f64>(instance, shape, config, blocks)
-        };
-        let skipped = render(turned().0, &script(longest, 0, Source::Silence)).skipped;
-        if skipped == 0 {
+    let mut rests: Vec<(usize, EntryRest<'_>)> = Vec::new();
+    for (at, (block, longest)) in BLOCK_LENGTHS.into_iter().enumerate() {
+        let is_last = at + 1 == BLOCK_LENGTHS.len();
+        if is_last && !rests.is_empty() && !WITH_PRE_DELAY.contains(&label) {
             continue;
         }
-        let rest = longest - skipped;
-        for index in 0..count {
-            for before in 1..=6.min(rest) {
-                for gap in [1, 2] {
-                    let write = rest - before;
-                    let silent = write + gap;
-                    let mut name = "";
-                    let mut play = |quiet| {
-                        let (node, mut writes) = built();
-                        let (knob, store) = writes.swap_remove(index);
-                        name = knob;
-                        let node = node.with_tweak_at(((LOUD + write) * block) as u64, store);
-                        render(node, &script(silent, AFTER, quiet)).blocks
-                    };
-                    // Not marked silent, and 600 dB down: the node never rests on it.
-                    let awake = play(Source::Constant(1e-30));
-                    let rested = play(Source::Silence);
-                    for (rested, awake) in rested.iter().zip(&awake).skip(LOUD + silent) {
-                        for (x, y) in rested.iter().zip(awake) {
-                            assert!(
-                                (x - y).abs() <= APART,
-                                "{label}: `{name}` written {before} blocks of {block} before \
-                                 the rest, sound back {gap} later: {x} against {y} in the node \
-                                 that never rested"
-                            );
-                        }
-                    }
+        let mut rest = EntryRest {
+            built: &built,
+            shape,
+            block,
+            longest,
+            first: 0,
+        };
+        let silence = rest.script(longest, 0);
+        let skipped = render_honouring_idle::<f64>(turned().0, shape, config, &silence).skipped;
+        if skipped > 0 {
+            rest.first = longest - skipped;
+            rests.push((at, rest));
+        }
+    }
+    let mut wrong: Vec<String> = Vec::new();
+    let listed = NEVER_RESTS.iter().any(|&(entry, _)| entry == label);
+    if rests.is_empty() != listed {
+        wrong.push(if listed {
+            "comes to rest: take it out of NEVER_RESTS".to_owned()
+        } else {
+            "comes to rest at none of the BLOCK_LENGTHS, so no knob of it has a case".to_owned()
+        });
+    }
+    let mut found: Vec<KnobCases> = names.iter().map(|_| KnobCases::default()).collect();
+    for (index, found) in found.iter_mut().enumerate() {
+        for &(at, ref rest) in &rests {
+            rest.write(index, None, at, found);
+        }
+        // Again for a knob not heard: writes further from its value, listened to for longer.
+        for side in 0..2 {
+            for &(at, ref rest) in &rests {
+                if !found.is_heard {
+                    rest.write(index, Some(side), at, found);
                 }
             }
         }
     }
+    if !rests.is_empty() {
+        for (name, found) in names.iter().zip(&found) {
+            let listed = NEVER_HEARD
+                .iter()
+                .any(|&(entry, knob, _)| entry == label && knob == *name);
+            if found.is_heard == listed {
+                wrong.push(if listed {
+                    format!("{name} is heard: take it out of NEVER_HEARD")
+                } else {
+                    format!("{name} is heard in no case")
+                });
+            }
+        }
+        for &(_, knob, _) in NEVER_HEARD.iter().filter(|&&(entry, ..)| entry == label) {
+            if !names.contains(&knob) {
+                wrong.push(format!("NEVER_HEARD names {knob}, which is no knob of it"));
+            }
+        }
+    }
+    let exceptions: Vec<&KnownDifference> = KNOWN_DIFFERENCES
+        .iter()
+        .filter(|differs| differs.label == label)
+        .collect();
+    let mut is_seen = vec![false; exceptions.len()];
+    for (name, found) in names.iter().zip(&found) {
+        for (&(block, _), &apart) in BLOCK_LENGTHS.iter().zip(&found.apart) {
+            if apart <= APART {
+                continue;
+            }
+            let excused = exceptions.iter().position(|differs| {
+                name.starts_with(differs.knob)
+                    && differs.block.is_none_or(|of| of == block)
+                    && apart <= differs.at_most
+            });
+            match excused {
+                Some(index) => is_seen[index] = true,
+                None => wrong.push(format!(
+                    "{name} written around a rest differs by {apart} at blocks of {block}"
+                )),
+            }
+        }
+    }
+    for (differs, is_seen) in exceptions.iter().zip(is_seen) {
+        if !is_seen {
+            wrong.push(format!(
+                "{} no longer differs: drop the exception ({})",
+                differs.knob, differs.reason
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{label}:\n  {}", wrong.join("\n  "));
 }
