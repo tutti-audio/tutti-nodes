@@ -223,6 +223,38 @@ mod stretched {
             .fold(0.0, f64::max)
     }
 
+    /// A clip moved on while it sounds is silent until it starts again: it must not sleep before
+    /// its vocoder is primed for there, however the frames are asked for.
+    #[test]
+    fn a_clip_moved_on_is_primed_for_before_it_sleeps() {
+        let run = |piece: usize| {
+            let (mut playing, handle) = stretched(rough);
+            let take = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
+            let mut frames = 0;
+            let mut render = |playing: &mut Playing, to: usize, piece: usize| {
+                while frames < to {
+                    let len = piece.min(to - frames);
+                    let out = &mut playing.out;
+                    playing.renderer.render(Samples::new(len), |_, _, planes| {
+                        out.extend(planes.plane(0).iter().map(|&x| f64::from(x)));
+                    });
+                    frames += len;
+                }
+            };
+            handle.set(clip(take.clone(), 0.0)).unwrap();
+            render(&mut playing, 5_120, 64);
+            handle.set(clip(take, 1.0)).unwrap();
+            render(&mut playing, 50_000, piece);
+            (playing.out, handle.readings.unprepared_starts.get().lost)
+        };
+        let (out, lost) = run(64);
+        for piece in [1, 7, 31, 100, 480, 512] {
+            let (by_pieces, lost_by_pieces) = run(piece);
+            assert_eq!(lost_by_pieces, lost, "blocks of {piece}");
+            assert!(by_pieces == out, "blocks of {piece}");
+        }
+    }
+
     /// A shifter after the clip declares its latency and the graph has the clip render ahead of
     /// it, so what comes out of the chain is on the frames of the clip's map.
     #[test]

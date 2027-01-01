@@ -74,6 +74,12 @@ pub(crate) trait ClipRenderer<F: Float, M: FrameSource<F>>: Send + 'static {
         missing: &mut [bool],
     );
 
+    /// The frames from `from` to where [`prepare_ahead`](Self::prepare_ahead) next decides
+    /// anything: a piece ends there.
+    fn frames_to_grid_edge(&self, _from: Frame) -> usize {
+        COMPOSE_AHEAD_FRAMES
+    }
+
     /// Gets ready for what is to sound, after the block of `block.frames` frames at
     /// `block.from`. Whether it is ready.
     fn prepare_ahead(&mut self, _material: &mut M, _block: ComposedBlock<'_, F, M::Audio>) -> bool {
@@ -1056,14 +1062,15 @@ impl<F: Float, M: FrameSource<F>, E: ClipRenderer<F, M>> ClipPlayback<F, M, E> {
         }
         // Read before the block looks at what it has: a retry asked for later is another request.
         self.seen_retry_count = self.frame_source.retry_count();
-        // A block is composed and got ready for a piece at a time, each at most as long as what
-        // is composed ahead: what is primed for and by when does not depend on how the frames
-        // are asked for.
+        // A block is composed and got ready for a piece at a time, each ending where the
+        // renderer's grid has an edge, or where the block ends: what is primed for and by when
+        // does not depend on how the frames are asked for.
         let mut silenced = SilencedFrames::default();
         let mut done = 0;
         let primed = loop {
-            let len = COMPOSE_AHEAD_FRAMES.min(frames.get() - done);
             let first = from + Samples::new(done);
+            let to_edge = self.clip_renderer.frames_to_grid_edge(first);
+            let len = to_edge.min(frames.get() - done);
             let piece = self.spliced_output.render_block(
                 &mut self.frame_source,
                 &mut self.clip_renderer,

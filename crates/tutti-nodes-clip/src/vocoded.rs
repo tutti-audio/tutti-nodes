@@ -181,9 +181,9 @@ struct UnitRateFill {
     fade_out_from: Option<i64>,
     /// The clip was laid elsewhere on the timeline: the source read is placed on the path at once.
     is_placement_changed: bool,
-    /// It stands where the vocoder would be had its pages come in time: its frames are counted as
-    /// changed by them.
-    is_fill_for_late_pages: bool,
+    /// The frame from which it stands where the vocoder would be had its pages come in time: its
+    /// frames from there are counted as changed by them.
+    late_pages_from: Option<i64>,
 }
 
 impl UnitRateFill {
@@ -312,6 +312,11 @@ pub(crate) struct VocoderRenderer<F: Float + FftFloat> {
     primed_jump_index: Option<i64>,
     /// None until the path is looked along again: at the start, and after a change.
     jump_search: Option<JumpSearch>,
+    /// A publication that no edge of the grid has seen yet, and what the last edge answered.
+    has_unseen_publication: bool,
+    is_ready_at_edge: bool,
+    /// Where the clip next sounds as the last edge saw it, if it was silent ahead there.
+    edge_target: Option<Option<(IndexOrigin, i64)>>,
     /// The frames ahead of what is composed that a jump is looked for.
     search_ahead_frames: u64,
     length: usize,
@@ -1073,6 +1078,9 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             switched_at: None,
             primed_jump_index: None,
             jump_search: None,
+            has_unseen_publication: false,
+            is_ready_at_edge: false,
+            edge_target: None,
             search_ahead_frames: settings.read_range(true).priming_frames as u64 + 2 * hop as u64,
             hint: 0,
             length,
@@ -1105,6 +1113,8 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         }
         (self.switched_at, self.primed_jump_index) = (None, None);
         (self.voicing, self.jump_search) = (Voicing::Vocoder, None);
+        (self.has_unseen_publication, self.is_ready_at_edge) = (false, false);
+        self.edge_target = None;
     }
 
     /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the
@@ -1151,7 +1161,7 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
             previous_place: None,
             fade_out_from: None,
             is_placement_changed: false,
-            is_fill_for_late_pages,
+            late_pages_from: is_fill_for_late_pages.then_some(i64::MIN),
         });
         self.unprepared_starts.add(Losses::lost(1));
     }
@@ -1510,6 +1520,88 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         let edge = |frame: u64| frame.saturating_add(self.hop_offset_frames) / self.hop as u64;
         edge(from.get().saturating_add(frames.get() as u64)) - edge(from.get())
     }
+
+    /// Gets ready for what is to sound after `block`, a cell of the grid.
+    fn prepare_at_edge<M: FrameSource<F>>(
+        &mut self,
+        frame_source: &mut M,
+        block: ComposedBlock<'_, F, M::Audio>,
+        clip: &PreparedConfig<F, M::Audio>,
+    ) -> bool {
+        if block.has_new_publication {
+            self.jump_search = None;
+            self.active_vocoder()
+                .recheck_transients(block.transport, clip);
+        }
+        let spared = self.prime_for_next_jump(frame_source, &block, clip);
+        if !block.is_silent_ahead {
+            self.edge_target = None;
+            return self.is_ready_while_sounding();
+        }
+        self.voicing = self.voicing.without_fill();
+        // Decided anew each time: a place that was to sound may sound no more, as once the song
+        // has passed it, and a priming for it would wait for pages that nothing reads.
+        let composed = block.from + block.frames + Samples::new(COMPOSE_AHEAD_FRAMES);
+        let target = Self::next_sounding_index(block.transport, clip, composed);
+        self.edge_target = Some(target);
+        let primable = self.active_vocoder();
+        let kept = target.is_some_and(|(origin, index)| {
+            // A priming made standing is that of the roll that comes: nothing of it was heard.
+            let same_count = origin == primable.origin
+                || matches!(
+                    (primable.origin, origin),
+                    (IndexOrigin::StoppedAt(_), IndexOrigin::RollStart(_))
+                );
+            primable.stage != PrimingStage::Idle
+                && same_count
+                && index == primable.first_index
+                && has_transient_detector(clip) == primable.keeps_transients
+                // A priming for a place where the clip no longer sounds, as after a slower
+                // tempo has run its audio out, would wait for pages that nothing reads.
+                && primable.sounds_at(
+                    ClipPath {
+                        transport: block.transport,
+                        clip,
+                        origin,
+                    },
+                    index,
+                )
+                && {
+                    let path = ClipPath {
+                        transport: block.transport,
+                        clip,
+                        origin,
+                    };
+                    let (position, _) = primable.position_and_step_at(path, index);
+                    (position - primable.first_position as f64 / COUNTS_PER_FRAME).abs() < 1.0
+                }
+        });
+        if let Some((origin, _)) = target.filter(|_| kept) {
+            primable.origin = origin;
+        }
+        if !kept {
+            primable.stage = PrimingStage::Idle;
+            if let Some((origin, index)) = target {
+                let path = ClipPath {
+                    transport: block.transport,
+                    clip,
+                    origin,
+                };
+                primable.start_priming(path, index, true);
+            }
+        }
+        let origin = self.active_vocoder().origin;
+        let steps = self.hop_edges_crossed(block.from, block.frames);
+        let path = ClipPath {
+            transport: block.transport,
+            clip,
+            origin,
+        };
+        let primable = self.active_vocoder();
+        primable.prime_steps(frame_source, path, steps);
+        // A clip that is silent, and priming for what a queued seek brings, is not ready to sleep.
+        primable.stage != PrimingStage::Priming && !spared
+    }
 }
 
 impl<F, M> ClipRenderer<F, M> for VocoderRenderer<F>
@@ -1764,8 +1856,10 @@ where
                 && self.vocoders[now].stage != PrimingStage::Primed
                 && end > takeover
             {
-                fill.is_fill_for_late_pages |= self.vocoders[now].has_waited_for_pages;
                 let late = takeover.max(index);
+                if self.vocoders[now].has_waited_for_pages {
+                    fill.late_pages_from.get_or_insert(late);
+                }
                 let further = late + self.fill_frames;
                 fill.takeover = if self.vocoders[now].start_priming(source.path, further, false) {
                     Takeover::At(further)
@@ -1832,10 +1926,10 @@ where
                     }
                 }
             }
-            if fill.is_fill_for_late_pages {
+            if let Some(late) = fill.late_pages_from {
                 let to = takes_over.map_or(i64::MAX, |at| at + COMPOSE_AHEAD_FRAMES as i64);
                 for (at, missing) in (index..).zip(missing[..len].iter_mut()) {
-                    *missing |= at < to;
+                    *missing |= (late..to).contains(&at);
                 }
             }
             if let Some(from) = fill.fade_out_from {
@@ -1872,6 +1966,14 @@ where
         }
     }
 
+    fn frames_to_grid_edge(&self, from: Frame) -> usize {
+        // The grid has the node's hop edges among its own.
+        let into = from.get().saturating_add(self.hop_offset_frames) % COMPOSE_AHEAD_FRAMES as u64;
+        COMPOSE_AHEAD_FRAMES - into as usize
+    }
+
+    /// Decides at the edges of the grid only, of the cell that ends there, so that no decision
+    /// sees where a call starts.
     fn prepare_ahead(
         &mut self,
         frame_source: &mut M,
@@ -1882,76 +1984,29 @@ where
             return true;
         };
         if block.has_new_publication {
-            self.jump_search = None;
-            self.active_vocoder()
-                .recheck_transients(block.transport, clip);
+            self.has_unseen_publication = true;
+            self.is_ready_at_edge = false;
         }
-        let spared = self.prime_for_next_jump(frame_source, &block, clip);
-        if !block.is_silent_ahead {
-            return self.is_ready_while_sounding();
+        let end = block.from + block.frames;
+        let to_edge = <Self as ClipRenderer<F, M>>::frames_to_grid_edge(self, end);
+        if to_edge < COMPOSE_AHEAD_FRAMES {
+            // A silent clip may sleep on this, and is not woken to prime: the edge has to have
+            // seen it silent, and what it primes for has to be what sounds next still.
+            let composed = end + Samples::new(COMPOSE_AHEAD_FRAMES);
+            let is_seen = !block.is_silent_ahead
+                || self.edge_target
+                    == Some(Self::next_sounding_index(block.transport, clip, composed));
+            return self.is_ready_at_edge && is_seen;
         }
-        self.voicing = self.voicing.without_fill();
-        // Decided anew each time: a place that was to sound may sound no more, as once the song
-        // has passed it, and a priming for it would wait for pages that nothing reads.
-        let composed = block.from + block.frames + Samples::new(COMPOSE_AHEAD_FRAMES);
-        let target = Self::next_sounding_index(block.transport, clip, composed);
-        let primable = self.active_vocoder();
-        let kept = target.is_some_and(|(origin, index)| {
-            // A priming made standing is that of the roll that comes: nothing of it was heard.
-            let same_count = origin == primable.origin
-                || matches!(
-                    (primable.origin, origin),
-                    (IndexOrigin::StoppedAt(_), IndexOrigin::RollStart(_))
-                );
-            primable.stage != PrimingStage::Idle
-                && same_count
-                && index == primable.first_index
-                && has_transient_detector(clip) == primable.keeps_transients
-                // A priming for a place where the clip no longer sounds, as after a slower
-                // tempo has run its audio out, would wait for pages that nothing reads.
-                && primable.sounds_at(
-                    ClipPath {
-                        transport: block.transport,
-                        clip,
-                        origin,
-                    },
-                    index,
-                )
-                && {
-                    let path = ClipPath {
-                        transport: block.transport,
-                        clip,
-                        origin,
-                    };
-                    let (position, _) = primable.position_and_step_at(path, index);
-                    (position - primable.first_position as f64 / COUNTS_PER_FRAME).abs() < 1.0
-                }
-        });
-        if let Some((origin, _)) = target.filter(|_| kept) {
-            primable.origin = origin;
-        }
-        if !kept {
-            primable.stage = PrimingStage::Idle;
-            if let Some((origin, index)) = target {
-                let path = ClipPath {
-                    transport: block.transport,
-                    clip,
-                    origin,
-                };
-                primable.start_priming(path, index, true);
-            }
-        }
-        let origin = self.active_vocoder().origin;
-        let steps = self.hop_edges_crossed(block.from, block.frames);
-        let path = ClipPath {
-            transport: block.transport,
-            clip,
-            origin,
+        let cell = Samples::new(COMPOSE_AHEAD_FRAMES);
+        let block = ComposedBlock {
+            from: Frame::new(end.get().saturating_sub(cell.get() as u64)),
+            frames: cell,
+            has_new_publication: core::mem::take(&mut self.has_unseen_publication),
+            ..block
         };
-        let primable = self.active_vocoder();
-        primable.prime_steps(frame_source, path, steps);
-        // A clip that is silent, and priming for what a queued seek brings, is not ready to sleep.
-        primable.stage != PrimingStage::Priming && !spared
+        self.is_ready_at_edge = self.prepare_at_edge(frame_source, block, clip);
+        self.is_ready_at_edge
     }
 
     fn clear(&mut self) {

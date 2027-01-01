@@ -675,3 +675,34 @@ fn after_late_pages_a_kept_pitch_sounds_as_it_would_have() {
         }
     }
 }
+
+/// A seek whose pages come late counts the same frames as changed, by any block size.
+#[test]
+fn the_count_of_late_pages_is_the_same_by_any_block() {
+    let run = |piece: usize| {
+        let mut streamed = Streaming::new(playing(0, 0.0), 1.0, 0.0);
+        let to = |streamed: &mut Streaming, end: usize, piece: usize| {
+            while streamed.setup.frame() < end {
+                let frame = streamed.setup.frame();
+                // The pages are sent at the same frames whatever the blocks are.
+                if frame.is_multiple_of(512) {
+                    load(&mut streamed.feeder);
+                }
+                let len = piece.min(512 - frame % 512).min(end - frame);
+                streamed.setup.block(len);
+            }
+        };
+        to(&mut streamed, 7_240, 64);
+        streamed.setup.seek(0.5);
+        to(&mut streamed, 15_000, piece);
+        let lost = streamed.setup.handle.readings.missing.get().lost;
+        (lost, std::mem::take(&mut streamed.setup.out))
+    };
+    let (lost, out) = run(512);
+    assert!(lost > 0);
+    for piece in [1, 7, 64, 100] {
+        let (cut, cut_out) = run(piece);
+        assert_eq!(cut, lost, "blocks of {piece}");
+        assert_eq!(cut_out, out, "blocks of {piece}");
+    }
+}
