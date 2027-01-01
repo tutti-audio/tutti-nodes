@@ -4,6 +4,7 @@
 #[global_allocator]
 static ALLOC: tutti_graph_contract::Counting = tutti_graph_contract::Counting;
 
+#[cfg(feature = "fft")]
 mod blocks;
 mod checked;
 mod clip_test_setup;
