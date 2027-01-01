@@ -326,8 +326,6 @@ pub(crate) struct VocoderRenderer<F: Float + FftFloat> {
     previous_place_buffer: Box<[F]>,
     /// The frames a vocoder went on to under the start of a unit-step fill.
     fade_out_buffer: Box<[F]>,
-    /// Whether what comes next has been looked for.
-    has_looked_ahead: bool,
     /// Of the path the search looks along.
     hint: usize,
     unprepared_starts: CounterWriter<Losses>,
@@ -1088,7 +1086,6 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
                 .into_boxed_slice(),
             fade_out_buffer: vec![F::ZERO; COMPOSE_AHEAD_FRAMES * channels.count()]
                 .into_boxed_slice(),
-            has_looked_ahead: false,
             unprepared_starts,
         }
     }
@@ -1108,7 +1105,6 @@ impl<F: Float + FftFloat> VocoderRenderer<F> {
         }
         (self.switched_at, self.primed_jump_index) = (None, None);
         (self.voicing, self.jump_search) = (Voicing::Vocoder, None);
-        self.has_looked_ahead = false;
     }
 
     /// Where the spare is primed for the jump onto `index`, the output frame `frame`, where the
@@ -1751,7 +1747,6 @@ where
                 }
             }
         }
-        self.has_looked_ahead = false;
         let end = index + len as i64;
         if let Some(mut fill) = self.voicing.fill().filter(|_| current) {
             // The priming goes on by the hops of what is composed: to where it is to take over, and
@@ -1887,7 +1882,6 @@ where
             return true;
         };
         if block.has_new_publication {
-            self.has_looked_ahead = false;
             self.jump_search = None;
             self.active_vocoder()
                 .recheck_transients(block.transport, clip);
@@ -1897,55 +1891,54 @@ where
             return self.is_ready_while_sounding();
         }
         self.voicing = self.voicing.without_fill();
-        if !self.has_looked_ahead {
-            self.has_looked_ahead = true;
-            let composed = block.from + block.frames + Samples::new(COMPOSE_AHEAD_FRAMES);
-            let target = Self::next_sounding_index(block.transport, clip, composed);
-            let primable = self.active_vocoder();
-            let kept = target.is_some_and(|(origin, index)| {
-                // A priming made standing is that of the roll that comes: nothing of it was heard.
-                let same_count = origin == primable.origin
-                    || matches!(
-                        (primable.origin, origin),
-                        (IndexOrigin::StoppedAt(_), IndexOrigin::RollStart(_))
-                    );
-                primable.stage != PrimingStage::Idle
-                    && same_count
-                    && index == primable.first_index
-                    && has_transient_detector(clip) == primable.keeps_transients
-                    // A priming for a place where the clip no longer sounds, as after a slower
-                    // tempo has run its audio out, would wait for pages that nothing reads.
-                    && primable.sounds_at(
-                        ClipPath {
-                            transport: block.transport,
-                            clip,
-                            origin,
-                        },
-                        index,
-                    )
-                    && {
-                        let path = ClipPath {
-                            transport: block.transport,
-                            clip,
-                            origin,
-                        };
-                        let (position, _) = primable.position_and_step_at(path, index);
-                        (position - primable.first_position as f64 / COUNTS_PER_FRAME).abs() < 1.0
-                    }
-            });
-            if let Some((origin, _)) = target.filter(|_| kept) {
-                primable.origin = origin;
-            }
-            if !kept {
-                primable.stage = PrimingStage::Idle;
-                if let Some((origin, index)) = target {
+        // Decided anew each time: a place that was to sound may sound no more, as once the song
+        // has passed it, and a priming for it would wait for pages that nothing reads.
+        let composed = block.from + block.frames + Samples::new(COMPOSE_AHEAD_FRAMES);
+        let target = Self::next_sounding_index(block.transport, clip, composed);
+        let primable = self.active_vocoder();
+        let kept = target.is_some_and(|(origin, index)| {
+            // A priming made standing is that of the roll that comes: nothing of it was heard.
+            let same_count = origin == primable.origin
+                || matches!(
+                    (primable.origin, origin),
+                    (IndexOrigin::StoppedAt(_), IndexOrigin::RollStart(_))
+                );
+            primable.stage != PrimingStage::Idle
+                && same_count
+                && index == primable.first_index
+                && has_transient_detector(clip) == primable.keeps_transients
+                // A priming for a place where the clip no longer sounds, as after a slower
+                // tempo has run its audio out, would wait for pages that nothing reads.
+                && primable.sounds_at(
+                    ClipPath {
+                        transport: block.transport,
+                        clip,
+                        origin,
+                    },
+                    index,
+                )
+                && {
                     let path = ClipPath {
                         transport: block.transport,
                         clip,
                         origin,
                     };
-                    primable.start_priming(path, index, true);
+                    let (position, _) = primable.position_and_step_at(path, index);
+                    (position - primable.first_position as f64 / COUNTS_PER_FRAME).abs() < 1.0
                 }
+        });
+        if let Some((origin, _)) = target.filter(|_| kept) {
+            primable.origin = origin;
+        }
+        if !kept {
+            primable.stage = PrimingStage::Idle;
+            if let Some((origin, index)) = target {
+                let path = ClipPath {
+                    transport: block.transport,
+                    clip,
+                    origin,
+                };
+                primable.start_priming(path, index, true);
             }
         }
         let origin = self.active_vocoder().origin;

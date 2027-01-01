@@ -1575,3 +1575,33 @@ fn a_new_name_is_taken_where_the_tempo_has_outrun_the_config() {
         assert_eq!(controls.sound().name(), Some("newer.wav"));
     }
 }
+
+/// A streamed clip that keeps its pitch and is served only after the song has passed its end is
+/// ready: a priming begun for a place that sounds no more waits for nothing.
+#[cfg(feature = "fft")]
+#[test]
+fn a_clip_served_after_its_end_is_ready() {
+    let mut app = App::new(RenderMode::Realtime);
+    let mut transport = TransportPublisher::new(crate::clip_test_setup::stopped(0.0));
+    let (sound, _switch) = streamed();
+    let config = ClipConfig::new(Beat::ZERO)
+        .with_length(BeatDuration::new(0.3))
+        .with_pitch(tutti_nodes_clip::ClipPitch::Kept(Default::default()));
+    let (clip, controls) = Clip::new(&transport, sound, config).unwrap();
+    app.add(clip);
+    app.send(&mut transport, play());
+    // The reader gets no turn.
+    for _ in 0..15 {
+        app.block();
+        transport.advance(app.now());
+    }
+    for _ in 0..5_000 {
+        app.serve();
+        app.block();
+        transport.advance(app.now());
+        if controls.is_ready() {
+            return;
+        }
+    }
+    panic!("not ready: fault {:?}", controls.fault().is_some());
+}
