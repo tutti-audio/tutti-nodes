@@ -190,6 +190,7 @@ impl<F: Float> AudioEffectNode<F> for Svf<F> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        _: ChannelMap,
     ) -> Result<(SvfEffect, ModulatedSvf<F>), PrepareError> {
         let filter = ModulatedSvf::new(
             self.map.channels(),

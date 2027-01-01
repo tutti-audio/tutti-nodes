@@ -160,7 +160,11 @@ impl<F: Float> AudioEffectNode<F> for Gain<F> {
         self.map
     }
 
-    fn new_effect(&self, _: &RenderConfig) -> Result<(GainEffect, Ramp<f64>), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(GainEffect, Ramp<f64>), PrepareError> {
         Ok((GainEffect, Ramp::new(1.0).with_steps(Samples::new(GRID))))
     }
 }

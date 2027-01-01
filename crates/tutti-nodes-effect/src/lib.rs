@@ -84,7 +84,11 @@
 //!     fn output_channels(&self) -> ChannelMap {
 //!         ChannelMap::STEREO
 //!     }
-//!     fn new_effect(&self, _: &RenderConfig) -> Result<(Clipping, NoState), PrepareError> {
+//!     fn new_effect(
+//!         &self,
+//!         _: &RenderConfig,
+//!         _channels: ChannelMap,
+//!     ) -> Result<(Clipping, NoState), PrepareError> {
 //!         Ok((Clipping { drive: 1.0 }, NoState))
 //!     }
 //! }
@@ -102,13 +106,35 @@
 //! # let start = OutputFrame::new(Frame::ZERO, Alignment::ZERO, Arrival::ZERO);
 //! # rig.run(Samples::new(64), start)?;
 //! # assert!((rig.audio_output(out).plane(0)[63] - 0.799).abs() < 0.001);
+//!
+//! // The checks every node passes. One of them counts allocations, so the test binary installs
+//! // `Counting`. The shape is one signal input and one control input.
+//! use tutti_graph_contract::{Change, Counting, Instance, LatencyBy, Shape, check_node};
+//! #[global_allocator]
+//! static ALLOCATOR: Counting = Counting;
+//!
+//! check_node(Shape::new(1, 1), LatencyBy::Onset, || {
+//!     let controls = ClipperControls { drive: Param::new(Db::new(12.0)) };
+//!     Instance::<f32>::new(Clipper { controls })
+//! })
+//! // A write of each control, for the check that it wakes a resting node.
+//! .changes(0.0, || {
+//!     let drive = Param::new(Db::new(12.0));
+//!     let controls = ClipperControls { drive: drive.clone() };
+//!     let turn = move || drive.store(Db::new(24.0));
+//!     (Instance::<f32>::new(Clipper { controls }), vec![Change::new("drive", turn)])
+//! })
+//! .run()
+//! .map_err(|failure| failure.to_string())?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! A node with a state answers the questions of [`StatefulProcessor`] in that state: how long it
 //! sounds, whether it is at rest, how to move on over frames it did not run. Those answers are all
-//! there is to resting and waking. Test them with `check_stateful_processor` of
-//! `tutti-dsp-processor`, and the node with `check_node` of `tutti-graph-contract`.
+//! there is to resting and waking, and no check of a node tells you that they are true: test
+//! `tail`, `is_at_rest` and `advance` with `check_stateful_processor` of `tutti-dsp-processor`.
+//! Nor does a check know the range of a `per_frame` control's value with its modulation added: the
+//! effect keeps that sum in range.
 //!
 //! # The ports of a node
 //!

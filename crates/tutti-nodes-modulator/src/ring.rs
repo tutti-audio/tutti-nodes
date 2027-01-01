@@ -156,6 +156,7 @@ impl<F: Float> AudioEffectNode<F> for RingModulator<F> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        _: ChannelMap,
     ) -> Result<(RingEffect, dsp::RingModulator), PrepareError> {
         let aim = dsp::RingModulatorControls {
             frequency: self.controls.frequency.load(),

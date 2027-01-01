@@ -138,17 +138,14 @@ pub struct MultibandControls {
 /// # Changing settings while it plays
 ///
 /// The threshold, makeup and time inputs act at every sample, the ratio inputs every 16, and the
-/// split inputs every 8. With nothing on any control input, the knobs are read once a block. A new
-/// split glides over 16 samples, makeup over 5 ms, and bypass and solo over 5 ms.
-/// So, with no control input in use, a value stored while a block is computed is heard from the
-/// next block.
+/// split inputs every 8. The knobs are read on the 16-frame grid counted from the graph's first
+/// frame: with nothing on any control input, once a block, at its first point of that grid. So a
+/// value the app stores while a block is computed is heard at the latest from that point of the
+/// next block, and not from the block's start. A new split glides over 16 samples, makeup over
+/// 5 ms, and bypass and solo over 5 ms.
 ///
 /// The 8-sample points are counted from when the node was built, or from the graph's first sample
 /// for a node that rested or was added while playing.
-///
-/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
-/// the graph's first frame: in a block that begins between two points, from the next of them and
-/// not from the block's start.
 ///
 /// # Latency, tail and idle
 ///
@@ -312,6 +309,7 @@ impl<F: Float> AudioEffectNode<F> for Multiband<F> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        _: ChannelMap,
     ) -> Result<(MultibandEffect, Runner<F>), PrepareError> {
         let rate = config.sample_rate();
         if !(1..=MAX_SPLITS).contains(&self.splits.len()) {

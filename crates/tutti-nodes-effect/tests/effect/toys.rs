@@ -127,7 +127,11 @@ impl<F: Float> AudioEffectNode<F> for Probe {
     fn output_channels(&self) -> ChannelMap {
         ChannelMap::STEREO
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Probing, NoState), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(Probing, NoState), PrepareError> {
         let effect = Probing {
             values: [0.0; 2],
             lengths: self.lengths(),
@@ -244,7 +248,7 @@ impl<F: Float> AudioEffectNode<F> for Echo {
     fn output_channels(&self) -> ChannelMap {
         ChannelMap::MONO
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Echoing, Line), PrepareError> {
+    fn new_effect(&self, _: &RenderConfig, _: ChannelMap) -> Result<(Echoing, Line), PrepareError> {
         let line = Line {
             samples: vec![0.0; self.frames].into_boxed_slice(),
             at: 0,
@@ -351,7 +355,11 @@ impl<F: Float> AudioEffectNode<F> for Sum {
     fn has_side_chain(&self) -> bool {
         true
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Summing, NoState), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(Summing, NoState), PrepareError> {
         Ok((Summing { weights: [0.0; 2] }, NoState))
     }
 }
@@ -407,7 +415,11 @@ impl<F: Float> AudioEffectNode<F> for Capped {
     fn input_channels(&self) -> ChannelMap {
         ChannelMap::MONO
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(CappedEffect, NoState), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(CappedEffect, NoState), PrepareError> {
         Ok((CappedEffect, NoState))
     }
 }
@@ -469,7 +481,11 @@ impl<F: Float> AudioEffectNode<F> for Gliding {
     fn input_channels(&self) -> ChannelMap {
         ChannelMap::MONO
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Glide, Ramp<f64>), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(Glide, Ramp<f64>), PrepareError> {
         let lengths = self.lengths();
         Ok((
             Glide { lengths },
@@ -539,7 +555,11 @@ impl<F: Float> AudioEffectNode<F> for Depth {
     fn input_channels(&self) -> ChannelMap {
         ChannelMap::MONO
     }
-    fn new_effect(&self, _: &RenderConfig) -> Result<(Deepening, NoState), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(Deepening, NoState), PrepareError> {
         let effect = Deepening {
             depth: 0.0,
             applies_modulation: self.applies_modulation,

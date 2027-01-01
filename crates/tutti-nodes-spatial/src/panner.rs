@@ -156,7 +156,11 @@ impl<F: Float> AudioEffectNode<F> for Panner<F> {
         ChannelMap::STEREO
     }
 
-    fn new_effect(&self, _: &RenderConfig) -> Result<(PannerEffect, Fan), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(PannerEffect, Fan), PrepareError> {
         let fan = Fan::new(&gains(self.law, self.controls.pan.load()));
         Ok((PannerEffect { law: self.law }, fan))
     }

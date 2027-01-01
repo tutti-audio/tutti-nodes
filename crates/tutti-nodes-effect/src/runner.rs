@@ -190,9 +190,9 @@ pub fn prepare_effect<F: Float, N: AudioEffectNode<F>>(
     context: &mut PrepareContext<'_>,
 ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
     let rate = context.config().sample_rate();
-    let (mut effect, mut state) = node.new_effect(context.config())?;
-    let control_params = node.controls();
     let channels: ChannelMap = node.input_channels();
+    let (mut effect, mut state) = node.new_effect(context.config(), channels)?;
+    let control_params = node.controls();
     let mut declaration = Ports::new();
     let signal = declaration.audio_input(channels);
     let side_chain = node

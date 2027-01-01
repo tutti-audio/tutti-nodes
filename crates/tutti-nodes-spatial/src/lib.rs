@@ -105,7 +105,7 @@
 //! The node looks at its controls every [`GRID`] frames (16) and glides to a new value, so a change
 //! does not click. The glide lasts 16 frames, except for [`Distance`]. With nothing on its control
 //! inputs, a node may read its knobs only once a block, so a value stored then is heard from the
-//! next block on.
+//! next block on; [`Panner`] takes it from that block's first point of the 16-frame grid.
 //!
 //! The output does not depend on how long the graph's blocks are.
 //!

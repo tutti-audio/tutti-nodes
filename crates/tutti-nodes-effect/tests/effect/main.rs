@@ -108,7 +108,7 @@ fn a_value_written_is_heard_from_the_next_point_of_the_grid() {
 }
 
 #[test]
-fn a_block_in_which_nothing_moves_is_one_stretch() {
+fn a_block_in_which_nothing_moves_is_given_whole() {
     let (mut node, controls) = Probe::new();
     let lengths = node.lengths();
     let mut run = Run::new::<3>(&mut node, 0);

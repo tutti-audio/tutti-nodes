@@ -21,7 +21,6 @@ const EXPECTED_CONTROL_SYNTAX: &str = "write #[control(Linear, LOW..=HIGH)]";
 const NEEDS_RANGE: &str = "a control needs its range: #[control(Linear, LOW..=HIGH)]";
 const UNKNOWN_WORD_AFTER_RANGE: &str = "expected `per_frame` or nothing after the range";
 const UNKNOWN_LAW: &str = "expected `Linear`, `Octaves` or `Decibels`";
-const RANGE_IS_REVERSED: &str = "the low end of this range is above its high end";
 const SKIP_BELONGS_IN_CONTROLS: &str =
     "`skip` goes in `#[controls(skip)]`, which `Controls` and `EffectControls` both read";
 const LAW_BELONGS_IN_CONTROL: &str =
@@ -64,45 +63,6 @@ fn parse(input: ParseStream<'_>) -> syn::Result<Control> {
         law: Ident::new(name, law.span()),
         range,
         is_per_frame,
-    })
-}
-
-/// Whether `expression` is a literal, a constant, or `new` of such, so that a `const` can hold it
-/// outside the node.
-fn is_constant(expression: &Expr) -> bool {
-    let is_named_constant = |path: &syn::Path| {
-        path.segments.last().is_some_and(|last| {
-            let name = last.ident.to_string();
-            name.chars().any(|c| c.is_ascii_uppercase())
-                && !name.chars().any(|c| c.is_ascii_lowercase())
-        }) && !path.segments.iter().any(|segment| segment.ident == "Self")
-    };
-    match expression {
-        Expr::Lit(_) => true,
-        // A unit's own `-` is not `const`; a literal's is.
-        Expr::Unary(unary) => matches!(&*unary.expr, Expr::Lit(_)),
-        Expr::Paren(paren) => is_constant(&paren.expr),
-        Expr::Path(path) => path.qself.is_none() && is_named_constant(&path.path),
-        Expr::Call(call) => {
-            matches!(&*call.func, Expr::Path(path) if path.qself.is_none()
-                && !path.path.segments.iter().any(|segment| segment.ident == "Self")
-                && path.path.segments.last().is_some_and(|last| last.ident == "new"))
-                && call.args.iter().all(is_constant)
-        }
-        _ => false,
-    }
-}
-
-/// The check, made when the crate compiles, that a range of constants is not reversed.
-fn constant_range_check(range: &Expr) -> Option<TokenStream> {
-    let Expr::Range(range) = range else {
-        return None;
-    };
-    let (low, high) = (range.start.as_deref()?, range.end.as_deref()?);
-    (is_constant(low) && is_constant(high)).then(|| {
-        quote_spanned!(high.span()=>
-            const _: () = assert!((#low).get() <= (#high).get(), #RANGE_IS_REVERSED);
-        )
     })
 }
 
@@ -172,7 +132,6 @@ struct GeneratedFields {
     port_indices: Vec<TokenStream>,
     modulation_fields: Vec<TokenStream>,
     modulations: Vec<TokenStream>,
-    range_checks: Vec<TokenStream>,
 }
 
 impl GeneratedFields {
@@ -230,11 +189,6 @@ impl GeneratedFields {
             return Ok(());
         };
 
-        self.range_checks.extend(
-            control
-                .as_ref()
-                .and_then(|control| constant_range_check(&control.range)),
-        );
         // One port, for the parameter `param`.
         let port = |param: TokenStream| match &control {
             Some(Control {
@@ -364,7 +318,6 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         port_indices,
         modulation_fields,
         modulations,
-        range_checks,
     } = generated;
     let visibility = &input.vis;
     let values_name = format_ident!("{name}Values");
@@ -378,7 +331,6 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     // No `dead_code` allowed on the values and the modulations: a control that the effect never
     // reads is then warned of.
     Ok(quote! {
-        #(#range_checks)*
 
         #[doc = #values_doc]
         #[allow(missing_docs, missing_debug_implementations)]

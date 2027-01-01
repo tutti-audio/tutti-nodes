@@ -189,7 +189,11 @@ impl<F: Float> AudioEffectNode<F> for Comb<F> {
         self.map
     }
 
-    fn new_effect(&self, _: &RenderConfig) -> Result<(CombEffect, Dsp<F>), PrepareError> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(CombEffect, Dsp<F>), PrepareError> {
         let gain = self.form.clamp(self.controls.gain.load());
         let comb = Dsp::new(
             self.map.channels(),

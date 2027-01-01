@@ -255,6 +255,7 @@ impl<F: Float> AudioEffectNode<F> for Compressor<F> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        _: ChannelMap,
     ) -> Result<(CompressorEffect, Dynamics<F, CompressorCurve>), PrepareError> {
         let rate = config.sample_rate();
         let dynamics = Dynamics::new(

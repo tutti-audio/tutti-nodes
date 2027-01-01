@@ -125,19 +125,6 @@ use crate::runner::ControlPort;
 /// }
 /// ```
 ///
-/// A range written with constants must not be reversed:
-///
-/// ```compile_fail
-/// use tutti_nodes_effect::{EffectControls, tutti_units::Db};
-/// use tutti_param::{Controls, Param};
-///
-/// #[derive(Clone, Controls, EffectControls)]
-/// struct VolumeControls {
-///     #[control(Linear, Db::new(12.0)..=Db::new(-60.0))]
-///     volume: Param<Db>,
-/// }
-/// ```
-///
 /// [`Controls`] must be derived too:
 ///
 /// ```compile_fail

@@ -93,6 +93,10 @@ pub trait AudioEffectNode<F: Float> {
 
     /// Makes the effect and its state for a graph of `config`: the call that may allocate.
     ///
+    /// `channels` are those of the signal, as [`input_channels`](Self::input_channels) answers
+    /// them. They are passed in because a node written for every sample type cannot call that
+    /// method on itself without naming one.
+    ///
     /// # Errors
     ///
     /// Whatever keeps the node from being prepared.
@@ -100,6 +104,7 @@ pub trait AudioEffectNode<F: Float> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        channels: ChannelMap,
     ) -> Result<(Self::Effect, <Self::Effect as AudioEffect<F>>::State), PrepareError>;
 }
 

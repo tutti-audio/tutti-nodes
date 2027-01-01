@@ -227,6 +227,7 @@ impl<F: Float> AudioEffectNode<F> for Waveshaper<F> {
     fn new_effect(
         &self,
         config: &RenderConfig,
+        _: ChannelMap,
     ) -> Result<(WaveshaperEffect<F>, OversampledShaper<F>), PrepareError> {
         let stage = Stage::new(
             self.oversampling,

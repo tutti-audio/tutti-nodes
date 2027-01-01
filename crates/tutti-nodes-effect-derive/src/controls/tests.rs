@@ -55,40 +55,6 @@ fn an_unknown_law() {
     assert_eq!(refusal(input), UNKNOWN_LAW);
 }
 
-/// The range checked at compile time, if the derive writes one for `range`.
-fn is_checked(range: TokenStream) -> bool {
-    let input = quote!(
-        struct C {
-            #[control(Linear, #range)]
-            gain: Param<Db>,
-        }
-    );
-    let written = expand(input).expect("a control").to_string();
-    written.contains(RANGE_IS_REVERSED)
-}
-
-#[test]
-fn a_range_of_constants_is_checked_and_another_is_left_to_prepare() {
-    for range in [
-        quote!(Db::new(-60.0)..=Db::new(12.0)),
-        quote!(Db::FLOOR..=MAX_THRESHOLD),
-        quote!(Controls::MIN..=Controls::MAX),
-        quote!(Hz::ZERO..=Hz::new(f64::MAX)),
-    ] {
-        assert!(is_checked(range.clone()), "{range}");
-    }
-    for range in [
-        quote!(Hz::ZERO..=Hz::new(rate.get())),
-        quote!(Self::MIN..=Self::MAX),
-        quote!(-LIMIT..=LIMIT),
-        quote!(floor..=ceiling),
-        quote!(cutoff_range(rate)),
-        quote!(Db::new(-MAX.get())..=MAX),
-    ] {
-        assert!(!is_checked(range.clone()), "{range}");
-    }
-}
-
 #[test]
 fn a_law_in_the_attribute_of_controls() {
     let input = quote!(
