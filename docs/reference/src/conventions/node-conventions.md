@@ -281,15 +281,15 @@ the tail in a call whose inputs, the control inputs among them, are silent, afte
 call, so the figure it gets is the controls'.
 
 **Counting honestly.** The silence counted against a figure shall be silence that the figure covers
-(`RingOut::set_tail`). A silent frame counted while the tail was unknown or unbounded, or under a design
-with a shorter ring-out, says nothing about the figure that follows: a node that reported on it could
-clear a state that had not decayed. So:
+(`RingOut::set_tail`). A figure describes the settings in force, not what earlier ones left in the node's
+state, and a silent frame counted while the tail was unknown or unbounded, or under another figure,
+says nothing about the figure that follows: a node that reported on it could clear a state that had not
+decayed. So:
 
-- The count starts again when a finite tail follows an unknown or unbounded one.
-- The count starts again when a figure is shorter than the one before it, since a shorter ring-out has not
-  been shown to cover what the longer one left.
-- A figure that grows keeps the count. The frames counted so far are then weighed against a longer tail,
-  which is the safe side.
+- The count starts again when a figure differs from the one before it, longer or shorter, and when a
+  finite tail follows an unknown or unbounded one.
+- A figure stated again keeps the count. Only the figure is compared: settings that change while it stays
+  equal are not seen.
 - The call at whose end the new figure is first stated is not counted, because the state may have moved
   within it.
 
@@ -301,7 +301,8 @@ reporting; a runner at exact rest (N35) still reports.
 *Test* (`tutti-graph-idle`): `a_tail_of_100_frames_is_rung_out_on_the_second_silent_block_of_64`; `a_tail_is_rung_out_at_exactly_its_length`;
 `a_block_with_sound_starts_the_count_again`; `no_tail_is_rung_out_on_the_first_silent_block_and_not_on_a_block_with_sound`;
 `an_unbounded_or_unknown_tail_is_never_rung_out`; `a_tail_that_was_unknown_counts_from_the_end_of_the_first_call_that_states_it`;
-`a_tail_that_shortens_counts_again_and_one_that_grows_keeps_the_count`; `a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again`;
+`a_changed_tail_counts_again_and_one_stated_again_keeps_the_count`;
+`a_longer_tail_counts_again_and_an_equal_one_does_not`; `a_shorter_tail_and_a_tail_after_an_unbounded_one_count_again`;
 `a_tail_stated_as_unknown_in_a_call_with_sound_counts_from_the_second_silent_call`; `a_runner_at_rest_reports_in_the_first_call_of_a_tail_that_was_unknown`;
 (`tutti-nodes-dynamics`): `a_shorter_design_written_in_a_silence_is_counted_from_the_write`; `the_silence_is_counted_from_the_first_block_that_states_a_tail`;
 `a_band_that_comes_to_rest_inside_the_first_silent_block_counts_from_the_block_after_it`; (`tutti-nodes-filter`): `a_feedback_comb_at_a_damping_of_1_reports_idle_after_its_ring_out`; `a_feedback_comb_reports_idle_only_once_its_echoes_are_120_db_down`; (`tutti-nodes-filter`): `the_output_is_the_dsp_filters_until_the_ring_out_is_over_and_exact_zero_after_it`;
@@ -419,7 +420,8 @@ taps and the other ends of a ring, N49) is never skipped.
 (`tutti-graph-idle`): `a_call_is_the_first_until_skipped_has_counted_it`;
 `a_report_that_a_value_moved_ends_is_made_again_by_the_runners_word_and_never_clears`;
 `a_call_with_sound_after_a_value_moved_counts_the_tail_again`; `moved_says_nothing_where_no_report_stands`;
-`a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count`; `a_ramp_awaited_after_a_value_moved_keeps_the_report_back`;
+`a_ramp_awaited_keeps_the_call_from_clearing_and_the_frames_still_count`;
+`a_ramp_awaited_while_a_report_stands_withdraws_it_until_the_ramp_is_over`; `a_ramp_awaited_after_a_value_moved_keeps_the_report_back`;
 (`tutti-nodes-dynamics`): `every_cell_of_the_compressor_wakes_it`; `every_cell_of_the_upward_compressor_wakes_it`;
 `every_cell_of_the_upward_expander_wakes_it`; `every_cell_of_the_gate_wakes_it`; `every_cell_of_the_expander_wakes_it`;
 `every_cell_of_the_limiter_wakes_it`; `every_cell_of_the_brickwall_wakes_it`; `every_cell_of_the_leveller_wakes_it`;
@@ -466,7 +468,8 @@ taps and the other ends of a ring, N49) is never skipped.
 - The silent calls after it report again and clear nothing. So a node called through the silence and a
   skipped one that the first call after the skip moved on by `Idle::start_block` are the same runner, bit
   for bit.
-- The runner is not asked again while the report stands.
+- The runner is not asked again while the report stands. `Idle::set_ramping(true)` withdraws a report,
+  so that a value still on its way arrives.
 
 A node whose tail is not finite (a frozen reverb keeps its sound forever) shall not count the silence it
 is given towards a tail it may have later, so that a thaw is not reported idle at once over the sound it
