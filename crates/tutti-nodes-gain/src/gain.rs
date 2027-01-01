@@ -1,11 +1,11 @@
 //! The gain node.
 
-use crate::scale::Scale;
-use crate::weigh::GRID;
+use crate::weigh::{GRID, accumulate};
 use core::marker::PhantomData;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_controls::{Control, LinearLaw, Ports};
-use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_dsp_interpolation::Ramp;
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
 use tutti_units::{Db, Samples};
 
@@ -15,9 +15,10 @@ use tutti_units::{Db, Samples};
 ///
 /// The value is kept as you wrote it. The node limits it to [`MIN`](Self::MIN) to
 /// [`MAX`](Self::MAX) when it reads it.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct GainControls {
     /// The gain in decibels: 0 dB changes nothing, and every -6 dB halves the signal.
+    #[control(Linear, GainControls::MIN..=GainControls::MAX)]
     pub gain: Param<Db>,
 }
 
@@ -26,6 +27,10 @@ pub struct GainControls {
 /// The gain goes from [`GainControls::MIN`] (-144 dB, exact silence) to [`GainControls::MAX`]
 /// (+60 dB). A new gain is reached in a short glide, so it does not click. See
 /// [Changing a control](crate#changing-a-control).
+///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
 ///
 /// # Ports
 ///
@@ -66,10 +71,10 @@ pub struct GainControls {
 /// ```
 ///
 /// The [crate page](crate#examples) has one in a graph, turned down while it plays.
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct Gain<F> {
     map: ChannelMap,
-    gain: Param<Db>,
+    controls: GainControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -104,7 +109,7 @@ impl<F: Float> Gain<F> {
         };
         let node = Self {
             map,
-            gain: controls.gain.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
@@ -120,21 +125,46 @@ fn amplitude(db: f64) -> f64 {
     }
 }
 
-impl<F: Float> Node<F> for Gain<F> {
-    fn prepare(
-        &mut self,
-        _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let gain = Control::declare(
-            &mut ports,
-            self.gain.clone(),
-            LinearLaw,
-            GainControls::MIN..=GainControls::MAX,
-        );
-        let out = ports.audio_output(self.map);
-        let processor = Scale::new(gain, amplitude, Samples::new(GRID), signal, out);
-        Ok(ports.finish(processor))
+/// The sound of a [`Gain`]: the signal times the ramp of its amplitude.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct GainEffect;
+
+impl<F: Float> AudioEffect<F> for GainEffect {
+    type Controls = GainControls;
+    type State = Ramp<f64>;
+
+    fn set_controls(&mut self, gain: &mut Ramp<f64>, values: &GainControlsValues) {
+        gain.retarget(amplitude(values.gain.get()));
+    }
+
+    fn process(&mut self, gain: &mut Ramp<f64>, part: BlockPart<'_, '_, '_, F, GainControls>) {
+        part.run(|block, _| {
+            let frames = block.frames();
+            let (input, mut output) = block.split();
+            output.silence();
+            accumulate(&mut output, &input, 0..frames.get(), &gain.block(frames));
+            Ok(())
+        });
+    }
+}
+
+impl<F: Float> AudioEffectNode<F> for Gain<F> {
+    type Effect = GainEffect;
+
+    fn controls(&self) -> GainControls {
+        self.controls.clone()
+    }
+
+    fn input_channels(&self) -> ChannelMap {
+        self.map
+    }
+
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(GainEffect, Ramp<f64>), PrepareError> {
+        Ok((GainEffect, Ramp::new(1.0).with_steps(Samples::new(GRID))))
     }
 }

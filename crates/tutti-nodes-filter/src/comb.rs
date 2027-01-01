@@ -1,19 +1,15 @@
 //! The comb filter node.
 
 use crate::design::GRID;
-use crate::runner::{Aim, Engine, Runner};
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
-use core::ops::Range;
-use tutti_buffers::{Block, BlockMismatch, ChannelCount, ChannelMap, Float};
+use tutti_buffers::{ChannelMap, Float};
 use tutti_dsp_delay_line::Comb as Dsp;
-use tutti_dsp_delay_line::tutti_dsp_processor::StatefulProcessor;
 use tutti_dsp_section::OnePole;
-use tutti_graph_controls::{Control, LinearLaw, Ports};
-use tutti_graph_idle::Idle;
-use tutti_graph_node::{AudioInputs, Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_graph_node::{PrepareError, RenderConfig};
+use tutti_nodes_effect::{AudioEffect, AudioEffectNode, BlockPart, EffectControls};
 use tutti_param::{Controls, Param};
-use tutti_units::{Bipolar, Latency, Normalized, SampleRate, Samples, Tail};
+use tutti_units::{Bipolar, Normalized, Samples};
 
 pub use tutti_dsp_delay_line::CombForm;
 
@@ -24,13 +20,15 @@ pub use tutti_dsp_delay_line::CombForm;
 /// The node limits the gain to -1 up to 1 for a feedforward comb, and 0 up to 0.99 for a feedback
 /// one, so that echoes die away. The damping is limited to 0 up to 1; past 0.99 it sounds the same.
 /// Both are limited after the control input has moved them.
-#[derive(Clone, Debug, Controls)]
+#[derive(Clone, Debug, Controls, EffectControls)]
 pub struct CombControls {
     /// How loud the delayed copy is. A control input adds to it.
+    #[control(Linear, Bipolar::MIN..=Bipolar::MAX)]
     pub gain: Param<Bipolar>,
     /// How much of the highs each pass round a feedback comb loses: 0 none, up to 1.
     ///
     /// A control input adds to it. `None` for a feedforward comb, which has no loop.
+    #[control(Linear, Normalized::MIN..=Normalized::MAX)]
     pub damping: Option<Param<Normalized>>,
 }
 
@@ -71,6 +69,10 @@ pub struct CombControls {
 /// Knobs and control inputs are read every [`GRID`] frames (16). The gain glides there
 /// over 16 frames; the damping takes effect at once.
 ///
+/// A value written while the node plays is heard from a point of the 16-frame grid, counted from
+/// the graph's first frame: in a block that begins between two points, from the next of them and
+/// not from the block's start.
+///
 /// # Examples
 ///
 /// One click in a feedback comb with a delay of 100 samples:
@@ -101,12 +103,12 @@ pub struct CombControls {
 /// assert_eq!(heard.plane(0)[200], 0.5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Debug)]
+#[derive(Debug, AudioEffectNode)]
 pub struct Comb<F> {
     map: ChannelMap,
     form: CombForm,
     delay: NonZeroUsize,
-    cells: CombControls,
+    controls: CombControls,
     float: PhantomData<fn() -> F>,
 }
 
@@ -146,159 +148,60 @@ impl<F: Float> Comb<F> {
             map,
             form,
             delay,
-            cells: controls.clone(),
+            controls: controls.clone(),
             float: PhantomData,
         };
         (node, controls)
     }
 }
 
-impl<F: Float> Node<F> for Comb<F> {
-    fn prepare(
-        &mut self,
-        cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
-        let rate = cx.config().sample_rate();
-        let mut ports = Ports::new();
-        let signal = ports.audio_input(self.map);
-        let gain = Control::declare(
-            &mut ports,
-            self.cells.gain.clone(),
-            LinearLaw,
-            self.form.clamp(Bipolar::MIN)..=self.form.clamp(Bipolar::MAX),
-        );
-        let damping = self.cells.damping.as_ref().map(|cell| {
-            Control::declare(
-                &mut ports,
-                cell.clone(),
-                LinearLaw,
-                Normalized::MIN..=Normalized::MAX,
-            )
-        });
-        let out = ports.audio_output(self.map);
-        let aim = CombAim {
-            form: self.form,
-            delay: self.delay,
-            gain,
-            damping,
-        };
-        let runner = Runner::new(aim, rate, self.map.channels(), signal, out);
-        ports.set_latency(runner.latency());
-        Ok(ports.finish(runner))
+/// The sound of a [`Comb`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct CombEffect {
+    form: CombForm,
+}
+
+impl<F: Float> AudioEffect<F> for CombEffect {
+    type Controls = CombControls;
+    type State = Dsp<F>;
+
+    fn set_controls(&mut self, comb: &mut Dsp<F>, values: &CombControlsValues) {
+        comb.retarget(self.form.clamp(values.gain));
+        // The loop's low-pass covers the fraction `1 - d` of the distance to its input.
+        let damping = values.damping.map_or(0.0, |damping| damping.get());
+        comb.retarget_damping(OnePole::from_coefficient(1.0 - damping));
+    }
+
+    fn process(&mut self, comb: &mut Dsp<F>, part: BlockPart<'_, '_, '_, F, CombControls>) {
+        part.run(|block, _| comb.process(block));
     }
 }
 
-struct CombAim {
-    form: CombForm,
-    delay: NonZeroUsize,
-    gain: Control<Bipolar>,
-    damping: Option<Control<Normalized>>,
-}
+impl<F: Float> AudioEffectNode<F> for Comb<F> {
+    type Effect = CombEffect;
 
-/// The gain and the damping a comb moves to.
-#[derive(Clone, Copy)]
-struct CombDesign<F> {
-    gain: Bipolar,
-    damping: OnePole<F>,
-}
+    fn controls(&self) -> CombControls {
+        self.controls.clone()
+    }
 
-impl<F: Float> Aim<F, 2> for CombAim {
-    type Design = CombDesign<F>;
-    type Engine = CombEngine<F>;
+    fn input_channels(&self) -> ChannelMap {
+        self.map
+    }
 
-    fn engine(&self, initial: &CombDesign<F>, width: ChannelCount) -> CombEngine<F> {
+    fn new_effect(
+        &self,
+        _: &RenderConfig,
+        _: ChannelMap,
+    ) -> Result<(CombEffect, Dsp<F>), PrepareError> {
+        let gain = self.form.clamp(self.controls.gain.load());
         let comb = Dsp::new(
-            width,
+            self.map.channels(),
             self.form,
             self.delay,
-            initial.gain,
+            gain,
             Samples::new(GRID),
         );
-        let mut engine = CombEngine { comb };
-        engine.retarget(initial);
-        engine.jump_to_target();
-        engine
-    }
-
-    fn is_silent(&self, inputs: &AudioInputs<'_, '_, F>) -> bool {
-        self.gain.is_silent(inputs)
-            && self
-                .damping
-                .as_ref()
-                .is_none_or(|damping| damping.is_silent(inputs))
-    }
-
-    fn values_at(&self, inputs: &AudioInputs<'_, '_, F>, frame: usize) -> [f64; 2] {
-        [
-            self.gain.value_at(inputs, frame),
-            self.damping
-                .as_ref()
-                .map_or(0.0, |damping| damping.value_at(inputs, frame)),
-        ]
-    }
-
-    fn values(&self) -> [f64; 2] {
-        [
-            self.gain.value(),
-            self.damping.as_ref().map_or(0.0, Control::value),
-        ]
-    }
-
-    fn design(&self, values: [f64; 2], _rate: SampleRate) -> CombDesign<F> {
-        CombDesign {
-            gain: Bipolar::clamped(values[0]),
-            // The loop's low-pass covers the fraction `1 - d` of the distance to its input.
-            damping: OnePole::from_coefficient(1.0 - values[1]),
-        }
-    }
-}
-
-struct CombEngine<F: Float> {
-    comb: Dsp<F>,
-}
-
-impl<F: Float> Engine<F> for CombEngine<F> {
-    type Design = CombDesign<F>;
-
-    fn retarget(&mut self, design: &CombDesign<F>) {
-        self.comb.retarget(design.gain);
-        self.comb.retarget_damping(design.damping);
-    }
-
-    fn jump_to_target(&mut self) {
-        self.comb.jump_to_target();
-    }
-
-    fn is_ramping(&self) -> bool {
-        StatefulProcessor::is_ramping(&self.comb)
-    }
-
-    fn reset(&mut self) {
-        self.comb.reset();
-    }
-
-    fn tail(&self) -> Tail {
-        self.comb.tail(Idle::FLOOR)
-    }
-
-    fn is_at_rest(&self) -> bool {
-        self.comb.is_at_rest()
-    }
-
-    fn latency(&self) -> Latency {
-        self.comb.latency()
-    }
-
-    fn advance(&mut self, frames: Samples) {
-        self.comb.advance(frames);
-    }
-
-    fn process(
-        &mut self,
-        _inputs: &AudioInputs<'_, '_, F>,
-        _frames: Range<usize>,
-        block: &mut Block<'_, F>,
-    ) -> Result<(), BlockMismatch> {
-        self.comb.process(block)
+        Ok((CombEffect { form: self.form }, comb))
     }
 }

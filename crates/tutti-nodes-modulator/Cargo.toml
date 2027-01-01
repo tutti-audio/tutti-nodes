@@ -30,6 +30,7 @@ serde = [
 workspace = true
 
 [dependencies]
+tutti-nodes-effect.workspace = true
 # `Offset`: how a control input moves a control.
 tutti-dsp-interpolation.workspace = true
 # `Control`, `Grid` and `Aimed`: the controls, where they are read and when the effect is aimed.

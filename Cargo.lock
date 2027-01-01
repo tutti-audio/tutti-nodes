@@ -2720,6 +2720,7 @@ dependencies = [
  "tutti-graph-idle",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-rt-metrics",
@@ -2743,9 +2744,36 @@ dependencies = [
  "tutti-graph-idle",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-effect"
+version = "0.1.0"
+dependencies = [
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-processor",
+ "tutti-graph-contract",
+ "tutti-graph-controls",
+ "tutti-graph-idle",
+ "tutti-graph-node",
+ "tutti-nodes-contract",
+ "tutti-nodes-effect-derive",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-effect-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2780,6 +2808,7 @@ dependencies = [
  "tutti-graph-idle",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-units",
@@ -2799,6 +2828,7 @@ dependencies = [
  "tutti-graph-idle",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-units",
@@ -2991,6 +3021,7 @@ dependencies = [
  "tutti-graph-transport",
  "tutti-music",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-rt-metrics",
@@ -3212,6 +3243,7 @@ dependencies = [
  "tutti-graph-idle",
  "tutti-graph-node",
  "tutti-nodes-contract",
+ "tutti-nodes-effect",
  "tutti-nodes-oscillator",
  "tutti-param",
  "tutti-units",

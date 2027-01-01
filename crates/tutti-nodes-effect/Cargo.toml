@@ -1,0 +1,53 @@
+[package]
+name = "tutti-nodes-effect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Write an effect node for an audio graph: controls, state and sound, and nothing else"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "dsp", "effect", "node"]
+categories = ["multimedia::audio"]
+exclude.workspace = true
+
+[package.metadata.tutti]
+# `tutti-graph-node` needs std (`PrepareError::Failed` boxes a `std::error::Error`).
+std-only = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The derives, re-exported from here.
+tutti-nodes-effect-derive = { path = "../tutti-nodes-effect-derive", version = "0.1.0" }
+# `StatefulProcessor`, what a state answers, and `SilenceSkipper`, which decides when a block is skipped.
+tutti-dsp-processor.workspace = true
+# `Offset` and `Modulation`: how a control input moves a value.
+tutti-dsp-interpolation.workspace = true
+# `Control`, `Choice`, `Ports` and `Grid`: the control inputs and where they are read.
+tutti-graph-controls.workspace = true
+# `Idle`: reports to the graph that the node may rest, and counts the frames it was not called for.
+tutti-graph-idle.workspace = true
+# `Node`, `Processor`, `Declaration` and `Io`.
+tutti-graph-node.workspace = true
+# `Param` and `Controls`, the cells an app holds.
+tutti-param.workspace = true
+# The units the values are in.
+tutti-units.workspace = true
+# `ChannelMap`, `Float`, `Block`, `Planes`.
+tutti-buffers.workspace = true
+
+[dev-dependencies]
+# The checks every node passes.
+tutti-graph-contract.workspace = true
+tutti-graph-node = { workspace = true, features = ["testing"] }
+tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
+
+[[test]]
+name = "effect"
+path = "tests/effect/main.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
