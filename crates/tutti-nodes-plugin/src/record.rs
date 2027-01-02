@@ -177,6 +177,12 @@ impl NoteRecord {
 /// threads lock it.
 pub(crate) type PlayingRecord = Arc<Mutex<Option<Arc<Mutex<NoteRecord>>>>>;
 
+/// The [`PlayingRecord`] before any node has played. A node tries it on the audio thread, so it is
+/// made [initialized](Mutex::new_initialized): no lock of it allocates there.
+pub(crate) fn new_playing_record() -> PlayingRecord {
+    Arc::new(Mutex::new_initialized(None))
+}
+
 /// The record of one node, and its turn at being the one that plays.
 #[derive(Debug)]
 pub(crate) struct RecordHandover {
@@ -190,7 +196,8 @@ pub(crate) struct RecordHandover {
 
 impl RecordHandover {
     pub(crate) fn new(record: NoteRecord, playing: &PlayingRecord) -> Self {
-        let record = Arc::new(Mutex::new(record));
+        // Tried on the audio thread first.
+        let record = Arc::new(Mutex::new_initialized(record));
         Self {
             spare: Some(Arc::clone(&record)),
             record,

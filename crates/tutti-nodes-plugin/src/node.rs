@@ -22,7 +22,7 @@ use crate::block::{NodeBlock, PluginBlock};
 use crate::dry::DrySignal;
 use crate::knobs::KnobInput;
 use crate::losses::{LossWriters, PluginNodeLosses};
-use crate::record::{NoteRecord, PlayingRecord, RecordHandover};
+use crate::record::{NoteRecord, PlayingRecord, RecordHandover, new_playing_record};
 use crate::rest::Rest;
 use crate::song::transport_at;
 
@@ -170,7 +170,7 @@ impl NodeContinuation {
         let (writers, losses) = PluginNodeLosses::new();
         Self {
             continuity: Continuity::new(),
-            record: PlayingRecord::default(),
+            record: new_playing_record(),
             writers,
             losses,
         }

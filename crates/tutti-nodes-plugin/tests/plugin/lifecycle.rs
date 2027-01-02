@@ -19,7 +19,7 @@ use tutti_ump::Ump;
 use tutti_units::{Beat, Bpm, Frame, Losses, Normalized, SampleRate, Semitones};
 
 use crate::app::{App, Case, Hosting};
-use crate::cases::{BLOCK, Player, SCRIPT, STATUS_SLEEP, STATUS_TAIL, TAIL, note, word};
+use crate::cases::{BLOCK, OwnNotes, Player, SCRIPT, STATUS_SLEEP, STATUS_TAIL, TAIL, note, word};
 use crate::run::NodeRun;
 
 /// The script value with which the test plugin asks for `request_process`.
@@ -168,18 +168,19 @@ pub(crate) fn a_server_that_ends_has_its_notes_ended(app: &App, hosting: Hosting
     if !hosting.in_server {
         return;
     }
-    let mut case = Case::new(hosting, word::ECHO);
+    let own = OwnNotes::in_format(hosting.format);
+    let mut case = Case::new(hosting, own.word);
     case.own_server = true;
     let mut made = app.make::<f32>(&case);
     let mut player = Player::new(&mut made.node);
     player.play(&[timed(3, note(note_on(60, 0x8000)))]);
-    assert_eq!(player.notes_out(), [(3, "on", 72)]);
+    assert_eq!(player.notes_out(), own.first);
     app.kill_server(made.slot);
     app.poll::<f32>(made.slot, |event, _| {
         matches!(event, Some(SlotEvent::Ended(_)))
     });
     player.play(&[]);
-    assert_eq!(player.notes_out(), [(0, "off", 72)]);
+    assert_eq!(player.notes_out(), [(0, "off", own.still_down)]);
     player.play(&[]);
     assert_eq!(player.notes_out(), []);
 }
