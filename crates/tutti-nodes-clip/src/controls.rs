@@ -764,6 +764,9 @@ impl<F: ClipFloat> ClipControls<F> {
     ///   A command coming due does not take it back, and neither does a loop's wrap the clip was
     ///   not primed for or a page that comes late. The last two are counted in
     ///   [`losses`](Self::losses).
+    /// - `true` does not promise the samples of a clip that never waited: one that keeps its pitch,
+    ///   and had an unprepared start or a late page, has other phases until it is primed anew, as
+    ///   for a queued seek given its `VocoderSettings::lead`.
     /// - While the song plays, a streamed clip waits for one place a waiting command goes to: that
     ///   of the first queued command that starts the song or moves it while it plays, or, with
     ///   none, the start of the first queued loop. Places of later commands, and cues, are read

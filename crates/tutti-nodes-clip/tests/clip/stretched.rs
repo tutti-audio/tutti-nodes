@@ -1147,16 +1147,22 @@ fn seek_at(setup: &mut Stretched, beat: f64, at: usize) {
     }
 }
 
-/// A click 200 source frames past a place the position jumps to lands within a hop of the frame
-/// the map puts it on: its attack is kept.
-fn lands(out: &[f64], frame: usize, context: &str) {
+/// Whether a click lands within a hop of `frame` with its attack kept.
+fn is_kept(out: &[f64], frame: usize) -> bool {
     let (centroid, furthest) = click_at(out, frame);
     let peak = out[frame - 256..frame + 256]
         .iter()
         .fold(0.0, |peak: f64, x| peak.max(x.abs()));
+    (centroid - frame as f64).abs() <= 256.0 && furthest <= 256.0 && peak > 0.4
+}
+
+/// A click 200 source frames past a place the position jumps to lands within a hop of the frame
+/// the map puts it on: its attack is kept.
+fn lands(out: &[f64], frame: usize, context: &str) {
+    let (centroid, furthest) = click_at(out, frame);
     assert!(
-        (centroid - frame as f64).abs() <= 256.0 && furthest <= 256.0 && peak > 0.4,
-        "{context}: about {centroid}, out to {furthest}, {peak} high, for {frame}"
+        is_kept(out, frame),
+        "{context}: about {centroid}, out to {furthest}, for {frame}"
     );
 }
 
@@ -1536,18 +1542,70 @@ fn a_map_jump_past_a_short_loop_is_primed_for() {
     }
 }
 
-/// A clip filled at unit step in a short loop is stretched again once the loop is off.
+/// A clip filled at unit step in a short loop is stretched again once the loop is off. At speed
+/// 0.5, whichever frame it is turned off on, an attack 3 000 frames on is kept.
 #[test]
 fn a_clip_is_stretched_again_after_a_short_loop() {
-    for rate in [0.5, 2.0] {
-        // The loop wraps from 6 600 to 6 000, so by 9 984 the position is on 6 384, and on
-        // 10 384 four thousand frames later.
-        let click = (10_384.0 * rate) as usize;
-        let mut setup = with_a_short_loop(rate, click, 6_000);
-        setup.to(9_984);
-        setup.command(loop_of(None));
-        setup.to(9_984 + 8_000);
-        lands(setup.mono_out(), 9_984 + 4_000, &format!("speed {rate}"));
+    for (rate, frames) in [(0.5, 256), (2.0, 1)] {
+        for late in 0..frames {
+            let off = 9_984 + late;
+            // The loop wraps from 6 600 to 6 000, on to the position that the loop is left at.
+            let behind = off - (6_000 + (off - 6_000) % 600);
+            let click = (10_384.0 * rate) as usize;
+            let mut setup = with_a_short_loop(rate, click, 6_000);
+            setup.to(off);
+            setup.command(loop_of(None));
+            setup.to(off + 8_000);
+            let context = format!("speed {rate}, off {late} late");
+            lands(setup.mono_out(), 10_384 + behind, &context);
+        }
+    }
+}
+
+/// The frames of `after` by which an attack that many frames past a seek that nothing was primed
+/// for is not kept, at a speed of `rate`.
+fn unkept_attacks_after_a_seek(rate: f64, after: impl Iterator<Item = usize>) -> Vec<usize> {
+    let (at, target) = (9_984, 4_000);
+    after
+        .filter(|&after| {
+            let click = ((target + after) as f64 * rate).round() as usize;
+            let value = value(move |n| f64::from(u8::from(n == click)) * 0.8, 0.0);
+            let mut setup = clip_test_setup(playing(0, 0.0), value.with_map(speed(rate)));
+            setup.to(at);
+            setup.seek(target as f64 / BEAT as f64);
+            setup.to(at + after + 3_200);
+            !is_kept(setup.mono_out(), at + after)
+        })
+        .collect()
+}
+
+/// Up to speed 1, the unit-step fill of a seek that nothing was primed for ends in a vocoder that
+/// keeps every click from where the fill has not played the source: below speed 1 it has looked
+/// for transients ahead.
+#[test]
+fn attacks_after_a_unit_step_fill_are_kept() {
+    for rate in [0.25, 0.5, 0.65, 0.8, 0.9, 1.0] {
+        // The fill plays 768 source frames, which the path takes 3 072 frames over at 0.25.
+        let unkept = unkept_attacks_after_a_seek(rate, (3_400..6_000).step_by(97));
+        assert_eq!(unkept, [], "speed {rate}");
+    }
+}
+
+/// Nearer the fill, what it has played is heard twice or skipped, and some attacks with it: no
+/// more of 76 than this.
+#[test]
+fn few_attacks_near_a_unit_step_fill_are_lost() {
+    for (rate, most) in [
+        (0.25, 71),
+        (0.5, 40),
+        (0.65, 25),
+        (0.8, 6),
+        (1.25, 30),
+        (2.0, 56),
+        (4.0, 60),
+    ] {
+        let unkept = unkept_attacks_after_a_seek(rate, (0..2_800).step_by(37));
+        assert!(unkept.len() <= most, "speed {rate}: {unkept:?}");
     }
 }
 
