@@ -259,6 +259,10 @@ enum SetupError {
 /// ([`PluginSlot::try_next_event`](tutti_plugin_slot::PluginSlot::try_next_event)), then make one
 /// with [`PluginNodeConfig::continuing`] and add it under the same key.
 ///
+/// Make a new node too after you [configure](PluginSlot::configure) the slot for another sample
+/// rate, or for offline or live use. The node epoch does not show that, and the node made before
+/// refuses to be prepared.
+///
 /// # Resting and waking
 ///
 /// A node whose plugin has nothing to do is skipped by the graph. Events, sound and a turned knob
