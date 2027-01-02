@@ -188,3 +188,120 @@ fn a_sleeping_streamed_clip_is_woken_in_time_for_its_pages() {
         assert_eq!(f64::from(out.out[0][start + n]), ramp(n, 0), "frame {n}");
     }
 }
+
+/// A stretched clip, which has to be primed for what it is to sound: asleep it must miss none of
+/// that.
+#[cfg(feature = "fft")]
+mod stretched {
+    use crate::clip_test_setup::*;
+    use crate::drive::{Built, ClipValue, memory_clip};
+    use arc_lend::Publisher;
+    use tutti_buffers::ChannelMap;
+    use tutti_nodes_clip::{ClipAudio, VocoderSettings};
+    use tutti_timeline::{At, Command, SecondsPerSecond, Segment, TimeMap};
+    use tutti_units::{Beat, Frame, Samples, Seconds};
+
+    /// The frame on which the clip from beat 0.3 starts.
+    const START: usize = 7_200;
+    const TO: usize = 40_000;
+
+    /// A queued seek: told on frame `told`, to `beat`, due `ahead` frames later.
+    #[derive(Clone, Copy)]
+    struct Seek {
+        told: usize,
+        ahead: usize,
+        beat: f64,
+    }
+
+    /// The output of a clip at `rate` times the speed, in blocks of `block`, and its unprepared
+    /// starts.
+    fn render(rate: f64, seek: Option<Seek>, block: usize, sleeps: bool) -> (Vec<u64>, u64) {
+        let transport = Publisher::new(playing(0, 0.0));
+        let built = Built::Kept(VocoderSettings::new());
+        let (mut node, handle) = memory_clip(ChannelMap::MONO, &transport, built);
+        let take = audio(200_000, 1, |n, _| {
+            let mixed = (n as u32 ^ 0x5851_f42d).wrapping_mul(0x2c1b_3c6d);
+            let noise = f64::from(mixed ^ (mixed >> 16)) / f64::from(u32::MAX) - 0.5;
+            (0.3 * (n as f64 * 0.098).sin() + 0.25 * noise) as f32
+        });
+        let map = TimeMap::<Seconds>::new([Segment {
+            start: Seconds::new(0.0),
+            source: Seconds::new(0.0),
+            slope: SecondsPerSecond::new(rate).unwrap(),
+        }])
+        .unwrap();
+        let value: ClipValue = clip(ClipAudio::Float(take), 0.3).with_map(map);
+        handle.set(value).unwrap();
+        let mut setup = ClipTestSetup::over(&mut node, handle, transport);
+        setup.node.honour_idle(sleeps);
+        if let Some(seek) = seek {
+            setup.uncut_to(seek.told, 1);
+            setup.command(Command::Seek {
+                to: Beat::new(seek.beat),
+                at: At::Frame(Frame::new((seek.told + seek.ahead) as u64)),
+            });
+        }
+        // Nothing cuts a block at the seek, as nothing does in a graph.
+        setup.uncut_to(TO, block);
+        let mut out: Vec<u64> = setup.mono_out().iter().map(|x| x.to_bits()).collect();
+        out.truncate(TO);
+        (out, setup.handle.readings.unprepared_starts.get().lost)
+    }
+
+    #[track_caller]
+    fn same_as_awake(rate: f64, seek: Option<Seek>, block: usize) -> u64 {
+        let (asleep, lost) = render(rate, seek, block, true);
+        let (awake, lost_awake) = render(rate, seek, block, false);
+        let context = format!("speed {rate}, blocks of {block}");
+        assert_eq!(lost, lost_awake, "{context}");
+        let differs = asleep.iter().zip(&awake).position(|(a, b)| a != b);
+        assert_eq!(differs, None, "{context}");
+        assert!(asleep[START..].iter().any(|&bits| bits != 0), "it sounds");
+        lost
+    }
+
+    #[test]
+    fn asleep_before_its_start_it_renders_what_a_called_node_does() {
+        for rate in [0.25, 0.5, 1.0, 2.0, 4.0] {
+            for block in [64, 512] {
+                assert_eq!(same_as_awake(rate, None, block), 0, "speed {rate}");
+            }
+        }
+    }
+
+    /// A seek into the clip due around its start: both are to be primed for, one after the other.
+    #[test]
+    fn a_queued_seek_around_the_start_is_primed_for() {
+        for rate in [0.25, 1.0, 4.0] {
+            for ahead in [4_600, 4_714, 5_500] {
+                for block in [64, 257, 512] {
+                    let seek = Seek {
+                        told: 3_303,
+                        ahead,
+                        beat: 1.717_208_333_333_333_2,
+                    };
+                    let lost = same_as_awake(rate, Some(seek), block);
+                    assert_eq!(lost, 0, "speed {rate}, {ahead} ahead, blocks of {block}");
+                }
+            }
+        }
+    }
+
+    /// A seek told a lead or more before it is due is primed for, asleep or not.
+    #[test]
+    fn a_queued_seek_given_its_lead_is_primed_for() {
+        let lead = VocoderSettings::new().lead(Samples::new(512)).get();
+        let unprepared: Vec<usize> = (lead..lead + 2_000)
+            .step_by(16)
+            .filter(|&ahead| {
+                let seek = Seek {
+                    told: 3_303,
+                    ahead,
+                    beat: 1.717_208_333_333_333_2,
+                };
+                render(0.25, Some(seek), 512, true).1 > 0
+            })
+            .collect();
+        assert_eq!(unprepared, []);
+    }
+}
