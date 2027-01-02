@@ -7,8 +7,9 @@ use arc_lend::Publisher;
 use tutti_buffers::ChannelMap;
 use tutti_dsp_sample::SampleLayout;
 use tutti_nodes_clip::{ClipAudio, VocoderSettings};
+use tutti_tempo::TempoMap;
 use tutti_timeline::{At, Command, SecondsPerSecond, Segment, TimeMap};
-use tutti_units::{Beat, Frame, Samples, Seconds};
+use tutti_units::{Beat, Bpm, Frame, Samples, Seconds};
 
 const FRAMES: usize = 200_000;
 
@@ -129,4 +130,55 @@ fn a_jump_is_primed_for_by_the_same_frame_by_any_block() {
             setup.out.swap_remove(0)
         });
     }
+}
+
+/// A stop, then a play while the vocoder is still primed for where the transport stood.
+#[test]
+fn a_play_soon_after_a_stop_is_the_same_by_any_block() {
+    let run = |piece: usize| {
+        let mut setup = stretched(2.0);
+        render_to(&mut setup, 9_160, 64);
+        setup.stop_on(0.0);
+        render_to(&mut setup, 12_160, piece);
+        setup.roll_at(0.0);
+        render_to(&mut setup, 24_160, piece);
+        let lost = setup.handle.readings.unprepared_starts.get().lost;
+        (setup.out.swap_remove(0), lost)
+    };
+    let (out, lost) = run(64);
+    for piece in [1, 7, 100, 480, 512] {
+        let (by_pieces, lost_by_pieces) = run(piece);
+        assert_eq!(lost_by_pieces, lost, "blocks of {piece}");
+        assert!(by_pieces == out, "blocks of {piece}");
+    }
+}
+
+/// A seek while it sounds, and a slower tempo told `later` frames after it.
+fn a_tempo_after_a_seek(later: usize, piece: usize) -> Vec<f64> {
+    let mut setup = stretched(0.5);
+    render_to(&mut setup, 9_216, piece);
+    setup.seek(0.25);
+    render_to(&mut setup, 9_216 + later, piece);
+    setup.command(Command::Tempo {
+        map: TempoMap::constant(Bpm::new(96.0).unwrap()),
+        at: At::NextBlock,
+    });
+    render_to(&mut setup, 18_216, piece);
+    setup.out.swap_remove(0)
+}
+
+#[test]
+fn a_tempo_soon_after_a_seek_is_the_same_by_any_block() {
+    let differ: Vec<(usize, usize)> = (0..1_600)
+        .step_by(8)
+        .flat_map(|later| {
+            let out = a_tempo_after_a_seek(later, 64);
+            assert!(out.iter().any(|x| x.abs() > 0.1), "{later}");
+            [1, 16]
+                .into_iter()
+                .filter(move |&piece| a_tempo_after_a_seek(later, piece) != out)
+                .map(move |piece| (later, piece))
+        })
+        .collect();
+    assert_eq!(differ, [], "frames after the seek, frames a block");
 }

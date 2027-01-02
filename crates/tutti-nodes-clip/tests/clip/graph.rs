@@ -85,6 +85,19 @@ impl Playing {
         }
     }
 
+    /// Blocks of `piece` frames, the last shorter, from frame `frames` up to frame `to`.
+    #[cfg(feature = "fft")]
+    fn render_to(&mut self, frames: &mut usize, to: usize, piece: usize) {
+        while *frames < to {
+            let len = piece.min(to - *frames);
+            let out = &mut self.out;
+            self.renderer.render(Samples::new(len), |_, _, planes| {
+                out.extend(planes.plane(0).iter().map(|&x| f64::from(x)));
+            });
+            *frames += len;
+        }
+    }
+
     fn render(&mut self, blocks: usize) {
         let out = &mut self.out;
         for _ in 0..blocks {
@@ -221,6 +234,73 @@ mod stretched {
         out.windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f64::max)
+    }
+
+    /// A clip moved on while it sounds is silent until it starts again: it must not sleep before
+    /// its vocoder is primed for there, however the frames are asked for.
+    #[test]
+    fn a_clip_moved_on_is_primed_for_before_it_sleeps() {
+        let run = |piece: usize| {
+            let (mut playing, handle) = stretched(rough);
+            let take = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
+            let mut frames = 0;
+            let mut render = |playing: &mut Playing, to: usize, piece: usize| {
+                while frames < to {
+                    let len = piece.min(to - frames);
+                    let out = &mut playing.out;
+                    playing.renderer.render(Samples::new(len), |_, _, planes| {
+                        out.extend(planes.plane(0).iter().map(|&x| f64::from(x)));
+                    });
+                    frames += len;
+                }
+            };
+            handle.set(clip(take.clone(), 0.0)).unwrap();
+            render(&mut playing, 5_120, 64);
+            handle.set(clip(take, 1.0)).unwrap();
+            render(&mut playing, 50_000, piece);
+            (playing.out, handle.readings.unprepared_starts.get().lost)
+        };
+        let (out, lost) = run(64);
+        for piece in [1, 7, 31, 100, 480, 512] {
+            let (by_pieces, lost_by_pieces) = run(piece);
+            assert_eq!(lost_by_pieces, lost, "blocks of {piece}");
+            assert!(by_pieces == out, "blocks of {piece}");
+        }
+    }
+
+    /// A seek told too late to be primed for, to just before a loop's end: it is filled at unit
+    /// step, and primed for a takeover only once the wrap is past, from the same frame on however
+    /// the frames are asked for.
+    #[test]
+    fn a_fill_takes_over_on_the_same_frame_by_any_block() {
+        let run = |due: u64, piece: usize| {
+            let transport = Publisher::new(looped(playing(0, 0.0), 1.0, 1.4));
+            let built = Built::Kept(VocoderSettings::new());
+            let (node, handle) = memory_clip(ChannelMap::MONO, &transport, built);
+            let take = tutti_nodes_clip::ClipAudio::Float(audio(60_000, 1, |n, _| rough(n) as f32));
+            handle.set(clip(take, 0.0)).unwrap();
+            let mut machine = Machine::new((*transport.current()).clone());
+            let mut playing = Playing::over(node);
+            let mut frames = 0;
+            let told = due - 2_000;
+            playing.render_to(&mut frames, told as usize, piece);
+            // 774 frames before the loop's end.
+            let command = Command::Seek {
+                to: Beat::new(1.4 - 774.0 / BEAT as f64),
+                at: At::Frame(Frame::new(due)),
+            };
+            give(&mut machine, &transport, command, Frame::new(told));
+            playing.render_to(&mut frames, 25_000, piece);
+            (playing.out, handle.readings.unprepared_starts.get().lost)
+        };
+        for due in (13_700..13_764).step_by(7) {
+            let (out, lost) = run(due, 64);
+            for piece in [1, 16, 100, 257, 512] {
+                let (by_pieces, lost_by_pieces) = run(due, piece);
+                assert_eq!(lost_by_pieces, lost, "blocks of {piece}");
+                assert!(by_pieces == out, "seek on {due}, blocks of {piece}");
+            }
+        }
     }
 
     /// A shifter after the clip declares its latency and the graph has the clip render ahead of
