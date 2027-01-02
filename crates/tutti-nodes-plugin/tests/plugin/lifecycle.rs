@@ -450,7 +450,7 @@ pub(crate) fn a_note_kept_by_a_busy_gap_is_ended_with_the_node(app: &App, hostin
     player.play(&[]);
     // A new activation, which moves the notes epoch. No note is down for it: a CLAP plugin keeps
     // one over it.
-    app.restore::<f32>(first.slot, word::NOTES);
+    app.restore::<f32>(hosting.format, first.slot, word::NOTES);
     // Made before the next node's, so that its block is the last one before that node's first.
     let mut other = app.processor::<f32>(first.slot);
     let config = case.node_config().continuing(&first.controls);

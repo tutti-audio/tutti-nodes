@@ -28,9 +28,11 @@ use crate::handover::{
     a_continuing_node_has_its_own_groups_and_bend_range,
     a_continuing_node_takes_over_without_allocating,
     a_control_ramp_sounds_the_same_however_the_blocks_are_cut,
+    a_node_is_out_of_date_once_its_slot_changes,
     a_node_made_before_its_plugin_is_made_again_when_it_starts,
     a_node_made_while_another_plays_costs_it_no_block,
     a_node_taken_over_from_leaves_the_new_one_its_notes,
+    a_node_with_no_plugin_yet_allocates_nothing_in_its_first_block,
 };
 use crate::lifecycle::{
     a_key_struck_twice_is_down_until_both_notes_end, a_late_block_is_silent_and_counted,
@@ -125,7 +127,7 @@ type Run = fn(&App, Hosting);
 
 /// The cases that run on an Audio Unit too: what the node does with sound, notes and a knob, which
 /// says nothing of how a format words it.
-const ON_AUDIO_UNITS: [&str; 13] = [
+const ON_AUDIO_UNITS: [&str; 15] = [
     "notes_reach_the_plugin_at_their_frames",
     "what_the_plugin_sounds_is_released",
     "a_removed_node_ends_the_notes_it_gave",
@@ -139,6 +141,8 @@ const ON_AUDIO_UNITS: [&str; 13] = [
     "a_node_replaced_without_continuing_ends_notes_and_pedal",
     "an_offline_render_plays_every_block",
     "a_server_that_ends_has_its_notes_ended",
+    "a_node_is_out_of_date_once_its_slot_changes",
+    "a_node_with_no_plugin_yet_allocates_nothing_in_its_first_block",
 ];
 
 macro_rules! cases {
@@ -187,6 +191,8 @@ pub(crate) fn trials(app: &App) -> Vec<Trial> {
         a_continuing_node_takes_over_without_allocating,
         a_control_ramp_sounds_the_same_however_the_blocks_are_cut,
         a_node_made_before_its_plugin_is_made_again_when_it_starts,
+        a_node_is_out_of_date_once_its_slot_changes,
+        a_node_with_no_plugin_yet_allocates_nothing_in_its_first_block,
         a_transport_of_another_rate_is_refused_and_one_published_later_is_not_told,
         a_late_block_is_silent_and_counted,
         a_limit_without_end_waits_for_the_block,
@@ -953,7 +959,7 @@ fn a_tail_that_changes_is_taken_while_the_node_runs(app: &App, hosting: Hosting)
     let long = Some(TAIL.div_ceil(BLOCK));
     assert_eq!(player.rest(2 * TAIL / BLOCK), long);
     // The same instance, activated again with no tail: the node stays.
-    app.restore::<f32>(made.slot, word::HALVE | word::RELEASE_TAIL);
+    app.restore::<f32>(hosting.format, made.slot, word::HALVE | word::RELEASE_TAIL);
     answer_with_the_tail(&made.controls, hosting);
     // The plugin is heard again after the gap of the activation, faded in.
     player.input = 0.5;

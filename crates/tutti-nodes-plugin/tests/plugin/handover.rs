@@ -214,8 +214,49 @@ pub(crate) fn a_control_ramp_sounds_the_same_however_the_blocks_are_cut(
     assert_eq!(heard(BLOCK, 24), of_64, "pieces of 24");
 }
 
-/// A node made while the slot knew nothing of the plugin has every control input driven. The
-/// app makes it again at the `Started` that brings the plugin.
+/// A node is out of date once the slot's node epoch is another, and the next one fits.
+pub(crate) fn a_node_is_out_of_date_once_its_slot_changes(app: &App, hosting: Hosting) {
+    let case = Case::new(hosting, word::LEVEL);
+    let loaded = app.load::<f32>(&case);
+    let saved = app.save::<f32>(loaded);
+    let slot = app.load_saved::<f32>(&case, saved);
+    let early = app.node::<f32>(slot, case.node_config()).expect("a node");
+    let now = || app.node_epoch::<f32>(slot);
+    assert_eq!(early.controls.node_epoch(), now(), "as it is made");
+
+    app.install::<f32>(&case, slot);
+    assert_ne!(early.controls.node_epoch(), now(), "the first plugin");
+    let second = continued(app, &case, &early);
+    assert_eq!(second.controls.node_epoch(), now(), "the next node");
+
+    app.restore::<f32>(hosting.format, slot, word::DELAY);
+    assert_ne!(second.controls.node_epoch(), now(), "another latency");
+    let third = continued(app, &case, &second);
+    assert_eq!(third.controls.node_epoch(), now(), "the node after it");
+}
+
+/// The first block of a node of a slot that has had no plugin: what it locks was made before.
+pub(crate) fn a_node_with_no_plugin_yet_allocates_nothing_in_its_first_block(
+    app: &App,
+    hosting: Hosting,
+) {
+    let case = Case::new(hosting, word::NOTES);
+    let loaded = app.load::<f32>(&case);
+    let saved = app.save::<f32>(loaded);
+    let slot = app.load_saved::<f32>(&case, saved);
+    let mut early = app.node::<f32>(slot, case.node_config()).expect("a node");
+    // A note, so that the node is not skipped.
+    let calls = NodeRun::new(&mut early.node).counted(BLOCK, &struck(60)).1;
+    assert_eq!(calls, 0);
+    assert_eq!(
+        early.controls.losses.input.get().total(),
+        1,
+        "the block ran"
+    );
+}
+
+/// A node made while the slot knew nothing of the plugin has every control input driven. It is
+/// out of date once the plugin is there, and the app makes it again.
 pub(crate) fn a_node_made_before_its_plugin_is_made_again_when_it_starts(
     app: &App,
     hosting: Hosting,
@@ -230,11 +271,8 @@ pub(crate) fn a_node_made_before_its_plugin_is_made_again_when_it_starts(
     let slot = app.load_saved::<f32>(&case, saved);
     case.inputs = vec![(GAIN, 0.5)];
     let early = app.node::<f32>(slot, case.node_config()).expect("a node");
-    let told = app.install::<f32>(&case, slot);
-    assert!(
-        told.iter().any(|event| event.starts_with("Started")),
-        "{told:?}"
-    );
+    app.install::<f32>(&case, slot);
+    assert_ne!(early.controls.node_epoch(), app.node_epoch::<f32>(slot));
     // A driven knob goes over the plugin's state in what is saved; a modulated one is the
     // plugin's.
     let is_over_the_state = || {
