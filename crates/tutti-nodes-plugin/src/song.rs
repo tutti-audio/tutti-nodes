@@ -1,6 +1,6 @@
 //! The transport as a plugin is told it.
 
-use tutti_plugin::Transport as PluginTransport;
+use tutti_plugin_types::Transport as PluginTransport;
 use tutti_timeline::{PlayState, Transport};
 use tutti_units::{Frame, FrameOffset, LoopRange};
 

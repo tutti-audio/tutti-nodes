@@ -38,7 +38,7 @@ jobs:
       - run: bash docs/check-readers.sh
       - run: cargo clippy --workspace --all-targets --all-features --locked
       # The plugins the tests of the plugin node load: cargo builds a library a test only names on request.
-      - run: cargo build -p tutti-nodes-test-plugin -p tutti-nodes-ara-test-plugin --locked
+      - run: cargo build -p tutti-nodes-test-plugin --locked
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass
       # nextest does not run doctests.
       - run: cargo test --workspace --all-features --doc --locked

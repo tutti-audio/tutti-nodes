@@ -22,7 +22,8 @@ of the fields, so renaming a field changes what a saved project calls it.
 
 - A field that is not a cell is marked `#[controls(skip)]`: the readings, the reset of a meter, data published to the
   node (the pattern of an arpeggiator). Without the mark the struct does not compile, so no control is forgotten.
-- `PluginControls` does not derive it: a plugin lists its own parameters.
+- `PluginNodeControls` derives it too: under `params` it lists the slot's knobs, each named by the plugin's parameter
+  id.
 - `Control::declare` labels each control input with `control_label` of the cell it moves, the address of the cell. A
   session finds the input of a control by it, and no node has to add anything. The label is only a number, so the
   declaration that the graph keeps has no cell in it.
@@ -37,7 +38,6 @@ session keeps the controls of every node, and asks that of them (*owner*).
   clips. `FollowingInlet` returns its writer and its readings, because the writer goes to another thread.
 - What goes to another thread and can be cloned is no exception, such as the profile of the `Denoiser` and the
   response of a convolver.
-- `PluginControls` is one value too, but does not derive `Controls`, as said above.
 - A bare count of everything a node lost is `losses`, a count of one kind of thing is `<things>_lost`, and a name
   that says which loss it is stays (`transport_losses`, `unplaced`, `unsent_replies`, `out_of_range`, `unmapped`).
 - A node whose one count is `transport_losses` shares `TransportReadings` (`tutti-graph-transport`).
@@ -542,20 +542,19 @@ A bank is set while the node renders: see M93 and M94. The audio thread clones, 
 
 ## The plugin node
 
-- **One node for both hostings.** A plugin in the app's process and one in a server differ in how a block is made and
-  in nothing the graph sees, so only the constructor differs (`HostedPlugin::load_in_process` or `load`, which the
-  limit of a block goes to).
+- **The plugin is a slot's, and the node only plays it** (`tutti-plugin-slot`). Loading, restarting, saving, the
+  parameters' values and replacing an instance are the slot's; the node has the ports and the notes on the way.
+- **One node for both hostings**: it is generic over the slot's `Instance`.
 - **The node of a server waits, up to a limit the app sets** (N122). Playing each block one block late was rejected: it
   would add a block of latency to every plugin in a server and none in the app's process.
-- **The plugin is one value, and its nodes borrow it** (N124). A node that owned the plugin's processor could be
-  replaced only by giving the processor back first, which costs a gap and the sounding notes.
+- **A node goes on from another through its controls** (`PluginNodeConfig::continuing`), under the same key: the notes
+  and pedals on the way are kept. Without it the graph ends them, so forgetting it cuts notes and never hangs one.
 - **Only the parameters the app names get a control input**: a plugin may have thousands and a node at most 64 ports of
-  a kind. The others are set through their cells.
-- **An app sets a plugin up before the node takes it over** (`from_plugin`), as for ARA. A method for each thing a
-  format lets a host do between loading and activating was rejected: the app has all of them on the `Plugin`.
-- **A plugin handed over is not loaded again.** `reload` and `try_clone_offline` are errors: the node has no source
-  to load from, and a new instance would lack what the app did to this one.
+  a kind. The others are turned at their knobs.
 - **One offset input for each**, not one for automation and one for modulation.
+- **An event with no plugin to take it is dropped and counted**, not kept for later: a note played late is a note the
+  player did not play then.
+- **An effect with no plugin passes its input on, late by the node's latency**, so that the song keeps its time.
 - **What the formats leave to the host stays with the app.** The node pauses nothing while a user holds a knob, and does
   not reset a plugin when the song jumps.
 - **The app says whether the host records** (`with_recording`, a `Param<bool>`), one for all plugin nodes as the

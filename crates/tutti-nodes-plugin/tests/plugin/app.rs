@@ -1,68 +1,41 @@
-//! The app of the cases: the main thread, and the plugins it loaded.
+//! The app of the cases: the main thread, and the slots it keeps.
 
-use arc_lend::Publisher;
+use crate::au;
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::fs;
 use std::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
 
+use arc_lend::Publisher;
 use libtest_mimic::{Arguments, Trial};
-use tutti_buffers::Float;
-use tutti_graph_node::{AudioInput, Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_nodes_plugin::tutti_graph::WorkQueue;
-use tutti_nodes_plugin::tutti_plugin::param::ParamId;
-use tutti_nodes_plugin::tutti_plugin::server::{Reply, Server, Timeouts, WaitTimeoutError};
-use tutti_nodes_plugin::tutti_plugin::{
-    Activation, Capacity, ChildProgram, Error, ErrorKind, Format, Host, Layout, MainThreadMarker,
-    PluginSource, PortConfig, PortConfigId, ProcessMode, State, StatePurpose, in_process,
-};
+use tutti_buffers::{Float, MaxBlock};
+use tutti_graph_node::{Declaration, Node, PrepareContext, PrepareError, Processor, RenderConfig};
 use tutti_nodes_plugin::tutti_timeline::Transport;
-use tutti_nodes_plugin::{
-    HostedConfig, HostedPlugin, InProcess, NewerWrites, NodeError, PluginControls, PluginEvent,
-    PluginEvents, PluginLosses, PluginNodeConfig,
-};
-use tutti_param::Param;
-use tutti_rt_lock::RwLock;
+use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
+use tutti_nodes_plugin::{PluginNode, PluginNodeConfig, PluginNodeControls, PluginNodeError};
+use tutti_plugin_client::{Reports, Server, Timeouts};
+use tutti_plugin_db::Format;
+use tutti_plugin_host as host;
+use tutti_plugin_slot::{Instance, PluginSlot, SavedSlot, SlotEvent, SlotParams, SlotProcessor};
+use tutti_plugin_types::{Capacity, Host, Layout, ParamId, PluginSource, Setup, State};
+use tutti_rt_main_thread::MainThreadMarker;
+use tutti_rt_notify::Notifiers;
 use tutti_shared_plugin::transcript::{self, Saved};
 use tutti_ump::function_block::GroupsSpanned;
-use tutti_units::Normalized;
-
-use crate::au;
+use tutti_units::{Bpm, Normalized, SampleRate};
 
 /// Only a hang runs this out.
 pub(crate) const LIMIT: Duration = Duration::from_secs(60);
 
 type Job = Box<dyn FnOnce(&mut Main) + Send>;
-
-/// Whether a case may run while others do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Runs {
-    Beside,
-    Alone,
-}
-
-/// Every case holds this while it runs, one that runs alone for writing. The cases of a process share the main thread
-/// and the thread that serves the work queue: a case that stops its server and then needs the main thread to let it go
-/// on waits for good if the main thread waits for work that waits for that server. The ARA cases share one
-/// initialization of their plugin's factory, which closes only for the last of them.
-static TURN: RwLock<()> = RwLock::new(());
-
-/// The trial of a case. Every case is made into one here, so that each takes its turn.
-pub(crate) fn trial(name: String, runs: Runs, run: impl FnOnce() + Send + 'static) -> Trial {
-    Trial::test(name, move || {
-        let _turn = match runs {
-            Runs::Beside => (Some(TURN.read()), None),
-            Runs::Alone => (None, Some(TURN.write())),
-        };
-        run();
-        Ok(())
-    })
-}
 
 /// What a case asks the main thread through.
 #[derive(Clone)]
@@ -70,46 +43,35 @@ pub(crate) struct App(Sender<Job>);
 
 /// What the main thread has.
 pub(crate) struct Main {
-    pub(crate) marker: MainThreadMarker,
-    program: ChildProgram,
+    marker: MainThreadMarker,
     server: Option<Server>,
-    /// The servers of the plugins that have their own.
-    servers: HashMap<usize, Server>,
-    /// Their processes.
-    server_processes: HashMap<usize, String>,
+    notifiers: Notifiers,
     folder: tempfile::TempDir,
-    plugins: HashMap<usize, Box<dyn Loaded>>,
-    states: HashMap<Format, State>,
+    slots: HashMap<usize, Box<dyn Any>>,
     loaded: usize,
-    /// What a case keeps on this thread beside a plugin, such as its ARA document. Dropped after the plugins.
-    #[cfg(feature = "ara")]
-    pub(crate) kept: HashMap<usize, Box<dyn Any>>,
-    /// After the plugins, which are dropped first.
-    pub(crate) work: Work,
+    /// The servers of the slots that have one of their own, each with its process.
+    servers: HashMap<usize, (Server, Vec<String>)>,
+    /// For each slot, what loads a plugin into it.
+    hosts: HashMap<usize, Host>,
 }
 
 /// Runs the cases on threads of their own, and what they ask of the main thread on this one.
 pub(crate) fn run(trials: impl FnOnce(&App) -> Vec<Trial>) {
-    // In a server too, which is this program again.
-    au::register();
-    let program = ChildProgram::init().expect("the running program's path");
     let args = Arguments::from_args();
     let (jobs, queue): (_, Receiver<Job>) = channel();
     let trials = trials(&App(jobs));
     let cases = thread::spawn(move || libtest_mimic::run(&args, trials));
+    let (notifiers, tick) = Notifiers::new();
+    thread::spawn(move || tick.expect("a tick").run());
     let mut main = Main {
         marker: MainThreadMarker::new().expect("this is the main thread"),
-        program,
         server: None,
-        servers: HashMap::new(),
-        server_processes: HashMap::new(),
+        notifiers,
         folder: tempfile::tempdir().expect("a folder"),
-        plugins: HashMap::new(),
-        states: HashMap::new(),
+        slots: HashMap::new(),
         loaded: 0,
-        #[cfg(feature = "ara")]
-        kept: HashMap::new(),
-        work: Work::new(),
+        servers: HashMap::new(),
+        hosts: HashMap::new(),
     };
     // Ends when the last case is dropped.
     for job in queue {
@@ -127,36 +89,56 @@ pub(crate) struct Hosting {
 }
 
 impl Hosting {
-    /// Every format this system has, in this process and in a server.
+    /// CLAP and VST 3, in this process and in a server.
     pub(crate) fn all() -> impl Iterator<Item = Self> {
         [false, true].into_iter().flat_map(|in_server| {
-            let formats = [Format::Clap, Format::Vst3].into_iter().chain(au::FORMAT);
-            formats.map(move |format| Self { format, in_server })
+            [Format::Clap, Format::Vst3]
+                .into_iter()
+                .map(move |format| Self { format, in_server })
         })
     }
+}
 
-    /// The id of the test plugin's parameter `number`. That of an Audio Unit is made from the parameter's name.
-    pub(crate) fn param(self, number: u32) -> ParamId {
-        const NAMES: [&str; 5] = ["gain", "mode", "meter", "hidden", "script"];
-        match NAMES.get(number as usize) {
-            Some(name) if self.format == Format::Au => ParamId::from_name(name),
-            _ => ParamId::new(number),
-        }
+impl Hosting {
+    /// An Audio Unit in this process and in a server, on a system that has them. Fewer cases run
+    /// on these than on [`all`](Self::all).
+    pub(crate) fn audio_units() -> impl Iterator<Item = Self> {
+        au::FORMAT.into_iter().flat_map(|format| {
+            [false, true]
+                .into_iter()
+                .map(move |in_server| Self { format, in_server })
+        })
+    }
+}
+
+/// A processor that has the plugin while something else runs.
+pub(crate) trait Holds: Send {
+    /// Runs `run` with a block of this processor begun, so that another finds the slot busy.
+    fn with_block(&mut self, run: &mut dyn FnMut());
+}
+
+impl<P: Instance, F: Float> Holds for SlotProcessor<P, F> {
+    fn with_block(&mut self, run: &mut dyn FnMut()) {
+        let block = self.try_begin();
+        assert!(block.is_ok(), "the plugin is not free");
+        run();
+        drop(block);
     }
 }
 
 impl fmt::Display for Hosting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.format {
+        let format = match self.format {
             Format::Clap => "clap",
             Format::Au => "au",
             _ => "vst3",
-        })?;
-        f.write_str(if self.in_server {
-            "_in_server"
+        };
+        let place = if self.in_server {
+            "in_server"
         } else {
-            "_in_process"
-        })
+            "in_process"
+        };
+        write!(f, "{format}_{place}")
     }
 }
 
@@ -166,54 +148,66 @@ pub(crate) struct Case {
     pub(crate) hosting: Hosting,
     /// The test plugin's script word.
     pub(crate) word: u32,
-    /// The parameters with a control input, each with the value its cell is given.
+    /// The parameters with a control input, each with the value its knob is given.
     pub(crate) inputs: Vec<(u32, f64)>,
     pub(crate) transport: Publisher<Transport>,
     /// Whether the host records, where the case hands the node such a value.
-    pub(crate) recording: Option<Param<bool>>,
-    pub(crate) mode: ProcessMode,
-    /// How long a block of a server is waited for.
-    pub(crate) limit: Duration,
-    /// Whether its server runs this plugin alone, for a case that ends it.
-    pub(crate) own_server: bool,
-    /// The groups of each event input that are the plugin's.
+    pub(crate) recording: Option<tutti_param::Param<bool>>,
+    /// The groups of each event input the node takes.
     pub(crate) groups: GroupsSpanned,
-    /// The events the plugin sends in a block.
-    pub(crate) out_events: u32,
-    pub(crate) in_events: u32,
-    /// The state to load the plugin with, in place of one with the script.
-    pub(crate) state: Option<State>,
-    /// The value of the test plugin's `Script` parameter in the state it is loaded with.
-    pub(crate) script_value: f64,
+    /// The slot's largest block.
+    pub(crate) max_block: usize,
+    /// A plugin in a server gets one of its own, which the case may stop or end.
+    pub(crate) own_server: bool,
+    /// The most events a block of the plugin takes, where not the default.
+    pub(crate) block_events: Option<NonZeroU32>,
+    /// The slot is set up for a graph that renders offline.
+    pub(crate) offline: bool,
 }
 
 impl Case {
-    /// The config of a node as the case asks for it.
+    pub(crate) fn new(hosting: Hosting, word: u32) -> Self {
+        let config = RenderConfig::default();
+        Self {
+            hosting,
+            word,
+            inputs: Vec::new(),
+            transport: Publisher::new(song()),
+            recording: None,
+            groups: GroupsSpanned::MIN,
+            max_block: config.max_block().get(),
+            own_server: false,
+            block_events: None,
+            offline: false,
+        }
+    }
+
     pub(crate) fn node_config(&self) -> PluginNodeConfig {
-        let mut config = PluginNodeConfig::new(&self.transport).with_block_limit(self.limit);
+        let mut config = PluginNodeConfig::new(&self.transport)
+            .with_block_limit(LIMIT)
+            .with_groups(self.groups);
         if let Some(recording) = &self.recording {
             config = config.with_recording(recording);
         }
         for &(id, _) in &self.inputs {
-            config = config.with_control_input(self.hosting.param(id));
+            config = config.with_control_input(ParamId::new(id));
         }
         config
     }
 }
 
-/// A node, and what a case reads of its plugin.
-pub(crate) struct Made<F: Float> {
-    pub(crate) node: PluginNodeOf<F>,
-    pub(crate) plugin: usize,
-    pub(crate) losses: PluginLosses,
-    /// The audio inputs that are the plugin's.
-    pub(crate) audio_inputs: usize,
-    pub(crate) control_inputs: Vec<AudioInput>,
-    /// The cells of the parameters that have control inputs.
-    pub(crate) cells: Vec<Param<Normalized>>,
+/// A stopped song at 120 BPM, at the graph's rate.
+pub(crate) fn song() -> Transport {
+    let config = RenderConfig::default();
+    Transport::new(
+        TempoMap::constant(Bpm::new(120.0).expect("a tempo")),
+        Default::default(),
+        config.sample_rate(),
+        config.max_block().samples(),
+    )
 }
 
-/// The node of either hosting.
+/// A node of either hosting.
 pub(crate) struct PluginNodeOf<F: Float>(Box<dyn Node<F> + Send>);
 
 impl<F: Float> Node<F> for PluginNodeOf<F> {
@@ -223,6 +217,43 @@ impl<F: Float> Node<F> for PluginNodeOf<F> {
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         self.0.prepare(cx)
     }
+}
+
+/// A node, and what a case keeps of it.
+pub(crate) struct Made<F: Float> {
+    pub(crate) node: PluginNodeOf<F>,
+    pub(crate) slot: usize,
+    pub(crate) controls: PluginNodeControls,
+    /// The plugin's audio inputs, before the control inputs.
+    pub(crate) audio_inputs: usize,
+}
+
+type InProcess = host::Plugin;
+type Served = (tutti_plugin_client::Plugin, Reports);
+
+/// A slot of either hosting, as the main thread does things with it.
+macro_rules! on_slot {
+    ($main:expr, $id:expr, $F:ty, $slot:ident => $what:expr) => {{
+        let any = $main.slots.get_mut(&$id).expect("a slot");
+        if let Some($slot) = any.downcast_mut::<PluginSlot<InProcess, $F>>() {
+            $what
+        } else {
+            let $slot = any
+                .downcast_mut::<PluginSlot<Served, $F>>()
+                .expect("a slot of these samples");
+            $what
+        }
+    }};
+}
+
+fn make_node<P: Instance, F: Float>(
+    slot: &mut PluginSlot<P, F>,
+    config: PluginNodeConfig,
+) -> Result<(PluginNodeOf<F>, PluginNodeControls, usize), PluginNodeError> {
+    let (node, controls) = PluginNode::new(slot, config)?;
+    let layout = slot.activation().expect("loaded").layout();
+    let audio_inputs = layout.inputs().iter().flatten().count();
+    Ok((PluginNodeOf(Box::new(node)), controls, audio_inputs))
 }
 
 impl App {
@@ -242,697 +273,189 @@ impl App {
         }
     }
 
-    /// Loads a plugin and makes its first node.
+    /// Loads a plugin in a new slot and makes its first node.
     pub(crate) fn make<F: Float>(&self, case: &Case) -> Made<F> {
-        self.try_make(case)
+        let slot = self.load::<F>(case);
+        self.node::<F>(slot, case.node_config())
             .expect("the plugin takes the control inputs")
     }
 
-    pub(crate) fn try_make<F: Float>(&self, case: &Case) -> Result<Made<F>, NodeError> {
-        let plugin = self.load::<F>(case);
-        let cells = case.inputs.clone();
-        let cells: Vec<_> = cells
-            .into_iter()
-            .map(|(id, value)| {
-                // A case may ask for a parameter the plugin does not have.
-                let cell = self.find(plugin, case.hosting.param(id));
-                if let Some(cell) = &cell {
-                    cell.store(normalized(value));
-                }
-                cell
+    pub(crate) fn node<F: Float>(
+        &self,
+        slot: usize,
+        config: PluginNodeConfig,
+    ) -> Result<Made<F>, PluginNodeError> {
+        self.on_main(move |main| {
+            let (node, controls, audio_inputs) =
+                on_slot!(main, slot, F, plugin_slot => make_node(plugin_slot, config))?;
+            Ok(Made {
+                node,
+                slot,
+                controls,
+                audio_inputs,
             })
-            .collect();
-        let node = self.node::<F>(plugin, case.node_config())?;
-        let control_inputs = node.1;
-        let (losses, audio_inputs) = self.on_main(move |main| {
-            let plugin = main.plugin(plugin);
-            let layout = plugin.activation();
-            let inputs = layout.layout().inputs().iter().flatten().count();
-            (plugin.losses(), inputs)
-        });
-        Ok(Made {
-            node: node.0,
-            plugin,
-            losses,
-            audio_inputs,
-            control_inputs,
-            cells: cells.into_iter().flatten().collect(),
         })
     }
 
-    /// Loads the plugin of `case`, and returns its number.
+    /// Loads the plugin of `case` in a new slot, and returns the slot's number.
     pub(crate) fn load<F: Float>(&self, case: &Case) -> usize {
         let case = case.clone();
         self.on_main(move |main| main.load::<F>(&case))
     }
 
-    /// Another node of a plugin, with its control inputs.
-    pub(crate) fn node<F: Float>(
-        &self,
-        plugin: usize,
-        config: PluginNodeConfig,
-    ) -> Result<(PluginNodeOf<F>, Vec<AudioInput>), NodeError> {
+    /// A slot made from `saved` with no plugin yet: [`install`](Self::install) gives it one.
+    pub(crate) fn load_saved<F: Float>(&self, case: &Case, saved: SavedSlot) -> usize {
+        let case = case.clone();
+        self.on_main(move |main| main.load_saved::<F>(&case, saved))
+    }
+
+    /// Loads the plugin of `case` into the slot, and returns what the slot then told the app.
+    pub(crate) fn install<F: Float>(&self, case: &Case, slot: usize) -> Vec<String> {
+        let case = case.clone();
         self.on_main(move |main| {
-            let (node, inputs) = main.plugin(plugin).node(config)?;
-            let node = node.downcast::<PluginNodeOf<F>>().expect("its sample type");
-            Ok((*node, inputs))
+            main.install::<F>(&case, slot);
+            let mut told = Vec::new();
+            on_slot!(main, slot, F, plugin_slot => {
+                while let Some(event) = plugin_slot.try_next_event() {
+                    told.push(format!("{event:?}"));
+                }
+            });
+            told
         })
     }
 
-    pub(crate) fn controls(&self, plugin: usize) -> PluginControls {
-        self.on_main(move |main| main.plugin(plugin).controls())
-    }
-
-    pub(crate) fn find(&self, plugin: usize, id: ParamId) -> Option<Param<Normalized>> {
-        self.controls(plugin).find_by_id(id)
-    }
-
-    /// Writes a parameter's cell, as a knob of the app does.
-    pub(crate) fn set(&self, plugin: usize, id: ParamId, value: f64) {
-        let cell = self.find(plugin, id).expect("a parameter");
-        cell.store(normalized(value));
-    }
-
-    /// Waits for an event of `plugin` that `is_it` says is the one, and returns it.
-    pub(crate) fn wait_for(
+    /// Takes the slot's events until `until` says so, for up to [`LIMIT`].
+    pub(crate) fn poll<F: Float>(
         &self,
-        plugin: usize,
-        is_it: impl Fn(&PluginEvent) -> bool + Send + Copy + 'static,
-    ) -> PluginEvent {
-        let end = Instant::now() + LIMIT;
+        slot: usize,
+        until: impl Fn(Option<&SlotEvent>, &SlotParams) -> bool + Send + Sync + 'static,
+    ) {
+        let until = Arc::new(until);
+        let since = Instant::now();
         loop {
-            let found = self.on_main(move |main| {
-                let plugin = main.plugin(plugin);
-                std::iter::from_fn(|| plugin.try_next_event()).find(is_it)
+            let until = Arc::clone(&until);
+            let done = self.on_main(move |main| {
+                on_slot!(main, slot, F, plugin_slot => {
+                    let event = plugin_slot.try_next_event();
+                    until(event.as_ref(), plugin_slot.params())
+                })
             });
-            if let Some(event) = found {
-                return event;
+            if done {
+                return;
             }
-            assert!(Instant::now() < end, "the event does not come");
-            thread::sleep(Duration::from_millis(2));
+            assert!(since.elapsed() < LIMIT, "the slot never told it");
+            thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// Hands over a plugin with `config`s that cannot be activated, each time what the failure
-    /// before handed back, then with a good one. Returns why each failed.
-    pub(crate) fn hand_over_until_it_is_taken(
-        &self,
-        hosting: Hosting,
-        unusable: Vec<HostedConfig>,
-        usable: HostedConfig,
-    ) -> Vec<ErrorKind> {
+    pub(crate) fn save<F: Float>(&self, slot: usize) -> SavedSlot {
         self.on_main(move |main| {
-            let source = main.source(hosting.format);
-            let host = Host::new("tutti-nodes-plugin", "1");
-            let mut failures = Vec::new();
-            if hosting.in_server {
-                let server = main.new_server();
-                let mut loading = server.load(source, &host);
-                let (mut plugin, mut reports) = loading.wait_timeout(LIMIT).expect("it loads");
-                for config in unusable {
-                    let queue = &main.work.queue;
-                    let mut reply =
-                        HostedPlugin::<f32>::from_plugin(plugin, reports, config, queue);
-                    let Err(WaitTimeoutError::Failed(failed)) = reply.wait_timeout(LIMIT) else {
-                        panic!("it is refused");
-                    };
-                    failures.push(failed.error().kind());
-                    (plugin, reports) = failed.into_inner().expect("the server is there");
-                }
-                let queue = &main.work.queue;
-                let mut reply = HostedPlugin::<f32>::from_plugin(plugin, reports, usable, queue);
-                reply.wait_timeout(LIMIT).expect("it is taken");
-            } else {
-                let mut loading = in_process::Plugin::load(source, &host, main.marker);
-                let mut plugin = au::answer(&mut loading);
-                for config in unusable {
-                    let reply =
-                        HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, config);
-                    let Err(failed) = reply.wait() else {
-                        panic!("it is refused");
-                    };
-                    failures.push(failed.error().kind());
-                    plugin = failed.into_inner().expect("an answer");
-                }
-                let reply = HostedPlugin::<f32, InProcess>::from_plugin_in_process(plugin, usable);
-                reply.wait().expect("it is taken");
-            }
-            failures
-        })
-    }
-
-    /// The plugin's state.
-    pub(crate) fn save(&self, plugin: usize) -> State {
-        self.on_main(move |main| {
-            let reply = main.plugin(plugin).save();
-            reply.wait().expect("a state")
-        })
-    }
-
-    pub(crate) fn restore(&self, plugin: usize, state: State) {
-        self.on_main(move |main| {
-            let reply = main.plugin(plugin).restore(&state);
-            reply.wait().expect("it is restored");
-        });
-    }
-
-    #[cfg(feature = "ara")]
-    /// Asks the plugin to be loaded again and to be cloned, and returns why not.
-    pub(crate) fn load_again(
-        &self,
-        plugin: usize,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
-        self.on_main(move |main| {
-            let server = main.new_server();
-            let loaded = main.plugins.get_mut(&plugin).expect("a loaded plugin");
-            loaded.load_again(&server, &main.work.queue, main.marker)
-        })
-    }
-
-    pub(crate) fn activation(&self, plugin: usize) -> Activation {
-        self.on_main(move |main| main.plugin(plugin).activation())
-    }
-
-    pub(crate) fn is_converted_to_f32(&self, plugin: usize) -> bool {
-        self.on_main(move |main| main.plugin(plugin).is_converted_to_f32())
-    }
-
-    pub(crate) fn port_configs(&self, plugin: usize) -> Vec<PortConfig> {
-        self.on_main(move |main| main.plugin(plugin).port_configs())
-    }
-
-    pub(crate) fn select_port_config(&self, plugin: usize, id: PortConfigId) -> Result<(), Error> {
-        self.on_main(move |main| main.plugin(plugin).select_port_config(id).wait())
-    }
-
-    pub(crate) fn set_layout(&self, plugin: usize, layout: Layout) -> Result<(), Error> {
-        self.on_main(move |main| main.plugin(plugin).set_layout(layout).wait())
-    }
-
-    /// Loads a second instance to render offline, in a server of its own if it runs in one, and
-    /// returns its number.
-    pub(crate) fn clone_offline(&self, plugin: usize, hosting: Hosting) -> usize {
-        self.on_main(move |main| {
-            let id = main.loaded;
-            main.loaded += 1;
-            let server = hosting.in_server.then(|| main.new_server());
-            let original = main.plugins.get(&plugin).expect("a loaded plugin");
-            let clone = original.clone_offline(server.as_ref(), &main.work.queue, main.marker);
-            main.plugins.insert(id, clone);
-            if let Some(server) = server {
-                main.servers.insert(id, server);
-            }
-            id
-        })
-    }
-
-    /// Loads the plugin again, in a server of its own if it runs in one.
-    pub(crate) fn reload(&self, plugin: usize) {
-        self.on_main(move |main| {
-            let server = main.servers.contains_key(&plugin);
-            let server = server.then(|| main.new_server());
-            let mut reply = main
-                .plugins
-                .get_mut(&plugin)
-                .expect("a loaded plugin")
-                .reload(server.as_ref(), main.marker);
-            match &server {
-                // The plugin's background work answers it.
-                Some(_) => reply.wait_timeout(LIMIT).expect("it reloads"),
-                // It is answered on this thread.
-                None => au::answer(&mut reply),
-            }
-            // The old one, if it has not ended, ends with this.
-            if let Some(server) = server {
-                main.servers.insert(plugin, server);
-            }
-        });
-    }
-
-    /// Restores the plugin's state with the script `word`, and with `ask` as the value of its
-    /// `Script` parameter, which makes it tell its host something.
-    pub(crate) fn script(&self, plugin: usize, word: u32, ask: f64) {
-        let before = self.save(plugin);
-        let mut script = saved(&before);
-        script.values[4] = ask;
-        let state = with_script(&before, word, script.values);
-        self.on_main(move |main| {
-            let reply = main.plugin(plugin).restore(&state);
-            reply.wait().expect("its script");
-        });
-    }
-
-    /// Loads a plugin whose queue belongs to a graph of its own, then drops that graph.
-    pub(crate) fn load_then_drop_queue<F: Float>(&self, case: &Case) -> usize {
-        let case = case.clone();
-        self.on_main(move |main| {
-            let other = Work::new();
-            let kept = std::mem::replace(&mut main.work, other);
-            let id = main.load::<F>(&case);
-            drop(std::mem::replace(&mut main.work, kept));
-            id
-        })
-    }
-
-    pub(crate) fn save_within(&self, plugin: usize, limit: Duration) -> String {
-        self.on_main(move |main| {
-            let mut reply = main.plugin(plugin).save();
-            match reply.wait_timeout(limit) {
-                Ok(_) => "a state".to_owned(),
-                Err(error) => format!("{error:?}"),
-            }
-        })
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Loads a plugin whose queue nobody serves yet, and returns that queue's graph.
-    pub(crate) fn load_unserved<F: Float>(
-        &self,
-        case: &Case,
-    ) -> (
-        usize,
-        WorkQueue,
-        tutti_nodes_plugin::tutti_graph::Graph<f32>,
-    ) {
-        let case = case.clone();
-        self.on_main(move |main| {
-            let parts = tutti_nodes_plugin::tutti_graph::Graph::<f32>::builder()
-                .workers(0)
-                .build()
-                .expect("a graph");
-            let queue = parts.work_queue;
-            let other = Work {
-                queue: queue.clone(),
-                _graph: tutti_nodes_plugin::tutti_graph::Graph::<f32>::builder()
-                    .workers(0)
-                    .build()
-                    .expect("a graph")
-                    .graph,
-                thread: None,
-            };
-            let kept = std::mem::replace(&mut main.work, other);
-            let id = main.load::<F>(&case);
-            // Its drop would close the queue.
-            std::mem::forget(std::mem::replace(&mut main.work, kept));
-            (id, queue, parts.graph)
-        })
-    }
-
-    pub(crate) fn value_to_text(&self, plugin: usize, id: ParamId) -> Result<String, Error> {
-        self.on_main(move |main| {
-            let mut reply = main.plugin(plugin).value_to_text(id, normalized(0.5));
-            reply.wait_timeout(LIMIT).map_err(|error| {
-                Error::new(
-                    tutti_nodes_plugin::tutti_plugin::ErrorKind::TimedOut,
-                    format!("{error:?}"),
-                )
+            on_slot!(main, slot, F, plugin_slot => {
+                let call = plugin_slot.save().expect("asked");
+                plugin_slot.wait(call).expect("saved")
             })
         })
     }
 
-    /// Saves the plugin and drops it, and returns what it recorded.
-    pub(crate) fn finish(&self, plugin: usize) -> Saved {
-        let state = self.save(plugin);
-        self.drop_plugin(plugin);
-        saved(&state)
+    /// Ends the slot's own server.
+    pub(crate) fn kill_server(&self, slot: usize) {
+        self.on_main(move |main| main.servers[&slot].0.kill());
     }
 
-    #[cfg(target_os = "linux")]
-    /// Drops the `HostedPlugin`, whatever nodes it has.
-    pub(crate) fn check_writable(&self, plugin: usize) {
-        self.on_main(move |main| drop(main.plugin(plugin).check_writable()));
+    /// Sends `signal` to the process of the slot's own server.
+    pub(crate) fn signal_server(&self, slot: usize, signal: &'static str) {
+        let processes = self.on_main(move |main| main.servers[&slot].1.clone());
+        assert!(!processes.is_empty(), "the server's process is not known");
+        for process in processes {
+            let sent = Command::new("kill").args([signal, &process]).status();
+            assert!(sent.expect("kill runs").success());
+            // A stop takes a moment to reach every thread: one still running would answer.
+            while signal == "-STOP" && !is_stopped(&process) {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 
-    pub(crate) fn drop_plugin(&self, plugin: usize) {
-        self.on_main(move |main| drop(main.plugins.remove(&plugin).expect("a loaded plugin")));
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Ends the server of a plugin that has its own.
-    /// Stops the process of the plugin's own server, as one that hangs, or lets it go on.
-    pub(crate) fn signal_server(&self, plugin: usize, signal: &'static str) {
-        send_signal(&self.server_process(plugin), signal);
-    }
-
-    #[cfg(target_os = "linux")]
-    /// The process of the plugin's own server.
-    pub(crate) fn server_process(&self, plugin: usize) -> String {
-        self.on_main(move |main| main.server_processes[&plugin].clone())
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Asks for the plugin's state and does not wait for it.
-    pub(crate) fn start_save(&self, plugin: usize) {
-        self.on_main(move |main| drop(main.plugin(plugin).save()));
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Makes the calls that answer at once, and a call whose answer nobody waits for.
-    pub(crate) fn call_without_waiting(&self, plugin: usize) {
+    /// Another processor of the slot, to hold the plugin with.
+    pub(crate) fn processor<F: Float>(&self, slot: usize) -> Box<dyn Holds> {
         self.on_main(move |main| {
-            let plugin = main.plugin(plugin);
-            drop(plugin.value_to_text(ParamId::new(0), normalized(0.5)));
-            drop(plugin.port_configs());
-            drop(plugin.activation());
-        });
-    }
-
-    #[cfg(any(target_os = "linux", feature = "ara"))]
-    pub(crate) fn losses(&self, plugin: usize) -> PluginLosses {
-        self.on_main(move |main| main.plugin(plugin).losses())
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Asks for a restart, with the layout it has, and does not wait for it.
-    pub(crate) fn start_restart(&self, plugin: usize) {
-        self.on_main(move |main| {
-            let plugin = main.plugin(plugin);
-            let layout = plugin.activation().layout().clone();
-            drop(plugin.set_layout(layout));
-        });
-    }
-
-    #[cfg(target_os = "linux")]
-    /// Restarts and asks for a text meanwhile; `kill` ends the server with both waiting.
-    pub(crate) fn kill_during_a_restart(&self, plugin: usize) -> String {
-        self.on_main(move |main| {
-            let server = main.servers.get(&plugin).expect("its own server");
-            let loaded = main.plugins.get_mut(&plugin).expect("a plugin");
-            let layout = loaded.activation().layout().clone();
-            let mut restart = loaded.set_layout(layout);
-            std::thread::sleep(Duration::from_millis(100));
-            let mut text = loaded.value_to_text(ParamId::new(0), normalized(0.5));
-            server.kill();
-            let restart = restart.wait_timeout(Duration::from_secs(10));
-            let text = text.wait_timeout(Duration::from_secs(10));
-            format!("restart: {restart:?}; text: {text:?}")
+            on_slot!(main, slot, F, plugin_slot => {
+                Box::new(plugin_slot.processor()) as Box<dyn Holds>
+            })
         })
     }
 
-    pub(crate) fn kill_server(&self, plugin: usize) {
-        self.on_main(move |main| main.servers.get(&plugin).expect("its own server").kill());
+    /// Takes the plugin out of the slot.
+    pub(crate) fn remove<F: Float>(&self, slot: usize) {
+        self.on_main(move |main| {
+            on_slot!(main, slot, F, plugin_slot => {
+                let call = plugin_slot.remove().expect("asked");
+                plugin_slot.wait(call).expect("removed");
+            });
+        });
     }
-}
 
-#[cfg(target_os = "linux")]
-/// Signals a process from the calling thread, whatever the main thread waits for.
-pub(crate) fn send_signal(process: &str, signal: &str) {
-    let sent = std::process::Command::new("kill")
-        .args([signal, process])
-        .status();
-    assert!(sent.expect("kill runs").success());
-}
+    /// Restores `state` into the slot.
+    pub(crate) fn restore_state<F: Float>(&self, slot: usize, state: State) {
+        self.on_main(move |main| {
+            let saved = SavedSlot {
+                state: Some(state),
+                ..SavedSlot::default()
+            };
+            on_slot!(main, slot, F, plugin_slot => {
+                let call = plugin_slot.restore(&saved).expect("asked");
+                let refused = plugin_slot.wait(call).expect("restored");
+                assert!(refused.is_empty(), "{refused:?}");
+            });
+        });
+    }
 
-/// The processes this one has started, where the system says: `/proc` does on Linux.
-fn child_processes() -> std::collections::HashSet<String> {
-    let Ok(threads) = std::fs::read_dir("/proc/self/task") else {
-        return Default::default();
-    };
-    let children = threads
-        .flatten()
-        .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok());
-    children
-        .flat_map(|list| {
-            list.split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
+    /// Restores a state with the script word `word` into the slot, and activates the plugin
+    /// again, so that its tail is read anew.
+    pub(crate) fn restore<F: Float>(&self, slot: usize, word: u32) {
+        self.on_main(move |main| {
+            let mut state = State::default();
+            state.component = transcript::encode(&Saved {
+                word,
+                ..Saved::default()
+            });
+            let saved = SavedSlot {
+                state: Some(state),
+                ..SavedSlot::default()
+            };
+            on_slot!(main, slot, F, plugin_slot => {
+                let call = plugin_slot.restore(&saved).expect("asked");
+                let refused = plugin_slot.wait(call).expect("restored");
+                assert!(refused.is_empty(), "{refused:?}");
+                let call = plugin_slot.configure(plugin_slot.setup().clone()).expect("asked");
+                plugin_slot.wait(call).expect("configured");
+            });
+        });
+    }
+
+    /// Saves the slot, and returns what the test plugin recorded.
+    pub(crate) fn recorded<F: Float>(&self, slot: usize) -> Saved {
+        self.on_main(move |main| {
+            let saved = on_slot!(main, slot, F, plugin_slot => {
+                let call = plugin_slot.save().expect("asked");
+                plugin_slot.wait(call).expect("saved")
+            });
+            let state = saved.state.expect("a state");
+            transcript::parse(&au::transcript_in(&state.component))
+                .expect("the test plugin's state")
         })
-        .collect()
-}
-
-pub(crate) fn normalized(value: f64) -> Normalized {
-    Normalized::new(value).expect("a value from 0 to 1")
-}
-
-/// A loaded plugin of either hosting.
-trait Loaded {
-    fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError>;
-    fn controls(&self) -> PluginControls;
-    fn losses(&self) -> PluginLosses;
-    fn activation(&self) -> Activation;
-    #[cfg(target_os = "linux")]
-    fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)>;
-    fn try_next_event(&mut self) -> Option<PluginEvent>;
-    #[cfg(feature = "ara")]
-    /// What reloading it and cloning it answer, `server` being for a plugin in one.
-    fn load_again(
-        &mut self,
-        server: &Server,
-        queue: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>);
-    fn save(&self) -> Reply<State>;
-    fn restore(&self, state: &State) -> Reply<NewerWrites>;
-    fn port_configs(&self) -> Vec<PortConfig>;
-    fn select_port_config(&self, id: PortConfigId) -> Reply<()>;
-    fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String>;
-    fn set_layout(&self, layout: Layout) -> Reply<()>;
-    fn is_converted_to_f32(&self) -> bool;
-    /// Loads it again: in `server` if it is in one.
-    fn reload(&mut self, server: Option<&Server>, main: MainThreadMarker) -> Reply<()>;
-    /// A second instance, to render offline, loaded and ready.
-    fn clone_offline(
-        &self,
-        server: Option<&Server>,
-        queue: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> Box<dyn Loaded>;
-}
-
-type AnyBox = Box<dyn Any + Send>;
-
-fn boxed<F: Float, N: Node<F> + Send + 'static>(
-    node: N,
-    control_input: impl Fn(&N, ParamId) -> Option<AudioInput>,
-    config: &[ParamId],
-) -> (AnyBox, Vec<AudioInput>) {
-    let inputs = config.iter().filter_map(|&id| control_input(&node, id));
-    let inputs = inputs.collect();
-    (Box::new(PluginNodeOf::<F>(Box::new(node))), inputs)
-}
-
-struct InProcessPlugin<F: Float>(HostedPlugin<F, InProcess>);
-
-struct InServerPlugin<F: Float>(HostedPlugin<F>, PluginEvents);
-
-macro_rules! loaded {
-    () => {
-        fn node(&self, config: PluginNodeConfig) -> Result<(AnyBox, Vec<AudioInput>), NodeError> {
-            let ids = config.control_inputs.clone();
-            let node = self.0.node(config)?;
-            Ok(boxed::<F, _>(node, |node, id| node.control_input(id), &ids))
-        }
-
-        fn controls(&self) -> PluginControls {
-            self.0.controls()
-        }
-
-        fn losses(&self) -> PluginLosses {
-            self.0.losses()
-        }
-
-        #[cfg(target_os = "linux")]
-        fn check_writable(&self) -> Vec<(ParamId, Result<(), Error>)> {
-            self.0.check_writable()
-        }
-
-        fn activation(&self) -> Activation {
-            self.0.activation()
-        }
-
-        fn save(&self) -> Reply<State> {
-            self.0.save()
-        }
-
-        fn restore(&self, state: &State) -> Reply<NewerWrites> {
-            self.0.restore(state)
-        }
-
-        fn port_configs(&self) -> Vec<PortConfig> {
-            self.0.port_configs()
-        }
-
-        fn select_port_config(&self, id: PortConfigId) -> Reply<()> {
-            self.0.select_port_config(id)
-        }
-
-        fn value_to_text(&self, id: ParamId, value: Normalized) -> Reply<String> {
-            self.0.value_to_text(id, value)
-        }
-
-        fn set_layout(&self, layout: Layout) -> Reply<()> {
-            self.0.set_layout(layout)
-        }
-
-        fn is_converted_to_f32(&self) -> bool {
-            self.0.is_converted_to_f32()
-        }
-    };
-}
-
-impl<F: Float> Loaded for InProcessPlugin<F> {
-    loaded!();
-
-    fn reload(&mut self, _: Option<&Server>, main: MainThreadMarker) -> Reply<()> {
-        self.0.reload(main)
     }
-
-    fn clone_offline(
-        &self,
-        _: Option<&Server>,
-        _: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> Box<dyn Loaded> {
-        let mut reply = self.0.try_clone_offline(main);
-        Box::new(Self(au::answer(&mut reply)))
-    }
-
-    fn try_next_event(&mut self) -> Option<PluginEvent> {
-        self.0.try_next_event()
-    }
-
-    #[cfg(feature = "ara")]
-    fn load_again(
-        &mut self,
-        _: &Server,
-        _: &WorkQueue,
-        main: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
-        let mut reload = self.0.reload(main);
-        let mut clone = self.0.try_clone_offline(main);
-        (kind_of(&mut reload), kind_of(&mut clone))
-    }
-}
-
-impl<F: Float> Loaded for InServerPlugin<F> {
-    loaded!();
-
-    fn reload(&mut self, server: Option<&Server>, _: MainThreadMarker) -> Reply<()> {
-        self.0.reload(server.expect("a server"))
-    }
-
-    fn clone_offline(
-        &self,
-        server: Option<&Server>,
-        queue: &WorkQueue,
-        _: MainThreadMarker,
-    ) -> Box<dyn Loaded> {
-        let server = server.expect("a server");
-        let mut reply = self.0.try_clone_offline(server, queue);
-        let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
-        Box::new(Self(plugin, events))
-    }
-
-    fn try_next_event(&mut self) -> Option<PluginEvent> {
-        self.1.try_next()
-    }
-
-    #[cfg(feature = "ara")]
-    fn load_again(
-        &mut self,
-        server: &Server,
-        queue: &WorkQueue,
-        _: MainThreadMarker,
-    ) -> (Result<(), ErrorKind>, Result<(), ErrorKind>) {
-        let mut reload = self.0.reload(server);
-        let mut clone = self.0.try_clone_offline(server, queue);
-        (kind_of(&mut reload), kind_of(&mut clone))
-    }
-}
-
-#[cfg(feature = "ara")]
-/// The kind of the error a call was answered with.
-fn kind_of<T>(reply: &mut Reply<T>) -> Result<(), ErrorKind> {
-    use tutti_nodes_plugin::tutti_plugin::server::WaitTimeoutError;
-    match reply.wait_timeout(LIMIT) {
-        Ok(_) => Ok(()),
-        Err(WaitTimeoutError::Failed(error)) => Err(error.kind()),
-        Err(error) => panic!("no answer: {error}"),
-    }
-}
-
-fn saved(state: &State) -> Saved {
-    transcript::parse(&au::transcript(&state.component)).expect("the test plugin's state")
-}
-
-fn with_script(before: &State, word: u32, values: [f64; transcript::VALUES]) -> State {
-    let mut state = State::default();
-    let script = transcript::encode(&Saved {
-        word,
-        values,
-        ..Saved::default()
-    });
-    state.component = au::state_like(&before.component, script);
-    state
 }
 
 impl Main {
-    #[cfg(feature = "ara")]
-    /// The server the cases share.
-    pub(crate) fn shared_server(&mut self) -> &Server {
-        if self.server.is_none() {
-            self.server = Some(self.new_server());
-        }
-        self.server.as_ref().expect("started above")
-    }
-
-    #[cfg(feature = "ara")]
-    /// The ARA test plugin of `format`, which is a file of its own.
-    pub(crate) fn ara_source(&self, format: Format) -> PluginSource {
-        let name = match format {
-            Format::Clap => "ara.clap",
-            _ => "ara.vst3",
-        };
-        let file = self.folder.path().join(name);
-        if !file.exists() {
-            install("tutti_nodes_ara_test_plugin", &file);
-        }
-        file.into()
-    }
-
-    #[cfg(feature = "ara")]
-    /// Keeps a plugin of this process that a case loaded itself, and returns its number.
-    pub(crate) fn add_in_process<F: Float>(&mut self, plugin: HostedPlugin<F, InProcess>) -> usize {
-        self.add(Box::new(InProcessPlugin(plugin)))
-    }
-
-    #[cfg(feature = "ara")]
-    /// Keeps a plugin of a server that a case loaded itself, and returns its number.
-    pub(crate) fn add_in_server<F: Float>(
-        &mut self,
-        plugin: HostedPlugin<F>,
-        events: PluginEvents,
-    ) -> usize {
-        self.add(Box::new(InServerPlugin(plugin, events)))
-    }
-
-    #[cfg(feature = "ara")]
-    fn add(&mut self, plugin: Box<dyn Loaded>) -> usize {
-        let id = self.loaded;
-        self.loaded += 1;
-        self.plugins.insert(id, plugin);
-        id
-    }
-
-    fn new_server(&self) -> Server {
-        let timeouts = Timeouts::new().with_spawn(LIMIT);
-        let reply = Server::spawn(&self.program, timeouts);
-        reply.wait().expect("a server")
-    }
-
-    fn plugin(&mut self, plugin: usize) -> &mut dyn Loaded {
-        self.plugins
-            .get_mut(&plugin)
-            .expect("a loaded plugin")
-            .as_mut()
-    }
-
-    /// What to load the test plugin from: an Audio Unit has no file.
     fn source(&self, format: Format) -> PluginSource {
-        let name = match format {
-            Format::Clap => "shared.clap",
-            Format::Au => return au::source(),
-            _ => "shared.vst3",
+        if format == Format::Au {
+            return au::source();
+        }
+        let name = if format == Format::Clap {
+            "shared.clap"
+        } else {
+            "shared.vst3"
         };
         let file = self.folder.path().join(name);
         if !file.exists() {
@@ -941,110 +464,131 @@ impl Main {
         file.into()
     }
 
-    /// The state of the test plugin of `format` with nothing done to it.
-    fn fresh_state(&mut self, format: Format) -> State {
-        if let Some(state) = self.states.get(&format) {
-            return state.clone();
-        }
-        let source = self.source(format);
-        let host = Host::new("tutti-nodes-plugin", "1");
-        let mut plugin = au::answer(in_process::Plugin::load(source, &host, self.marker));
-        let state = plugin.save(StatePurpose::Project).expect("a state");
-        self.states.insert(format, state.clone());
-        state
-    }
-
     fn load<F: Float>(&mut self, case: &Case) -> usize {
-        let format = case.hosting.format;
-        let state = match &case.state {
-            Some(state) => state.clone(),
-            None => {
-                let before = self.fresh_state(format);
-                let mut values = saved(&before).values;
-                values[4] = case.script_value;
-                with_script(&before, case.word, values)
+        // The state the test plugin has its script in, which its first activation takes: the
+        // latency is a script's.
+        let mut state = State::default();
+        let script = transcript::encode(&Saved {
+            word: case.word,
+            ..Saved::default()
+        });
+        state.component = au::state_of(case.hosting.format, script);
+        let saved = SavedSlot {
+            state: Some(state),
+            ..SavedSlot::default()
+        };
+        let id = self.load_saved::<F>(case, saved);
+        self.install::<F>(case, id);
+        let any = &self.slots[&id];
+        for &(param, value) in &case.inputs {
+            let value = Normalized::new(value).expect("a normalized value");
+            let params = any
+                .downcast_ref::<PluginSlot<InProcess, F>>()
+                .map(PluginSlot::params)
+                .or_else(|| {
+                    any.downcast_ref::<PluginSlot<Served, F>>()
+                        .map(PluginSlot::params)
+                })
+                .expect("a slot");
+            if let Some(knob) = params.param(ParamId::new(param)) {
+                knob.store(value);
             }
-        };
-        let source = self.source(format);
-        let host = Host::new("tutti-nodes-plugin", "1");
-        let render = tutti_graph_node::RenderConfig::default();
-        let capacity = Capacity {
-            out_events: NonZeroU32::new(case.out_events).expect("one or more"),
-            events: NonZeroU32::new(case.in_events).expect("one or more"),
-            ..Capacity::default()
-        };
-        let mut config = HostedConfig::new(&render)
-            .with_capacity(capacity)
-            .with_groups(case.groups)
-            .with_state(state);
-        config.mode = case.mode;
-        let id = self.loaded;
-        self.loaded += 1;
-        let plugin: Box<dyn Loaded> = if case.hosting.in_server {
-            let program = &self.program;
-            let spawn = || {
-                let timeouts = Timeouts::new().with_spawn(LIMIT);
-                Server::spawn(program, timeouts).wait().expect("a server")
-            };
-            let server = if case.own_server {
-                let before = child_processes();
-                let server = self.servers.entry(id).or_insert_with(spawn);
-                if let Some(process) = child_processes().difference(&before).next() {
-                    self.server_processes.insert(id, process.clone());
-                }
-                server
-            } else {
-                self.server.get_or_insert_with(spawn)
-            };
-            let mut reply =
-                HostedPlugin::<F>::load(server, source, &host, config, &self.work.queue);
-            let (plugin, events) = reply.wait_timeout(LIMIT).expect("it loads");
-            Box::new(InServerPlugin(plugin, events))
-        } else {
-            let mut reply =
-                HostedPlugin::<F, InProcess>::load_in_process(source, &host, config, self.marker);
-            Box::new(InProcessPlugin(au::answer(&mut reply)))
-        };
-        self.plugins.insert(id, plugin);
+        }
         id
     }
-}
 
-/// The thread that does the background work of the plugins in servers: the queue of a graph, served.
-pub(crate) struct Work {
-    pub(crate) queue: WorkQueue,
-    /// Its queue closes with it.
-    _graph: tutti_graph::Graph<f32>,
-    thread: Option<thread::JoinHandle<()>>,
-}
+    fn load_saved<F: Float>(&mut self, case: &Case, saved: SavedSlot) -> usize {
+        let source = self.source(case.hosting.format);
+        let host = Host::new("tutti-nodes-plugin", "1");
+        let max_block = MaxBlock::new(tutti_units::Samples::new(case.max_block)).expect("a block");
+        // The plugin's ports say the layout.
+        let mut plugin = au::answer(host::Plugin::load(source, &host, self.marker));
+        let layout = Layout::default_for(&plugin.ports().expect("ports"));
+        drop(plugin);
+        let mut capacity = Capacity::default();
+        capacity.events = case.block_events.unwrap_or(capacity.events);
+        let mut setup = Setup::new(SampleRate::HZ_48000, max_block, layout).with_capacity(capacity);
+        if case.offline {
+            setup.mode = tutti_plugin_types::ProcessMode::Offline;
+        }
+        let id = self.loaded;
+        self.loaded += 1;
+        let (any, host): (Box<dyn Any>, Host) = if case.hosting.in_server {
+            let slot = PluginSlot::<Served, F>::from_saved(saved, setup, &self.notifiers);
+            (Box::new(slot), host)
+        } else {
+            let (slot, host) = PluginSlot::<InProcess, F>::in_process_from_saved(
+                saved,
+                setup,
+                &self.notifiers,
+                host,
+            );
+            (Box::new(slot), host)
+        };
+        self.hosts.insert(id, host);
+        self.slots.insert(id, any);
+        id
+    }
 
-impl Work {
-    fn new() -> Self {
-        let parts = tutti_graph::Graph::<f32>::builder()
-            .workers(0)
-            .build()
-            .expect("a graph");
-        let queue = parts.work_queue;
-        let served = queue.clone();
-        let thread = thread::spawn(move || served.run(|failure| panic!("{}", failure.error())));
-        Self {
-            queue,
-            _graph: parts.graph,
-            thread: Some(thread),
+    fn server_for(&mut self, case: &Case, id: usize) -> Server {
+        if !case.own_server
+            && let Some(server) = &self.server
+        {
+            return server.clone();
+        }
+        let before = child_processes();
+        let program = std::env::current_exe().expect("the running program's path");
+        let server = Server::spawn(program, Timeouts::new().with_spawn(LIMIT))
+            .wait()
+            .expect("a server");
+        if case.own_server {
+            let new = child_processes().difference(&before).cloned().collect();
+            self.servers.insert(id, (server.clone(), new));
+        } else {
+            self.server = Some(server.clone());
+        }
+        server
+    }
+
+    fn install<F: Float>(&mut self, case: &Case, id: usize) {
+        let source = self.source(case.hosting.format);
+        let host = self.hosts[&id].clone();
+        if case.hosting.in_server {
+            let server = self.server_for(case, id);
+            let loaded = server.load(source, &host).wait().expect("loads");
+            let any = self.slots.get_mut(&id).expect("a slot");
+            let slot = any
+                .downcast_mut::<PluginSlot<Served, F>>()
+                .expect("in a server");
+            let call = slot.install(loaded).expect("asked");
+            slot.wait(call).expect("installed");
+        } else {
+            let plugin = au::answer(host::Plugin::load(source, &host, self.marker));
+            let any = self.slots.get_mut(&id).expect("a slot");
+            let slot = any
+                .downcast_mut::<PluginSlot<InProcess, F>>()
+                .expect("in this process");
+            let call = slot.install(plugin).expect("asked");
+            slot.wait(call).expect("installed");
         }
     }
 }
 
-impl Drop for Work {
-    fn drop(&mut self) {
-        self.queue.close();
-        if let Some(thread) = self.thread.take() {
-            thread.join().expect("the work ends");
-        }
+/// The processes this one has started, where the system says: `/proc` does on Linux.
+fn child_processes() -> HashSet<String> {
+    let Ok(threads) = fs::read_dir("/proc/self/task") else {
+        return HashSet::new();
+    };
+    let children = threads
+        .flatten()
+        .filter_map(|thread| fs::read_to_string(thread.path().join("children")).ok());
+    let mut processes = HashSet::new();
+    for list in children {
+        processes.extend(list.split_whitespace().map(str::to_owned));
     }
+    processes
 }
 
-/// Copies the test plugin library `package` to `file`: a bundle on macOS.
 fn install(package: &str, file: &Path) {
     let module = if cfg!(target_os = "macos") {
         let contents = file.join("Contents");
@@ -1077,8 +621,18 @@ fn library(package: &str) -> PathBuf {
         .skip(1)
         .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
-        .unwrap_or_else(|| {
-            let package = package.replace('_', "-");
-            panic!("{name} was not found: `cargo build -p {package}` first")
-        })
+        .expect("`cargo build -p tutti-nodes-test-plugin` first")
+}
+
+/// Whether every thread of `process` is stopped.
+fn is_stopped(process: &str) -> bool {
+    let threads = fs::read_dir(format!("/proc/{process}/task")).expect("the server is there");
+    threads.flatten().all(|thread| {
+        let stat = fs::read_to_string(thread.path().join("stat")).unwrap_or_default();
+        // The state is the letter after the name, which is in parentheses.
+        let state = stat
+            .rsplit_once(") ")
+            .map(|(_, rest)| rest.starts_with('T'));
+        state.unwrap_or(true)
+    })
 }
