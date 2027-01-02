@@ -154,17 +154,17 @@ loom = "0.7.3"
 
 # The slot the plugin node plays, the plugins' types and the converter from UMP. The features of the slot are the
 # app's choice: it turns them on by depending on `tutti-plugin-slot` itself.
-tutti-plugin-slot = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
-tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
-tutti-plugin-ump = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
+tutti-plugin-slot = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
+tutti-plugin-ump = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
 # The hostings the tests of the plugin node load into; dev-dependencies only.
-tutti-plugin-host = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0", default-features = false }
-tutti-plugin-client = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
-tutti-plugin-server = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0", default-features = false }
+tutti-plugin-host = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0", default-features = false }
+tutti-plugin-client = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
+tutti-plugin-server = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0", default-features = false }
 tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
-tutti-plugin-db = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
+tutti-plugin-db = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "4a54c40d8f15866b1479574a18a77eb9dba03212", version = "0.1.0" }
 libtest-mimic = { version = "0.8.1" }
 tempfile = { version = "3.10" }
 # A list of a fixed room, for the ports of a block.

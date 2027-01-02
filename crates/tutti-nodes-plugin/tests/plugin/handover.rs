@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use tutti_events::Timed;
 use tutti_graph_node::RenderConfig;
@@ -14,11 +15,18 @@ use tutti_shared_plugin::transcript::Kind;
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::midi2::ChannelVoice;
 use tutti_ump::{Address, Group, Message, Ump};
-use tutti_units::Semitones;
+use tutti_units::{Normalized, Semitones};
 
-use crate::app::{App, Case, Hosting, Made};
-use crate::cases::{BLOCK, GAIN, note, word};
+use crate::app::{App, Case, Hosting, LIMIT, Made, PluginNodeOf};
+use crate::cases::{BLOCK, GAIN, SCRIPT, note, word};
 use crate::run::NodeRun;
+
+/// The test plugin's `Tone` parameter, by its id in CLAP and VST 3.
+const TONE: u32 = 5;
+/// The script by which `Tone` changes the latency, as a knob, and the plugin asks for a restart.
+const LATENCY_KNOB: f64 = 124.0 / 255.0;
+/// The frames that adds.
+const LATENCY_STEP: usize = 64;
 
 fn in_group_2(message: ChannelVoice) -> Ump {
     let address = Address {
@@ -233,6 +241,42 @@ pub(crate) fn a_node_is_out_of_date_once_its_slot_changes(app: &App, hosting: Ho
     assert_ne!(second.controls.node_epoch(), now(), "another latency");
     let third = continued(app, &case, &second);
     assert_eq!(third.controls.node_epoch(), now(), "the node after it");
+}
+
+/// A CLAP plugin that changes its latency while it plays asks to be restarted. The slot restarts
+/// it, which puts the node out of date, and the node after it declares the new latency.
+pub(crate) fn a_latency_changed_while_playing_reaches_the_next_node(app: &App, hosting: Hosting) {
+    if hosting.format != Format::Clap {
+        return;
+    }
+    let case = Case::new(hosting, word::DELAY);
+    let mut first = app.make::<f32>(&case);
+    let slot = first.slot;
+    let declared = |node: &mut PluginNodeOf<f32>| {
+        let rig = NodeRig::prepare(node, RenderConfig::default()).expect("prepares");
+        rig.declaration().latency().get().get()
+    };
+    let before = declared(&mut first.node);
+    let mut run = NodeRun::new(&mut first.node);
+    let knob = |id: u32, value: f64| {
+        let param = first.controls.params.param(ParamId::new(id));
+        let value = Normalized::new(value).expect("a value");
+        param.expect("a knob").store(value);
+    };
+    knob(SCRIPT, LATENCY_KNOB);
+    run.play(BLOCK, &[]);
+    assert_eq!(first.controls.node_epoch(), app.node_epoch::<f32>(slot));
+    knob(TONE, 1.0);
+    let since = Instant::now();
+    while first.controls.node_epoch() == app.node_epoch::<f32>(slot) {
+        run.play(BLOCK, &[]);
+        app.poll::<f32>(slot, |_, _| true);
+        assert!(since.elapsed() < LIMIT, "the slot never restarted it");
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut second = continued(app, &case, &first);
+    assert_eq!(second.controls.node_epoch(), app.node_epoch::<f32>(slot));
+    assert_eq!(declared(&mut second.node), before + LATENCY_STEP);
 }
 
 /// The first block of a node of a slot that has had no plugin: what it locks was made before.
