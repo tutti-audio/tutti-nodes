@@ -882,7 +882,12 @@ impl WakeCondition {
 
     /// How long a node may sleep under `transport` after a block of `frames` frames at `from` with
     /// silence composed ahead of it: `None` where the clip is, or is about to be, where it may
-    /// sound.
+    /// sound, and while a change is queued.
+    ///
+    /// A sleeping clip renders what it would if it were run in every block. A queued change is
+    /// primed for from a priming's length ahead of it, which a clip run in every block does while
+    /// it is silent still, and one thing after another where its start is primed for too: no one
+    /// frame to wake at says that, so the node stays awake until the change has come.
     fn after_silent_block<F: Float, A>(
         transport: &Transport,
         clip: Option<&PreparedConfig<F, A>>,
@@ -892,7 +897,10 @@ impl WakeCondition {
     ) -> Option<Self> {
         let next = from + frames;
         let now = transport.at(next);
-        if now.roll_frame().is_none() && now.next_change().is_none() {
+        if now.next_change().is_some() {
+            return None;
+        }
+        if now.roll_frame().is_none() {
             return Some(Self::UNTIL_PUBLICATION);
         }
         // The frames before this one are composed, and silent.
