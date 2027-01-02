@@ -73,7 +73,7 @@ pub(crate) fn detector_span(window: usize, hop: usize, speed: usize) -> usize {
 /// 1 keeps sharp attacks, such as a click or a hit, as the vocoder that takes over has looked ahead
 /// for them. The looking does not help faint steps, and loses many: of 63 steps of a quiet sawtooth
 /// 768 to 3,700 frames past the start, 13 are kept at speed 0.65, 19 at 0.8 and 22 at 0.95, where a
-/// clip filled without looking kept 59, 60 and 63, and one that had played from long before keeps
+/// clip filled without looking kept 59, 60 and 63, and one that started ready at that place keeps
 /// 7, 11 and 8. Which faint attacks are found at all depends on where the time stretcher was
 /// primed, as after a late page, so one can be kept sharp after one start and smeared after
 /// another. At speeds over 1 it has not looked, as that reads more than a fill has time for, and it
