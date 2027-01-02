@@ -24,7 +24,9 @@ use tutti_nodes_plugin::{PluginNode, PluginNodeConfig, PluginNodeControls, Plugi
 use tutti_plugin_client::{Reports, Server, Timeouts};
 use tutti_plugin_db::Format;
 use tutti_plugin_host as host;
-use tutti_plugin_slot::{Instance, PluginSlot, SavedSlot, SlotEvent, SlotParams, SlotProcessor};
+use tutti_plugin_slot::{
+    Epoch, Instance, PluginSlot, SavedSlot, SlotEvent, SlotParams, SlotProcessor,
+};
 use tutti_plugin_types::{Capacity, Host, Layout, ParamId, PluginSource, Setup, State};
 use tutti_rt_main_thread::MainThreadMarker;
 use tutti_rt_notify::Notifiers;
@@ -351,10 +353,15 @@ impl App {
     pub(crate) fn save<F: Float>(&self, slot: usize) -> SavedSlot {
         self.on_main(move |main| {
             on_slot!(main, slot, F, plugin_slot => {
-                let call = plugin_slot.save().expect("asked");
+                let call = plugin_slot.save();
                 plugin_slot.wait(call).expect("saved")
             })
         })
+    }
+
+    /// The slot's node epoch.
+    pub(crate) fn node_epoch<F: Float>(&self, slot: usize) -> Epoch {
+        self.on_main(move |main| on_slot!(main, slot, F, plugin_slot => plugin_slot.node_epoch()))
     }
 
     /// Ends the slot's own server.
@@ -412,13 +419,14 @@ impl App {
 
     /// Restores a state with the script word `word` into the slot, and activates the plugin
     /// again, so that its tail is read anew.
-    pub(crate) fn restore<F: Float>(&self, slot: usize, word: u32) {
+    pub(crate) fn restore<F: Float>(&self, format: Format, slot: usize, word: u32) {
         self.on_main(move |main| {
             let mut state = State::default();
-            state.component = transcript::encode(&Saved {
+            let script = transcript::encode(&Saved {
                 word,
                 ..Saved::default()
             });
+            state.component = au::state_of(format, script);
             let saved = SavedSlot {
                 state: Some(state),
                 ..SavedSlot::default()
@@ -437,7 +445,7 @@ impl App {
     pub(crate) fn recorded<F: Float>(&self, slot: usize) -> Saved {
         self.on_main(move |main| {
             let saved = on_slot!(main, slot, F, plugin_slot => {
-                let call = plugin_slot.save().expect("asked");
+                let call = plugin_slot.save();
                 plugin_slot.wait(call).expect("saved")
             });
             let state = saved.state.expect("a state");

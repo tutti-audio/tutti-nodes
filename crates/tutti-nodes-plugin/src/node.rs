@@ -12,7 +12,7 @@ use tutti_graph_node::{
 };
 use tutti_graph_transport::{SyncedTransport, TransportSource};
 use tutti_param::{Controls, Param};
-use tutti_plugin_slot::{Instance, PluginSlot, SlotParams, SlotProcessor};
+use tutti_plugin_slot::{Epoch, Instance, PluginSlot, SlotParams, SlotProcessor};
 use tutti_plugin_types::{Accepts, Activation, Output, ParamId, ProcessMode, PushErrorKind, Setup};
 use tutti_ump::function_block::GroupsSpanned;
 use tutti_ump::sender::Record;
@@ -73,9 +73,8 @@ pub struct PluginNodeConfig {
     /// names these in the slot, in place of what you named.
     ///
     /// A slot made from a saved one does not know what its plugin takes until the plugin is
-    /// there, and a node made then has every control input driven. Make the node again at the
-    /// [`Started`](tutti_plugin_slot::SlotEvent::Started) that brings the plugin, whether or not it
-    /// names a latency.
+    /// there, and a node made then has every control input driven. The plugin's arrival puts
+    /// that node [out of date](PluginNodeControls::node_epoch).
     pub control_inputs: Vec<ParamId>,
     /// The groups of each event input that are the plugin's.
     ///
@@ -188,6 +187,18 @@ pub struct PluginNodeControls {
     pub losses: PluginNodeLosses,
     #[controls(skip)]
     continuation: NodeContinuation,
+    #[controls(skip)]
+    node_epoch: Epoch,
+}
+
+impl PluginNodeControls {
+    /// Returns the slot's [`node_epoch`](PluginSlot::node_epoch) as it was when this node was
+    /// made. Once the slot's is another, this node no longer fits it: make the next one with
+    /// [`PluginNodeConfig::continuing`].
+    #[must_use]
+    pub fn node_epoch(&self) -> Epoch {
+        self.node_epoch
+    }
 }
 
 /// The reason a slot cannot have a node as asked.
@@ -241,12 +252,12 @@ enum SetupError {
 ///
 /// # When to make a new node
 ///
-/// When the slot says [`NeedsNewProcessor`](tutti_plugin_slot::SlotEvent::NeedsNewProcessor),
-/// [`ParamsReplaced`](tutti_plugin_slot::SlotEvent::ParamsReplaced) or a new latency
-/// ([`Started`](tutti_plugin_slot::SlotEvent::Started)): make one with
-/// [`PluginNodeConfig::continuing`] and add it under the same key. So too at the first `Started`
-/// of a node made before the slot had a plugin: see
-/// [`control_inputs`](PluginNodeConfig::control_inputs).
+/// When [`PluginNodeControls::node_epoch`] is no longer the slot's
+/// [`node_epoch`](PluginSlot::node_epoch): the slot needs another processor, its parameters or
+/// its latency are others, or a slot made from what was saved got its first plugin. Look once you
+/// have taken the slot's events
+/// ([`PluginSlot::try_next_event`](tutti_plugin_slot::PluginSlot::try_next_event)), then make one
+/// with [`PluginNodeConfig::continuing`] and add it under the same key.
 ///
 /// # Resting and waking
 ///
@@ -358,6 +369,7 @@ impl<P: Instance, F: Float> PluginNode<P, F> {
             params: slot.params().clone(),
             losses: continuation.losses.clone(),
             continuation: continuation.clone(),
+            node_epoch: slot.node_epoch(),
         };
         let node = Self {
             processor: Handoff::new(slot.processor()),

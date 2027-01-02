@@ -36,7 +36,7 @@ tutti-plugin-server = { git = "https://github.com/tutti-audio/tutti-plugin", fea
 Each `rev` must be the one in tutti-nodes' [`Cargo.toml`](https://github.com/tutti-audio/tutti-nodes/blob/main/Cargo.toml),
 or Cargo builds two copies of a crate whose types do not match.
 
-Put a synthesizer plugin in a slot, send its node to a speaker, and make the next node when the slot asks for one:
+Put a synthesizer plugin in a slot, send its node to a speaker, and make the next node when this one no longer fits:
 
 ```rust,no_run
 use std::thread;
@@ -45,7 +45,7 @@ use std::time::Duration;
 use tutti_graph::{Graph, NodeKey, Port, Wire};
 use tutti_nodes_plugin::tutti_graph_node::RenderConfig;
 use tutti_nodes_plugin::tutti_plugin_slot::tutti_rt_notify::Notifiers;
-use tutti_nodes_plugin::tutti_plugin_slot::{PluginSlot, SlotEvent};
+use tutti_nodes_plugin::tutti_plugin_slot::PluginSlot;
 use tutti_nodes_plugin::tutti_plugin_types::{Host, Layout, PluginSource, Setup};
 use tutti_nodes_plugin::tutti_timeline::Transport;
 use tutti_nodes_plugin::tutti_timeline::tutti_tempo::TempoMap;
@@ -99,21 +99,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     loop {
-        while let Some(event) = slot.try_next_event() {
-            // The node is out of date: make the next one from its controls and add it under the
-            // same key. The notes go on.
-            if matches!(
-                event,
-                SlotEvent::NeedsNewProcessor | SlotEvent::ParamsReplaced | SlotEvent::Started { .. }
-            ) {
-                let config = PluginNodeConfig::new(&transport).continuing(&controls);
-                let (node, next) = PluginNode::new(&mut slot, config)?;
-                controls = next;
-                graph.remove(key)?;
-                graph.add(key, node).map_err(|error| error.to_string())?;
-                graph.connect(Wire::audio(Port::new(key, out), speaker))?;
-                graph.commit()?;
-            }
+        // Takes the slot on, and wakes a node at rest.
+        while slot.try_next_event().is_some() {}
+        // The node is out of date: make the next one from its controls and add it under the
+        // same key. The notes go on.
+        if controls.node_epoch() != slot.node_epoch() {
+            let config = PluginNodeConfig::new(&transport).continuing(&controls);
+            let (node, next) = PluginNode::new(&mut slot, config)?;
+            controls = next;
+            graph.remove(key)?;
+            graph.add(key, node).map_err(|error| error.to_string())?;
+            graph.connect(Wire::audio(Port::new(key, out), speaker))?;
+            graph.commit()?;
         }
         thread::sleep(Duration::from_millis(16));
     }
