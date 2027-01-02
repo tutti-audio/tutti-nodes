@@ -11,12 +11,8 @@ keywords = ["audio", "plugin", "clap", "vst3", "node"]
 categories = ["multimedia::audio"]
 exclude.workspace = true
 
-[features]
-# ARA, for plugins such as pitch editors that read and edit your project's audio: `tutti-plugin`'s feature.
-ara = ["tutti-plugin/ara"]
-
 [package.metadata.tutti]
-# `tutti-graph-node` and `tutti-plugin` need std.
+# `tutti-graph-node` and `tutti-plugin-slot` need std.
 std-only = true
 
 [lints]
@@ -24,9 +20,12 @@ workspace = true
 
 # A browser runs no plugins, so the crate is empty there and takes nothing.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# The plugins: both hostings, their events and the converters to and from UMP. All of it is in the public API.
-tutti-plugin.workspace = true
-# `Control`, `Ports`, `Grid` and `PublishedValueReader`: the control inputs, and the cells that wake the node.
+# The slot whose plugin the node plays, and the types of it; both are in the public API.
+tutti-plugin-slot.workspace = true
+tutti-plugin-types.workspace = true
+# The events of the graph as a plugin takes them, and back.
+tutti-plugin-ump.workspace = true
+# `Control`, `Ports`, `Grid` and `Handoff`: the control inputs, and the processor lent to the node's.
 tutti-graph-controls.workspace = true
 # The transport a synced node is given and reads.
 tutti-graph-transport.workspace = true
@@ -34,25 +33,20 @@ tutti-graph-transport.workspace = true
 tutti-graph-idle.workspace = true
 # `Node`, `Processor`, `Declaration` and `Io`.
 tutti-graph-node.workspace = true
-# `WorkQueue`, which `HostedPlugin::load` takes for a plugin in a server.
-tutti-graph.workspace = true
-# `Offset`: a control input is added to the parameter's value.
-tutti-dsp-interpolation.workspace = true
+# The dry input of an effect, late by the plugin's latency.
+tutti-dsp-delay-line.workspace = true
 # The transport the plugin is told; `Transport` is in the public API.
 tutti-timeline.workspace = true
-# The cell a transport is published through; `Publisher` is in the public API.
-arc-lend.workspace = true
-# The cells of a plugin's parameters, and `Controls`, which lists them.
-tutti-plugin-types.workspace = true
-tutti-param = { workspace = true, features = ["notify"] }
-# The lock of what a node borrows for a block: the audio thread only tries it.
+# The parameters' knobs, and `Controls`, which lists them.
+tutti-param.workspace = true
+# The lock of the notes on the way: the audio thread only tries it.
 tutti-rt-lock.workspace = true
-# Which plugin settings are heard, and since which frame.
-tutti-rt-seqlock.workspace = true
+# The lent processor.
+tutti-rt-slot.workspace = true
 tutti-units = { workspace = true, features = ["metrics"] }
 tutti-buffers.workspace = true
 tutti-events.workspace = true
-# `Ump`, the events of the graph.
+# `Ump`, the events of the graph, and the record of the notes sent.
 tutti-ump.workspace = true
 # The ranges a channel starts with.
 tutti-midi-receiver.workspace = true
@@ -60,8 +54,6 @@ tutti-midi1.workspace = true
 tutti-voice-allocation.workspace = true
 # `SharedCounter`, the counts the app reads.
 tutti-rt-metrics.workspace = true
-# `slot`: hands the plugin's processor to the node's and back.
-tutti-rt-slot.workspace = true
 arrayvec.workspace = true
 thiserror.workspace = true
 
@@ -69,22 +61,30 @@ thiserror.workspace = true
 tutti-graph-node = { workspace = true, features = ["testing"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-# The checks every node passes, and the songs.
+# A whole graph: a node replaced in it, and the example of the README.
+tutti-graph.workspace = true
+# The checks every node passes.
 tutti-graph-contract.workspace = true
 tutti-nodes-contract = { path = "../../testing/tutti-nodes-contract" }
 # The test plugin: its library is what the tests load, and its `transcript` reads what it recorded.
 tutti-shared-plugin.workspace = true
+# Both hostings, and the server, which is the test program again.
+tutti-plugin-slot = { workspace = true, features = ["server", "clap", "vst3", "au"] }
+tutti-plugin-host = { workspace = true, features = ["clap", "vst3", "au"] }
+tutti-plugin-client.workspace = true
+# `Format`.
+tutti-plugin-db.workspace = true
+tutti-plugin-server = { workspace = true, features = ["clap", "vst3", "au"] }
+tutti-rt-main-thread.workspace = true
+tutti-rt-notify.workspace = true
+# The transport of the tests.
+arc-lend.workspace = true
 # The tests without a harness: the main thread is the plugins'.
 libtest-mimic.workspace = true
 tempfile.workspace = true
-# The model of who plays a plugin, over every order of its threads.
-loom.workspace = true
-# The examples wire a plugin into a graph and move a parameter with a slow wave.
-tutti-nodes-oscillator = { path = "../tutti-nodes-oscillator" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-# The run loop that brings an Audio Unit.
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDate", "NSRunLoop"] }
+objc2-foundation.workspace = true
 
 [[test]]
 name = "plugin"

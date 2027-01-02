@@ -29,7 +29,7 @@ jobs:
         with:
           tool: cargo-nextest
       # The plugins the tests of the plugin node load: cargo builds a library a test only names on request.
-      - run: cargo build -p tutti-nodes-test-plugin -p tutti-nodes-ara-test-plugin --locked --release
+      - run: cargo build -p tutti-nodes-test-plugin --locked --release
       # The allocation gate of the tests is on in a release build too.
       - run: cargo nextest run --workspace --all-features --locked --no-tests=pass --release
   # Publishes every crate whose version on main is not on crates.io yet, tags it

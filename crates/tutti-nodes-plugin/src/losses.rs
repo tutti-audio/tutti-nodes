@@ -1,73 +1,70 @@
-//! The counts of what a plugin's nodes lost.
+//! The counts of what a node lost.
 
 use tutti_rt_metrics::{SharedCounter, SharedCounterWriter, shared_counter};
 use tutti_units::Losses;
 
-/// Counts of what was lost since the plugin was loaded, by the nodes it has had.
+/// Counts of what was lost, by a node and by the nodes it
+/// [continued](crate::PluginNodeConfig::continuing).
 ///
 /// A clone reads the same counts.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// use tutti_nodes_plugin::HostedPlugin;
+/// use tutti_nodes_plugin::PluginNodeControls;
 ///
-/// fn report(plugin: &HostedPlugin) {
-///     let losses = plugin.losses();
-///     println!("{:?} blocks lost", losses.blocks.get());
+/// fn report(controls: &PluginNodeControls) {
+///     println!("{:?} blocks lost", controls.losses.blocks.get());
 /// }
 /// ```
 #[derive(Clone, Debug)]
-pub struct PluginLosses {
-    /// Blocks in which a node that plays the plugin was silent: the plugin failed the block, was
-    /// late in a server, or was out of reach for a moment (restarted, reloaded, given values
-    /// while no node had it, or busy). Not counted: blocks after its server ended, which
-    /// [`PluginEvent::Ended`](crate::PluginEvent::Ended) says, and those of a node that no longer
-    /// plays it.
+#[non_exhaustive]
+pub struct PluginNodeLosses {
+    /// Blocks in which the plugin was there and did not play: it failed the block, was late in a
+    /// server, or the slot was busy, as while it takes another instance in. A block with no plugin
+    /// in the slot is not counted, and nor is one of a node the slot no longer plays for: another
+    /// has taken over from it, or the plugin's ports or layout changed.
     pub blocks: SharedCounter<Losses>,
-    /// Events and parameter changes the plugin did not get. Those it has no room for in a block
-    /// are not counted while they wait, which can be several blocks: each takes as many as there
-    /// is room for. If more than 1024 wait, they are lost, and counted here.
+    /// Events the plugin did not get: those of a block with an empty slot, those after a plugin
+    /// failed in a block, those there was no room for, and notes past those the node can keep
+    /// track of. Events of a block the slot is busy for are kept, and counted only if they are
+    /// dropped before the plugin gets them. What the plugin's processor loses, as the events of a
+    /// block it fails, is counted at the next block.
     pub input: SharedCounter<Losses>,
     /// Events the plugin sent that the graph did not get.
     pub output: SharedCounter<Losses>,
-    /// MIDI messages that plugins have no event for, such as clock messages, and those of a group
-    /// the plugin does not take.
+    /// Events there is no message or no event for, such as a clock message for the plugin, or a
+    /// note expression from the plugin that names no one note.
     pub unsupported: SharedCounter<Losses>,
-    /// The transport changes published after a node rendered their frame (`lost`), and the
+    /// The transport changes published after the node rendered their frame (`lost`), and the
     /// publications at another rate than the graph's, which the node did not follow (`refused`).
     pub transport: SharedCounter<Losses>,
-    /// Events for your app that did not fit because you did not read them.
-    pub events: SharedCounter<Losses>,
 }
 
-/// The writers behind a [`PluginLosses`].
+/// The writers behind a [`PluginNodeLosses`].
 #[derive(Clone, Debug)]
-pub(crate) struct LossCounters {
+pub(crate) struct LossWriters {
     pub(crate) blocks: SharedCounterWriter<Losses>,
     pub(crate) input: SharedCounterWriter<Losses>,
     pub(crate) output: SharedCounterWriter<Losses>,
     pub(crate) unsupported: SharedCounterWriter<Losses>,
     pub(crate) transport: SharedCounterWriter<Losses>,
-    pub(crate) events: SharedCounterWriter<Losses>,
 }
 
-impl PluginLosses {
+impl PluginNodeLosses {
     /// New counts, and the writers that count into them.
-    pub(crate) fn new() -> (LossCounters, Self) {
+    pub(crate) fn new() -> (LossWriters, Self) {
         let (blocks_writer, blocks) = shared_counter();
         let (input_writer, input) = shared_counter();
         let (output_writer, output) = shared_counter();
         let (unsupported_writer, unsupported) = shared_counter();
         let (transport_writer, transport) = shared_counter();
-        let (events_writer, events) = shared_counter();
-        let counters = LossCounters {
+        let writers = LossWriters {
             blocks: blocks_writer,
             input: input_writer,
             output: output_writer,
             unsupported: unsupported_writer,
             transport: transport_writer,
-            events: events_writer,
         };
         let losses = Self {
             blocks,
@@ -75,8 +72,7 @@ impl PluginLosses {
             output,
             unsupported,
             transport,
-            events,
         };
-        (counters, losses)
+        (writers, losses)
     }
 }

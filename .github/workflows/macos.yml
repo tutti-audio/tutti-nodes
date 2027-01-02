@@ -1,0 +1,45 @@
+# The plugin node on the one system with Audio Units: its cases on them run nowhere else. Its machines are slow, so
+# this is a workflow of its own that no required job waits for, and runs only when what it tests changes.
+name: macos
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/tutti-nodes-plugin/**
+      - testing/tutti-nodes-test-plugin/**
+      - testing/tutti-nodes-contract/**
+      - Cargo.lock
+      - .github/workflows/ci.yml
+      - .github/workflows/macos.yml
+  pull_request:
+    paths:
+      - crates/tutti-nodes-plugin/**
+      - testing/tutti-nodes-test-plugin/**
+      - testing/tutti-nodes-contract/**
+      - Cargo.lock
+      - .github/workflows/ci.yml
+      - .github/workflows/macos.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_RUSTFLAGS: -D warnings
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: cargo build -p tutti-nodes-test-plugin --locked
+      - run: cargo nextest run -p tutti-nodes-plugin --all-features --locked --no-fail-fast

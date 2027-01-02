@@ -2534,107 +2534,118 @@ shall be refused: the node keeps the one it has, and counts it once (`Losses::re
 
 ## 1.23 The plugin node
 
-A `HostedPlugin` is a loaded CLAP, VST 3 or Audio Unit plugin, run in the app's process or in a server process that
-the audio thread waits for. A `PluginNode` plays it in a graph, and borrows it for each block.
+A `PluginSlot` (crate `tutti-plugin-slot`) holds a CLAP, VST 3 or Audio Unit plugin, run in the app's process or in a
+server process that the audio thread waits for: it loads, saves, replaces, configures and restarts it, and holds its
+knobs. A `PluginNode` is the slot's place in a graph. It keeps nothing of the plugin's own: what it holds is the
+`SlotProcessor`, and a record of the notes and pedals on the way.
 
-<a id="n120"></a>**N120.** `PluginNode` shall have the ports its plugin was activated with, in the plugin's order:
-one audio input or output for each active audio port, with its channels, and one event input or output for each
+<a id="n120"></a>**N120.** `PluginNode` shall have the ports its slot's plugin was activated with, in the plugin's
+order: one audio input or output for each active audio port, with its channels, and one event input or output for each
 note port. A control input for each parameter named in its `PluginNodeConfig` comes after the audio inputs, in the
-order they were named. A parameter the plugin lacks, one it lets a host neither automate nor modulate, one named
-twice and one past the ports a node may have shall be refused with an error, and no node is made. The node declares
-the plugin's latency.
+order they were named. A slot that never had a plugin, a parameter the plugin lacks, one it lets a host neither
+automate nor modulate, one named twice and one past the ports a node may have shall be refused with an error, and no
+node is made. The node declares the plugin's latency.
 
 *Test* (`tutti-nodes-plugin`): `a_control_that_is_refused_is_an_error`;
-`a_control_past_the_inputs_a_node_can_have_is_refused`; `the_plugins_events_reach_the_graph`; the node's entry of
-the table (N111).
+`a_control_past_the_inputs_a_node_can_have_is_refused`; `the_plugins_events_reach_the_graph`; the
+node's entry of the table (N111).
 
-<a id="n121"></a>**N121.** A parameter with a control input shall have the value of its cell with the offset of
-the input added, both in the parameter's whole range as 0 to 1, read on the grid (N15) and given to the plugin at
-the frame it changes. A CLAP parameter that takes modulation gets the offset as a modulation, which leaves the
-value the plugin shows and saves alone, and gets it again in each block, since a plugin may drop it with a state
-it loads; any other gets the sum as its value. A parameter without a control input is its cell's value alone,
-given to the plugin when it is written.
+<a id="n121"></a>**N121.** A parameter with a control input shall have the value of its knob with the offset of the
+input added, both in the parameter's whole range as 0 to 1, read on the grid (N15) and given to the plugin at the frame
+it changes. A CLAP parameter that takes modulation gets the offset as a modulation, which leaves the value the plugin
+shows and saves alone, and gets it again in each block, since a plugin may drop it with a state it loads; any other
+gets the sum as its value. A parameter without a control input is its knob's value alone, which the slot gives the
+plugin.
 
-*Test* (`tutti-nodes-plugin`): `a_control_input_moves_its_parameter`; `a_plugin_at_rest_is_woken`.
+*Test* (`tutti-nodes-plugin`): `a_control_input_moves_its_parameter`; `a_plugin_at_rest_is_woken`;
+`a_control_ramp_sounds_the_same_however_the_blocks_are_cut`;
+`a_node_made_before_its_plugin_is_made_again_when_it_starts`.
 
-<a id="n122"></a>**N122.** The node of a plugin in a server shall wait for each block, and at most as long as the
-limit the app gave it. This is the exception R42 of the graph reference makes for a node whose sound another
-process makes: the audio thread waits for it nowhere else, and the wait has a bound. A block that is not there by
-then, one the plugin fails, one of a server that has ended and one the node has to do without the plugin, as while
-it restarts, shall be silence. All are counted in the plugin's losses (`PluginLosses::blocks`), except those after
-the server ended, which `PluginEvent::Ended` tells of. A server that has ended is not waited for. After a block the plugin did not take or
-failed, the plugin is reset, and the notes it had sounding are ended on the wires.
+<a id="n122"></a>**N122.** The node of a plugin in a server shall wait for each block of the graph, and at most as long
+as `PluginNodeConfig::block_limit`. This is the exception R42 of the graph reference makes for a node whose sound
+another process makes. A block the plugin is given and does not play, because it fails it or a server is late with it or
+still behind from a late one, is silence from there on and counted once in `PluginNodeLosses::blocks`. A block the slot
+has a plugin for and cannot lend, since another thread has it, is counted once too, and sounds as one with no plugin: an
+effect passes its input, late by the node's latency, and an instrument is silent, each fading in and out. A frame with no
+plugin in the slot is not counted, and nor is a block of a node the slot no longer plays for, since another node has
+taken over or the plugin's ports or layout changed; both sound the same way. Events of a block that is late, or that the slot is busy for, reach the plugin at the next block it takes,
+unless its notes end before that block or another node is made to play it first: they are then counted in
+`PluginNodeLosses::input`, and in the second case the plugin is put at rest. The node of an offline graph shall wait for
+every block. A plugin that takes `f32` alone shall play in an `f64` graph, which its slot converts for.
+Events of frames with an empty slot, those of a failed block and those the plugin has no room for are counted once in
+`PluginNodeLosses::input`.
 
-*Test* (`tutti-nodes-plugin`): `a_late_block_is_silent_and_counted`; `a_server_that_ended_is_silence`;
-`a_failed_block_is_silent_and_counted`; `a_limit_without_end_waits_for_the_block`;
-`the_silent_blocks_of_a_restart_are_counted`; `an_export_counts_the_silent_blocks_of_a_restart`;
-`a_silent_block_while_values_are_given_is_counted`;
-`the_notes_of_a_server_that_ended_are_ended`; `the_notes_of_a_plugin_that_was_dropped_are_ended`.
+*Test* (`tutti-nodes-plugin`): `a_failed_block_is_silent_and_counted`;
+`an_effect_passes_its_input_where_there_is_no_plugin`; `an_instrument_is_silent_where_there_is_no_plugin`;
+`a_removed_plugin_leaves_its_node_silent`; `a_late_block_is_silent_and_counted`;
+`a_note_off_in_a_late_block_gets_through`; `a_plugin_that_fails_is_not_called_again_in_that_block`;
+`an_event_a_block_refuses_is_counted_once`; `events_held_and_then_dropped_are_counted`;
+`a_note_off_held_for_a_node_that_was_replaced_does_not_leave_the_note_on`; `an_offline_render_plays_every_block`;
+`a_plugin_without_f64_plays_in_an_f64_graph`.
 
-<a id="n123"></a>**N123.** The node shall report idle only after a block with silence and no event on its inputs
-and exact zeros on its outputs, and where the plugin is done:
+<a id="n123"></a>**N123.** The node shall report idle only after a block with silence and no event on its inputs and
+exact zeros on its outputs, where the slot has no work and the plugin is done:
 
-- a CLAP plugin says so with the status of the block;
-- a VST 3 plugin or an Audio Unit, which says nothing, is done when its tail has passed and no note is down;
-- one without an audio input is done only while the song is stopped, since it may play by the transport, and
-  never when it sends events, since it may have one to send later.
+- a CLAP plugin that sleeps says so with the status of the block;
+- a plugin that has a tail, as every VST 3 plugin and Audio Unit has, is done when its latency and tail have passed, no
+  note is down and its output is quiet;
+- one without an audio input is done only while the song is stopped, since it may play by the transport, and never when
+  it sends events, since it may have one to send later.
 
-An event the node has still to send keeps it from resting. The node shall wake for a value set in a cell, for a transport published, and for a plugin that asks to be called.
+The node shall wake for a knob written, for a transport published, and for a slot that has work.
 
-*Test* (`tutti-nodes-plugin`): `a_clap_plugin_rests_when_it_says_so`; `a_plugin_that_has_only_a_tail_rests_after_it`;
-`a_plugin_with_sound_or_a_lost_block_does_not_rest`;
-`a_plugin_that_has_only_a_tail_and_makes_events_from_events_does_not_rest`; `a_plugin_at_rest_is_woken`; `a_plugin_at_rest_that_asks_for_a_block_gets_one`;
-`a_new_tail_is_taken_at_a_restart`.
+*Test* (`tutti-nodes-plugin`): `a_clap_plugin_rests_when_it_says_so`; `a_plugin_that_has_a_tail_rests_after_it`;
+`a_note_down_keeps_the_plugin_awake_until_both_ends_come`; `a_plugin_rests_as_its_status_says`;
+`a_plugin_with_a_tail_and_no_audio_input_does_not_rest_while_the_song_plays`;
+`a_plugin_that_makes_events_from_events_with_a_tail_does_not_rest`; `an_instrument_with_no_tail_is_not_cut_in_its_release`;
+`a_plugin_with_sound_or_a_lost_block_does_not_rest`; `a_plugin_does_not_rest_while_its_sound_is_still_inside`;
+`a_plugin_at_rest_is_woken`;
+`a_release_with_no_tail_is_heard_whole`; `a_tail_that_changes_is_taken_while_the_node_runs`.
 
-<a id="n124"></a>**N124.** The node shall not own the plugin: dropping the node leaves the plugin as it was, and the app
-deactivates it on the main thread by dropping its `HostedPlugin`, after which its nodes are silent. Of the nodes of
-one plugin, the one the graph took last shall play, so that replacing a node loses no block and keeps the notes. A
-second `prepare` shall be refused, and so shall a sample rate, a render mode or a longer block than the plugin was
-activated for. A plugin whose latency or ports change shall be silent until a node made for them replaces the old
-one (`PluginEvent::NeedsNewNode`). A node that cannot have the plugin for a block, as while it restarts, shall give
-it the events of that block at the start of the next one in which it can, in order, or else end every note it has
-sounding. A node that stops playing the plugin, or is removed, shall drop the events it kept and end those notes.
-The plugin's background work shall give the plugin its values only while none of its nodes is in a graph. No call on
-the app's thread shall wait for the plugin.
+<a id="n124"></a>**N124.** The node shall not own the plugin: dropping the node leaves the slot as it was. Which node
+plays a slot, and what a plugin's restart, replacement or end is to it, are the slot's. A node made with
+`PluginNodeConfig::continuing` and added under the key of the one it continues shall go on with its notes; any other
+node shall begin by ending every note the plugin has sounding. The node that continues takes what sounds and what is down at
+its first block, without waiting or allocating; where its groups or bend range differ, it ends those notes and pedals. A
+node that is removed shall end the notes it gave the
+plugin, and those the plugin sent on the wires. A plugin that is replaced or removed shall have the notes it sent ended
+on the wires. A graph configured for another sample rate or render mode than the slot is set up for shall be refused. A
+block longer than the plugin's largest shall be split.
 
-*Test* (`tutti-nodes-plugin`): `the_events_of_a_restart_are_played_after_it`;
-`a_write_waits_for_the_next_block_of_a_node`; `a_plugin_that_does_not_answer_holds_up_no_call`;
-`another_configuration_is_refused`; `a_dropped_plugin_leaves_its_node_silent`;
-`a_held_note_goes_on`; `no_note_hangs_where_kept_events_pass_the_plugins_room`;
-`a_node_that_no_longer_plays_drops_what_it_kept`;
-`the_kept_events_of_a_removed_node_are_counted`; `the_kept_events_of_a_server_that_ended_are_counted`; `the_plugins_own_note_goes_on`; `the_node_made_last_sounds`; `a_layout_switches_a_port_and_is_kept`.
+*Test* (`tutti-nodes-plugin`): `a_node_that_continues_keeps_the_notes`;
+`a_node_that_does_not_continue_ends_the_notes`; `a_removed_node_ends_the_notes_it_gave`;
+`what_the_plugin_sounds_is_released`; `another_configuration_is_refused`;
+`a_block_longer_than_the_slots_largest_is_split`;
+`a_node_replaced_in_a_graph_keeps_notes_and_pedal`;
+`a_node_replaced_without_continuing_ends_notes_and_pedal`; `a_node_made_while_another_plays_costs_it_no_block`;
+`a_continuing_node_takes_over_without_allocating`; `a_continuing_node_has_its_own_groups_and_bend_range`;
+`a_note_kept_by_a_busy_gap_is_ended_with_the_node`; `an_output_the_next_node_lacks_stays_to_be_ended`.
 
-<a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block
-at the graph's output, and a steady time that never goes back: a block starts at the output frame, or where the
-block before it ended when that is later. A block shall be cut into one call before each queued change of the
-transport and one from it, so that the plugin is told each change on its frame, with the events and the parameter
-points of the block at their frames all the same; the calls of one block share the limit of a plugin in a server
-(N122). The node shall tell the plugin that the host records while the value the app hands it (`PluginNodeConfig::with_recording`)
-is on, at the start of a block, whether the song plays or not, and that it does not when it is handed none; a
-write of that value shall wake the node.
+<a id="n125"></a>**N125.** The node shall tell the plugin the transport as it is at the first frame of the block at the
+graph's output. Its steady time is the slot's, which counts the frames the plugin has played. A block shall be cut into one call before each queued change of
+the transport and one from it, so that the plugin is told each change on its frame, with the events and the parameter
+points of the block at their frames all the same; the calls of one block share the limit of a plugin in a server (N122).
+The node shall tell the plugin that the host records while the value the app hands it
+(`PluginNodeConfig::with_recording`) is on, at the start of a block, whether the song plays or not; a write of that
+value shall wake the node.
 
 *Test* (`tutti-nodes-plugin`): `the_plugin_is_told_the_transport`; `a_queued_change_is_told_on_its_frame`;
-`a_block_takes_a_full_queue_of_changes`; `the_steady_time_never_goes_back`;
-`the_plugin_is_told_that_the_host_records`; `one_recording_value_reaches_every_node`;
-`a_write_of_recording_wakes_a_plugin_at_rest`.
+`a_block_takes_a_full_queue_of_changes`;
+`the_plugin_is_told_that_the_host_records`; `a_write_of_recording_wakes_a_plugin_at_rest`.
 
 <a id="n126"></a>**N126.** The packets of an event input shall reach the plugin as its format's events, each at its
-frame, a System Exclusive message when its last packet is there. What the plugin sends shall go out as MIDI 2.0
-packets on the event output of its port, at its frame, within the declared rate, and each note it leaves on is
-ended on the wires (M74). Events the plugin has no room for in a block shall wait, in order, and go to it at the start of
-its later calls, as many in each as it has room for, so that the last may go several blocks late. The wait ends when
-all have gone, or when more wait than the node keeps (1024): then they are thrown away and counted in
-`PluginLosses::input`, and every note the plugin has sounding is ended, in it and on the wires. One that cannot wait,
-as a System Exclusive message cannot, is counted there too. A note-off the graph has no room for
-goes out with the next block that has it, and another event it has no room for is counted in
-`PluginLosses::output`. A message the format has no event for is counted in `PluginLosses::unsupported`. The notes of an input that sends Active Sensing and goes silent
-shall be ended.
+frame, a System Exclusive message when its last packet is there. What the plugin sends shall go out as MIDI 2.0 packets
+on the event output of its port, at its frame, within the declared rate, and each note it leaves on is ended on the
+wires (M74). An event the plugin has no room for, or one of a System Exclusive message that is cut, is counted in
+`PluginNodeLosses::input`. A note-off the graph has no room for goes out with the next block that has it, and another
+event it has no room for is counted in `PluginNodeLosses::output`. A message the format has no event for, and one of a
+group the node does not take, is counted in `PluginNodeLosses::unsupported`. The notes of an input that sends Active
+Sensing and goes silent shall be ended.
 
 *Test* (`tutti-nodes-plugin`): `notes_reach_the_plugin_at_their_frames`; `sysex_reaches_the_plugin_whole`;
-`the_plugins_events_reach_the_graph`; `what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`;
-`messages_of_other_groups_are_counted`; `a_note_down_in_one_of_two_groups_is_down`;
-`a_note_off_without_room_is_sent_later`; `a_note_off_past_the_plugins_room_comes_in_the_next_block`;
-`a_reset_for_overflow_ends_the_notes_on_the_wires`; `the_events_thrown_away_at_a_reset_are_counted`; `the_notes_of_an_input_that_went_silent_are_ended`.
+`a_cut_system_exclusive_message_is_lost_input`; `the_plugins_events_reach_the_graph`;
+`what_the_plugin_sounds_is_released`; `messages_without_an_event_are_counted`; `messages_of_other_groups_are_counted`;
+`the_notes_of_an_input_that_went_silent_are_ended`.
 
 <a id="n129"></a>**N129.** A synced node shall follow each change queued on the transport on its frame: a start, a
 stop, a seek, a tempo, a meter and a loop, wherever in a block it falls and however far latency compensation has

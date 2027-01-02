@@ -1,7 +1,7 @@
 //! A system with no Audio Units.
 
-use tutti_nodes_plugin::tutti_plugin::in_process::Reply;
-use tutti_nodes_plugin::tutti_plugin::{Format, PluginSource};
+use tutti_plugin_db::Format;
+use tutti_plugin_types::{PluginSource, Reply};
 
 pub(crate) const FORMAT: Option<Format> = None;
 
@@ -12,17 +12,16 @@ pub(crate) fn source() -> PluginSource {
 }
 
 /// Every plugin here is loaded when the call returns.
-pub(crate) fn answer<T>(mut reply: impl std::borrow::BorrowMut<Reply<T>>) -> T {
-    let reply = reply.borrow_mut();
-    reply.try_wait().expect("it loads")
+pub(crate) fn answer<T>(reply: Reply<T>) -> T {
+    reply.wait().expect("it loads")
 }
 
-/// The transcript in a state the test plugin saved.
-pub(crate) fn transcript(state: &[u8]) -> Vec<u8> {
+/// The component state that holds `transcript`.
+pub(crate) fn state_of(_: Format, transcript: Vec<u8>) -> Vec<u8> {
+    transcript
+}
+
+/// The transcript in the component state `state`.
+pub(crate) fn transcript_in(state: &[u8]) -> Vec<u8> {
     state.to_vec()
-}
-
-/// A state with `script`, in the form of `_state`.
-pub(crate) fn state_like(_state: &[u8], script: Vec<u8>) -> Vec<u8> {
-    script
 }

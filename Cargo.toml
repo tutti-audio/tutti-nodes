@@ -39,6 +39,8 @@ missing_panics_doc = "warn"
 debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
+# The run loop that brings an Audio Unit, in the tests of the plugin node.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDate", "NSRunLoop"] }
 # The crates of this repository that another crate depends on, by the level they sit at (see the README).
 tutti-nodes-tap = { path = "crates/tutti-nodes-tap", version = "0.1.0" }
 tutti-nodes-effect = { path = "crates/tutti-nodes-effect", version = "0.1.0" }
@@ -150,14 +152,19 @@ criterion = "0.8.2"
 # The models of an order across threads.
 loom = "0.7.3"
 
-# The plugins the plugin node runs. Its default features are the app's choice: it turns them on by depending on
-# `tutti-plugin` itself.
-tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "7c3d4e7bbaf074a54c7590a5fa9a8b5d903f8030", version = "0.1.0", default-features = false, features = ["clap", "vst3", "au"] }
-tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "7c3d4e7bbaf074a54c7590a5fa9a8b5d903f8030", version = "0.1.0" }
+# The slot the plugin node plays, the plugins' types and the converter from UMP. The features of the slot are the
+# app's choice: it turns them on by depending on `tutti-plugin-slot` itself.
+tutti-plugin-slot = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
+tutti-plugin-types = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
+tutti-plugin-ump = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
+# The hostings the tests of the plugin node load into; dev-dependencies only.
+tutti-plugin-host = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0", default-features = false }
+tutti-plugin-client = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
+tutti-plugin-server = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0", default-features = false }
+tutti-rt-main-thread = { git = "https://github.com/tutti-audio/tutti-rt", rev = "18736bd31ae2ab1968f876f7a338f944712b69c8", version = "0.1.0" }
+tutti-plugin-db = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
 # The plugin the tests of the plugin node load; a dev-dependency only.
-tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "7c3d4e7bbaf074a54c7590a5fa9a8b5d903f8030", version = "0.1.0" }
-# The plugin the ARA cases load, at the revision `tutti-plugin` pins.
-tutti-ara-test-shell = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "3906eb1402df2d27ea1a585ca571404dc37c4808" }
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "da3e425f78dde6d496be84677225c8bb9c8d486c", version = "0.1.0" }
 libtest-mimic = { version = "0.8.1" }
 tempfile = { version = "3.10" }
 # A list of a fixed room, for the ports of a block.

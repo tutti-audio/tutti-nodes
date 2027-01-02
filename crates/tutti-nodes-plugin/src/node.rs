@@ -1,34 +1,32 @@
 //! [`PluginNode`]: what the app adds to the graph.
 
 use std::fmt;
-use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
 use tutti_buffers::{ChannelMap, Float};
-use tutti_graph_controls::{Control, LinearLaw, Ports, PublishedValueReader};
+use tutti_graph_controls::{Control, Handoff, LinearLaw, Ports};
 use tutti_graph_node::{
-    AudioInput, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext, PrepareError,
-    Processor, RenderMode,
+    AudioInput, Continuity, Declaration, FixedRate, MAX_PORTS_PER_KIND, Node, PrepareContext,
+    PrepareError, Processor, RenderMode,
 };
 use tutti_graph_transport::{SyncedTransport, TransportSource};
-use tutti_param::Param;
-use tutti_plugin::param::ParamId;
-use tutti_plugin::{ProcessMode, PushErrorKind};
-use tutti_plugin_types::Accepts;
-use tutti_units::{Frame, Normalized};
+use tutti_param::{Controls, Param};
+use tutti_plugin_slot::{Instance, PluginSlot, SlotParams, SlotProcessor};
+use tutti_plugin_types::{Accepts, Activation, Output, ParamId, ProcessMode, PushErrorKind, Setup};
+use tutti_ump::function_block::GroupsSpanned;
+use tutti_ump::sender::Record;
+use tutti_units::{Frame, Losses, Normalized, Semitones};
 
 use crate::block::{NodeBlock, PluginBlock};
-use crate::events_in::KeptEvents;
-use crate::hosting::{Hosting, InServer};
-use crate::param::ParamControl;
-use crate::params::ParamCells;
-use crate::shared_plugin::{ActivatedPlugin, SharedPlugin};
+use crate::dry::DrySignal;
+use crate::knobs::KnobInput;
+use crate::losses::{LossWriters, PluginNodeLosses};
+use crate::record::{NoteRecord, PlayingRecord, RecordHandover};
+use crate::rest::Rest;
 use crate::song::transport_at;
 
-/// What one node of a plugin is made from: what may differ from one node to the next.
-///
-/// What is the plugin's own, such as its sample rate, is in [`HostedConfig`](crate::HostedConfig).
+/// What a node is made from.
 ///
 /// # Examples
 ///
@@ -59,18 +57,37 @@ pub struct PluginNodeConfig {
     /// How long the audio thread waits for a block of a plugin in a server. A plugin in your own
     /// process is called directly, and this says nothing about it.
     ///
-    /// A block that is not there by then is silent and counted, and so are the next ones until
-    /// the plugin is done with it. While playing, choose a limit well below the length of a block:
-    /// the rest of the graph needs time too. To export a song, choose one that only a plugin that
-    /// hangs runs out, such as ten seconds.
+    /// A block that is not there by then is silent and counted, and so is the rest of that block of
+    /// the graph: a block is counted once, and the plugin gets its events later. While playing,
+    /// choose a limit well below the length of a block: the rest of the graph needs time too. To
+    /// export a song, choose one that only a plugin that hangs runs out, such as ten seconds.
     pub block_limit: Duration,
-    /// The parameters that get a control input, in the order of the inputs.
+    /// The parameters that get a control input, in the order of the inputs. Each has to be one
+    /// that can be automated or modulated, and the node has at most 64 audio inputs, the plugin's
+    /// own among them: [`PluginNode::new`] refuses any other.
     ///
-    /// Such a parameter is the value of its cell plus the signal at the input, where 1 is the
-    /// parameter's whole range. The signal is read every 16 frames. A CLAP parameter that can be
-    /// modulated gets the signal as modulation: its value, and what the plugin shows and saves,
-    /// stay the cell's.
+    /// Such a parameter is its knob plus the signal at the input, where 1 is the parameter's
+    /// whole range. The signal is read every 16 frames. A CLAP parameter that can be modulated
+    /// gets the signal as modulation: its value, and what the plugin shows and saves, stay the
+    /// knob's. Any other one is [driven](tutti_plugin_slot::PluginSlot::set_driven): the node
+    /// names these in the slot, in place of what you named.
+    ///
+    /// A slot made from a saved one does not know what its plugin takes until the plugin is
+    /// there, and a node made then has every control input driven. Make the node again at the
+    /// [`Started`](tutti_plugin_slot::SlotEvent::Started) that brings the plugin, whether or not it
+    /// names a latency.
     pub control_inputs: Vec<ParamId>,
+    /// The groups of each event input that are the plugin's.
+    ///
+    /// MIDI 2.0 has 16 *groups* of 16 channels each. The default is the first group alone. A
+    /// plugin has no groups: channel 1 of each group is channel 1 of the plugin. Messages of
+    /// other groups are counted in [`PluginNodeLosses::unsupported`]. Each group takes a few
+    /// hundred KiB.
+    pub groups: GroupsSpanned,
+    /// How far a full per-note pitch bend moves a note, until a message sets it. The default is
+    /// 48 semitones.
+    pub bend_range: Semitones,
+    continuation: Option<NodeContinuation>,
 }
 
 impl PluginNodeConfig {
@@ -83,6 +100,10 @@ impl PluginNodeConfig {
             recording: Param::new(false),
             block_limit: Duration::from_millis(500),
             control_inputs: Vec::new(),
+            groups: GroupsSpanned::MIN,
+            bend_range: tutti_midi_receiver::ChannelSettings::DEFAULT
+                .per_note_pitch_bend_sensitivity(),
+            continuation: None,
         }
     }
 
@@ -106,72 +127,76 @@ impl PluginNodeConfig {
         self.control_inputs.push(id);
         self
     }
+
+    /// Takes MIDI from the first `groups` groups of each event input.
+    #[must_use]
+    pub fn with_groups(mut self, groups: GroupsSpanned) -> Self {
+        self.groups = groups;
+        self
+    }
+
+    /// Sets how far a full per-note pitch bend moves a note, until a message sets it.
+    #[must_use]
+    pub fn with_bend_range(mut self, range: Semitones) -> Self {
+        self.bend_range = range;
+        self
+    }
+
+    /// Makes the node go on from the one `controls` came with, of the same slot: add it under
+    /// that one's key, and the notes on the way go on. Its counts go on too.
+    ///
+    /// The new node has its own groups and bend range. Where they differ from the old one's, the
+    /// notes and pedals of the event inputs are ended at its first block.
+    ///
+    /// Without this the graph ends the old node's notes, and the new one starts with none.
+    #[must_use]
+    pub fn continuing(mut self, controls: &PluginNodeControls) -> Self {
+        self.continuation = Some(controls.continuation.clone());
+        self
+    }
 }
 
-/// A node that runs a plugin, made by [`HostedPlugin::node`](crate::HostedPlugin::node).
-///
-/// The plugin stays in its [`HostedPlugin`](crate::HostedPlugin): the node has the ports, and
-/// borrows the plugin for each block.
-///
-/// # Ports
-///
-/// | Port | Carries |
-/// |---|---|
-/// | audio inputs | one for each audio input port of the plugin that is on, in the plugin's order |
-/// | audio inputs after those | a mono control input for each of [`PluginNodeConfig::control_inputs`], in order |
-/// | audio outputs | one for each audio output port that is on, in the plugin's order |
-/// | event inputs and outputs | one for each event port of the plugin |
-///
-/// # Latency, tail and idle
-///
-/// The node has the latency the plugin had when the node was made. When that changes, or the
-/// plugin's ports do, this node is silent from then on and
-/// [`PluginEvent::NeedsNewNode`](crate::PluginEvent::NeedsNewNode) says so: make a new one.
-///
-/// A plugin that has nothing to do is not called until there is something for it: sound, an event,
-/// a value or something the plugin asks for.
-///
-/// # What the plugin is told
-///
-/// The plugin is told the position, tempo and loop of the transport at the start of each block, and
-/// whether you record ([`PluginNodeConfig::with_recording`]). A block with queued transport
-/// changes inside is given to the plugin in one more call for each change, so it is told each on
-/// its frame.
-///
-/// # Samples and failures
-///
-/// A block the plugin fails is silent, and counted in
-/// [`PluginLosses::blocks`](crate::PluginLosses::blocks).
-///
-/// # The transport's rate
-///
-/// `prepare` refuses a transport that counts frames at another sample rate than the graph's
-/// ([`TransportRateError`](crate::TransportRateError)). One published later is counted in
-/// [`PluginLosses::transport`](crate::PluginLosses::transport) and not followed. While it is, the
-/// plugin is told that the song is stopped at the place and tempo it was last told: its sound goes
-/// on and its synced parts keep their time.
-///
-/// Each change queued on the transport
-/// ([`Transport::next_change`](tutti_timeline::Transport::next_change)) is followed on its frame.
-/// One published after the node rendered that frame is followed from the next one. The plugin is
-/// not told the beats in between, and the change is counted in
-/// [`PluginLosses::transport`](crate::PluginLosses::transport) as lost. So give
-/// [`Machine::command`](tutti_timeline::Machine::command) the first frame no node has rendered: the
-/// frames rendered, and the graph's output latency after them.
-pub struct PluginNode<F: Float = f32, S: Hosting = InServer> {
-    shared: Arc<SharedPlugin<S::Processor<F>>>,
-    config: PluginNodeConfig,
-    /// The indices of the cells of `config.control_inputs`.
-    controlled_cells: Box<[usize]>,
-    /// The plugin as it was when the node was made.
-    description: ActivatedPlugin,
-    ports_and_latency_version: u32,
+/// What a node leaves to the one that goes on from it.
+#[derive(Clone, Debug)]
+struct NodeContinuation {
+    continuity: Continuity,
+    record: PlayingRecord,
+    writers: LossWriters,
+    losses: PluginNodeLosses,
 }
 
-/// The reason a plugin cannot have a node as asked.
+impl NodeContinuation {
+    fn new() -> Self {
+        let (writers, losses) = PluginNodeLosses::new();
+        Self {
+            continuity: Continuity::new(),
+            record: PlayingRecord::default(),
+            writers,
+            losses,
+        }
+    }
+}
+
+/// The controls of a [`PluginNode`]: the plugin's knobs and the node's counts.
+#[derive(Clone, Debug, Controls)]
+#[non_exhaustive]
+pub struct PluginNodeControls {
+    /// The plugin's parameters, which are the slot's: turn them here or there.
+    pub params: SlotParams,
+    /// What was lost.
+    #[controls(skip)]
+    pub losses: PluginNodeLosses,
+    #[controls(skip)]
+    continuation: NodeContinuation,
+}
+
+/// The reason a slot cannot have a node as asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
-pub enum NodeError {
+pub enum PluginNodeError {
+    /// The slot has had no plugin and no saved one, so the node's ports are not known.
+    #[error("the slot has had no plugin, so its ports are not known")]
+    NoPorts,
     /// The plugin has no such parameter.
     #[error("the plugin has no parameter {0:?}")]
     NotAParameter(ParamId),
@@ -191,98 +216,177 @@ pub enum NodeError {
     NoAudioInputLeft(ParamId),
 }
 
-/// Why the graph's configuration is not the plugin's.
+/// Why the graph's configuration is not the slot's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 enum SetupError {
-    #[error("the plugin was loaded for another sample rate than the graph's")]
+    #[error("the slot is set up for another sample rate than the graph's")]
     Rate,
-    #[error("the graph's blocks are longer than the largest block the plugin was loaded for")]
-    MaxBlock,
-    #[error("only one of the graph and the plugin is offline")]
+    #[error("only one of the graph and the slot is offline")]
     Mode,
 }
 
-/// The indices of the cells of the parameters `ids`, each of which gets a control input after the
-/// plugin's `audio_inputs`.
-fn cells_with_inputs(
-    cells: &ParamCells,
-    accepts: &Accepts,
-    audio_inputs: usize,
+/// A node that plays the plugin of a [`PluginSlot`].
+///
+/// The plugin is the slot's: it is loaded, saved, replaced and restarted there. The node has the
+/// ports the slot had when the node was made.
+///
+/// # Ports
+///
+/// | Port | Carries |
+/// |---|---|
+/// | audio inputs | one for each audio input port of the plugin that is on, in the plugin's order |
+/// | audio inputs after those | a mono control input for each of [`PluginNodeConfig::control_inputs`], in order |
+/// | audio outputs | one for each audio output port that is on, in the plugin's order |
+/// | event inputs and outputs | one for each event port of the plugin |
+///
+/// # When to make a new node
+///
+/// When the slot says [`NeedsNewProcessor`](tutti_plugin_slot::SlotEvent::NeedsNewProcessor),
+/// [`ParamsReplaced`](tutti_plugin_slot::SlotEvent::ParamsReplaced) or a new latency
+/// ([`Started`](tutti_plugin_slot::SlotEvent::Started)): make one with
+/// [`PluginNodeConfig::continuing`] and add it under the same key. So too at the first `Started`
+/// of a node made before the slot had a plugin: see
+/// [`control_inputs`](PluginNodeConfig::control_inputs).
+///
+/// # Resting and waking
+///
+/// A node whose plugin has nothing to do is skipped by the graph. Events, sound and a turned knob
+/// wake it by themselves. A plugin that asks for a block (CLAP's `request_process`) or says its
+/// tail is another wakes it only once the app has taken the slot's events
+/// ([`PluginSlot::try_next_event`](tutti_plugin_slot::PluginSlot::try_next_event)): take them
+/// often.
+///
+/// # Where there is no plugin
+///
+/// An effect passes its input on, late by the node's latency, and an instrument is silent. Each
+/// fades in and out. With an empty slot, or one this node no longer plays for, the events of such
+/// frames are dropped and counted. While the slot is only busy, as while it takes another
+/// instance in or a server has not caught up, they are held for the plugin's next block. Those
+/// held are lost, and counted in [`PluginNodeLosses::input`], if its notes are ended before that
+/// block comes, as when another instance takes the place, or if another node is made to play the
+/// plugin first: the plugin is then put at rest.
+///
+/// # What the plugin is told
+///
+/// The position, tempo and loop of the transport, and whether you record
+/// ([`PluginNodeConfig::with_recording`]). A block with queued transport changes inside is given
+/// to the plugin in one more call for each change, so it is told each on its frame. A block longer
+/// than the plugin's largest is split too.
+///
+/// # The transport's rate
+///
+/// `prepare` refuses a transport that counts frames at another sample rate than the graph's. One
+/// published later is counted in [`PluginNodeLosses::transport`] and not followed: the plugin is
+/// told that the song is stopped where it was.
+pub struct PluginNode<P: Instance, F: Float = f32> {
+    processor: Handoff<SlotProcessor<P, F>>,
+    config: PluginNodeConfig,
+    activation: Activation,
+    setup: Setup,
+    /// The parameters of the control inputs, and their knobs.
+    knobs: Box<[(ParamId, Param<Normalized>)]>,
+    continuation: NodeContinuation,
+}
+
+fn active_inputs(activation: &Activation) -> impl Iterator<Item = ChannelMap> {
+    activation.layout().inputs().iter().flatten().copied()
+}
+
+/// Checks the parameters asked for a control input, of a node with `audio_inputs` audio inputs of
+/// the plugin's, and returns those whose value the signal drives: the plugin cannot modulate them.
+fn check_control_inputs(
     ids: &[ParamId],
-) -> Result<Box<[usize]>, NodeError> {
-    let mut indices = Vec::with_capacity(ids.len());
-    for &id in ids {
-        let Some(index) = cells.find_index(id) else {
-            return Err(NodeError::NotAParameter(id));
-        };
-        if indices.contains(&index) {
-            return Err(NodeError::AlreadyAnInput(id));
+    audio_inputs: usize,
+    has_param: impl Fn(ParamId) -> bool,
+    accepts: Option<&Accepts>,
+) -> Result<Vec<ParamId>, PluginNodeError> {
+    let mut driven = Vec::new();
+    for (before, &id) in ids.iter().enumerate() {
+        if !has_param(id) {
+            return Err(PluginNodeError::NotAParameter(id));
         }
-        if let Err(kind) = accepts.check_automation(id)
-            && accepts.check_modulation(id).is_err()
+        if ids[..before].contains(&id) {
+            return Err(PluginNodeError::AlreadyAnInput(id));
+        }
+        let is_modulated = accepts.is_some_and(|all| all.check_modulation(id).is_ok());
+        if let Some(accepts) = accepts
+            && let Err(kind) = accepts.check_automation(id)
+            && !is_modulated
         {
-            return Err(NodeError::Refused { id, kind });
+            return Err(PluginNodeError::Refused { id, kind });
         }
-        if audio_inputs + indices.len() >= MAX_PORTS_PER_KIND {
-            return Err(NodeError::NoAudioInputLeft(id));
+        if audio_inputs + before >= MAX_PORTS_PER_KIND {
+            return Err(PluginNodeError::NoAudioInputLeft(id));
         }
-        indices.push(index);
+        if !is_modulated {
+            driven.push(id);
+        }
     }
-    Ok(indices.into())
+    Ok(driven)
 }
 
-fn active_inputs(description: &ActivatedPlugin) -> impl Iterator<Item = ChannelMap> {
-    let layout = description.activation.layout();
-    layout.inputs().iter().flatten().copied()
-}
-
-impl<F: Float, S: Hosting> PluginNode<F, S> {
-    pub(crate) fn new(
-        shared: &Arc<SharedPlugin<S::Processor<F>>>,
+impl<P: Instance, F: Float> PluginNode<P, F> {
+    /// Creates a node for the plugin of `slot`, and its controls.
+    ///
+    /// # Errors
+    ///
+    /// See [`PluginNodeError`].
+    pub fn new(
+        slot: &mut PluginSlot<P, F>,
         config: PluginNodeConfig,
-    ) -> Result<Self, NodeError> {
-        let description = shared.description.lock().clone();
-        let ports_and_latency_version = description.ports_and_latency_version;
-        let audio_inputs = active_inputs(&description).count();
-        let controlled = cells_with_inputs(
-            &shared.cells,
-            &description.accepts,
-            audio_inputs,
+    ) -> Result<(Self, PluginNodeControls), PluginNodeError> {
+        let activation = slot.activation().ok_or(PluginNodeError::NoPorts)?.clone();
+        let audio_inputs = active_inputs(&activation).count();
+        let params = slot.params();
+        let driven = check_control_inputs(
             &config.control_inputs,
+            audio_inputs,
+            |id| params.param(id).is_some(),
+            slot.accepts(),
         )?;
-        Ok(Self {
-            shared: Arc::clone(shared),
+        let knobs: Vec<(ParamId, Param<Normalized>)> = config
+            .control_inputs
+            .iter()
+            .filter_map(|&id| Some((id, params.param(id)?)))
+            .collect();
+        slot.set_driven(&driven);
+        let continuation = config
+            .continuation
+            .clone()
+            .unwrap_or_else(NodeContinuation::new);
+        let controls = PluginNodeControls {
+            params: slot.params().clone(),
+            losses: continuation.losses.clone(),
+            continuation: continuation.clone(),
+        };
+        let node = Self {
+            processor: Handoff::new(slot.processor()),
+            setup: slot.setup().clone(),
             config,
-            controlled_cells: controlled,
-            description,
-            ports_and_latency_version,
-        })
+            activation,
+            knobs: knobs.into(),
+            continuation,
+        };
+        Ok((node, controls))
     }
 
     /// Returns the control input of the parameter `id`, to wire a signal to, or `None` if the
     /// node's config gives it none.
     #[must_use]
     pub fn control_input(&self, id: ParamId) -> Option<AudioInput> {
-        let at = self
-            .config
-            .control_inputs
-            .iter()
-            .position(|&input| input == id)?;
+        let at = self.knobs.iter().position(|&(input, _)| input == id)?;
         // The ports of a declaration are numbered as they are added.
         let mut ports = Declaration::new();
-        for _ in 0..active_inputs(&self.description).count() + at {
+        for _ in 0..active_inputs(&self.activation).count() + at {
             ports.audio_input(ChannelMap::MONO);
         }
         Some(ports.audio_input(ChannelMap::MONO))
     }
 
     fn check(&self, cx: &PrepareContext<'_>) -> Result<(), SetupError> {
-        let (config, setup) = (cx.config(), &self.description.setup);
+        let (config, setup) = (cx.config(), &self.setup);
         if config.sample_rate() != setup.sample_rate {
             return Err(SetupError::Rate);
-        }
-        if config.max_block().get() > setup.max_block.get() {
-            return Err(SetupError::MaxBlock);
         }
         if (config.mode() == RenderMode::Offline) != (setup.mode == ProcessMode::Offline) {
             return Err(SetupError::Mode);
@@ -291,7 +395,7 @@ impl<F: Float, S: Hosting> PluginNode<F, S> {
     }
 }
 
-impl<F: Float, S: Hosting> fmt::Debug for PluginNode<F, S> {
+impl<P: Instance, F: Float> fmt::Debug for PluginNode<P, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PluginNode")
             .field("config", &self.config)
@@ -299,99 +403,106 @@ impl<F: Float, S: Hosting> fmt::Debug for PluginNode<F, S> {
     }
 }
 
-impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
+impl<P: Instance, F: Float> Node<F> for PluginNode<P, F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         self.check(cx).map_err(PrepareError::failed)?;
-        let shared = &self.shared;
-        let transport_losses = shared.counters.transport.clone();
+        let transport_losses = self.continuation.writers.transport.clone();
         let mut transport = SyncedTransport::new(&self.config.transport, transport_losses, cx)
             .map_err(PrepareError::failed)?;
-        let told = transport.read(Frame::ZERO..Frame::ZERO, |song| {
+        let last_transport = transport.read(Frame::ZERO..Frame::ZERO, |song| {
             song.map(|song| transport_at(song.at(Frame::ZERO), Frame::ZERO, false))
                 .unwrap_or_default()
         });
 
-        let ActivatedPlugin {
-            activation,
-            accepts,
-            setup,
-            ..
-        } = &self.description;
         let mut ports = Ports::new();
-        let audio_inputs: Box<[_]> = active_inputs(&self.description)
+        let audio_inputs: Box<[_]> = active_inputs(&self.activation)
             .map(|map| ports.audio_input(map))
             .collect();
-        let params = self
-            .config
-            .control_inputs
+        let knobs: Box<[_]> = self
+            .knobs
             .iter()
-            .zip(&self.controlled_cells)
-            .map(|(&id, &index)| {
+            .map(|(id, knob)| {
                 let control = Control::declare(
                     &mut ports,
-                    shared.cells.cell(index),
+                    knob.clone(),
                     LinearLaw,
                     Normalized::MIN..=Normalized::MAX,
                 );
-                let modulatable = accepts.check_modulation(id).is_ok();
-                ParamControl::new(id, modulatable, control)
+                KnobInput::new(*id, control)
             })
             .collect();
-        let outputs = activation.layout().outputs().iter().flatten();
-        let audio_outputs = outputs.map(|&map| ports.audio_output(map)).collect();
+        let layout = self.activation.layout();
+        let output_maps = layout.outputs().iter().flatten().copied();
+        let audio_outputs: Box<[_]> = output_maps
+            .clone()
+            .map(|map| ports.audio_output(map))
+            .collect();
 
-        // As the plugin's `PlayingPlugin` took its handles, so that they are the same ports.
-        let event_inputs: Box<[_]> = accepts
-            .event_inputs
-            .iter()
+        let plugin_ports = self.activation.ports();
+        let event_inputs: Box<[_]> = (0..plugin_ports.event_inputs.len())
             .map(|_| ports.event_input())
             .collect();
-        let capacity = &setup.capacity;
-        let rate = |events: u32| FixedRate::new(events).unwrap_or(FixedRate::MAX);
-        let event_outputs: Box<[_]> = (0..activation.ports().event_outputs.len())
-            .map(|_| ports.event_output(rate(capacity.out_events.get())))
-            .collect();
-        if !event_outputs.is_empty() {
-            ports.set_final_call(rate(capacity.notes.get()));
-        }
-        ports.set_latency(activation.latency());
-        ports.set_continuity(shared.continuity);
-        ports.set_adoption_call();
-
-        let recording = ports.choice(self.config.recording.clone());
-        let notes = if event_outputs.is_empty() {
-            0
-        } else {
-            usize::try_from(capacity.notes.get()).unwrap_or(usize::MAX)
+        let capacity = &self.setup.capacity;
+        let rate = |events: usize| {
+            let events = u32::try_from(events).unwrap_or(u32::MAX);
+            FixedRate::new(events).unwrap_or(FixedRate::MAX)
         };
-        let kept_events = KeptEvents::new(event_inputs.len());
-        shared.rights.add_node(self.ports_and_latency_version);
+        let out_events = usize::try_from(capacity.out_events.get()).unwrap_or(usize::MAX);
+        let event_outputs: Box<[_]> = (0..plugin_ports.event_outputs.len())
+            .map(|_| ports.event_output(rate(out_events)))
+            .collect();
+        let notes = usize::try_from(capacity.notes.get()).unwrap_or(usize::MAX);
+        if !event_outputs.is_empty() {
+            ports.set_final_call(rate(Record::new(notes).max_releases()));
+        }
+        let latency = self.activation.latency();
+        ports.set_latency(latency);
+        ports.set_continuity(self.continuation.continuity);
+
+        let record = NoteRecord::new(
+            (event_inputs.len(), event_outputs.len()),
+            self.config.groups,
+            self.config.bend_range,
+            notes,
+            self.setup.sample_rate,
+        );
+        let both = active_inputs(&self.activation).zip(output_maps);
+        let channels: Vec<usize> = both
+            .map(|(input, output)| input.channels().count().min(output.channels().count()))
+            .collect();
+        let max_block = cx.config().max_block().get();
+        let rest = Rest::new(
+            !audio_inputs.is_empty(),
+            !event_outputs.is_empty(),
+            latency,
+            self.activation.tail(),
+        );
+        let recording = ports.choice(self.config.recording.clone());
+        let processor = self.processor.lend(|_| {}).map_err(PrepareError::failed)?;
         let block = PluginBlock {
-            shared: Arc::clone(shared),
-            node_number: shared.next_node_number(),
-            ports_and_latency_version: self.ports_and_latency_version,
+            processor,
+            record: RecordHandover::new(record, &self.continuation.record),
             node: NodeBlock {
+                is_offline: cx.config().mode() == RenderMode::Offline,
                 limit: self.config.block_limit,
                 audio_inputs,
                 audio_outputs,
                 event_inputs,
                 event_outputs,
-                params,
+                knobs,
                 transport,
-                told,
+                last_transport,
                 recording,
+                output: Output::new(capacity),
+                output_counted: Losses::ZERO,
+                dry: DrySignal::new(&channels, latency.get(), max_block),
+                rest,
+                values_epoch_seen: None,
+                writers: self.continuation.writers.clone(),
             },
-            tail: PublishedValueReader::new(&shared.tail_publisher.lock(), cx),
-            controlled_cells: self.controlled_cells.clone(),
-            sounding_notes: Vec::with_capacity(notes),
-            written_indices: Vec::with_capacity(shared.cells.len()),
-            has_run_plugin: false,
-            kept_events,
-            is_offline: cx.config().mode() == RenderMode::Offline,
-            is_counted: true,
         };
         Ok(ports.finish(block))
     }
@@ -399,40 +510,22 @@ impl<F: Float, S: Hosting> Node<F> for PluginNode<F, S> {
 
 #[cfg(test)]
 mod tests {
-    use tutti_plugin_types::{ParamAccepts, ParamFlags, ParamInfo, ParamRange};
-
     use super::*;
-    use crate::params::WriteRoute;
 
+    /// The test plugin has too few parameters to fill a node, so this asks the check alone.
     #[test]
     fn a_control_past_the_inputs_a_node_can_have_is_refused() {
-        let id = |raw: usize| ParamId::new(raw as u32);
+        let id = |raw: usize| ParamId::new(u32::try_from(raw).expect("a small number"));
         let ids: Vec<_> = (0..=MAX_PORTS_PER_KIND).map(id).collect();
-        let range = ParamRange::new(0.0..=1.0).expect("a range");
-        let infos: Vec<_> = ids
-            .iter()
-            .map(|&id| ParamInfo::new(id, "knob", Vec::new(), range, 0.0, ParamFlags::AUTOMATABLE))
-            .collect::<Result<_, _>>()
-            .expect("parameters");
-        let cells = infos.iter();
-        let cells = cells.map(|info| (info, Normalized::MIN, WriteRoute::IntoBlock));
-        let cells = ParamCells::new(cells.collect());
-        let accepts = Accepts {
-            params: ids
-                .iter()
-                .map(|&id| ParamAccepts::new(id, ParamFlags::AUTOMATABLE))
-                .collect(),
-            ..Accepts::default()
+        let check = |ids: &[ParamId], audio_inputs| {
+            check_control_inputs(ids, audio_inputs, |_| true, None).map(|driven| driven.len())
         };
         let all_but_one = &ids[..MAX_PORTS_PER_KIND];
-        let taken = cells_with_inputs(&cells, &accepts, 0, all_but_one).expect("there is room");
-        assert_eq!(taken.len(), MAX_PORTS_PER_KIND);
-        let refused = cells_with_inputs(&cells, &accepts, 0, &ids);
-        let last = id(MAX_PORTS_PER_KIND);
-        assert_eq!(refused, Err(NodeError::NoAudioInputLeft(last)));
+        assert_eq!(check(all_but_one, 0), Ok(MAX_PORTS_PER_KIND));
+        let refused = PluginNodeError::NoAudioInputLeft(id(MAX_PORTS_PER_KIND));
+        assert_eq!(check(&ids, 0), Err(refused));
         // The plugin's own inputs count.
-        let refused = cells_with_inputs(&cells, &accepts, 1, all_but_one);
-        let last = id(MAX_PORTS_PER_KIND - 1);
-        assert_eq!(refused, Err(NodeError::NoAudioInputLeft(last)));
+        let refused = PluginNodeError::NoAudioInputLeft(id(MAX_PORTS_PER_KIND - 2));
+        assert_eq!(check(all_but_one, 2), Err(refused));
     }
 }
