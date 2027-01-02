@@ -10,6 +10,7 @@ use tutti_nodes_contract::midi::{first_address, midi2_ump, note_off, note_on, ti
 use tutti_nodes_plugin::tutti_timeline::{At, Command, LoopRegion, Machine, StopMode, Transport};
 use tutti_nodes_plugin::{PluginNodeControls, PluginNodeError};
 use tutti_param::Param;
+use tutti_plugin_db::Format;
 use tutti_plugin_types::ParamId;
 use tutti_shared_plugin::transcript::{Kind, Saved, field};
 use tutti_ump::function_block::GroupsSpanned;
@@ -67,8 +68,44 @@ pub(crate) mod word {
     pub(crate) const EMIT: u32 = 6;
 }
 
-/// The test plugin's `Gain` parameter.
+/// The test plugin's `Gain` parameter, by its id in CLAP and VST 3.
 pub(crate) const GAIN: u32 = 0;
+
+/// The id of `Gain` in `format`. An Audio Unit's ids are made from the key paths of its parameters.
+fn gain_in(format: Format) -> ParamId {
+    match format {
+        Format::Au => ParamId::from_name("gain"),
+        _ => ParamId::new(GAIN),
+    }
+}
+
+/// How the test plugin is asked for notes of its own, and what it then gives.
+pub(crate) struct OwnNotes {
+    pub(crate) word: u32,
+    /// The notes of the block that is given a C4 at frame 3.
+    pub(crate) first: &'static [(usize, &'static str, u8)],
+    /// The key of those that is still down after it.
+    pub(crate) still_down: u8,
+}
+
+impl OwnNotes {
+    /// The test plugin's Audio Unit has no `Echo`. There each block writes the list of `Emit`,
+    /// whatever it is given: a C4 and a C#4, of which the C#4 ends in the block.
+    pub(crate) fn in_format(format: Format) -> Self {
+        match format {
+            Format::Au => Self {
+                word: word::EMIT,
+                first: &[(0, "on", 60), (0, "on", 61), (2, "off", 61)],
+                still_down: 60,
+            },
+            _ => Self {
+                word: word::ECHO,
+                first: &[(3, "on", 72)],
+                still_down: 72,
+            },
+        }
+    }
+}
 
 pub(crate) const BLOCK: usize = 64;
 /// The frames of the tail the test plugin reports.
@@ -325,21 +362,26 @@ fn notes_reach_the_plugin_at_their_frames(app: &App, hosting: Hosting) {
 }
 
 fn what_the_plugin_sounds_is_released(app: &App, hosting: Hosting) {
-    let mut made = app.make::<f32>(&Case::new(hosting, word::ECHO));
+    let own = OwnNotes::in_format(hosting.format);
+    let mut made = app.make::<f32>(&Case::new(hosting, own.word));
     let mut player = Player::new(&mut made.node);
     player.play(&[timed(3, note(note_on(60, 0x8000)))]);
-    assert_eq!(player.notes_out(), [(3, "on", 72)]);
+    assert_eq!(player.notes_out(), own.first);
     app.remove::<f32>(made.slot);
     player.play(&[]);
-    assert_eq!(player.notes_out(), [(0, "off", 72)]);
+    assert_eq!(player.notes_out(), [(0, "off", own.still_down)]);
 }
 
 fn a_removed_node_ends_the_notes_it_gave(app: &App, hosting: Hosting) {
-    let mut made = app.make::<f32>(&Case::new(hosting, word::ECHO));
+    let own = OwnNotes::in_format(hosting.format);
+    let mut made = app.make::<f32>(&Case::new(hosting, own.word));
     let mut player = Player::new(&mut made.node);
     player.play(&[timed(0, note(note_on(60, 0x8000)))]);
     player.end();
-    assert_eq!(player.notes_out().last(), Some(&(63, "off", 72)));
+    assert_eq!(
+        player.notes_out().last(),
+        Some(&(63, "off", own.still_down))
+    );
     drop(player);
     let recorded = app.recorded::<f32>(made.slot);
     assert_eq!(recorded.of(Kind::NoteOff).count(), 1);
@@ -347,14 +389,11 @@ fn a_removed_node_ends_the_notes_it_gave(app: &App, hosting: Hosting) {
 
 fn a_control_input_moves_its_parameter(app: &App, hosting: Hosting) {
     let mut case = Case::new(hosting, word::LEVEL);
-    case.inputs = vec![(GAIN, 0.5)];
+    let gain = gain_in(hosting.format);
+    case.inputs = vec![(gain.get(), 0.5)];
     let mut made = app.make::<f32>(&case);
-    let knob = made
-        .controls
-        .params
-        .param(ParamId::new(GAIN))
-        .expect("a knob");
-    let modulated = hosting.format == tutti_plugin_db::Format::Clap;
+    let knob = made.controls.params.param(gain).expect("a knob");
+    let modulated = hosting.format == Format::Clap;
     let mut player = Player::new(&mut made.node);
     // -12 dB plus the value of 12 dB.
     assert_eq!(player.play(&[]), [-6.0; BLOCK]);
@@ -574,7 +613,7 @@ fn the_notes_of_an_input_that_went_silent_are_ended(app: &App, hosting: Hosting)
 
 fn a_note_down_keeps_the_plugin_awake_until_both_ends_come(app: &App, hosting: Hosting) {
     // A CLAP plugin says itself when it is done, and the test plugin never does.
-    if hosting.format == tutti_plugin_db::Format::Clap {
+    if hosting.format == Format::Clap {
         return;
     }
     let mut made = app.make::<f32>(&Case::new(hosting, word::HALVE));
@@ -587,7 +626,7 @@ fn a_note_down_keeps_the_plugin_awake_until_both_ends_come(app: &App, hosting: H
 }
 
 fn a_plugin_at_rest_is_woken(app: &App, hosting: Hosting) {
-    if hosting.format == tutti_plugin_db::Format::Clap {
+    if hosting.format == Format::Clap {
         return;
     }
     let case = Case::new(hosting, word::HALVE);
@@ -683,7 +722,7 @@ fn a_block_takes_a_full_queue_of_changes(app: &App, hosting: Hosting) {
 }
 
 fn a_plugin_that_has_a_tail_rests_after_it(app: &App, hosting: Hosting) {
-    if hosting.format == tutti_plugin_db::Format::Clap {
+    if hosting.format == Format::Clap {
         return;
     }
     for (word, frames) in [(word::HALVE, TAIL), (word::DELAY, DELAY_LATENCY + TAIL)] {
@@ -839,7 +878,7 @@ fn a_queued_change_is_told_on_its_frame(app: &App, hosting: Hosting) {
 }
 
 fn a_write_of_recording_wakes_a_plugin_at_rest(app: &App, hosting: Hosting) {
-    if hosting.format == tutti_plugin_db::Format::Clap {
+    if hosting.format == Format::Clap {
         return;
     }
     let recording = Param::new(false);
@@ -882,7 +921,7 @@ fn looped() -> Transport {
 
 /// Has a CLAP plugin answer its blocks with its tail, as a VST 3 one always does.
 fn answer_with_the_tail(controls: &PluginNodeControls, hosting: Hosting) {
-    if hosting.format == tutti_plugin_db::Format::Clap {
+    if hosting.format == Format::Clap {
         let script = controls.params.param(ParamId::new(SCRIPT)).expect("a knob");
         script.store(Normalized::new(STATUS_TAIL).expect("a value"));
     }
